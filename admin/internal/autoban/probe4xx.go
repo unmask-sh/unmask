@@ -1,0 +1,287 @@
+package autoban
+
+import (
+	"fmt"
+	"hash/fnv"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
+)
+
+// Probe4xxID names the probe rule: auto_ban.probe_4xx in the settings, and
+// the source of its bans.
+const Probe4xxID = "probe_4xx"
+
+// Probe4xx is the rule for a client working through a list of paths: it
+// counts, per client, the different paths the site answered 4xx for inside
+// a window, and names the client when they reach the number set.
+//
+// What it counts, and why each of the exceptions:
+//
+//   - A request the site answered -- the line's why= names what let it
+//     through.  One unmask answered itself (the challenge page, a ban, a rate
+//     limit: why= is empty) is not counted: a client without a pass is shown
+//     the challenge on every gated path, and its 403s say nothing of what it
+//     asked for.  So the clients this rule can name are the ones that reached
+//     the site: a pass holder, a request in a location with no gate, one the
+//     site's own configuration answered ahead of the gate (a `return 404`, a
+//     `deny`).
+//   - Not what the operator exempted or the configuration verified: a bypass
+//     address (the crawlers checked by their vendor's ranges among them), a
+//     bypass path, a verified signature or token, a link preview checked by
+//     its network.  Nor a site in monitor mode, where nothing is enforced,
+//     nor a request replayed while the daemon was down.
+//   - A crawler passed on its name alone only when the settings say so
+//     (CountNamedCrawlers).  A name is what a scanner wears, and counting
+//     them is where the rule finds most; but a crawler that really is one
+//     asks for pages that are gone after every reorganisation of a site, and
+//     a search engine answered 403 for the ban's time, again and again, is
+//     the accident this project does not have twice.  The honeypot's ban
+//     leaves the same clients alone for the same reason.
+//   - 400, 403, 404, 405 and 410: the answers a path that is not there, or
+//     not to be had, gets.  Not 401 (a page whose sign-in has run out asks
+//     every one of its addresses again), not 429, not nginx's own 444 and
+//     499.
+//   - Different paths, not answers: a page that asks one address again and
+//     again and is refused each time is one path.
+//   - Not what a page loads by itself.  A browser says what a request is for
+//     (Sec-Fetch-Dest); only a navigation, or a request that says nothing --
+//     which is every scanner, and an old browser -- is counted, and of the
+//     latter not the files a page is made of (staticExt) nor the few every
+//     client asks any site for (everyonesPaths).  A page with a dozen missing
+//     images is a dozen 404s nobody sent on purpose.
+//
+// What it is not: a wall.  The rule catches the scanner that sends what its
+// library sends, which is nearly all of them.  One written against this rule
+// steps around it -- Sec-Fetch-Dest is the client's to write, the number is
+// there to stay under, and a client that shows a new TLS fingerprint with
+// every request is a new client each time (three fingerprints banned from one
+// address and the ban list takes the address: ban.escalateIP).  Each of those
+// errs towards the visitor on purpose: a gallery whose images moved is dozens
+// of 404s from one person, and an office is one address.
+//
+// The count is the daemon's own and kept in memory: a restart forgets it,
+// which errs towards the client.
+type Probe4xx struct {
+	cfg func() settings.AutoBanProbe4xxConfig
+	// maxClients / maxPaths: probeClientsMax and probePathsMax (smaller in a
+	// test).
+	maxClients, maxPaths int
+
+	clients map[string]*probeClient
+	// held: the paths kept over every client (the sum of their sets).
+	held    int
+	sweptAt time.Time
+}
+
+// NewProbe4xx builds the rule over its live settings.
+func NewProbe4xx(cfg func() settings.AutoBanProbe4xxConfig) *Probe4xx {
+	return &Probe4xx{cfg: cfg, maxClients: probeClientsMax, maxPaths: probePathsMax}
+}
+
+// probeClient is one client's window.
+type probeClient struct {
+	// paths: the different paths counted, by hash, each with when it was
+	// last asked for (unix seconds).  Never more than the rule's number: at
+	// that the client is named and the set starts over.
+	paths map[uint64]int64
+	// samples: a few of them as asked, for the record (probeSamples at
+	// most; the rest are kept by hash alone).
+	samples map[uint64]string
+	last    int64
+	// quietUntil: the client was named, and is not counted again before
+	// this -- the time a ban of the rule's lasts.
+	quietUntil int64
+}
+
+const (
+	// probeClientsMax bounds the clients counted at once, and probePathsMax
+	// the paths kept over all of them -- a client's set is as large as the
+	// number set, which goes to 500.  Past either the counts start over,
+	// erring towards the client.  Together they bound the rule's memory to
+	// tens of megabytes whatever the traffic.
+	probeClientsMax = 50000
+	probePathsMax   = 500000
+	// probeSamples is how many paths a finding shows.
+	probeSamples = 5
+)
+
+func (p *Probe4xx) ID() string { return Probe4xxID }
+
+func (p *Probe4xx) Policy() Policy { return PolicyOf(p.cfg().AutoBanRule) }
+
+func (p *Probe4xx) Reset() { p.clients, p.held, p.sweptAt = nil, 0, time.Time{} }
+
+// probeStatus: the answers counted.
+func probeStatus(st int) bool {
+	switch st {
+	case 400, 403, 404, 405, 410:
+		return true
+	}
+	return false
+}
+
+// probeReason: does a request let through on this ground count?  named
+// takes in the crawlers passed on their name alone.
+func probeReason(why string, named bool) bool {
+	switch why {
+	case "":
+		return false // unmask answered
+	case nginxlog.LetIP, nginxlog.LetPath, nginxlog.LetSigned, nginxlog.LetPreview,
+		nginxlog.LetWatch, nginxlog.LetDown:
+		return false
+	case nginxlog.LetName:
+		return named
+	}
+	return true
+}
+
+// probeDest: does a request with this Sec-Fetch-Dest count?  A navigation
+// does, and so does one that says nothing; what a page fetches for itself
+// does not.
+func probeDest(dest string) bool {
+	switch dest {
+	case "", "document", "frame", "iframe":
+		return true
+	}
+	return false
+}
+
+// staticExt: the extensions of the files a page is made of.  A request with
+// no Sec-Fetch-Dest (an old browser, a plain-HTTP page) for one of these is
+// taken for the page's own.
+var staticExt = map[string]bool{
+	"css": true, "js": true, "mjs": true, "map": true,
+	"png": true, "jpg": true, "jpeg": true, "gif": true, "webp": true, "avif": true,
+	"svg": true, "ico": true, "bmp": true, "cur": true,
+	"woff": true, "woff2": true, "ttf": true, "otf": true, "eot": true,
+	"mp3": true, "mp4": true, "m4a": true, "m4v": true, "webm": true, "ogg": true,
+	"wav": true, "mov": true, "webmanifest": true,
+}
+
+// everyonesPaths: what clients ask any site for, whether it has them or not
+// -- a browser, an operating system, a crawler on its first visit.
+var everyonesPaths = map[string]bool{
+	"/robots.txt": true, "/favicon.ico": true, "/sitemap.xml": true,
+	"/ads.txt": true, "/app-ads.txt": true, "/humans.txt": true,
+	"/apple-app-site-association": true, "/browserconfig.xml": true,
+	"/manifest.json": true,
+}
+
+// probePath: does a 4xx on this path count?
+func probePath(path string) bool {
+	if path == "" || everyonesPaths[path] || strings.HasPrefix(path, "/.well-known/") {
+		return false
+	}
+	name := path[strings.LastIndexByte(path, '/')+1:]
+	if i := strings.LastIndexByte(name, '.'); i >= 0 && i < len(name)-1 {
+		if staticExt[strings.ToLower(name[i+1:])] {
+			return false
+		}
+	}
+	return true
+}
+
+// probeAddr is the address a client is counted under: an IPv6 client holds a
+// /64 at the least, and a ban of the rule's goes on the /64 (ban.AddAutoNet).
+// IPv4 is itself.
+func probeAddr(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return ip
+	}
+	return netip.PrefixFrom(a, 64).Masked().Addr().String()
+}
+
+func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding {
+	cfg := p.cfg()
+	if r.IP == "" || r.Monitor || !probeStatus(r.Status) || !probeReason(r.Why, cfg.CountNamedCrawlers) ||
+		!probeDest(r.FetchDest) || !probePath(r.Path) {
+		return nil
+	}
+	need := cfg.ResolvedPaths()
+	window := time.Duration(cfg.ResolvedWindowMinutes()) * time.Minute
+	ts, horizon := now.Unix(), now.Add(-window).Unix()
+
+	if p.clients == nil || len(p.clients) >= p.maxClients || p.held >= p.maxPaths {
+		p.clients, p.held, p.sweptAt = map[string]*probeClient{}, 0, now
+	} else if now.Sub(p.sweptAt) > time.Minute {
+		for k, c := range p.clients {
+			if c.last < horizon && c.quietUntil < ts {
+				p.held -= len(c.paths)
+				delete(p.clients, k)
+			}
+		}
+		p.sweptAt = now
+	}
+	key := probeAddr(r.IP) + "|" + r.JA4
+	c := p.clients[key]
+	if c == nil {
+		c = &probeClient{paths: map[uint64]int64{}, samples: map[uint64]string{}}
+		p.clients[key] = c
+	}
+	c.last = ts
+	if c.quietUntil > ts {
+		return nil
+	}
+	for h, seen := range c.paths {
+		if seen < horizon {
+			delete(c.paths, h)
+			delete(c.samples, h)
+			p.held--
+		}
+	}
+	f := fnv.New64a()
+	f.Write([]byte(r.Path))
+	h := f.Sum64()
+	if _, seen := c.paths[h]; !seen {
+		p.held++
+		if len(c.samples) < probeSamples {
+			c.samples[h] = r.Path
+		}
+	}
+	c.paths[h] = ts
+	if len(c.paths) < need {
+		return nil
+	}
+	n := len(c.paths)
+	p.held -= n
+	samples := make([]string, 0, len(c.samples))
+	for _, path := range c.samples {
+		samples = append(samples, path)
+	}
+	sort.Strings(samples)
+	c.paths, c.samples = map[uint64]int64{}, map[uint64]string{}
+	c.quietUntil = ts + int64(banFor/time.Second)
+	return &Finding{Count: n, Window: window, Samples: samples, Reason: probeBanReason(n, window, r.Site, samples)}
+}
+
+// reasonMax is the ban list's reason column (VARCHAR(255), counted in
+// characters).
+const reasonMax = 255
+
+// probeBanReason is the ban's reason: the count, where, and the paths that
+// fit the column whole -- or, when not one does, the first of them cut short
+// with an ellipsis, so the reason always shows something of what was asked.
+func probeBanReason(n int, window time.Duration, site string, samples []string) string {
+	s := fmt.Sprintf("%d different paths answered 4xx in %d min", n, int(window/time.Minute))
+	if site != "" {
+		s += " on " + site
+	}
+	used, sep, any := len([]rune(s)), ": ", false
+	for _, path := range samples {
+		if need := len(sep) + len([]rune(path)); used+need <= reasonMax {
+			s, used, sep, any = s+sep+path, used+need, " ", true
+		}
+	}
+	if !any && len(samples) > 0 {
+		if room := reasonMax - used - len(sep) - 1; room > 0 {
+			s += sep + string([]rune(samples[0])[:room]) + "…"
+		}
+	}
+	return s
+}

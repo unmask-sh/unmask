@@ -3623,6 +3623,7 @@ type Settings struct {
 	Global        GlobalConfig         `yaml:"global,omitempty"`
 	OverBlock     OverBlockConfig      `yaml:"over_block_breaker,omitempty"`
 	Rebind        RebindConfig         `yaml:"rebind,omitempty"`
+	AutoBan       AutoBanConfig        `yaml:"auto_ban,omitempty"` // the automatic bans' rules (auto_ban.go); every rule off by default
 	Sites         SiteAcceptanceConfig `yaml:"sites,omitempty"`
 	Hosts         HostInventoryConfig  `yaml:"hosts,omitempty"`
 	// Gateway: the container gateway's hostname and certificate source

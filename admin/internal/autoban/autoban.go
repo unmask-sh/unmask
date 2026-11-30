@@ -1,0 +1,406 @@
+// Package autoban places the bans the daemon decides by itself from what it
+// sees of the traffic.
+//
+// A rule (Rule) watches the requests the access log reports and names a
+// client when its count crosses the rule's line; the engine (Engine) does
+// what is the same for every rule: it asks the rule's settings whether the
+// rule runs at all and whether it bans or only says what it would have
+// banned, asks the ban list whether a ban on that address would be refused
+// (a bypass address, a CDN's or a relay's shared exit), places the ban under
+// the rule's own source, and keeps what happened for the admin's page (BAN >
+// Auto ban).  A rule added later is a type that implements Rule, a section
+// under auto_ban in the settings and a line where the engine is built.
+//
+// The rules here are fed by the access log (Engine.Request).  One that
+// counts something the log does not carry -- failed CAPTCHA answers, say,
+// which the daemon sees itself -- makes its findings where it counts and
+// hands them to the same handling (Engine.settle): the mode, the refusals,
+// the ban and the record are not the feeding's.
+//
+// The rules of before this package -- the honeypot's ban, the forged
+// crawler's, the pass budget's -- are wired on their own and keep their
+// settings where they are.
+package autoban
+
+import (
+	"context"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/ban"
+	"github.com/unmask-sh/unmask/admin/internal/logsafe"
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
+)
+
+// Policy is the part of a rule's settings the engine acts on: whether the
+// rule runs, and what a ban of its is.
+type Policy struct {
+	Mode   string // settings.AutoBanOff | AutoBanObserve | AutoBanBan
+	Action string // deny | captcha_only
+	BanFor time.Duration
+}
+
+// PolicyOf reads a rule's common settings.
+func PolicyOf(c settings.AutoBanRule) Policy {
+	return Policy{Mode: c.Mode, Action: c.ResolvedAction(), BanFor: time.Duration(c.ResolvedBanMinutes()) * time.Minute}
+}
+
+func (p Policy) running() bool {
+	return p.Mode == settings.AutoBanObserve || p.Mode == settings.AutoBanBan
+}
+
+// Finding is what a rule says of a client that crossed its line.
+type Finding struct {
+	// Count is what the rule counted, and Window inside what time.
+	Count  int
+	Window time.Duration
+	// Samples are a few of the things counted (paths, for the probe rule):
+	// what an operator reads to judge the finding.
+	Samples []string
+	// Reason is the ban's reason as the ban list shows it.
+	Reason string
+}
+
+// Rule is one automatic-ban rule.
+type Rule interface {
+	// ID names the rule: its section under auto_ban in the settings, and the
+	// source of the bans it places (ban.Entry.Source).
+	ID() string
+	// Policy is the rule's part of the live settings.
+	Policy() Policy
+	// Request is told of one request the access log reported, and returns a
+	// finding when that request took its client over the rule's line -- once
+	// per crossing: a rule keeps quiet about a client it has just named for
+	// as long as a ban of its would last (banFor), whether the ban was
+	// placed or not.  Called with the engine's lock held, from the log
+	// reader's one goroutine.
+	Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding
+	// Reset drops what the rule has counted: its settings turned it off.
+	Reset()
+}
+
+// The outcomes of a finding.
+const (
+	// OutcomeBanned: the client was banned.
+	OutcomeBanned = "banned"
+	// OutcomeObserved: the rule only observes; nothing was done.
+	OutcomeObserved = "observed"
+	// OutcomeRefused: no ban was placed, whichever mode the rule is in
+	// (Trip.Refused says why): the ban list refuses an automatic ban on this
+	// address, or a ban already stands on the client.
+	OutcomeRefused = "refused"
+)
+
+// RefusedStanding is Trip.Refused for a client a ban already stands on -- an
+// operator's, a honeypot's, a rule's own that has not run out.  Nothing is
+// placed over it: the write would replace that ban's reason, its action and
+// its end with this rule's, and a rule's ban is the shorter one more often
+// than not.  (A banned client is answered by unmask and counted by no rule;
+// the requests that reach here were on their way when the ban was placed.)
+// The other values are the ban list's (ban.Refused*).
+const RefusedStanding = "banned"
+
+// Client is who a finding is about.
+type Client struct {
+	IP   string
+	JA4  string // "" for none
+	Site string
+	UA   string
+}
+
+// Trip is one finding as the engine kept it.
+type Trip struct {
+	At      time.Time
+	Rule    string
+	IP      string
+	JA4     string
+	Site    string
+	UA      string
+	Count   int
+	Window  time.Duration
+	Samples []string
+	Outcome string
+	// Refused: why no ban was placed (OutcomeRefused): one of ban.Refused*,
+	// the last two with ":" and a name, or RefusedStanding.
+	Refused string
+	// Action and BanFor: the ban that was placed, or would have been.
+	Action string
+	BanFor time.Duration
+}
+
+// RuleStats counts what a rule has done since the daemon started.
+type RuleStats struct {
+	// Seen: the requests the rule was shown while it ran.
+	Seen uint64
+	// Banned / Observed / Refused: the findings, by outcome.
+	Banned   uint64
+	Observed uint64
+	Refused  uint64
+}
+
+// RuleState is a rule as the page shows it.
+type RuleState struct {
+	ID     string
+	Policy Policy
+	Stats  RuleStats
+	// Since: when the rule was last switched from off to running in this
+	// process (zero while it is off): what the counts are counted from.
+	Since time.Time
+}
+
+// Banner is the ban list as the engine uses it (ban.Manager).
+type Banner interface {
+	// AutoBanRefused says why an automatic ban on ip would not be placed, ""
+	// when it would.
+	AutoBanRefused(ip string) string
+	// IsBanned: a ban is in force on the client, whatever placed it.
+	IsBanned(ctx context.Context, ip, ja4 string) bool
+	AddAutoNet(ctx context.Context, ip, ja4, scope, source, reason, action string, expiresSec int64)
+}
+
+// tripsKept is how many findings the engine keeps for the page.  In memory:
+// a restart forgets them (the bans themselves are in the ban list).
+const tripsKept = 300
+
+type slot struct {
+	rule    Rule
+	running bool
+	since   time.Time
+	stats   RuleStats
+}
+
+// Engine runs the rules.
+type Engine struct {
+	bans Banner
+	now  func() time.Time
+
+	mu    sync.Mutex
+	slots []*slot
+	trips []Trip // oldest first, at most tripsKept
+	// lines / statused: the requests reported since the daemon started, and
+	// those of them that carried a status.  nginx logs the status once it
+	// has loaded a configuration rendered with the field (st=); until then
+	// a rule that goes by the status has nothing to count, and the page
+	// says so.
+	lines    uint64
+	statused uint64
+}
+
+// New builds an engine over the ban list with the given rules.  bans may be
+// nil (no ban list: findings are kept, nothing is banned).
+func New(bans Banner, rules ...Rule) *Engine {
+	e := &Engine{bans: bans, now: time.Now}
+	for _, r := range rules {
+		e.slots = append(e.slots, &slot{rule: r})
+	}
+	return e
+}
+
+// placed is a ban the engine decided, to be written once its lock is free.
+type placed struct {
+	t      Trip
+	reason string
+}
+
+// Request hands one request of the access log to every running rule.  It is
+// the log reader's observer (nginxlog.Reader.SetRequestObserver) and runs on
+// the reader's goroutine: a ban it places is written the way a honeypot's is
+// (ban.Manager bounds the write).
+func (e *Engine) Request(r nginxlog.Request) {
+	if e == nil {
+		return
+	}
+	// A fingerprint that is not one (behind a load balancer the value is a
+	// forwarded header's) is none: the client is counted, and banned, by
+	// its address.
+	r.JA4 = fingerprint(r.JA4)
+	now := e.now()
+	var (
+		logged []Trip
+		bans   []placed
+	)
+	e.mu.Lock()
+	e.lines++
+	if r.Status != 0 {
+		e.statused++
+	}
+	for _, s := range e.slots {
+		p := s.rule.Policy()
+		if !e.running(s, p, now) {
+			continue
+		}
+		s.stats.Seen++
+		f := s.rule.Request(r, p.BanFor, now)
+		if f == nil {
+			continue
+		}
+		t, b := e.settle(s, p, Client{IP: r.IP, JA4: r.JA4, Site: r.Site, UA: r.UA}, f, now)
+		logged = append(logged, t)
+		if b != nil {
+			bans = append(bans, *b)
+		}
+	}
+	e.mu.Unlock()
+	e.finish(logged, bans)
+}
+
+// running keeps a slot in step with its rule's settings and says whether the
+// rule runs: a rule switched off drops what it counted, and one switched on
+// starts its numbers from now.  Called with the lock held.
+func (e *Engine) running(s *slot, p Policy, now time.Time) bool {
+	if !p.running() {
+		if s.running {
+			s.running, s.since = false, time.Time{}
+			s.rule.Reset()
+		}
+		return false
+	}
+	if !s.running {
+		s.running, s.since, s.stats = true, now, RuleStats{}
+	}
+	return true
+}
+
+// settle is what happens to a finding, whichever rule made it and however
+// the rule is fed: the ban list is asked whether a ban may go on the client
+// at all, the rule's mode decides between banning and saying so, and the
+// finding is kept for the page.  It returns the finding as kept, and the ban
+// to place when there is one (the caller writes it once the lock is free:
+// finish).  Called with the lock held.
+func (e *Engine) settle(s *slot, p Policy, c Client, f *Finding, now time.Time) (Trip, *placed) {
+	t := Trip{At: now, Rule: s.rule.ID(), IP: c.IP, JA4: c.JA4, Site: c.Site, UA: c.UA,
+		Count: f.Count, Window: f.Window, Samples: f.Samples, Action: p.Action, BanFor: p.BanFor}
+	var b *placed
+	switch refused := e.refused(c); {
+	case refused != "":
+		t.Outcome, t.Refused = OutcomeRefused, refused
+		s.stats.Refused++
+	case p.Mode == settings.AutoBanBan && e.bans != nil:
+		t.Outcome = OutcomeBanned
+		s.stats.Banned++
+		b = &placed{t, f.Reason}
+	default:
+		t.Outcome = OutcomeObserved
+		s.stats.Observed++
+	}
+	e.trips = append(e.trips, t)
+	if n := len(e.trips) - tripsKept; n > 0 {
+		e.trips = append(e.trips[:0], e.trips[n:]...)
+	}
+	return t, b
+}
+
+// finish says each finding in the daemon's log and writes the bans.  Called
+// without the lock: the write may wait on the database for a moment, and the
+// page reads the engine meanwhile.
+func (e *Engine) finish(logged []Trip, bans []placed) {
+	// One line per finding: what the page shows is gone at a restart, the
+	// journal is not.  At most one per client per ban's time (a rule keeps
+	// quiet for that long), and the client's own text -- the address off the
+	// wire, the Host, the paths -- goes through logsafe.
+	for _, t := range logged {
+		what := "would have banned (the rule observes)"
+		switch t.Outcome {
+		case OutcomeBanned:
+			what = "banned for " + t.BanFor.String() + " (" + t.Action + ")"
+		case OutcomeRefused:
+			what = "not banned: " + logsafe.String(t.Refused)
+		}
+		log.Printf("auto ban: %s: %s %s on %s: %d in %s, e.g. %s: %s",
+			t.Rule, logsafe.String(t.IP), logsafe.String(t.JA4), logsafe.String(t.Site), t.Count, t.Window,
+			strings.Join(logsafe.Strings(t.Samples), " "), what)
+	}
+	for _, b := range bans {
+		scope := ban.ScopeIPJA4
+		if b.t.JA4 == "" {
+			scope = ban.ScopeIPOnly
+		}
+		e.bans.AddAutoNet(context.Background(), b.t.IP, b.t.JA4, scope, b.t.Rule, b.reason, b.t.Action, int64(b.t.BanFor/time.Second))
+	}
+}
+
+// fingerprint returns s when it has the shape of a JA4 (the alphabet a ban's
+// key is written in, eight to forty characters), "" otherwise.
+func fingerprint(s string) string {
+	if len(s) < 8 || len(s) > 40 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return ""
+		}
+	}
+	return s
+}
+
+// refused says why no ban goes on c, "" when one may: the ban list's own
+// refusals first (an address it never bans automatically stays one whatever
+// else is true of it), then a ban that already stands.
+func (e *Engine) refused(c Client) string {
+	if e.bans == nil {
+		return ""
+	}
+	if why := e.bans.AutoBanRefused(c.IP); why != "" {
+		return why
+	}
+	if e.bans.IsBanned(context.Background(), c.IP, c.JA4) {
+		return RefusedStanding
+	}
+	return ""
+}
+
+// Lines is how many requests the log has reported since the daemon started,
+// and how many of them carried a status.
+func (e *Engine) Lines() (total, withStatus uint64) {
+	if e == nil {
+		return 0, 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lines, e.statused
+}
+
+// Rules is every rule as it stands, in the order the engine was built with.
+func (e *Engine) Rules() []RuleState {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]RuleState, 0, len(e.slots))
+	for _, s := range e.slots {
+		st := RuleState{ID: s.rule.ID(), Policy: s.rule.Policy(), Stats: s.stats, Since: s.since}
+		if !st.Policy.running() {
+			// Off in the settings and no request has come by since to tell
+			// the slot: the page shows the settings' truth.
+			st.Stats, st.Since = RuleStats{}, time.Time{}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// Trips is the findings kept for rule ("" for every rule), newest first, at
+// most limit of them (0 for all).
+func (e *Engine) Trips(rule string, limit int) []Trip {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []Trip
+	for i := len(e.trips) - 1; i >= 0; i-- {
+		if rule != "" && e.trips[i].Rule != rule {
+			continue
+		}
+		out = append(out, e.trips[i])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}

@@ -108,6 +108,13 @@ func cmdDoctor(args []string) error {
 	}
 	addOK("config load", resolved)
 
+	// The automatic bans' settings (BAN > Auto ban): a value written by hand
+	// that the form would refuse resolves to its default, or to a rule that
+	// is off, without a word -- said here.
+	if err := s.AutoBan.Probe4xx.Check(); err != nil {
+		addWarn("auto ban", err.Error()+"; the default is used in its place, and a mode that is not one leaves the rule off")
+	}
+
 	// Upgrade review: surface enforcement presets a later release added that are
 	// held inert on the "review" policy, so they are not silently off forever.
 	// Empty under the "apply" policy or when nothing is held.

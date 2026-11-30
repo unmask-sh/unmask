@@ -388,6 +388,44 @@ func (m *Manager) isWhitelisted(ip string) bool {
 	return fn != nil && fn(ip)
 }
 
+// What AutoBanRefused answers: why no automatic ban goes on an address.
+const (
+	// RefusedBypass: the address is on the bypass list (the crawler ranges
+	// it carries among them).
+	RefusedBypass = "bypass"
+	// RefusedEgress: a CDN's origin-facing address, shared by every site
+	// behind that CDN.  Followed by ":" and the CDN's name.
+	RefusedEgress = "egress"
+	// RefusedRelay: a relay's exit, shared by everyone the relay sends out
+	// through it.  Followed by ":" and the relay's name.
+	RefusedRelay = "relay"
+)
+
+// AutoBanRefused says why an automatic ban on ip would not be placed -- one
+// of the Refused* words, the last two with ":" and a name behind them -- or
+// "" when it would.  The same three questions AddAuto asks, for a caller
+// that wants the answer without the ban: a rule that only observes lists
+// what it would have banned, and an address no ban goes on is not that.
+func (m *Manager) AutoBanRefused(ip string) string {
+	if m == nil {
+		return ""
+	}
+	ip = normalizeIP(ip)
+	if ip == "" {
+		return ""
+	}
+	if m.isWhitelisted(ip) {
+		return RefusedBypass
+	}
+	if vendor, ok := m.isEgress(ip); ok {
+		return RefusedEgress + ":" + vendor
+	}
+	if relay, ok := m.isSharedExit(ip); ok {
+		return RefusedRelay + ":" + relay
+	}
+	return ""
+}
+
 // New: initialize the ban manager.  filePath="" disables file flush
 // (= test stub).
 func New(d *db.DB, filePath string, duration time.Duration) *Manager {
