@@ -1,0 +1,247 @@
+package handlers
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/autoban"
+	"github.com/unmask-sh/unmask/admin/internal/ban"
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
+)
+
+// The "Auto ban" tab of the BAN pages: the rules that ban by themselves from
+// what the access log shows (admin/internal/autoban), each with its settings
+// and with what it has banned -- or, while it only observes, would have.
+//
+// A rule is a block of the page: its mode (off, observe, ban), the numbers
+// of its own, what a ban of its answers with and for how long.  The page is
+// built so that a second rule is a second block: the settings every rule has
+// are read and checked in one place (autoBanRuleForm), and the list of
+// findings under a block is the engine's, by the rule's name.
+
+// autoBanTripsShown: the findings listed under a rule.
+const autoBanTripsShown = 100
+
+// autoBanTripView is one finding as the page shows it.
+type autoBanTripView struct {
+	autoban.Trip
+	TS        int64
+	Country   string
+	ASNOrg    string
+	WindowMin int
+	BanMin    int
+	// RefusedKind / RefusedName: why no ban was placed (ban.Refused*, or
+	// autoban.RefusedStanding), and the CDN's or relay's name where there is
+	// one.
+	RefusedKind string
+	RefusedName string
+	// BannedNow: a ban is in force on the client as the page is drawn --
+	// this rule's, or one placed since (an operator reading the list of an
+	// observing rule may have banned it by hand).
+	BannedNow bool
+}
+
+// autoBanRuleView is one rule's block.
+type autoBanRuleView struct {
+	ID    string
+	Rule  settings.AutoBanRule
+	State autoban.RuleState
+	// SinceTS: when the counts start (0 while the rule is off).
+	SinceTS int64
+	// Seen / Banned / Observed / Refused: State.Stats, as the template's
+	// number formatting takes them.
+	Seen, Banned, Observed, Refused int
+	Trips                           []autoBanTripView
+	// SeedBanMinutes: what the ban's length is when the field is left empty.
+	SeedBanMinutes int
+}
+
+// AutoBanProbe4xx is the probe rule's section of the live settings, read
+// without copying the rest: the rule asks for it on every access-log line
+// (twice when it runs), where SnapshotSettings' copy of the whole struct
+// would be the cost.
+func (h *Handler) AutoBanProbe4xx() settings.AutoBanProbe4xxConfig { return h.cfg().AutoBan.Probe4xx }
+
+// AdminAutoBanIndex: GET /admin/auto-ban/{$}.
+func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
+	tmpl, err := loadDashboardTemplate()
+	if err != nil {
+		http.Error(w, "template error", http.StatusInternalServerError)
+		return
+	}
+	cur := h.cfg()
+
+	states := map[string]autoban.RuleState{}
+	for _, st := range h.AutoBan.Rules() {
+		states[st.ID] = st
+	}
+	view := func(id string, rule settings.AutoBanRule) autoBanRuleView {
+		v := autoBanRuleView{ID: id, Rule: rule, State: states[id], SeedBanMinutes: settings.AutoBanSeedBanMinutes}
+		st := v.State.Stats
+		v.Seen, v.Banned, v.Observed, v.Refused = int(st.Seen), int(st.Banned), int(st.Observed), int(st.Refused)
+		if !v.State.Since.IsZero() {
+			v.SinceTS = v.State.Since.Unix()
+		}
+		for _, t := range h.AutoBan.Trips(id, autoBanTripsShown) {
+			tv := autoBanTripView{Trip: t, TS: t.At.Unix(), WindowMin: int(t.Window / time.Minute),
+				BanMin: int(t.BanFor / time.Minute)}
+			// The ban list's own answer: an IPv6 client's ban is on its /64,
+			// and a ban that has run out is no ban.
+			tv.BannedNow = h.BanMgr != nil && h.BanMgr.IsBanned(r.Context(), t.IP, t.JA4)
+			tv.RefusedKind, tv.RefusedName, _ = strings.Cut(t.Refused, ":")
+			if h.IPGeo != nil {
+				info := h.IPGeo.LookupInfo(t.IP)
+				tv.Country, tv.ASNOrg = info.Country, info.ASNOrg
+			}
+			v.Trips = append(v.Trips, tv)
+		}
+		return v
+	}
+	lines, withStatus := h.AutoBan.Lines()
+	probe := cur.AutoBan.Probe4xx
+	data := map[string]any{
+		"BanTab":   "auto",
+		"Lang":     i18n.Resolve(r),
+		"TZ":       resolveTZ(r),
+		"BasePath": cur.Server.BasePath,
+		"Version":  h.Version,
+		"Saved":    r.URL.Query().Get("saved") != "",
+		"Error":    readFlash(w, r, cur.Server.BasePath, "err"),
+		// NoLog: no access-log reader, so no rule has anything to count.
+		"NoLog": h.AutoBan == nil,
+		// NoStatus: lines arrive and none carries a status -- nginx runs a
+		// configuration rendered before the field.
+		"NoStatus": h.AutoBan != nil && lines > 0 && withStatus == 0,
+		"Probe":    view(autoban.Probe4xxID, probe.AutoBanRule),
+		"ProbeCfg": probe,
+		"ProbeSeed": map[string]int{
+			"Paths": settings.AutoBanProbeSeedPaths, "Window": settings.AutoBanProbeSeedWindow,
+			"MinPaths": settings.AutoBanProbeMinPaths, "MaxPaths": settings.AutoBanProbeMaxPaths,
+			"MaxWindow": settings.AutoBanProbeMaxWindow, "MaxBanMinutes": settings.AutoBanMaxBanMinutes,
+		},
+		"RefusedBypass":   ban.RefusedBypass,
+		"RefusedEgress":   ban.RefusedEgress,
+		"RefusedRelay":    ban.RefusedRelay,
+		"RefusedStanding": autoban.RefusedStanding,
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	h.addMeToData(r, data)
+	if err := tmpl.ExecuteTemplate(w, "auto_ban.html", data); err != nil {
+		log.Printf("auto-ban render: %v", err)
+	}
+}
+
+// formEchoMax bounds what an error message repeats of a form's value.  The
+// message travels back in a cookie -- a response header -- and the value is
+// the client's, of any length.
+const formEchoMax = 40
+
+// formInt reads an optional whole number of a form: "" is 0 (the field
+// keeps its seed), anything else has to be a number from minV to maxV.
+func formInt(r *http.Request, field string, minV, maxV int) (int, error) {
+	v := strings.TrimSpace(r.FormValue(field))
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < minV || n > maxV {
+		return 0, fmt.Errorf("%s must be a whole number from %d to %d (got %q)", field, minV, maxV, cutRunes(v, formEchoMax))
+	}
+	return n, nil
+}
+
+// autoBanRuleForm reads the three settings every rule has -- the mode, what
+// a ban answers with, how long it lasts -- from a rule's form.  deny, the
+// default action, is stored as "".
+func autoBanRuleForm(r *http.Request) (settings.AutoBanRule, error) {
+	var out settings.AutoBanRule
+	switch m := strings.TrimSpace(r.FormValue("mode")); m {
+	case "", "off":
+	case settings.AutoBanObserve, settings.AutoBanBan:
+		out.Mode = m
+	default:
+		return out, fmt.Errorf("mode must be off, observe or ban (got %q)", cutRunes(m, formEchoMax))
+	}
+	switch a := strings.TrimSpace(r.FormValue("action")); a {
+	case "", settings.RateChallengeDeny:
+	case settings.RateChallengeCaptchaOnly:
+		out.Action = a
+	default:
+		return out, fmt.Errorf("action must be deny or captcha_only (got %q)", cutRunes(a, formEchoMax))
+	}
+	var err error
+	out.BanMinutes, err = formInt(r, "ban_minutes", 1, settings.AutoBanMaxBanMinutes)
+	return out, err
+}
+
+// AdminAutoBanSave: POST /admin/auto-ban/save -- one rule's block.
+func (h *Handler) AdminAutoBanSave(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	pay := SessionFromContext(r)
+	if pay == nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	base := h.cfg().Server.BasePath
+	back := base + "/admin/auto-ban/"
+	fail := func(msg string) {
+		setFlash(w, r, base, "err", msg)
+		http.Redirect(w, r, back, http.StatusFound)
+	}
+
+	switch rule := strings.TrimSpace(r.FormValue("rule")); rule {
+	case autoban.Probe4xxID:
+		common, err := autoBanRuleForm(r)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		next := settings.AutoBanProbe4xxConfig{AutoBanRule: common, CountNamedCrawlers: r.FormValue("count_named_crawlers") != ""}
+		if next.Paths, err = formInt(r, "paths", settings.AutoBanProbeMinPaths, settings.AutoBanProbeMaxPaths); err != nil {
+			fail(err.Error())
+			return
+		}
+		if next.WindowMinutes, err = formInt(r, "window_minutes", 1, settings.AutoBanProbeMaxWindow); err != nil {
+			fail(err.Error())
+			return
+		}
+		var (
+			before     settings.AutoBanProbe4xxConfig
+			beforeYAML string
+		)
+		saved, err := h.mutateSettings(func(cur *settings.Settings) error {
+			before = cur.AutoBan.Probe4xx
+			beforeYAML, _ = auditSnapshotYAML(*cur)
+			cur.AutoBan.Probe4xx = next
+			return nil
+		})
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		// The audit row is a settings save's, like every other change to
+		// config.yml made from the admin: the log shows what changed, and the
+		// state before can be put back from there.  The section names the
+		// page and the rule.
+		if h.UserRepo != nil && before != next {
+			name := ""
+			if me, err := h.UserRepo.GetByID(r.Context(), pay.UserID); err == nil {
+				name = me.Username
+			}
+			afterYAML, _ := auditSnapshotYAML(saved)
+			auditWriteSettingsSave(r.Context(), h, pay.UserID, name, "auto_ban@"+rule, beforeYAML, afterYAML)
+		}
+	default:
+		fail(fmt.Sprintf("unknown rule %q", cutRunes(rule, formEchoMax)))
+		return
+	}
+	http.Redirect(w, r, back+"?saved=1", http.StatusFound)
+}

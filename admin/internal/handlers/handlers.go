@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/assets"
+	"github.com/unmask-sh/unmask/admin/internal/autoban"
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/banfile"
 	"github.com/unmask-sh/unmask/admin/internal/browsermajors"
@@ -187,6 +188,7 @@ type Handler struct {
 	CrawlerVerify *crawlerverify.Verifier // optional; nil disables rDNS crawler auth
 	NginxLog      *nginxlog.Reader        // optional, may be nil/empty (access_log_path unset)
 	BanMgr        *ban.Manager            // optional, may be nil (ban_file_path unset)
+	AutoBan       *autoban.Engine         // the automatic bans' rules (BAN > Auto ban); nil without an access-log reader
 	Live          *live.Counter           // optional, may be nil: the dashboard's "right now" strip then stays off
 	RuleHits      *rulehits.Counter       // optional, may be nil: the custom-rules tab then shows no counts
 	RenderWatch   *renderwatch.Watch      // optional, may be nil: no "nginx has not reloaded" notice then

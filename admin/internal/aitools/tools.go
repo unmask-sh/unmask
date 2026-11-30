@@ -146,7 +146,7 @@ func (d Deps) List() []Tool {
 			Schema: obj(map[string]any{"ip": map[string]any{"type": "string", "description": "an IPv4 or IPv6 address"}}, "ip")},
 		{Name: "bans", Description: "The bans in force, newest first: address, fingerprint, source (manual, honeypot, ...), reason, action, when it expires and how long it has left (expires_in).  A lapsed ban is not listed; lookup_ip gives an address's past ones, with active=false.",
 			Schema: obj(map[string]any{
-				"source": map[string]any{"type": "string", "description": "only this source: manual, honeypot, protected_failed, rate_limit_abuse, ja4_loop, community"},
+				"source": map[string]any{"type": "string", "description": "only this source: manual, honeypot, protected_failed, rate_limit_abuse, ja4_loop, probe_4xx, community"},
 				"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "description": "rows to return; 50 by default"},
 			})},
 		{Name: "countries", Description: "Where the window's challenges came from, by the client's country (the dashboard's country chart): challenges served and distinct addresses per country, each country's share of the window, and the same country's share and per-day figure over the trailing seven days, to set the window against the usual.  Needs the geo database.  (live_now's countries count every request of the last minute only.)",

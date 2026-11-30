@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/autoban"
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/banfile"
 	"github.com/unmask-sh/unmask/admin/internal/browsermajors"
@@ -890,6 +891,16 @@ func cmdServe(args []string) error {
 			// (native has no daemon in the request path).  Gated by
 			// CrawlerVerify.Enabled inside the handler; nil-safe.
 			nlog.SetCrawlerObserver(h.ObserveCrawlerForBan)
+			// The automatic bans' rules (BAN > Auto ban) count what the log
+			// says of each request.  Every rule is off until the settings
+			// turn it on, and reads them live: a change on the page applies
+			// to the next line.  A rule added later is built here.
+			var autoBans autoban.Banner
+			if banMgr != nil {
+				autoBans = banMgr
+			}
+			h.AutoBan = autoban.New(autoBans, autoban.NewProbe4xx(h.AutoBanProbe4xx))
+			nlog.SetRequestObserver(h.AutoBan.Request)
 		}
 	}
 	// Every callback is registered: the log receiver may read.  A socket kept
@@ -1642,6 +1653,13 @@ func buildRouter(s settings.Settings, h *handlers.Handler) *http.ServeMux {
 	// challenge, by ground, with the addresses to ban from.
 	mux.HandleFunc("GET "+base+"/admin/let-through/{$}",
 		h.AuthMiddleware(h.RequireRole(user.RoleAdmin, h.AdminLetThroughIndex)))
+
+	// "Auto ban" tab (admin or above): the rules that ban by themselves from
+	// what the access log shows, their settings and what they found.
+	mux.HandleFunc("GET "+base+"/admin/auto-ban/{$}",
+		h.AuthMiddleware(h.RequireRole(user.RoleAdmin, h.AdminAutoBanIndex)))
+	mux.HandleFunc("POST "+base+"/admin/auto-ban/save",
+		h.AuthMiddleware(h.RequireRole(user.RoleAdmin, h.AdminAutoBanSave)))
 
 	// advisor candidates tab (admin or above): read-only suggestions + dismiss
 	mux.HandleFunc("GET "+base+"/admin/advisor/{$}",

@@ -100,7 +100,7 @@ c.commit()
     };
   });
   ok(st.tabActive, 'the BAN tab strip does not mark "Let through" as the page');
-  ok(st.tabs === 4, `the BAN tab strip has ${st.tabs} tabs, want 4`);
+  ok(st.tabs === 5, `the BAN tab strip has ${st.tabs} tabs, want 5`);
   ok(st.sections >= 11, `only ${st.sections} grounds are listed; every ground has a block, the empty ones too`);
   ok(st.nameOpen === true, 'the ground a stranger can use (a crawler by name) is not open');
   ok(st.nameRows.join() === '10.9.0.1,10.9.0.1,10.9.0.2', `the name ground lists ${st.nameRows.join()}, want the never-checked address first, once a site`);
