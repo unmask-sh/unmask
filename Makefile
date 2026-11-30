@@ -1165,14 +1165,17 @@ test-mariadb-env:
 # regexp does (TestNginxReadsACrawlersNameAsTheDaemonDoes), and the fail-open
 # has to replay a request for a daemon nginx could not reach and for no other
 # 502, as far as the nginx under test can tell the two apart
-# (TestNginxFailsOpenOnlyForADaemonItCouldNotReach).  The default is the oldest
+# (TestNginxFailsOpenOnlyForADaemonItCouldNotReach), and the daemon's log line
+# has to carry the status a request was answered with, and the path beside it
+# for a pass holder the site answered 4xx -- what the automatic bans count
+# (TestNginxLogsWhatAPassHolderWasRefused).  The default is the oldest
 # nginx supported, the one that refuses a directive or a parameter newer than
 # itself, and it is built with PCRE 1; CI runs that, the newest, built with
 # PCRE 2, and 1.14.1, where the fail-open's test is the one for the versions
 # between 1.11.4 and 1.15.6.
 #
 # These tests skip themselves when they are given no nginx, and a run that
-# skipped is green and proves nothing: the target fails unless all fourteen ran.
+# skipped is green and proves nothing: the target fails unless all fifteen ran.
 NGINX_TEST_VERSION ?= 1.10.3
 .PHONY: test-nginx-accepts
 test-nginx-accepts:
@@ -1180,12 +1183,12 @@ test-nginx-accepts:
 	@tools/build-test-nginx.sh $(NGINX_TEST_VERSION) build/test-nginx > build/test-nginx/build-$(NGINX_TEST_VERSION).log 2>&1 \
 		|| { cat build/test-nginx/build-$(NGINX_TEST_VERSION).log; exit 1; }
 	@eval "$$(tail -n 2 build/test-nginx/build-$(NGINX_TEST_VERSION).log | sed 's/^/export /')"; \
-	out=$$(cd admin && go test -timeout $(GO_TEST_TIMEOUT) ./internal/nginxconf/ -run '^TestNginx(AcceptsTheRender|CompilesWhatCheckRegexAccepts|JudgesAnUntrustedHeaderByTheConnection|ReadsPastTheLoadBalancersOwnAddress|MatchesPrefixBansAsTheDaemonDoes|NamesThePassItLetIn|BindsAPassToAnIPv6HostInBrackets|HoldsAPassToItsSitesWindow|HoldsAPassToItsGradesWindow|VerifiesBothSignatureWidths|ReadsACrawlersNameAsTheDaemonDoes|CountsAZonesPathHoweverItIsWritten|KeysALongHostNameOutsideTheHash|FailsOpenOnlyForADaemonItCouldNotReach)$$' -v -count=1 2>&1); ret=$$?; \
+	out=$$(cd admin && go test -timeout $(GO_TEST_TIMEOUT) ./internal/nginxconf/ -run '^TestNginx(AcceptsTheRender|CompilesWhatCheckRegexAccepts|JudgesAnUntrustedHeaderByTheConnection|ReadsPastTheLoadBalancersOwnAddress|MatchesPrefixBansAsTheDaemonDoes|NamesThePassItLetIn|BindsAPassToAnIPv6HostInBrackets|HoldsAPassToItsSitesWindow|HoldsAPassToItsGradesWindow|VerifiesBothSignatureWidths|ReadsACrawlersNameAsTheDaemonDoes|CountsAZonesPathHoweverItIsWritten|KeysALongHostNameOutsideTheHash|FailsOpenOnlyForADaemonItCouldNotReach|LogsWhatAPassHolderWasRefused)$$' -v -count=1 2>&1); ret=$$?; \
 	echo "$$out" | grep -E '^( *--- (PASS|FAIL|SKIP)|FAIL|ok|panic:)|_test\.go:[0-9]+:'; \
 	ran=$$(echo "$$out" | grep -c -- '^--- PASS: TestNginx'); \
-	echo "test-nginx-accepts: nginx $(NGINX_TEST_VERSION): $$ran of 14 tests passed"; \
+	echo "test-nginx-accepts: nginx $(NGINX_TEST_VERSION): $$ran of 15 tests passed"; \
 	[ "$$ret" = 0 ] || exit "$$ret"; \
-	if [ "$$ran" != 14 ]; then echo "test-nginx-accepts: the fourteen tests did not all run against nginx $(NGINX_TEST_VERSION)" >&2; exit 1; fi
+	if [ "$$ran" != 15 ]; then echo "test-nginx-accepts: the fifteen tests did not all run against nginx $(NGINX_TEST_VERSION)" >&2; exit 1; fi
 
 ## e2e           - bare-metal e2e (run 4 scenarios via curl).  BASE_URL switches the target.
 # Examples:

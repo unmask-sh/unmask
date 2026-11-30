@@ -159,6 +159,9 @@ type Reader struct {
 	// the ban's reason name the URL in full.  Wired up by the ban manager via
 	// SetHoneypotCallback.  nil-safe.
 	onHoneypot func(ip, ja4, uri, site, scheme string)
+	// onRequest: every parsed line, for the automatic bans
+	// (SetRequestObserver).  Read under mu.
+	onRequest func(Request)
 
 	// isSearchBot: UA -> true for a rescued search/AI crawler.  Wired by main to
 	// classify.IsBot==search_ai.  Native-mode honeypot bans are driven by the
@@ -961,7 +964,10 @@ var lineRE = regexp.MustCompile(
 		// answered itself), and the path it asked for (up to the query, 200
 		// characters, no space; "" beside a pass cookie).  Absent from
 		// configurations rendered before the fields.
-		`(?: sfs=([a-z-]*))?(?: sfd=([a-z]*))?(?: rh=([A-Za-z0-9.:-]*))?(?: bv=([0-9A-Za-z.~]*))?(?: bvid=([0-9a-f]*))?(?: mo=([0-9a-f]*))?(?: mc=([a-z0-9,]*))?(?: why=([a-z]*))?(?: lp=(\S*))?(?: ua=(.*))?` +
+		`(?: sfs=([a-z-]*))?(?: sfd=([a-z]*))?(?: rh=([A-Za-z0-9.:-]*))?(?: bv=([0-9A-Za-z.~]*))?(?: bvid=([0-9a-f]*))?(?: mo=([0-9a-f]*))?(?: mc=([a-z0-9,]*))?(?: why=([a-z]*))?(?: lp=(\S*))?` +
+		// st: the status the request was answered with ($status, three
+		// digits).  Absent from configurations rendered before the field.
+		`(?: st=([0-9]{3}))?(?: ua=(.*))?` +
 		// The match runs to the end of the line.  Unanchored, a line whose
 		// Host carried a space and fields of its own (nginx before 1.21.1
 		// passes such a Host through) parsed as those fields, the line's
@@ -1045,8 +1051,12 @@ type parsed struct {
 	// predates the field.
 	why string
 	// lp: the path the request asked for, as the configuration logged it
-	// beside a reason other than a pass cookie; "" otherwise.
+	// beside a reason other than a pass cookie, and beside a pass cookie
+	// when the site answered 4xx; "" otherwise.
 	lp string
+	// st: the status the request was answered with ($status); 0 on a line
+	// from a configuration that predates the field.
+	st int
 	ua string
 	// uaClass: the head of ua the classifiers are handed (classUA).
 	uaClass string
@@ -1159,9 +1169,66 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		mc:       m[22],
 		why:      m[23],
 		lp:       m[24],
-		ua:       wholeOr(uaWhole, m[25]),
-		uaClass:  classUA(m[25]),
+		st:       status3(m[25]),
+		ua:       wholeOr(uaWhole, m[26]),
+		uaClass:  classUA(m[26]),
 	}, true
+}
+
+// status3 reads the three digits lineRE admits as a status; 0 for none.
+func status3(s string) int {
+	if len(s) != 3 {
+		return 0
+	}
+	return int(s[0]-'0')*100 + int(s[1]-'0')*10 + int(s[2]-'0')
+}
+
+// Request is one request as the access log reported it, for an observer
+// outside the reader (SetRequestObserver): what the automatic bans count.
+type Request struct {
+	// IP and JA4: the client, as the line names it ("" for no fingerprint).
+	IP  string
+	JA4 string
+	// Site: the Host as logged.
+	Site string
+	// Status: what the request was answered with; 0 on a line from a
+	// configuration that does not log it yet.
+	Status int
+	// Path: the path asked for, up to the query ("" where the line carries
+	// none: unmask answered, or a pass holder's request the site did not
+	// answer 4xx).
+	Path string
+	// Why: what let the request through to the site -- one of the Let*
+	// grounds, LetPreview for a link preview the configuration checked by
+	// its network -- or "" for a request unmask answered itself.
+	Why string
+	// FetchDest: the request's Sec-Fetch-Dest ("" when it sent none).
+	FetchDest string
+	// Monitor: the site is in monitor mode (nothing is enforced on it).
+	Monitor bool
+	// UA: the User-Agent, as logged.
+	UA string
+}
+
+// SetRequestObserver registers f to be told of every line the reader parses,
+// on the reader's goroutine.  nil removes it.
+func (r *Reader) SetRequestObserver(f func(Request)) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.onRequest = f
+	r.mu.Unlock()
+}
+
+// request is p as an observer is handed it.
+func (p parsed) request() Request {
+	why := p.why
+	if why == LetName && p.pv {
+		why = LetPreview
+	}
+	return Request{IP: p.ip, JA4: p.ja4, Site: p.site, Status: p.st, Path: p.lp, Why: why,
+		FetchDest: p.sfd, Monitor: p.observe, UA: p.ua}
 }
 
 // onLine: called from the recv goroutine.  Just increments the
@@ -1183,6 +1250,13 @@ func (r *Reader) onLine(line string) {
 	if p.hp && r.onHoneypot != nil && p.ip != "" && r.honeypotBanAllowed(p) {
 		// The Host as logged: the trap's per-site rule is resolved by it.
 		r.onHoneypot(p.ip, p.ja4, p.hpuri, p.site, p.scheme)
+	}
+	// The automatic bans' count of the line (SetRequestObserver).
+	r.mu.Lock()
+	onRequest := r.onRequest
+	r.mu.Unlock()
+	if onRequest != nil {
+		onRequest(p.request())
 	}
 	// From here on the line counts under the site the buckets may hold
 	// (OtherSite past the cap, or off the defined list).
