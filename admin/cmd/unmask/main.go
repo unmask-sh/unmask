@@ -1064,9 +1064,12 @@ func cmdServe(args []string) error {
 	// configuration turns it off: on a forward-auth install it is a line
 	// per request of the site, and a journal that rate-limits the daemon
 	// drops its warnings with them.
-	var handler http.Handler = mux
+	// Every route answers through withResponseGuard: a handler that panics
+	// is a 500, and so is a response header nginx's buffer could not hold.
+	// Inside the access log, so that line carries the status that went out.
+	handler := withResponseGuard(mux)
 	if s.Server.AccessLogOn() {
-		handler = withAccessLog(mux)
+		handler = withAccessLog(handler)
 	} else {
 		log.Printf("server.access_log is off: the daemon logs no line per request")
 	}
@@ -1081,7 +1084,13 @@ func cmdServe(args []string) error {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// Longer than nginx keeps an idle connection to an upstream (60 s,
+		// the default of keepalive_timeout in an upstream block, nginx
+		// 1.15.3 and later), so that of the two it is nginx that closes
+		// one: a request nginx sends down a connection the daemon closed
+		// in the same instant has no answer, and nginx does not send a
+		// POST a second time.  At 60 s both timers ran out together.
+		IdleTimeout: 90 * time.Second,
 		// Cap headers at 64 KB (Go default is 1 MB).  /api/check runs on every
 		// request and pickValidBV HMAC-verifies every _bv cookie, so 1 MB of
 		// packed cookies = thousands of HMACs per request; 64 KB bounds that.

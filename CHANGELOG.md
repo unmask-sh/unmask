@@ -20,6 +20,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-11-30) **With Privacy Pass on, a long Host no longer gets a request past the challenge.**  The challenge page offers a token challenge that carries the request's Host, once per issuer. Under a Host of about 3 KB that header outgrew nginx's buffer, with the result above, for a GET too. Such a Host now gets the challenge without the offer. Privacy Pass is off by default.
 
+- (2026-11-30) **The daemon answers 500 for a handler that fails, and sends no header nginx cannot read.**  A handler that panicked closed its connection with no answer, which nginx reports as 502 -- on the challenge route, the daemon-down replay. Every route now answers 500 instead, and a response header past nginx's default buffer is replaced by a 500 and logged.
+
 ## [0.1.60-rc1] - 2026-11-27 (testing build)
 
 ### Fixed
