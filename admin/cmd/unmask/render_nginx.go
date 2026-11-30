@@ -83,6 +83,7 @@ func cmdRenderNginx(args []string) error {
 	dryOK, ngxVer, ngxDetected := nginxconf.DetectDryRunSupport()
 	if ngxDetected {
 		nginxconf.SetDryRunSupported(dryOK)
+		nginxconf.SetNginxVersion(ngxVer)
 	}
 	// Warn on stderr (never stdout: -dry-run pipes the config there) when the
 	// resolved mode would emit a config nginx can't load -- e.g.

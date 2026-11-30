@@ -518,10 +518,12 @@ location @unmask_rate_challenge {
 {{- end }}
 {{ define "unmask_daemon_failopen" }}
     # Daemon unreachable -> fail open via @unmask_daemon_down (replays orig).
-    # "Unreachable" is nginx's own 502/504 -- no connection, a timeout, a
-    # connection closed mid-answer -- which error_page catches without any
-    # intercept.  A 5xx the daemon itself sends is an answer and goes to the
-    # client as it is: with proxy_intercept_errors on, the 502 + JSON a
+    # What error_page catches here, without any intercept, is nginx's own
+    # 502/504 -- no connection, a timeout, a connection closed mid-answer, an
+    # answer nginx could not read -- and @unmask_daemon_down tells them apart:
+    # only a daemon nginx could not connect to is down, and only then is the
+    # original replayed.  A 5xx the daemon itself sends is an answer and goes
+    # to the client as it is: with proxy_intercept_errors on, the 502 + JSON a
     # webhook test returns when the webhook refuses (its reason inside) came
     # back as "unmask admin temporarily unavailable", and the settings page
     # could not even parse it.  Written out rather than left to the default
@@ -589,7 +591,9 @@ location ^~ /unmask/ {
 }
 
 # Daemon-down fail-open.  Reached via error_page from the /unmask/* proxy
-# locations when the admin daemon cannot answer.  Two cases:
+# locations when nginx has no answer of the daemon's to pass on.  Three cases:
+#   - nginx did reach the daemon, and what came back was no answer it could
+#     use: 502, and nothing is replayed (the test at the top of the block).
 #   - The request was internally rewritten into a challenge (protect.inc or
 #     @unmask_rate_challenge saved the original URI): replay the original
 #     request through the vhost's own locations.  The visitor gets the page
@@ -605,6 +609,46 @@ location ^~ /unmask/ {
 # before any original URI is saved, so banned clients land in the 503 branch
 # rather than getting a free pass.
 location @unmask_daemon_down {
+    # Down is a daemon nginx could not connect to: a refused connection, a
+    # socket file that is not there, the connect timeout.  nginx answers 502
+    # and 504 for more than that -- a daemon that took the request and sent a
+    # response header larger than proxy_buffer_size (one memory page unless
+    # the site sets it), or closed the connection before its answer was
+    # whole -- and every one of them came here and was replayed: the request
+    # reached the site unchallenged with the daemon up and answering.  That
+    # is in a client's hands wherever the daemon's answer carries a value of
+    # the client's own, and until 0.1.60 it did: a form posted with a 4 KB
+    # Referer was answered by a redirect back to that page, too long for the
+    # buffer, and the post went through to the site.
+    #
+    # So the first thing here is to tell the two apart, as far as this nginx
+    # can, and to answer 502 for a daemon that was reached -- with nothing
+    # replayed, and $unmask_failopen left unset.  nginx keeps one value per
+    # attempt in the variable read below, the latest last, and the latest
+    # attempt is what it gave up on.
+{{- if eq .DaemonDownTest "connect" }}
+    # $upstream_connect_time reads "-" for an attempt that never connected and
+    # a time for one that did (nginx 1.15.7 and later).
+    if ($upstream_connect_time !~ "(^|[ ,:])-$") {
+        return 502 "unmask admin answer unusable\n";
+    }
+{{- else if eq .DaemonDownTest "bytes" }}
+    # This nginx is older than 1.15.7, where $upstream_connect_time reads a
+    # time for an attempt that never connected as well.  What it has is
+    # $upstream_bytes_received: 0 for an attempt that got nothing back.  That
+    # tells an answer nginx could not read -- the one a client can ask for --
+    # from a daemon that is down; a daemon that took the request and closed
+    # the connection without a byte still reads as down here.
+    if ($upstream_bytes_received !~ "(^|[ ,:])0$") {
+        return 502 "unmask admin answer unusable\n";
+    }
+{{- else }}
+    # This nginx has nothing to tell them apart by (it is older than 1.11.4,
+    # or unmask found no nginx to ask its version and rendered what every
+    # nginx reads): every 502 and 504 is replayed.  What keeps the daemon's
+    # answers readable here is the daemon, which sends no response header
+    # nginx's default buffer cannot hold.
+{{- end }}
     set $unmask_failopen "1";
 {{- if .ComposeMode }}
     # Compose mode cleared $unmask_orig_path: the ACCESS-phase internal_redirect

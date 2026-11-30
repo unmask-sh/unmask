@@ -160,6 +160,13 @@ jobs:
   # `make test-nginx-accepts` is the command line the local target runs, and
   # it fails when a test skipped instead of running.
   #
+  # 1.14.1 stands between them, for the versions from 1.11.4 to 1.15.6 (it
+  # is what the RHEL 8 family installs by default): the rendered fail-open
+  # tells a daemon that is down by a variable of its own there
+  # ($upstream_bytes_received), a line no other nginx in the matrix is
+  # given to parse, and TestNginxFailsOpenOnlyForADaemonItCouldNotReach
+  # holds that nginx to what that variable can tell.
+  #
   # ubuntu-24.04, not -latest: nginx 1.10.3 knows only PCRE 1, which the
   # later image no longer carries.
   # --------------------------------------------------------------------
@@ -168,7 +175,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        nginx: ["1.10.3", "1.30.8"]
+        nginx: ["1.10.3", "1.14.1", "1.30.8"]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -97,7 +97,12 @@ daemon counts what nginx logged.
 **Assumptions and known limits.**  When the daemon is down, nginx lets
 judged requests through rather than refuse every visitor (fail-open, by
 design; the module says so in nginx's error log and the admin's
-notifications).  Budgets are counted per node: behind a load balancer the
+notifications).  Down is a daemon nginx could not connect to, as far as
+the nginx can tell: from 1.15.7 it can, from 1.11.4 it tells a daemon that
+sent nothing back, and an older one replays on any 502 of the daemon's
+location -- there it is the daemon that keeps its answers ones nginx can
+read (`unmask doctor` says which applies).  Budgets are counted per node:
+behind a load balancer the
 total is that many times the figure.  The module reads the TLS
 ClientHello through OpenSSL's message callback, of which an SSL context
 holds one: another nginx module that sets the same callback after unmask

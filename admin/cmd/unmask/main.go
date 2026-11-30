@@ -346,6 +346,8 @@ func cmdServe(args []string) error {
 	dryOK, ngxVer, ngxDetected := nginxconf.DetectDryRunSupport()
 	if ngxDetected {
 		nginxconf.SetDryRunSupported(dryOK)
+		// ...and which test @unmask_daemon_down can make (DaemonDownTest).
+		nginxconf.SetNginxVersion(ngxVer)
 	}
 	if diag := nginxconf.DiagnoseComposeMode(s, ngxVer, ngxDetected, dryOK); diag.Level != nginxconf.ComposeDiagOK {
 		// Tag by severity: an Error-level diagnosis (config that cannot enforce /

@@ -87,6 +87,30 @@ render.
     `limit_req` or `limit_conn` at server scope: a client over that limit
     was let through to the page it asked for, with no challenge.  It is now
     answered with your limit's own 503.
+- **Security: a daemon that answered is no longer taken for one that is
+  down.**  When nginx cannot reach the daemon it serves the page asked for,
+  unchallenged (fail-open).  It did the same for every 502 of its own from
+  the daemon's location, and one of those is an answer whose header did not
+  fit `proxy_buffer_size` (4096 bytes unless you set it): a form posted with
+  a Referer of about 4 KB -- and, with Privacy Pass on, any request under a
+  Host of about 3 KB -- was passed to the site with no challenge.  Two
+  changes close it.
+  - The daemon holds what it repeats of a request to a length, and sends no
+    response header nginx's default buffer cannot hold.  In effect as soon
+    as the package has restarted the daemon, on every nginx.
+  - The rendered configuration replays a request only for a daemon nginx
+    could not connect to (nginx 1.15.7 and later), or one that sent nothing
+    back (1.11.4 to 1.15.6); an older nginx has no way to tell and replays
+    as before.  `unmask doctor` says which your nginx has ("daemon-down
+    fail-open").  In effect from the restart above.  A request that was
+    passed in that state is now answered 502, "unmask admin answer
+    unusable": nginx's error log names the cause beside it (`upstream sent
+    too big header`, `upstream prematurely closed connection`).  If your
+    own configuration sets `proxy_buffer_size` below 4k for the server,
+    look for that line after the upgrade.
+  To see whether it was used before the upgrade: BAN > Let through lists
+  the addresses passed with the reason "down" (from 0.1.59), and nginx's
+  error log has `upstream sent too big header` for each such request.
 - **Schema (MariaDB only).**  0054 widens the category column of the three
   crawler tables and 0055 the key column of the two hourly rollups.  Both
   are applied when the daemon starts, and InnoDB widens such a column in

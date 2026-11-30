@@ -1,8 +1,12 @@
 package nginxconf
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // TestDaemonDownFailOpenRendered: native mode must fail open automatically
@@ -117,6 +121,82 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 		}
 	})
 
+	t.Run("replay_only_for_a_daemon_nginx_could_not_reach", func(t *testing.T) {
+		// nginx answers 502 for a daemon it reached as well: one whose
+		// response header did not fit proxy_buffer_size, one that closed
+		// the connection before its answer was whole.  Replayed like a
+		// daemon that is down, those sent the request to the site
+		// unchallenged -- and a client could have the first at will, by
+		// sending a value the daemon's answer repeats.  The block's first
+		// directive sorts them, by what the host nginx can tell: only the
+		// attempt it reads as never answered goes on to the mark and the
+		// replay.  (What nginx puts in the variables for each kind of
+		// failure is TestNginxFailsOpenOnlyForADaemonItCouldNotReach's to
+		// say, against a real nginx.)
+		for _, c := range []struct {
+			nginx, mode, test string
+		}{
+			{"1.30.7", "", `if ($upstream_connect_time !~ "(^|[ ,:])-$") {`},
+			{"1.15.7", "", `if ($upstream_connect_time !~ "(^|[ ,:])-$") {`},
+			// Before 1.15.7 the connect time reads a number for an attempt
+			// that never connected: the test would call every daemon reached.
+			{"1.15.6", "", `if ($upstream_bytes_received !~ "(^|[ ,:])0$") {`},
+			{"1.14.1", "", `if ($upstream_bytes_received !~ "(^|[ ,:])0$") {`},
+			{"1.11.4", "", `if ($upstream_bytes_received !~ "(^|[ ,:])0$") {`},
+			// Before 1.11.4 there is no such variable: a line naming it
+			// would stop nginx from loading the file.
+			{"1.11.3", "", ""},
+			{"1.10.3", "", ""},
+			// No nginx found to ask: what every nginx reads -- unless the
+			// operator said it runs the compose flow, which 1.17.6 brought.
+			{"", "", ""},
+			{"", "always", `if ($upstream_connect_time !~ "(^|[ ,:])-$") {`},
+			// The version read wins over the word: an old nginx told to
+			// compose is a misconfiguration doctor reports, not a reason to
+			// write a test it cannot make.
+			{"1.14.1", "always", `if ($upstream_bytes_received !~ "(^|[ ,:])0$") {`},
+			{"1.30.7", "never", `if ($upstream_connect_time !~ "(^|[ ,:])-$") {`},
+		} {
+			server := renderForNginx(t, c.nginx, c.mode, "server.inc")
+			block := locationBlock(t, server, "location @unmask_daemon_down {")
+			for _, v := range []string{"$upstream_connect_time", "$upstream_bytes_received"} {
+				if c.test == "" || !strings.Contains(c.test, v) {
+					if n := directives(block, "if ("+v); n != 0 {
+						t.Errorf("nginx %q mode %q: @unmask_daemon_down reads %s, which this nginx cannot go by", c.nginx, c.mode, v)
+					}
+				}
+			}
+			mark := strings.Index(block, `set $unmask_failopen "1";`)
+			if mark < 0 {
+				t.Fatalf("nginx %q mode %q: @unmask_daemon_down sets no fail-open mark:\n%s", c.nginx, c.mode, block)
+			}
+			if c.test == "" {
+				if strings.Contains(block, "return 502 ") {
+					t.Errorf("nginx %q mode %q: a 502 with no test ahead of it", c.nginx, c.mode)
+				}
+				continue
+			}
+			at := strings.Index(block, c.test)
+			if at < 0 {
+				t.Errorf("nginx %q mode %q: @unmask_daemon_down lacks %q:\n%s", c.nginx, c.mode, c.test, block)
+				continue
+			}
+			if at > mark {
+				t.Errorf("nginx %q mode %q: the fail-open mark is set before the test for a daemon that was reached", c.nginx, c.mode)
+			}
+			// Nothing but comments ahead of it: a directive placed there
+			// would run for a daemon that answered, too.
+			for _, line := range strings.Split(block[:at], "\n")[1:] {
+				if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
+					t.Errorf("nginx %q mode %q: a directive ahead of the test: %q", c.nginx, c.mode, l)
+				}
+			}
+			if !strings.HasPrefix(strings.TrimSpace(block[at+len(c.test):]), "return 502 ") {
+				t.Errorf("nginx %q mode %q: a daemon that was reached must be answered 502, with nothing replayed", c.nginx, c.mode)
+			}
+		}
+	})
+
 	t.Run("rate_challenge_loop_guard", func(t *testing.T) {
 		// A replayed request can hit limit_req again; the named location must
 		// answer 429 instead of rewriting back into the dead daemon.
@@ -142,6 +222,33 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 	})
 }
 
+// renderForNginx renders file as a process does that read nginxVer off the
+// host nginx at startup ("" = found none) under nginx.rate_compose_mode mode.
+func renderForNginx(t *testing.T, nginxVer, mode, file string) string {
+	t.Helper()
+	was := nginxCode.Load()
+	t.Cleanup(func() { nginxCode.Store(was) })
+	nginxCode.Store(0)
+	SetNginxVersion(nginxVer)
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(conf, []byte("http {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var s settings.Settings
+	s.Nginx.OutputDir = dir
+	s.Nginx.ConfPath = conf
+	s.Nginx.RateComposeMode = mode
+	if err := Render(s, dir, "test"); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil {
+		t.Fatalf("read %s: %v", file, err)
+	}
+	return string(b)
+}
+
 // locationBlock returns the rendered block that opens with marker (a whole
 // "location ... {" line) up to its closing brace at the start of a line, or
 // fails the test if the block is absent.
@@ -157,4 +264,38 @@ func locationBlock(t *testing.T, conf, marker string) string {
 		t.Fatalf("%q block is not closed", marker)
 	}
 	return rest[:end]
+}
+
+// What doctor says of the fail-open names the nginx it was read from where
+// that nginx is the reason for less than the full test, and the two
+// versions that would give more.
+func TestDescribeDaemonDownTest(t *testing.T) {
+	was := nginxCode.Load()
+	t.Cleanup(func() { nginxCode.Store(was) })
+	var s settings.Settings
+	for _, c := range []struct {
+		nginx string
+		want  []string
+	}{
+		{"1.30.7", []string{"only when nginx could not connect to the daemon"}},
+		{"1.14.1", []string{"nginx 1.14.1:", "when the daemon sent nothing back", "1.15.7 or later"}},
+		{"1.10.3", []string{"nginx 1.10.3:", "every 502 and 504", "1.11.4 or later", "1.15.7 or later"}},
+		{"", []string{"no nginx found to ask its version:", "every 502 and 504"}},
+	} {
+		nginxCode.Store(0)
+		SetNginxVersion(c.nginx)
+		got := DescribeDaemonDownTest(s, c.nginx)
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("nginx %q: %q lacks %q", c.nginx, got, w)
+			}
+		}
+	}
+	// A string that is no version records nothing: the test stays the one
+	// every nginx reads.
+	nginxCode.Store(0)
+	SetNginxVersion("nginx/unknown")
+	if got := DaemonDownTest(s); got != DaemonDownByStatus {
+		t.Errorf("an unreadable version resolved to %q", got)
+	}
 }

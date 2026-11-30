@@ -37,6 +37,90 @@ func SetDryRunSupported(ok bool) { dryRunSupported.Store(ok) }
 // runs).
 func DryRunSupported() bool { return dryRunSupported.Load() }
 
+// nginxCode is the host nginx's version as the startup probe read it
+// (X*1e6 + Y*1e3 + Z, the scale of nginxVersionCode); 0 until SetNginxVersion
+// runs, and for a process that finds no nginx to ask.  Cached for the
+// process lifetime as dryRunSupported is, and for the same reason.
+var nginxCode atomic.Int64
+
+// SetNginxVersion records the version the startup probe read ("X.Y.Z", what
+// DetectDryRunSupport hands back).  A string of another shape records
+// nothing.
+func SetNginxVersion(ver string) {
+	if code, ok := nginxVersionCode(ver); ok {
+		nginxCode.Store(int64(code))
+	}
+}
+
+// What @unmask_daemon_down has to tell a daemon nginx could not reach from
+// one that was reached and gave it nothing to pass on.  nginx answers 502 for
+// both, and only the first is a daemon that is down.
+const (
+	// DaemonDownByConnect: $upstream_connect_time reads "-" for an attempt
+	// that never connected.  From nginx 1.15.7: before it the variable fell
+	// back to the response time whenever the attempt had a status -- and a
+	// failed one has 502 -- so it never read "-" there.
+	DaemonDownByConnect = "connect"
+	// DaemonDownByBytes: $upstream_bytes_received (nginx 1.11.4) is 0 for an
+	// attempt that got nothing back.  Weaker than the connect test -- a
+	// daemon that took the request and closed the connection without a byte
+	// reads the same as one that is down -- but an answer nginx could not
+	// read is told apart, and that is the one a client can ask for.
+	DaemonDownByBytes = "bytes"
+	// DaemonDownByStatus: nothing but the 502 to go by (nginx before 1.11.4,
+	// or no nginx found to ask its version).  Every 502 and 504 is replayed,
+	// as all of them were until 0.1.60; what keeps the daemon's answers
+	// readable there is the daemon (see cmd/unmask: withResponseGuard).
+	DaemonDownByStatus = ""
+
+	connectTimeDashCode   = 1_015_007
+	bytesReceivedVarCode  = 1_011_004
+	connectTimeDashNginx  = "1.15.7"
+	bytesReceivedVarNginx = "1.11.4"
+)
+
+// DaemonDownTest resolves which of the three the rendered @unmask_daemon_down
+// uses.  The compose flow is only ever rendered for nginx 1.17.6 or later
+// (probed, or the operator's word in nginx.rate_compose_mode), so it implies
+// the connect test; otherwise the probed version decides, and a process that
+// probed nothing gets the test every nginx can read.
+//
+// The version is the one read at startup: an nginx replaced by an older one
+// under a running daemon keeps the newer test until unmask restarts, and an
+// nginx older than 1.15.7 never reads "-" -- the fail-open would not fire.
+// Restart unmask after changing nginx, as for the compose flow.
+func DaemonDownTest(s settings.Settings) string {
+	code := int(nginxCode.Load())
+	switch {
+	case code >= connectTimeDashCode || (code == 0 && ComposeCapable(s)):
+		return DaemonDownByConnect
+	case code >= bytesReceivedVarCode:
+		return DaemonDownByBytes
+	}
+	return DaemonDownByStatus
+}
+
+// DescribeDaemonDownTest says, for doctor, what the rendered fail-open goes by
+// on this nginx (ngxVer as DetectDryRunSupport read it, "" when it found none).
+// It speaks of server.inc, the native wiring: a forward-auth install does not
+// include that file, and its fail-open is the shipped snippet's own.
+func DescribeDaemonDownTest(s settings.Settings, ngxVer string) string {
+	on := "nginx " + ngxVer
+	if ngxVer == "" {
+		on = "no nginx found to ask its version"
+	}
+	switch DaemonDownTest(s) {
+	case DaemonDownByConnect:
+		return "server.inc replays a request past the challenge only when nginx could not connect to the daemon"
+	case DaemonDownByBytes:
+		return on + ": server.inc replays a request past the challenge when the daemon sent nothing back -- nginx " +
+			connectTimeDashNginx + " or later can also tell a daemon that took the request and closed the connection"
+	}
+	return on + ": server.inc replays a request past the challenge on every 502 and 504 from the daemon -- nginx " +
+		bytesReceivedVarNginx + " or later can tell an answer it could not read apart, " +
+		connectTimeDashNginx + " or later a daemon it reached at all"
+}
+
 // The compose gate: the r->main->limit_req_status field the module reads landed
 // in nginx 1.17.6 (the limit_req_dry_run DIRECTIVE is older, 1.17.1 -- which is
 // why 1.17.1-1.17.5 passes `nginx -t` yet cannot enforce; see DiagnoseComposeMode).

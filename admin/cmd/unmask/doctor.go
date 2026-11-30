@@ -120,6 +120,7 @@ func cmdDoctor(args []string) error {
 	dryOK, ngxVer, ngxDetected := nginxconf.DetectDryRunSupport()
 	if ngxDetected {
 		nginxconf.SetDryRunSupported(dryOK)
+		nginxconf.SetNginxVersion(ngxVer)
 	}
 	switch diag := nginxconf.DiagnoseComposeMode(s, ngxVer, ngxDetected, dryOK); diag.Level {
 	case nginxconf.ComposeDiagError:
@@ -130,6 +131,12 @@ func cmdDoctor(args []string) error {
 		if diag.Message != "" {
 			addOK(diag.Label, diag.Message)
 		}
+	}
+	// What the rendered fail-open can tell a daemon that is down from one
+	// whose answer nginx could not use: it depends on the nginx, and an
+	// operator on an old one should be able to read which they have.
+	if ngxDetected {
+		addOK("daemon-down fail-open", nginxconf.DescribeDaemonDownTest(s, ngxVer))
 	}
 
 	// Load the same hub-pulled state render-nginx loads before rendering: the

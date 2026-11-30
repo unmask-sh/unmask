@@ -26,6 +26,8 @@
 #   2. docker compose stop unmask.
 #   3. curl UA GET /            -> 200 + the @echo marker (= original content,
 #                                  no PoW / CAPTCHA, not a raw 502).
+#   3a. curl UA POST /form/check -> 200 + the marker: a request with a body is
+#       replayed the same.
 #   4. curl UA GET /?q=1        -> 200 (query string survives the replay).
 #   4b. curl UA GET /fo-dir/    -> 200 + its index file; GET /fo-app/missing
 #                                  -> 200 + the try_files fallback.
@@ -62,6 +64,7 @@ IP_DIR=203.0.113.76
 IP_APP=203.0.113.78
 IP_SRV=203.0.113.79
 IP_ENC=203.0.113.81
+IP_POST=203.0.113.156
 
 srv_get() {
     # srv_get PATH CURL_ARGS... -- http_get against the server-scope vhost.
@@ -165,6 +168,17 @@ body=$(curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $IP_BASE" "${BASE_URL}/")
 code=$(http_get / -A "$UA_CURL" -H "X-Forwarded-For: $IP_BASE")
 assert_eq 200 "$code" "daemon down: curl UA gets the original page on / (200, no challenge)"
 assert_in "[unmask e2e]" "$body" "daemon down: response body is the real backend content"
+
+# 3a. a request with a body is replayed like any other: the fail-open goes
+#     by whether nginx could connect to the daemon, not by what was asked.
+#     (Since 0.1.60 a 502 from a daemon that was reached is not replayed at
+#     all -- 78 and the render tests' rig -- so this is the half of the rule
+#     that must not have moved: with the daemon gone, a form still posts.)
+body=$(curl -sk -X POST --data 'name=a&qty=1' -A "$UA_CURL" -H "X-Forwarded-For: $IP_POST" "${BASE_URL}/form/check?step=2")
+code=$(curl -sk -o /dev/null -w '%{http_code}' -X POST --data 'name=a&qty=1' -A "$UA_CURL" -H "X-Forwarded-For: $IP_POST" "${BASE_URL}/form/check?step=2")
+assert_eq 200 "$code" "daemon down: a form post reaches the site too (200)"
+assert_in "[unmask e2e]" "$body" "daemon down: the post is answered by the real backend"
+assert_in "args=step=2" "$body" "daemon down: the post's query is replayed as sent"
 
 # 3b. the ban holds while the daemon is down: a bare 403 from the ban
 #     location's own fail-closed hook -- not the fail-open handler's 503,
