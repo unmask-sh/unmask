@@ -75,3 +75,46 @@ func TestAppendEntryCapAndDedup(t *testing.T) {
 		t.Errorf("cap<1 must clamp to 1, got %q", got)
 	}
 }
+
+// What AppendEntry keeps of the client's cookie goes back in a Set-Cookie, on
+// an answer nginx reads into a 4096-byte buffer.  An entry no verifier would
+// take -- longer than the 80 bytes the module holds one to -- is not carried
+// along, however the cookie is written; the entries a client can pass on are.
+func TestAppendEntryDropsWhatNoVerifierTakes(t *testing.T) {
+	const fresh = "1764460800.0123456789abcdef0123456789abcdef.captcha"
+	valid := []string{
+		"1764374400.fedcba9876543210fedcba9876543210.passthrough", // the longest kind
+		"1764288000.fedcba9876543210.rebind",
+		"1764201600.pow2.1z141z3.0",
+		strings.Repeat("x", maxEntryLen), // at the limit: kept, the verifier's to refuse
+	}
+	for _, existing := range []string{
+		strings.Repeat("A", 6000),
+		strings.Repeat("A", maxEntryLen+1),
+		strings.Repeat("A", 3000) + "~" + strings.Repeat("B", 3000),
+		strings.Join(valid, "~") + "~" + strings.Repeat("A", 6000),
+		strings.Repeat("A", 6000) + "~" + strings.Join(valid, "~"),
+		strings.Repeat(strings.Repeat("A", 200)+"~", 40) + strings.Join(valid, "~"),
+	} {
+		got := AppendEntry(existing, fresh, DefaultBVMaxEntries)
+		parts := strings.Split(got, "~")
+		if parts[0] != fresh {
+			t.Fatalf("the new entry is not first: %q", got)
+		}
+		for _, p := range parts {
+			if len(p) > maxEntryLen {
+				t.Errorf("an entry of %d bytes was carried along (cookie of %d bytes)", len(p), len(existing))
+			}
+		}
+		for _, v := range valid {
+			if strings.Contains(existing, v) != strings.Contains("~"+got+"~", "~"+v+"~") {
+				t.Errorf("cookie of %d bytes: entry %q kept = %v", len(existing), v, strings.Contains(got, v))
+			}
+		}
+	}
+	// The most the list comes to: the cap's worth of entries at the limit.
+	full := strings.Repeat(strings.Repeat("x", maxEntryLen)+"~", 64)
+	if got := AppendEntry(full, fresh, 99); len(got) > maxVerifyEntries*(maxEntryLen+1) {
+		t.Errorf("the list is %d bytes, more than %d entries of %d", len(got), maxVerifyEntries, maxEntryLen)
+	}
+}

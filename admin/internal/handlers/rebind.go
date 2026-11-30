@@ -484,6 +484,20 @@ func (h *Handler) tryRebind(w http.ResponseWriter, r *http.Request, site, bt str
 // none, and the page asks again for the address the browser is at.
 const rebindOrigMax = 8192
 
+// locationMax: the longest address the daemon names in a Location header.
+// The address is the client's -- the page it asked for, the Referer it sent --
+// and nginx takes a request line or a header of 8 KiB as shipped; the
+// daemon's whole response header has to fit the 4096 bytes nginx reads it
+// into (proxy_buffer_size as shipped), beside the pass cookies the same
+// answer sets.  A response header that does not fit is a 502 of nginx's, and
+// the rendered fail-open replayed the request past the challenge on it: a
+// form posted with a 4 KB Referer was sent on to the site through the 303
+// below.  Past this, the answer is the one for a request with no such
+// address to name.  (cmd/unmask's withResponseGuard holds the whole header
+// to the buffer whatever a handler puts in it; this keeps the redirects out
+// of its way, and working.)
+const locationMax = 2048
+
 // rebindBounceTarget: where the bounce after a rebind sends the visitor --
 // the page that was asked for, whole.  It was the event's copy of that URL,
 // cut to 200 bytes for the log: a visitor whose address changed while on a
@@ -551,10 +565,13 @@ func (h *Handler) bodyRebindEligible(r *http.Request, site string) bool {
 // the answer is a 307 to the original URL: the browser repeats the same
 // request, body and all, now with the re-bound cookie, and the visitor sees
 // nothing but the page they asked for.  false when the gates refused or there
-// is no local URL to send the request back to.
+// is no local URL to send the request back to -- none, or one longer than a
+// Location may be (locationMax; a body has no bounce page to carry it
+// instead).  Tested before the gates run: a rebind that cannot be answered
+// spends nothing of the lineage's budget and sets no cookie.
 func (h *Handler) rebindBody(w http.ResponseWriter, r *http.Request, site string) bool {
 	orig := visitorOrigURI(r, h.basePath())
-	if !isLocalRedirect(orig) {
+	if len(orig) > locationMax || !isLocalRedirect(orig) {
 		return false
 	}
 	if !h.rebind(w, r, site, "") {
@@ -569,9 +586,10 @@ func (h *Handler) rebindBody(w http.ResponseWriter, r *http.Request, site string
 }
 
 // sameOriginReferer is the path and query of the Referer when it names the
-// requested host and is not the challenge route itself; "" otherwise.  The
-// page a form was posted from is the one address a refused post can be sent
-// back to, and only the browser knows it.
+// requested host and is not the challenge route itself; "" otherwise -- and
+// for one longer than a Location may be (locationMax).  The page a form was
+// posted from is the one address a refused post can be sent back to, and
+// only the browser knows it.
 func sameOriginReferer(r *http.Request, basePath string) string {
 	ref := strings.TrimSpace(r.Header.Get("Referer"))
 	if ref == "" {
@@ -591,7 +609,7 @@ func sameOriginReferer(r *http.Request, basePath string) string {
 	if u.RawQuery != "" {
 		p += "?" + u.RawQuery
 	}
-	if !isLocalRedirect(p) || strings.HasPrefix(p, basePath+"/challenge") || strings.HasPrefix(p, basePath+"/_rl/") {
+	if len(p) > locationMax || !isLocalRedirect(p) || strings.HasPrefix(p, basePath+"/challenge") || strings.HasPrefix(p, basePath+"/_rl/") {
 		return ""
 	}
 	return p
@@ -675,6 +693,15 @@ func (h *Handler) logRebindReject(r *http.Request, site, ip, ja4, reason, lineag
 // https://site//other.example/x), and a path handed to location.replace on
 // its own is a link to another host.
 func (h *Handler) serveRebindRedirect(w http.ResponseWriter, origPath string) {
+	h.serveBounce(w, origPath, "rebind")
+}
+
+// serveBounce is the page behind serveRebindRedirect, for any answer that
+// sends the visitor on with a cookie just set: the target is in the page's
+// body, so its length is not the response header's (rebindOrigMax is the
+// only limit, the request line's own).  mode is the X-Unmask-Mode it goes
+// out under.
+func (h *Handler) serveBounce(w http.ResponseWriter, origPath, mode string) {
 	base := h.basePath()
 	origJSON, _ := json.Marshal(origPath)
 	baseJSON, _ := json.Marshal(base)
@@ -695,7 +722,7 @@ func (h *Handler) serveRebindRedirect(w http.ResponseWriter, origPath string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	w.Header().Set("X-Unmask-Mode", "rebind")
+	w.Header().Set("X-Unmask-Mode", mode)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

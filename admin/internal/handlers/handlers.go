@@ -1979,6 +1979,12 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		if !isLocalRedirect(target) {
 			target = "/" // never emit a client-supplied off-site Location
 		}
+		if len(target) > locationMax {
+			// Too long for a header nginx can read beside the cookie just
+			// set: the bounce page names it in its body instead.
+			h.serveBounce(w, rebindBounceTarget(target), "passthrough")
+			return
+		}
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}

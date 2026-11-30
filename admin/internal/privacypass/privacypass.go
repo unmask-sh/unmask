@@ -629,14 +629,42 @@ func (c TokenChallenge) Digest() ([digestLen]byte, error) {
 	return sha256.Sum256(b), nil
 }
 
+// The header BuildChallengeHeader makes goes out on the challenge page's
+// answer, and its length is the request's to choose: the challenge carries
+// the Host it is bound to, once per issuer, in base64.  nginx reads the
+// daemon's whole response header into 4096 bytes (proxy_buffer_size as
+// shipped), and one that does not fit is a 502 of nginx's own -- which the
+// rendered fail-open replayed past the challenge: with Privacy Pass on, a
+// request under a Host of some 3 KB was served the page it asked for.
+const (
+	// originHostMax is the longest origin a challenge is made for: a DNS
+	// name's 253 bytes.  A longer Host is no site a token could be scoped
+	// to, and gets the page without the header.
+	originHostMax = 253
+	// challengeHeaderMax is the most the whole value comes to, which leaves
+	// the rest of the page's header its room in the buffer.  The three
+	// preset issuers and three custom ones with 2048-bit token-keys fit
+	// under it at a host name of ordinary length, the presets and one
+	// custom issuer at the longest a name can be; an issuer whose entry
+	// would pass it is left out of the header (its tokens still verify --
+	// only the offer is short).
+	challengeHeaderMax = 2560
+)
+
 // BuildChallengeHeader builds the WWW-Authenticate response value advertising a
 // PrivateToken challenge for each issuer, bound to originHost (RFC 9577 §2.2).
 // Multiple issuers become comma-separated "PrivateToken" entries in one header.
 // challenge / token-key are base64url WITH padding, quoted (padding '=' is not a
 // token char).  Issuers whose SPKI can't be decoded are skipped; returns "" if
 // none yield a usable challenge, so the caller can decide not to switch to 401.
+// "" as well for an originHost past originHostMax, and the value is held to
+// challengeHeaderMax.
 func BuildChallengeHeader(issuers []IssuerConfig, originHost string) string {
+	if len(originHost) > originHostMax {
+		return ""
+	}
 	parts := make([]string, 0, len(issuers))
+	total := 0
 	for _, is := range issuers {
 		if is.Name == "" {
 			continue
@@ -669,6 +697,10 @@ func BuildChallengeHeader(issuers []IssuerConfig, originHost string) string {
 		default:
 			continue // neither a usable custom key nor a preset
 		}
+		if total+len(entry)+len(", ") > challengeHeaderMax {
+			continue // a shorter one further on may still fit
+		}
+		total += len(entry) + len(", ")
 		parts = append(parts, entry)
 	}
 	return strings.Join(parts, ", ")

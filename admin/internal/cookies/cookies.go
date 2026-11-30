@@ -233,6 +233,11 @@ func MatchingEntryID(value, bvSecret, remoteIP, host string, powValidSeconds, ca
 	return "", "", "", 0, false
 }
 
+// maxEntryLen is the longest a single _bv entry can be and still verify: the
+// module holds an entry to 80 bytes before it looks at it (bv_parse_entry),
+// and the longest either form reaches is 76.
+const maxEntryLen = 80
+
 // AppendEntry prepends entry to the "~"-delimited _bv list, keeping at most
 // `max` entries (newest first, oldest dropped); blank entries and an exact dup of
 // the just-added entry are skipped.  `max` is clamped to [1, maxVerifyEntries] so
@@ -240,6 +245,14 @@ func MatchingEntryID(value, bvSecret, remoteIP, host string, powValidSeconds, ca
 // CAPTCHA issuer (Go) and mirrored by challenge.js for the PoW path so a roaming
 // client accumulates one signature per IP instead of overwriting the previous
 // network's.
+//
+// An entry of `existing` longer than maxEntryLen is dropped as well.
+// `existing` is the cookie the client sent, and what is kept of it goes back
+// in a Set-Cookie: copied whole, a cookie of a few KB with no "~" in it came
+// back as one entry of that size, in a response header nginx's 4096-byte
+// buffer could not hold.  No verifier accepts such an entry, so nothing a
+// client holds is lost; the list this returns is at most 16 entries of 80
+// bytes.
 func AppendEntry(existing, entry string, max int) string {
 	if max < 1 {
 		max = 1
@@ -255,7 +268,7 @@ func AppendEntry(existing, entry string, max int) string {
 		if len(out) >= max {
 			break
 		}
-		if e = strings.TrimSpace(e); e == "" || e == entry {
+		if e = strings.TrimSpace(e); e == "" || e == entry || len(e) > maxEntryLen {
 			continue
 		}
 		out = append(out, e)

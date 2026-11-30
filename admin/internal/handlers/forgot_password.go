@@ -209,6 +209,12 @@ func (h *Handler) AdminResetPasswordPost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	tok := strings.TrimSpace(r.FormValue("token"))
+	// A token is 64 hex digits (newResetToken).  The redirects below carry
+	// it back in their address: a field of another length is no token, and
+	// is not repeated there.
+	if len(tok) > 64 {
+		tok = ""
+	}
 	pw := r.FormValue("password")
 	pw2 := r.FormValue("password2")
 	if tok == "" || pw == "" || pw2 == "" {

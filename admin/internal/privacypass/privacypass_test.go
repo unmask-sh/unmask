@@ -11,6 +11,7 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -601,5 +602,100 @@ func TestBuildChallengeHeader_MultipleAndSkip(t *testing.T) {
 	}
 	if BuildChallengeHeader(nil, "h.example") != "" {
 		t.Error("empty issuer list should yield empty header")
+	}
+}
+
+// The header goes out on the challenge page's answer, which nginx reads into
+// a 4096-byte buffer; one that does not fit is nginx's 502, and the rendered
+// fail-open replayed the request past the challenge on it.  The challenge
+// repeats the request's Host once per issuer in base64, so the length was the
+// client's to choose: with one preset issuer on, a Host of some 3 KB did it.
+func TestBuildChallengeHeader_HeldToALength(t *testing.T) {
+	ti := newTestIssuer(t)
+	key := base64.StdEncoding.EncodeToString(ti.spkiDER)
+	preset := func(name string) IssuerConfig {
+		return IssuerConfig{Name: name, DirectoryURL: "https://" + name + "/.well-known/private-token-issuer-directory"}
+	}
+	// The issuer names the settings page offers as presets, and custom ones.
+	presets := []IssuerConfig{
+		preset("demo-pat.issuer.cloudflare.com"),
+		preset("demo-issuer.private-access-tokens.fastly.com"),
+		preset("dap.pat-issuer.cloudflare.com"),
+	}
+	custom := func(n int) []IssuerConfig {
+		out := make([]IssuerConfig, n)
+		for i := range out {
+			out[i] = IssuerConfig{Name: fmt.Sprintf("issuer-%d.example.org", i), SPKIB64: key}
+		}
+		return out
+	}
+	// A host name at its longest: 253 bytes, in labels of 63.
+	longest := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 61)
+	if len(longest) != originHostMax {
+		t.Fatalf("the test's longest host is %d bytes", len(longest))
+	}
+	entries := func(hdr string) int { return strings.Count(hdr, "PrivateToken challenge=") }
+
+	// A Host longer than any name: the page goes out without the header (the
+	// caller keeps its 403), whatever the issuers.
+	for _, host := range []string{longest + "c", strings.Repeat("a", 3000), strings.Repeat("a", 60000)} {
+		if hdr := BuildChallengeHeader(append(presets, custom(2)...), host); hdr != "" {
+			t.Errorf("a Host of %d bytes is offered a challenge of %d bytes", len(host), len(hdr))
+		}
+	}
+
+	// What an install has: every issuer is offered, the challenge bound to
+	// the host as sent.
+	for _, c := range []struct {
+		host    string
+		issuers []IssuerConfig
+	}{
+		{"shop.example.com", presets},
+		{"shop.example.com", append(append([]IssuerConfig{}, presets...), custom(3)...)},
+		{longest, presets},
+		{longest, append(append([]IssuerConfig{}, presets...), custom(1)...)},
+	} {
+		hdr := BuildChallengeHeader(c.issuers, c.host)
+		if entries(hdr) != len(c.issuers) {
+			t.Errorf("host of %d bytes, %d issuers: %d offered (%d bytes)", len(c.host), len(c.issuers), entries(hdr), len(hdr))
+		}
+		if len(hdr) > challengeHeaderMax {
+			t.Errorf("host of %d bytes, %d issuers: the header is %d bytes, past the %d it is held to", len(c.host), len(c.issuers), len(hdr), challengeHeaderMax)
+		}
+		ch, err := base64.URLEncoding.DecodeString(extractParam(t, hdr, "challenge"))
+		if err != nil {
+			t.Fatalf("challenge b64: %v", err)
+		}
+		want, _ := TokenChallenge{TokenType: TokenTypeBlindRSA, IssuerName: c.issuers[0].Name, OriginInfo: c.host}.Marshal()
+		if !bytes.Equal(ch, want) {
+			t.Errorf("host of %d bytes: the first challenge is not the one for this issuer and host", len(c.host))
+		}
+	}
+
+	// A list no header can hold: issuers are left out whole, the first ones
+	// kept, and the value stays inside the limit at any host.
+	many := append(append([]IssuerConfig{}, presets...), custom(40)...)
+	for _, host := range []string{"a.example", "shop.example.com", longest} {
+		hdr := BuildChallengeHeader(many, host)
+		if len(hdr) > challengeHeaderMax {
+			t.Errorf("%d issuers, host of %d bytes: the header is %d bytes, past %d", len(many), len(host), len(hdr), challengeHeaderMax)
+		}
+		if n := entries(hdr); n < 4 || n == len(many) {
+			t.Errorf("%d issuers, host of %d bytes: %d offered", len(many), len(host), n)
+		}
+		if !strings.HasPrefix(hdr, `PrivateToken challenge="`) || strings.HasSuffix(hdr, ", ") || strings.Count(hdr, `"`)%2 != 0 {
+			t.Errorf("host of %d bytes: an entry is cut: %q", len(host), hdr)
+		}
+		first, _ := TokenChallenge{TokenType: TokenTypeBlindRSA, IssuerName: presets[0].Name, OriginInfo: host}.Marshal()
+		if !strings.Contains(hdr, base64.URLEncoding.EncodeToString(first)) {
+			t.Errorf("host of %d bytes: the first issuer is not among those offered", len(host))
+		}
+	}
+
+	// One entry too long for the header leaves room for the ones after it.
+	huge := IssuerConfig{Name: strings.Repeat("n", 3000) + ".example", DirectoryURL: "https://n.example/dir"}
+	hdr := BuildChallengeHeader([]IssuerConfig{huge, presets[0]}, "shop.example.com")
+	if entries(hdr) != 1 || len(hdr) > challengeHeaderMax {
+		t.Errorf("an issuer too long to offer: %d entries, %d bytes", entries(hdr), len(hdr))
 	}
 }

@@ -704,9 +704,23 @@ func (h *Handler) AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		if r.URL.RawQuery != "" {
 			ret += "?" + r.URL.RawQuery
 		}
-		dst := h.cfg().Server.BasePath + "/admin/login?return=" + url.QueryEscape(ret)
+		dst := h.cfg().Server.BasePath + "/admin/login?return=" + loginReturnParam(ret)
 		http.Redirect(w, r, dst, http.StatusFound)
 	}
+}
+
+// loginReturnParam is ret as the redirects to the login form carry it in
+// their query, or "" for one whose escaped form is too long for a Location
+// (locationMax, less the rest of the address): signed in, the visitor then
+// lands on the admin's front page instead of the page asked for.  The path
+// is the request's own, and escaping can triple it: a page asked for with a
+// 2 KB query made a redirect nginx's buffer could not hold.
+func loginReturnParam(ret string) string {
+	e := url.QueryEscape(ret)
+	if len(e) > locationMax-128 {
+		return ""
+	}
+	return e
 }
 
 // RequireRole is middleware that returns 403 unless the session role >= min.
@@ -1297,15 +1311,16 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 	// form reads empty, and the token check below sends the page again.
 	r.Body = http.MaxBytesReader(w, r.Body, loginBodyMax)
 	ret := r.FormValue("return")
-	// Must be a local path (not "//" / "/\" = a protocol-relative off-site URL).
-	if !isLocalRedirect(ret) {
+	// Must be a local path (not "//" / "/\" = a protocol-relative off-site URL),
+	// and one a Location can name beside the two cookies a sign-in sets.
+	if len(ret) > locationMax || !isLocalRedirect(ret) {
 		ret = base + "/admin/"
 	}
 	// The form's token against its nonce cookie (csrf.go).  Without a
 	// match the form is shown again with a fresh nonce: the page had
 	// expired, or the POST did not come from it.
 	if !h.verifyLoginCSRF(r) {
-		http.Redirect(w, r, base+"/admin/login?err=expired&return="+url.QueryEscape(ret), http.StatusFound)
+		http.Redirect(w, r, base+"/admin/login?err=expired&return="+loginReturnParam(ret), http.StatusFound)
 		return
 	}
 	username := strings.TrimSpace(r.FormValue("username"))
@@ -1340,7 +1355,7 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 			tooManyLoginAttempts(w, d)
 			return
 		}
-		dst := base + "/admin/login?err=invalid&return=" + url.QueryEscape(ret)
+		dst := base + "/admin/login?err=invalid&return=" + loginReturnParam(ret)
 		http.Redirect(w, r, dst, http.StatusFound)
 	}
 

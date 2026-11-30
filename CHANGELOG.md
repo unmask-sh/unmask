@@ -12,6 +12,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Security
+
+- (2026-11-30) **A form post with a long Referer no longer gets past the challenge.**  A refused post is redirected to the page it came from. With a Referer of about 4 KB that answer's header outgrew the buffer nginx reads it into; nginx answered 502, unmask took that for a daemon that is down, and the post reached the site. Since 0.1.53. A longer Referer now gets the challenge.
+
+- (2026-11-30) **With Privacy Pass on, a long Host no longer gets a request past the challenge.**  The challenge page offers a token challenge that carries the request's Host, once per issuer. Under a Host of about 3 KB that header outgrew nginx's buffer, with the result above, for a GET too. Such a Host now gets the challenge without the offer. Privacy Pass is off by default.
+
 ## [0.1.60-rc1] - 2026-11-27 (testing build)
 
 ### Fixed
