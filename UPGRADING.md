@@ -47,7 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.60** | Restart | -- | -- | 0054, 0055 (MariaDB) |
+| **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
 | **0.1.59** | Restart | -- | 2 new, optional | 0052, 0053 |
 | **0.1.58** | Restart | -- | 1 renamed; 1 new and 1 new value, optional | -- |
 | **0.1.57** | Reload | -- | 1 new, optional | 0051 |
@@ -124,6 +124,17 @@ render.
   User-Agent**, as nginx logged it.  A crawler names itself well within
   that.  A client that names one only further in is no longer counted as
   that crawler, and a honeypot trip by it bans it.
+- **Settings keys: one new, optional.**  `auto_ban` holds the rules of BAN >
+  Auto ban, which ban a client by themselves from what the access log shows.
+  The first, `auto_ban.probe_4xx`, bans one that asks for many different
+  paths the site answers 4xx for.  Every rule is off until its `mode` is set
+  (`observe` lists whom it would have banned, `ban` bans): an install that
+  sets nothing bans nobody this way.  The rule reads each request's status
+  from the line nginx logs to the daemon, which the rendered configuration
+  writes from this release on (`st=`, and the path of a pass holder's
+  request the site answered 4xx).  It counts nothing until nginx runs that
+  configuration -- the restart above brings it -- and the page says so
+  while it does not.
 
 ### 0.1.59
 

@@ -14,6 +14,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- (2026-11-30) **Automatic bans: an address working through paths that are not there.**  BAN > Auto ban holds rules that ban by themselves. The first counts, per client, the different paths the site answered 400, 403, 404, 405 or 410 for: ten in five minutes bans for ten. Off by default; Observe only lists whom it would ban. The challenge page is never counted. Needs the new nginx configuration.
+
 ### Security
 
 - (2026-11-30) **A form post with a long Referer no longer gets past the challenge.**  A refused post is redirected to the page it came from. With a Referer of about 4 KB that answer's header outgrew the buffer nginx reads it into; nginx answered 502, unmask took that for a daemon that is down, and the post reached the site. Since 0.1.53. A longer Referer now gets the challenge.
