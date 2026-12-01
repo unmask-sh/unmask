@@ -157,9 +157,9 @@ var credentialField = regexp.MustCompile(`(Password|Secret|Key|Token|APIKey)$`)
 // notASecret names, by the tail of their path in the walk, the fields whose
 // name says key and that are no credential: the CAPTCHA site keys, which the
 // challenge page sends to every visitor; a Privacy Pass issuer's key, which
-// is its published verification key; and a rate zone's key, which names
-// what the zone counts by (ip, ip+ja4).  A field added here is a decision
-// that it may leave in an export.
+// is its published verification key; and a rate zone's key and an
+// automatic-ban rule's, which name what the zone or the rule counts by (ip,
+// ip+ja4).  A field added here is a decision that it may leave in an export.
 var notASecret = []string{
 	".CaptchaProvider.TurnstileSiteKey",
 	".CaptchaProvider.HCaptchaSiteKey",
@@ -167,6 +167,7 @@ var notASecret = []string{
 	".PrivacyPass.Issuers[0].Key",
 	".RateLimit.Key",
 	".RateLimit.Zones[0].Key",
+	".AutoBanRule.Key",
 }
 
 func isNotASecret(path string) bool {

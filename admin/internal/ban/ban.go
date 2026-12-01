@@ -1360,6 +1360,27 @@ func (m *Manager) IsBannedActionSource(ctx context.Context, ip, ja4 string) (act
 	return "", "", false // genuinely not banned (the common case)
 }
 
+// noRowsFingerprint is a fingerprint no row carries: validateBanKey refuses
+// the ban file's separator in one.  Asked with it, the lookup finds nothing
+// at the tuple and nothing at the fingerprint alone, and answers for the
+// address itself.
+const noRowsFingerprint = "|"
+
+// IsAddressBanned: whether a ban is in force on the address as a whole -- an
+// address-only row, or a prefix that holds it -- whatever fingerprint a
+// request from it shows.  A row on the address and one fingerprint, which is
+// what most automatic bans are, is not that.
+//
+// IsBanned without a fingerprint asks another question: whether any row
+// names the address (what a page showing an address wants to know).  A
+// caller about to place an address-wide ban that asked it would find one
+// already there in the ban on a single fingerprint, and leave every other
+// fingerprint at the address unbanned.
+func (m *Manager) IsAddressBanned(ctx context.Context, ip string) bool {
+	_, _, banned := m.IsBannedActionSource(ctx, ip, noRowsFingerprint)
+	return banned
+}
+
 // IsBannedSource: returns the ban source string (= "honeypot" | "manual" |
 // "communitybans" etc.) and whether the IP/JA4 is banned, for callers that
 // don't need the per-row action.  Thin wrapper over IsBannedActionSource.

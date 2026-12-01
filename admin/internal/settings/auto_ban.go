@@ -4,9 +4,10 @@ import "fmt"
 
 // AutoBanConfig: the bans the daemon places by itself on what it reads in
 // the access log (admin/internal/autoban).  One section per rule.  A rule
-// carries the three settings every rule has -- whether it runs, what a ban of
-// its does and for how long (AutoBanRule) -- and its own beside them, so a
-// rule added later is a section added here and nothing moved.
+// carries the settings every rule has -- whether it runs, what it takes a
+// client to be, what a ban of its does and for how long (AutoBanRule) -- and
+// its own beside them, so a rule added later is a section added here and
+// nothing moved.
 //
 // Every rule is off until its mode says otherwise: an install that sets
 // nothing bans nobody this way.
@@ -31,9 +32,31 @@ const (
 	AutoBanBan = "ban"
 )
 
+// What a rule takes a client to be: what it counts by, and what its ban goes
+// on.  Spelled as the rate limit's keys are (RateLimitKey*).  There is no
+// fingerprint-alone key: one browser build is one fingerprint, and a ban
+// placed by itself on a fingerprint would take everyone who runs that build.
+const (
+	// AutoBanKeyIPAndJA4: an address and its TLS fingerprint together -- the
+	// default, stored as "".  Two different browsers or tools behind one
+	// address are two clients, so a scanner on a carrier's or an office's
+	// shared address is banned and the people beside it are not.  (Two
+	// people on the same browser build there share a fingerprint, and are
+	// one client still.)
+	AutoBanKeyIPAndJA4 = RateLimitKeyIPAndJA4
+	// AutoBanKeyIP: the address alone.  Everything from the address is
+	// counted together and the address is banned whole: a client that shows
+	// a new fingerprint with every request is counted, and so is everyone
+	// who shares the address.
+	AutoBanKeyIP = RateLimitKeyIP
+)
+
 // AutoBanRule: what every automatic-ban rule is set by.
 type AutoBanRule struct {
 	Mode string `yaml:"mode,omitempty"` // AutoBanOff (default) | AutoBanObserve | AutoBanBan
+	// Key: what a client is -- AutoBanKeyIPAndJA4 (the default, stored as
+	// "") or AutoBanKeyIP.  An IPv6 client is taken by its /64 under either.
+	Key string `yaml:"key,omitempty"`
 	// Action: what the ban answers with -- deny (the default, stored as "")
 	// or captcha_only.  A ban holds for its whole time whichever it is: a
 	// banned client that solves the CAPTCHA is shown it again (the ban list
@@ -65,6 +88,14 @@ func (c AutoBanRule) ResolvedBanMinutes() int {
 	return c.BanMinutes
 }
 
+// ResolvedKey: AutoBanKeyIP when set so, else AutoBanKeyIPAndJA4.
+func (c AutoBanRule) ResolvedKey() string {
+	if c.Key == AutoBanKeyIP {
+		return AutoBanKeyIP
+	}
+	return AutoBanKeyIPAndJA4
+}
+
 // ResolvedAction: captcha_only when set so, else deny.
 func (c AutoBanRule) ResolvedAction() string {
 	if c.Action == RateChallengeCaptchaOnly {
@@ -73,22 +104,30 @@ func (c AutoBanRule) ResolvedAction() string {
 	return RateChallengeDeny
 }
 
-// IsValidAutoBanMode / IsValidAutoBanAction: what the fields accept.
+// IsValidAutoBanMode / IsValidAutoBanKey / IsValidAutoBanAction: what the
+// fields accept.
 func IsValidAutoBanMode(m string) bool {
 	return m == AutoBanOff || m == AutoBanObserve || m == AutoBanBan
+}
+
+func IsValidAutoBanKey(k string) bool {
+	return k == "" || k == AutoBanKeyIPAndJA4 || k == AutoBanKeyIP
 }
 
 func IsValidAutoBanAction(a string) bool {
 	return a == "" || a == RateChallengeDeny || a == RateChallengeCaptchaOnly
 }
 
-// Check says what is wrong with the rule's own three settings, "" for
+// Check says what is wrong with the settings every rule has, nil for
 // nothing: a hand-edited config.yml is read as leniently as the rest (a value
 // out of range resolves to the seed), and this is what the admin's form and
 // `unmask doctor` say of it.
 func (c AutoBanRule) Check(name string) error {
 	if !IsValidAutoBanMode(c.Mode) {
 		return fmt.Errorf("auto_ban.%s.mode must be observe or ban, or left out (got %q)", name, c.Mode)
+	}
+	if !IsValidAutoBanKey(c.Key) {
+		return fmt.Errorf("auto_ban.%s.key must be %s or %s (got %q)", name, AutoBanKeyIPAndJA4, AutoBanKeyIP, c.Key)
 	}
 	if !IsValidAutoBanAction(c.Action) {
 		return fmt.Errorf("auto_ban.%s.action must be deny or captcha_only (got %q)", name, c.Action)
@@ -108,8 +147,7 @@ func (c AutoBanRule) Check(name string) error {
 // without a pass, which is shown the challenge on every gated path, collects
 // nothing there.  The clients this reaches are the ones that got through: a
 // pass holder, a location with no gate, a path the site's own configuration
-// answers ahead of the gate.  A client is an address and a TLS fingerprint
-// together (an IPv6 client by its /64), as the ban is.
+// answers ahead of the gate.  What a client is, is the rule's Key.
 // Different paths, not answers: a page that asks one address again and again
 // and is refused each time is one path.  And not what a page loads by itself
 // -- images, styles, scripts, fonts -- nor the few files every client asks

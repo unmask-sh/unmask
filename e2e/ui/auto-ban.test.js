@@ -3,8 +3,9 @@
 //
 // What has to hold on the page: the rule is there and off on an install that
 // set nothing, with its defaults as the fields' hints; saving it as "observe"
-// comes back to the page with the banner, the mode marked and the number
-// kept; a number the form cannot mean is refused by the daemon by name --
+// comes back to the page with the banner, the mode marked, the number and
+// what a client is counted by kept; a number the form cannot mean is refused
+// by the daemon by name --
 // with the browser's own check out of the way -- and nothing is stored; the
 // page does not scroll sideways; and the tab strip marks the page.  (What a
 // rule finds, and how it is listed, is the handlers' and the engine's Go
@@ -53,6 +54,8 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
       checked: mode ? mode.value : null,
       badge: sec && sec.querySelector('.ab-mode') ? sec.querySelector('.ab-mode').textContent.trim() : '',
       paths: val('paths'), window: val('window_minutes'), ban: val('ban_minutes'), action: val('action'),
+      key: val('key'),
+      keys: sec ? Array.from(sec.querySelectorAll('select[name="key"] option')).map(o => o.value).join() : '',
       hints: [hint('paths'), hint('window_minutes'), hint('ban_minutes')].join(),
       stats: !!document.querySelector('#ab-stats-probe_4xx'),
       trips: !!document.querySelector('#ab-trips-probe_4xx'),
@@ -94,15 +97,19 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
   ok(st.paths === '' && st.window === '' && st.ban === '' && st.hints === '10,5,10',
      `the fields of an unset rule: values "${st.paths}" "${st.window}" "${st.ban}", hints ${st.hints}; want empty with 10,5,10`);
   ok(st.action === 'deny', `the action of an unset rule is ${st.action}, want deny`);
+  // What a client is counted by: the address and the fingerprint together
+  // unless set otherwise, the address alone the one other choice -- there is
+  // no fingerprint-alone one.
+  ok(st.key === 'ip+ja4' && st.keys === 'ip+ja4,ip', `an unset rule counts by "${st.key}" of [${st.keys}], want ip+ja4 of [ip+ja4,ip]`);
   ok(!st.stats && !st.trips, 'a rule that is off shows counts or a list');
   ok(!st.pageScrolls, 'the page scrolls sideways at 1366 wide');
 
-  // Observe, with a number of its own.
-  await save({ mode: 'observe', paths: '12' });
+  // Observe, with a number of its own, by the address alone.
+  await save({ mode: 'observe', paths: '12', key: 'ip' });
   st = await state();
   if (SHOTS) await page.screenshot({ path: SHOTS + '/auto-ban-observe.png', fullPage: true });
   ok(st.okBanner, 'no "saved" banner after the save');
-  ok(st.mode === 'observe' && st.checked === 'observe' && st.paths === '12', `after saving observe / 12: ${JSON.stringify(st)}`);
+  ok(st.mode === 'observe' && st.checked === 'observe' && st.paths === '12' && st.key === 'ip', `after saving observe / 12 / ip: ${JSON.stringify(st)}`);
   ok(st.badge.length > 0, 'the rule\'s block does not say its mode beside its name');
   ok(st.stats, 'a rule that runs shows no counts');
   ok(!st.pageScrolls, 'the page scrolls sideways at 1366 wide with the rule running');
@@ -111,12 +118,13 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
   await save({ mode: 'ban', paths: '2' }, true);
   st = await state();
   ok(/paths must be a whole number from 3 to 500/.test(st.badBanner), `a number out of range is answered with "${st.badBanner}"`);
-  ok(st.mode === 'observe' && st.paths === '12', `a refused save changed the rule: ${JSON.stringify(st)}`);
+  ok(st.mode === 'observe' && st.paths === '12' && st.key === 'ip', `a refused save changed the rule: ${JSON.stringify(st)}`);
 
-  // Off again, with the number taken out: the rule is as it was found.
-  await save({ mode: 'off', paths: '' });
+  // Off again, with the number taken out and the default key: the rule is
+  // as it was found.
+  await save({ mode: 'off', paths: '', key: 'ip+ja4' });
   st = await state();
-  ok(st.mode === 'off' && st.paths === '' && !st.stats, `switched off again: ${JSON.stringify(st)}`);
+  ok(st.mode === 'off' && st.paths === '' && st.key === 'ip+ja4' && !st.stats, `switched off again: ${JSON.stringify(st)}`);
 
   await browser.close();
   if (fails.length) {

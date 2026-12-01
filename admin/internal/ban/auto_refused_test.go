@@ -1,6 +1,9 @@
 package ban
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // AutoBanRefused answers the three questions an automatic ban asks before it
 // is placed, without placing one: the bypass list, a CDN's shared address, a
@@ -34,5 +37,60 @@ func TestAutoBanRefusedNamesWhyNoBanGoesOnAnAddress(t *testing.T) {
 	var none *Manager
 	if got := none.AutoBanRefused("198.51.100.1"); got != "" {
 		t.Errorf("no ban list refuses %q", got)
+	}
+}
+
+// IsAddressBanned answers for the address as a whole: an address-only row or
+// a prefix that holds it, in the table or kept in memory -- and not a ban on
+// the address and one fingerprint, nor one on a fingerprint from anywhere,
+// which IsBanned without a fingerprint takes for a ban on the address.
+func TestIsAddressBannedAnswersForTheAddressAsAWhole(t *testing.T) {
+	_, mgr, _ := openMirrorTest(t)
+	ctx := context.Background()
+	const ja4 = "t13d1516h2_8daaf6152771_aaaaaaaaaaaa"
+	mgr.Add("203.0.113.1", ja4) // the address and one fingerprint
+	if err := mgr.AddManualWithScope(ctx, "203.0.113.2", ja4, ScopeJA4Only, "the fingerprint, from anywhere", "op", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.AddManualWithScope(ctx, "203.0.113.3", "t13d_kept_as_context", ScopeIPOnly, "the address, whatever it shows", "op", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.AddManualWithScope(ctx, "198.51.100.0/24", "", ScopeIPOnly, "a range", "op", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	// An automatic ban by the address alone, as a rule keyed on the address
+	// places it; an IPv6 one goes on the /64.
+	mgr.AddAutoNet(ctx, "203.0.113.4", "", ScopeIPOnly, "probe_4xx", "ten paths", "deny", 600)
+	mgr.AddAutoNet(ctx, "2001:db8:1:2::9", "", ScopeIPOnly, "probe_4xx", "ten paths", "deny", 600)
+	for _, c := range []struct {
+		ip           string
+		whole, named bool // IsAddressBanned; IsBanned without a fingerprint
+	}{
+		{"203.0.113.1", false, true}, // one fingerprint there is banned: the address is not
+		{"203.0.113.2", false, true}, // the row stores the address, and bans the fingerprint
+		{"203.0.113.3", true, true},
+		{"198.51.100.7", true, true},
+		{"203.0.113.4", true, true},
+		{"2001:db8:1:2::9", true, true},
+		{"2001:db8:1:2:aaaa::1", true, true}, // another address of the /64
+		{"2001:db8:1:3::9", false, false},
+		{"203.0.113.9", false, false},
+		{"", false, false},
+	} {
+		if got := mgr.IsAddressBanned(ctx, c.ip); got != c.whole {
+			t.Errorf("IsAddressBanned(%q) = %v, want %v", c.ip, got, c.whole)
+		}
+		if got := mgr.IsBanned(ctx, c.ip, ""); got != c.named {
+			t.Errorf("IsBanned(%q, no fingerprint) = %v, want %v", c.ip, got, c.named)
+		}
+	}
+	// A request showing the banned fingerprint from 203.0.113.1 is banned,
+	// as ever: the question above is only about the address.
+	if !mgr.IsBanned(ctx, "203.0.113.1", ja4) {
+		t.Error("the tuple ban no longer holds on its own fingerprint")
+	}
+	var none *Manager
+	if none.IsAddressBanned(ctx, "203.0.113.3") {
+		t.Error("no ban list bans an address")
 	}
 }

@@ -36,16 +36,18 @@ import (
 )
 
 // Policy is the part of a rule's settings the engine acts on: whether the
-// rule runs, and what a ban of its is.
+// rule runs, what it takes a client to be, and what a ban of its is.
 type Policy struct {
 	Mode   string // settings.AutoBanOff | AutoBanObserve | AutoBanBan
+	Key    string // settings.AutoBanKeyIPAndJA4 | AutoBanKeyIP
 	Action string // deny | captcha_only
 	BanFor time.Duration
 }
 
 // PolicyOf reads a rule's common settings.
 func PolicyOf(c settings.AutoBanRule) Policy {
-	return Policy{Mode: c.Mode, Action: c.ResolvedAction(), BanFor: time.Duration(c.ResolvedBanMinutes()) * time.Minute}
+	return Policy{Mode: c.Mode, Key: c.ResolvedKey(), Action: c.ResolvedAction(),
+		BanFor: time.Duration(c.ResolvedBanMinutes()) * time.Minute}
 }
 
 func (p Policy) running() bool {
@@ -71,7 +73,9 @@ type Rule interface {
 	ID() string
 	// Policy is the rule's part of the live settings.
 	Policy() Policy
-	// Request is told of one request the access log reported, and returns a
+	// Request is told of one request the access log reported -- the client
+	// as the rule's settings take it: with no fingerprint (r.JA4 "") when the
+	// rule goes by the address alone -- and returns a
 	// finding when that request took its client over the rule's line -- once
 	// per crossing: a rule keeps quiet about a client it has just named for
 	// as long as a ban of its would last (banFor), whether the ban was
@@ -105,8 +109,10 @@ const RefusedStanding = "banned"
 
 // Client is who a finding is about.
 type Client struct {
-	IP   string
-	JA4  string // "" for none
+	IP string
+	// JA4: "" for a client taken by its address alone -- the rule's key says
+	// so, or the request showed no fingerprint.
+	JA4  string
 	Site string
 	UA   string
 }
@@ -156,8 +162,11 @@ type Banner interface {
 	// AutoBanRefused says why an automatic ban on ip would not be placed, ""
 	// when it would.
 	AutoBanRefused(ip string) string
-	// IsBanned: a ban is in force on the client, whatever placed it.
+	// IsBanned: a ban is in force on a request from (ip, ja4), whatever
+	// placed it.  IsAddressBanned: one is in force on the address as a
+	// whole, whatever fingerprint it shows.
 	IsBanned(ctx context.Context, ip, ja4 string) bool
+	IsAddressBanned(ctx context.Context, ip string) bool
 	AddAutoNet(ctx context.Context, ip, ja4, scope, source, reason, action string, expiresSec int64)
 }
 
@@ -232,12 +241,18 @@ func (e *Engine) Request(r nginxlog.Request) {
 		if !e.running(s, p, now) {
 			continue
 		}
+		// The client as this rule takes it: by the address alone, no
+		// fingerprint reaches the rule's count, the finding or the ban.
+		q := r
+		if p.Key == settings.AutoBanKeyIP {
+			q.JA4 = ""
+		}
 		s.stats.Seen++
-		f := s.rule.Request(r, p.BanFor, now)
+		f := s.rule.Request(q, p.BanFor, now)
 		if f == nil {
 			continue
 		}
-		t, b := e.settle(s, p, Client{IP: r.IP, JA4: r.JA4, Site: r.Site, UA: r.UA}, f, now)
+		t, b := e.settle(s, p, Client{IP: q.IP, JA4: q.JA4, Site: q.Site, UA: q.UA}, f, now)
 		logged = append(logged, t)
 		if b != nil {
 			bans = append(bans, *b)
@@ -347,10 +362,25 @@ func (e *Engine) refused(c Client) string {
 	if why := e.bans.AutoBanRefused(c.IP); why != "" {
 		return why
 	}
-	if e.bans.IsBanned(context.Background(), c.IP, c.JA4) {
+	if Standing(e.bans, c) {
 		return RefusedStanding
 	}
 	return ""
+}
+
+// Standing reports whether a ban is in force on c, as c would be banned: on
+// the address and the fingerprint together, or -- for a client taken by its
+// address alone -- on the address as a whole.  A ban on one fingerprint at
+// the address is not a ban on the address: the others there go on, and the
+// ban a rule places for the address covers them.
+func Standing(b Banner, c Client) bool {
+	if b == nil {
+		return false
+	}
+	if c.JA4 == "" {
+		return b.IsAddressBanned(context.Background(), c.IP)
+	}
+	return b.IsBanned(context.Background(), c.IP, c.JA4)
 }
 
 // Lines is how many requests the log has reported since the daemon started,

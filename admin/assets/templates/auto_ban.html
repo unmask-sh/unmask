@@ -136,7 +136,16 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
         <input type="number" id="ab-window" name="window_minutes" min="1" max="{{ $.ProbeSeed.MaxWindow }}" value="{{ if $.ProbeCfg.WindowMinutes }}{{ $.ProbeCfg.WindowMinutes }}{{ end }}" placeholder="{{ $.ProbeSeed.Window }}">
         <span class="ab-unit">{{ t $.Lang "autoban.probe.window_unit" }}</span>
       </span>
-      <p class="ab-note">{{ t $.Lang "autoban.probe.client_help" }}</p>
+      <p class="ab-note">{{ t $.Lang "autoban.probe.paths_help" }}</p>
+
+      <label for="ab-key">{{ t $.Lang "autoban.key" }}</label>
+      <span class="ab-field">
+        <select id="ab-key" name="key">
+          <option value="{{ $.KeyIPAndJA4 }}"{{ if ne .Rule.Key $.KeyIP }} selected{{ end }}>{{ t $.Lang "autoban.key.ip_ja4" }}</option>
+          <option value="{{ $.KeyIP }}"{{ if eq .Rule.Key $.KeyIP }} selected{{ end }}>{{ t $.Lang "autoban.key.ip" }}</option>
+        </select>
+      </span>
+      <p class="ab-note">{{ t $.Lang "autoban.key_help" }}</p>
 
       <label for="ab-ban-minutes">{{ t $.Lang "autoban.ban_minutes" }}</label>
       <span class="ab-field">

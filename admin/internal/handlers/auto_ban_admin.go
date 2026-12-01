@@ -91,8 +91,9 @@ func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
 			tv := autoBanTripView{Trip: t, TS: t.At.Unix(), WindowMin: int(t.Window / time.Minute),
 				BanMin: int(t.BanFor / time.Minute)}
 			// The ban list's own answer: an IPv6 client's ban is on its /64,
-			// and a ban that has run out is no ban.
-			tv.BannedNow = h.BanMgr != nil && h.BanMgr.IsBanned(r.Context(), t.IP, t.JA4)
+			// and a ban that has run out is no ban.  Asked as the engine
+			// asks before it places one (autoban.Standing).
+			tv.BannedNow = h.BanMgr != nil && autoban.Standing(h.BanMgr, autoban.Client{IP: t.IP, JA4: t.JA4})
 			tv.RefusedKind, tv.RefusedName, _ = strings.Cut(t.Refused, ":")
 			if h.IPGeo != nil {
 				info := h.IPGeo.LookupInfo(t.IP)
@@ -116,9 +117,11 @@ func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
 		"NoLog": h.AutoBan == nil,
 		// NoStatus: lines arrive and none carries a status -- nginx runs a
 		// configuration rendered before the field.
-		"NoStatus": h.AutoBan != nil && lines > 0 && withStatus == 0,
-		"Probe":    view(autoban.Probe4xxID, probe.AutoBanRule),
-		"ProbeCfg": probe,
+		"NoStatus":    h.AutoBan != nil && lines > 0 && withStatus == 0,
+		"Probe":       view(autoban.Probe4xxID, probe.AutoBanRule),
+		"ProbeCfg":    probe,
+		"KeyIPAndJA4": settings.AutoBanKeyIPAndJA4,
+		"KeyIP":       settings.AutoBanKeyIP,
 		"ProbeSeed": map[string]int{
 			"Paths": settings.AutoBanProbeSeedPaths, "Window": settings.AutoBanProbeSeedWindow,
 			"MinPaths": settings.AutoBanProbeMinPaths, "MaxPaths": settings.AutoBanProbeMaxPaths,
@@ -155,9 +158,10 @@ func formInt(r *http.Request, field string, minV, maxV int) (int, error) {
 	return n, nil
 }
 
-// autoBanRuleForm reads the three settings every rule has -- the mode, what
-// a ban answers with, how long it lasts -- from a rule's form.  deny, the
-// default action, is stored as "".
+// autoBanRuleForm reads the settings every rule has -- the mode, what a
+// client is counted by, what a ban answers with, how long it lasts -- from a
+// rule's form.  The defaults (address and fingerprint together, deny) are
+// stored as "".
 func autoBanRuleForm(r *http.Request) (settings.AutoBanRule, error) {
 	var out settings.AutoBanRule
 	switch m := strings.TrimSpace(r.FormValue("mode")); m {
@@ -166,6 +170,13 @@ func autoBanRuleForm(r *http.Request) (settings.AutoBanRule, error) {
 		out.Mode = m
 	default:
 		return out, fmt.Errorf("mode must be off, observe or ban (got %q)", cutRunes(m, formEchoMax))
+	}
+	switch k := strings.TrimSpace(r.FormValue("key")); k {
+	case "", settings.AutoBanKeyIPAndJA4:
+	case settings.AutoBanKeyIP:
+		out.Key = k
+	default:
+		return out, fmt.Errorf("key must be %s or %s (got %q)", settings.AutoBanKeyIPAndJA4, settings.AutoBanKeyIP, cutRunes(k, formEchoMax))
 	}
 	switch a := strings.TrimSpace(r.FormValue("action")); a {
 	case "", settings.RateChallengeDeny:

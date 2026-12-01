@@ -28,6 +28,8 @@ func (b *noBans) AutoBanRefused(ip string) string {
 
 func (b *noBans) IsBanned(_ context.Context, ip, _ string) bool { return ip == "203.0.113.98" }
 
+func (b *noBans) IsAddressBanned(_ context.Context, ip string) bool { return ip == "203.0.113.98" }
+
 func (b *noBans) AddAutoNet(context.Context, string, string, string, string, string, string, int64) {
 	b.placed++
 }
@@ -169,13 +171,13 @@ func TestAutoBanSaveSwitchesTheRule(t *testing.T) {
 		t.Fatalf("observing, %d ban(s) were placed", bans.placed)
 	}
 
-	loc, flash = autoBanPost(t, h, url.Values{"rule": {"probe_4xx"}, "mode": {"ban"}, "paths": {"12"},
+	loc, flash = autoBanPost(t, h, url.Values{"rule": {"probe_4xx"}, "mode": {"ban"}, "paths": {"12"}, "key": {"ip"},
 		"ban_minutes": {"30"}, "action": {"captcha_only"}, "count_named_crawlers": {"1"}})
 	if loc != "/unmask/admin/auto-ban/?saved=1" || flash != "" {
 		t.Fatalf("saved to %q with %q", loc, flash)
 	}
 	got = h.SnapshotSettings().AutoBan.Probe4xx
-	if got.Mode != settings.AutoBanBan || got.Action != settings.RateChallengeCaptchaOnly || !got.CountNamedCrawlers || got.WindowMinutes != 0 {
+	if got.Mode != settings.AutoBanBan || got.Key != settings.AutoBanKeyIP || got.Action != settings.RateChallengeCaptchaOnly || !got.CountNamedCrawlers || got.WindowMinutes != 0 {
 		t.Fatalf("stored %+v", got)
 	}
 	scan(h, "203.0.113.6", 12)
@@ -184,7 +186,8 @@ func TestAutoBanSaveSwitchesTheRule(t *testing.T) {
 	}
 	body = autoBanGet(t, h)
 	for _, want := range []string{`data-mode="ban"`, `data-ip="203.0.113.6" data-outcome="banned"`, "Banned for 30 min",
-		`<option value="captcha_only" selected>`, `name="count_named_crawlers" value="1" checked`} {
+		`<option value="captcha_only" selected>`, `name="count_named_crawlers" value="1" checked`,
+		`<option value="ip" selected>`, `<option value="ip&#43;ja4">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page of the banning rule lacks %q", want)
 		}
@@ -217,6 +220,7 @@ func TestAutoBanSaveRefusesWhatItCannotMean(t *testing.T) {
 		{url.Values{"rule": {"probe_4xx"}, "mode": {"ban"}, "ban_minutes": {"0"}}, "ban_minutes must be a whole number from 1 to 43200"},
 		{url.Values{"rule": {"probe_4xx"}, "mode": {"ban"}, "ban_minutes": {"43201"}}, "ban_minutes must be"},
 		{url.Values{"rule": {"probe_4xx"}, "mode": {"ban"}, "action": {"pow_only"}}, "action must be deny or captcha_only"},
+		{url.Values{"rule": {"probe_4xx"}, "mode": {"ban"}, "key": {"ja4"}}, "key must be ip+ja4 or ip"},
 		{url.Values{"rule": {"another"}, "mode": {"ban"}}, `unknown rule "another"`},
 		{url.Values{"mode": {"ban"}}, "unknown rule"},
 	} {
@@ -239,6 +243,7 @@ func TestAutoBanSaveRefusesWhatItCannotMean(t *testing.T) {
 		{"rule": {"probe_4xx"}, "mode": {"ban"}, "paths": {long}},
 		{"rule": {"probe_4xx"}, "mode": {long}},
 		{"rule": {"probe_4xx"}, "mode": {"ban"}, "action": {long}},
+		{"rule": {"probe_4xx"}, "mode": {"ban"}, "key": {long}},
 		{"rule": {long}},
 	} {
 		if _, flash := autoBanPost(t, h, form); len(flash) == 0 || len(flash) > 200 {

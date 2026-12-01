@@ -13,7 +13,9 @@ import (
 )
 
 // fakeBans is the ban list as the engine sees it: what it refuses, the
-// addresses a ban already stands on, and what was placed on it.
+// clients a ban already stands on -- "<ip>|<ja4>" for one on an address and
+// a fingerprint, "<ip>" for one on the address as a whole -- and what was
+// placed on it.
 type fakeBans struct {
 	refused  map[string]string
 	standing map[string]bool
@@ -27,7 +29,14 @@ type placedBan struct {
 
 func (f *fakeBans) AutoBanRefused(ip string) string { return f.refused[ip] }
 
-func (f *fakeBans) IsBanned(_ context.Context, ip, _ string) bool { return f.standing[ip] }
+// IsBanned and IsAddressBanned answer as ban.Manager does: a ban on the
+// address holds on every fingerprint from it, and one on a fingerprint there
+// is no ban on the address.
+func (f *fakeBans) IsBanned(_ context.Context, ip, ja4 string) bool {
+	return f.standing[ip] || f.standing[ip+"|"+ja4]
+}
+
+func (f *fakeBans) IsAddressBanned(_ context.Context, ip string) bool { return f.standing[ip] }
 
 func (f *fakeBans) AddAutoNet(_ context.Context, ip, ja4, scope, source, reason, action string, expiresSec int64) {
 	f.placed = append(f.placed, placedBan{ip, ja4, scope, source, reason, action, expiresSec})
@@ -573,5 +582,108 @@ func TestProbeStartsOverPastItsBounds(t *testing.T) {
 	r.e.Request(miss("203.0.113.9", "/p.php"))
 	if len(r.rule.clients) != 1 || r.rule.held != 1 {
 		t.Errorf("past the clients' bound: %d clients, %d paths, want 1 and 1", len(r.rule.clients), r.rule.held)
+	}
+}
+
+// The rule's key says what a client is.  By the address and the fingerprint
+// (the default) two tools behind one address are counted apart and banned
+// apart; by the address alone they are one client, and the ban goes on the
+// address with no fingerprint in it.
+func TestEngineTakesAClientByTheRulesKey(t *testing.T) {
+	const a, b = "t13d1516h2_8daaf6152771_aaaaaaaaaaaa", "t13d1516h2_8daaf6152771_bbbbbbbbbbbb"
+	half := settings.AutoBanProbeSeedPaths / 2
+	// send asks for n different missing paths from ip under the fingerprint.
+	send := func(r *rig, ip, ja4, prefix string, n int) {
+		for i := 0; i < n; i++ {
+			q := miss(ip, fmt.Sprintf("%s%d.php", prefix, i))
+			q.JA4 = ja4
+			r.e.Request(q)
+			r.clock.add(time.Second)
+		}
+	}
+
+	// The default: half the number under each fingerprint names nobody.
+	r := newRig(t, settings.AutoBanBan)
+	send(r, "203.0.113.5", a, "/a", half)
+	send(r, "203.0.113.5", b, "/b", half)
+	if n := len(r.e.Trips("", 0)); n != 0 || len(r.bans.placed) != 0 {
+		t.Fatalf("by address and fingerprint: %d findings, %d bans for two clients at half the number each", n, len(r.bans.placed))
+	}
+	// ...and the one that goes on to the number is banned by both.
+	send(r, "203.0.113.5", a, "/c", settings.AutoBanProbeSeedPaths-half)
+	if len(r.bans.placed) != 1 || r.bans.placed[0].ja4 != a || r.bans.placed[0].scope != ban.ScopeIPJA4 {
+		t.Fatalf("by address and fingerprint: the ban: %+v", r.bans.placed)
+	}
+
+	// By the address alone: the same requests are one client's.
+	r = newRig(t, settings.AutoBanBan)
+	r.cfg.Key = settings.AutoBanKeyIP
+	send(r, "203.0.113.5", a, "/a", half)
+	send(r, "203.0.113.5", b, "/b", settings.AutoBanProbeSeedPaths-half)
+	trips := r.e.Trips(Probe4xxID, 0)
+	if len(trips) != 1 || trips[0].JA4 != "" || trips[0].Count != settings.AutoBanProbeSeedPaths || trips[0].Outcome != OutcomeBanned {
+		t.Fatalf("by the address alone: the finding: %+v", trips)
+	}
+	if len(r.bans.placed) != 1 || r.bans.placed[0].ip != "203.0.113.5" || r.bans.placed[0].ja4 != "" || r.bans.placed[0].scope != ban.ScopeIPOnly {
+		t.Fatalf("by the address alone: the ban: %+v", r.bans.placed)
+	}
+	// A client that shows a new fingerprint with every request -- the one
+	// this key is for -- is counted as one.
+	r = newRig(t, settings.AutoBanBan)
+	r.cfg.Key = settings.AutoBanKeyIP
+	for i := 0; i < settings.AutoBanProbeSeedPaths; i++ {
+		q := miss("203.0.113.6", fmt.Sprintf("/x%d.php", i))
+		q.JA4 = fmt.Sprintf("t13d1516h2_8daaf6152771_%012d", i)
+		r.e.Request(q)
+	}
+	if len(r.bans.placed) != 1 || r.bans.placed[0].scope != ban.ScopeIPOnly {
+		t.Fatalf("a fingerprint per request, by the address alone: %+v", r.bans.placed)
+	}
+	// A key that is none resolves to the default.
+	r = newRig(t, settings.AutoBanBan)
+	r.cfg.Key = "ja4"
+	send(r, "203.0.113.5", a, "/a", half)
+	send(r, "203.0.113.5", b, "/b", half)
+	if n := len(r.e.Trips("", 0)); n != 0 {
+		t.Errorf("a key that is none counted two fingerprints together (%d findings)", n)
+	}
+}
+
+// What stands in the way of an address-wide ban is a ban on the address, not
+// one on a single fingerprint there: the others at the address go on, and
+// they are who the rule's ban is for.
+func TestEngineBansAnAddressOverABanOnOneFingerprintThere(t *testing.T) {
+	const a = "t13d1516h2_8daaf6152771_aaaaaaaaaaaa"
+	r := newRig(t, settings.AutoBanBan)
+	r.cfg.Key = settings.AutoBanKeyIP
+	r.bans.standing["203.0.113.5|"+a] = true // the honeypot's, say
+	r.walk("203.0.113.5", settings.AutoBanProbeSeedPaths, "/x")
+	if len(r.bans.placed) != 1 || r.bans.placed[0].scope != ban.ScopeIPOnly {
+		t.Fatalf("a ban on one fingerprint kept the address from being banned: %+v, findings %+v", r.bans.placed, r.e.Trips("", 0))
+	}
+	// A ban on the address itself does.
+	r = newRig(t, settings.AutoBanBan)
+	r.cfg.Key = settings.AutoBanKeyIP
+	r.bans.standing["203.0.113.5"] = true
+	r.walk("203.0.113.5", settings.AutoBanProbeSeedPaths, "/x")
+	if trips := r.e.Trips("", 0); len(r.bans.placed) != 0 || len(trips) != 1 || trips[0].Refused != RefusedStanding {
+		t.Fatalf("over a ban on the address: %d placed, findings %+v", len(r.bans.placed), trips)
+	}
+	// By address and fingerprint, the ban on that fingerprint is the one
+	// that stands in the way, and another fingerprint at the address is free
+	// to be banned.
+	r = newRig(t, settings.AutoBanBan)
+	r.bans.standing["203.0.113.5|"+a] = true
+	for i := 0; i < settings.AutoBanProbeSeedPaths; i++ {
+		q := miss("203.0.113.5", fmt.Sprintf("/x%d.php", i))
+		q.JA4 = a
+		r.e.Request(q)
+	}
+	if trips := r.e.Trips("", 0); len(r.bans.placed) != 0 || len(trips) != 1 || trips[0].Refused != RefusedStanding {
+		t.Fatalf("over a ban on the same fingerprint: %d placed, findings %+v", len(r.bans.placed), trips)
+	}
+	r.walk("203.0.113.5", settings.AutoBanProbeSeedPaths, "/y") // miss()'s own fingerprint
+	if len(r.bans.placed) != 1 || r.bans.placed[0].scope != ban.ScopeIPJA4 {
+		t.Errorf("another fingerprint at the address: %+v", r.bans.placed)
 	}
 }

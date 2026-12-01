@@ -39,6 +39,7 @@ func TestAutoBanProbeRoundTripsAndResolves(t *testing.T) {
 auto_ban:
   probe_4xx:
     mode: observe
+    key: ip
     paths: 25
     count_named_crawlers: true
 `)
@@ -46,7 +47,7 @@ auto_ban:
 		t.Fatal(err)
 	}
 	p := got.AutoBan.Probe4xx
-	if p.Mode != AutoBanObserve || p.Paths != 25 || !p.CountNamedCrawlers || !p.Running() || p.Bans() {
+	if p.Mode != AutoBanObserve || p.Key != AutoBanKeyIP || p.Paths != 25 || !p.CountNamedCrawlers || !p.Running() || p.Bans() {
 		t.Fatalf("read as %+v", p)
 	}
 	if p.ResolvedPaths() != 25 || p.ResolvedWindowMinutes() != AutoBanProbeSeedWindow ||
@@ -58,7 +59,7 @@ auto_ban:
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "probe_4xx:\n    mode: observe\n    paths: 25\n    count_named_crawlers: true\n"
+	want := "probe_4xx:\n    mode: observe\n    key: ip\n    paths: 25\n    count_named_crawlers: true\n"
 	if string(out) != want {
 		t.Errorf("written as:\n%s\nwant:\n%s", out, want)
 	}
@@ -70,6 +71,8 @@ auto_ban:
 	}{
 		{AutoBanProbe4xxConfig{AutoBanRule: AutoBanRule{Mode: "on"}}, "mode"},
 		{AutoBanProbe4xxConfig{AutoBanRule: AutoBanRule{Action: "pow_only"}}, "action"},
+		{AutoBanProbe4xxConfig{AutoBanRule: AutoBanRule{Key: "ja4"}}, "key"},
+		{AutoBanProbe4xxConfig{AutoBanRule: AutoBanRule{Key: "ip_ja4"}}, "key"},
 		{AutoBanProbe4xxConfig{AutoBanRule: AutoBanRule{BanMinutes: AutoBanMaxBanMinutes + 1}}, "ban_minutes"},
 		{AutoBanProbe4xxConfig{Paths: 1}, "paths"},
 		{AutoBanProbe4xxConfig{Paths: AutoBanProbeMaxPaths + 1}, "paths"},
@@ -87,6 +90,17 @@ auto_ban:
 		}
 		if c.cfg.Running() {
 			t.Errorf("%+v: a mode that is no mode runs the rule", c.cfg)
+		}
+		if k := c.cfg.ResolvedKey(); k != AutoBanKeyIPAndJA4 && c.cfg.Key != AutoBanKeyIP {
+			t.Errorf("%+v: resolves to the key %q", c.cfg, k)
+		}
+	}
+	// The key: the default is the address and the fingerprint together and
+	// is written as nothing; the address alone is the one other value.
+	for key, want := range map[string]string{"": AutoBanKeyIPAndJA4, AutoBanKeyIPAndJA4: AutoBanKeyIPAndJA4, AutoBanKeyIP: AutoBanKeyIP} {
+		r := AutoBanRule{Key: key}
+		if got := r.ResolvedKey(); got != want || r.Check("probe_4xx") != nil {
+			t.Errorf("key %q: resolves to %q (want %q), Check says %v", key, got, want, r.Check("probe_4xx"))
 		}
 	}
 	if err := (AutoBanProbe4xxConfig{AutoBanRule: AutoBanRule{Mode: AutoBanBan, Action: RateChallengeCaptchaOnly, BanMinutes: 60}, Paths: 20, WindowMinutes: 10}).Check(); err != nil {

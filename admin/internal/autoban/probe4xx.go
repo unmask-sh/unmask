@@ -18,7 +18,9 @@ const Probe4xxID = "probe_4xx"
 
 // Probe4xx is the rule for a client working through a list of paths: it
 // counts, per client, the different paths the site answered 4xx for inside
-// a window, and names the client when they reach the number set.
+// a window, and names the client when they reach the number set.  A client
+// is what the engine hands it: an address and a fingerprint, or the address
+// alone (the rule's key); an IPv6 address is taken by its /64 (probeAddr).
 //
 // What it counts, and why each of the exceptions:
 //
