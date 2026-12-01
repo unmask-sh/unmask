@@ -12,6 +12,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [0.1.60-rc3] - 2026-12-02 (testing build)
+
+### Since rc2
+
+- BAN > Auto ban: a rule counts a client by its address and TLS fingerprint together, as rc2 did, or by the address alone -- the rule's "Counted per" setting (`auto_ban.probe_4xx.key`: `ip+ja4`, the default, or `ip`).
+
+- BAN > Auto ban leaves out what a page had the browser ask for -- a link followed from it, a frame it loads, any request with a Referer -- as the honeypot's ban does; rc2 counted those, so a page of links or frames to paths that are not there got the visitor who opened it banned.
+
 ## [0.1.60-rc2] - 2026-11-30 (testing build)
 
 ### Added
