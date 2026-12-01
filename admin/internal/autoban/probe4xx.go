@@ -50,21 +50,37 @@ const Probe4xxID = "probe_4xx"
 //     499.
 //   - Different paths, not answers: a page that asks one address again and
 //     again and is refused each time is one path.
-//   - Not what a page loads by itself.  A browser says what a request is for
-//     (Sec-Fetch-Dest); only a navigation, or a request that says nothing --
-//     which is every scanner, and an old browser -- is counted, and of the
-//     latter not the files a page is made of (staticExt) nor the few every
-//     client asks any site for (everyonesPaths).  A page with a dozen missing
-//     images is a dozen 404s nobody sent on purpose.
+//   - Not what a page had a browser send.  A path is a string anyone can put
+//     on a page: a frame for each of a dozen paths on a third party's site,
+//     a dozen links in a post on this one, a page's own missing images.  The
+//     browser that loads the page asks for them in its owner's name, and
+//     counted, that is a way to have any visitor banned -- by somebody who
+//     sent the site nothing -- or a dozen 404s nobody sent on purpose.  So a
+//     request counts only when no page can have been behind it: the browser
+//     says its user made it (Sec-Fetch-Site: none) or says nothing, it is
+//     not a subresource, and it carries no Referer.  That is the judgment
+//     the honeypot's ban makes of a trip (nginxlog.TripBannable), and a
+//     scanner sends none of these headers.
+//   - Of the requests that say nothing, not the files a page is made of
+//     (staticExt) nor the few every client asks any site for
+//     (everyonesPaths).  A browser that sends no Sec-Fetch-* -- an old one,
+//     or any on a site without HTTPS -- asks for a page's images that way,
+//     and a page can tell it to send no Referer.
 //
 // What it is not: a wall.  The rule catches the scanner that sends what its
 // library sends, which is nearly all of them.  One written against this rule
-// steps around it -- Sec-Fetch-Dest is the client's to write, the number is
-// there to stay under, and a client that shows a new TLS fingerprint with
-// every request is a new client each time (three fingerprints banned from one
-// address and the ban list takes the address: ban.escalateIP).  Each of those
-// errs towards the visitor on purpose: a gallery whose images moved is dozens
-// of 404s from one person, and an office is one address.
+// steps around it -- the headers are the client's to write, and a Referer is
+// enough; the number is there to stay under; and a client that shows a new
+// TLS fingerprint with every request is a new client each time (three
+// fingerprints banned from one address and the ban list takes the address:
+// ban.escalateIP).  Each of those errs towards the visitor on purpose: a
+// link on somebody's page is not the visitor's doing, a gallery whose images
+// moved is dozens of 404s from one person, and an office is one address.
+//
+// Nor is it proof against a page in one case, the one the honeypot's ban
+// has too: a browser that sends no Sec-Fetch-* headers, on a page that tells
+// it to send no Referer, asks for that page's links and frames as a scanner
+// would, and is counted.
 //
 // The count is the daemon's own and kept in memory: a restart forgets it,
 // which errs towards the client.
@@ -142,17 +158,6 @@ func probeReason(why string, named bool) bool {
 	return true
 }
 
-// probeDest: does a request with this Sec-Fetch-Dest count?  A navigation
-// does, and so does one that says nothing; what a page fetches for itself
-// does not.
-func probeDest(dest string) bool {
-	switch dest {
-	case "", "document", "frame", "iframe":
-		return true
-	}
-	return false
-}
-
 // staticExt: the extensions of the files a page is made of.  A request with
 // no Sec-Fetch-Dest (an old browser, a plain-HTTP page) for one of these is
 // taken for the page's own.
@@ -202,7 +207,7 @@ func probeAddr(ip string) string {
 func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding {
 	cfg := p.cfg()
 	if r.IP == "" || r.Monitor || !probeStatus(r.Status) || !probeReason(r.Why, cfg.CountNamedCrawlers) ||
-		!probeDest(r.FetchDest) || !probePath(r.Path) {
+		!nginxlog.TripBannable(r.FetchSite, r.FetchDest, r.RefHost) || !probePath(r.Path) {
 		return nil
 	}
 	need := cfg.ResolvedPaths()

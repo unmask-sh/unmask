@@ -365,6 +365,10 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 // types the URL or sends none of these headers: it is banned as before.  A
 // scanner that fakes a Referer escapes the ban and still meets the trap's
 // answer on every trip; that trade is the right way round.
+//
+// The automatic bans ask the same of every request they count
+// (autoban.Probe4xx): a dozen paths that are not there go on a page as
+// easily as one trap.
 func TripBannable(sfs, sfd, refHost string) bool {
 	switch sfs {
 	case "cross-site", "same-site", "same-origin":
@@ -1202,8 +1206,13 @@ type Request struct {
 	// grounds, LetPreview for a link preview the configuration checked by
 	// its network -- or "" for a request unmask answered itself.
 	Why string
-	// FetchDest: the request's Sec-Fetch-Dest ("" when it sent none).
+	// FetchSite, FetchDest, RefHost: the request's Sec-Fetch-Site and
+	// Sec-Fetch-Dest and the host its Referer names, each "" when it sent
+	// none.  Together they say whether a page could have had a browser send
+	// the request (TripBannable).
+	FetchSite string
 	FetchDest string
+	RefHost   string
 	// Monitor: the site is in monitor mode (nothing is enforced on it).
 	Monitor bool
 	// UA: the User-Agent, as logged.
@@ -1228,7 +1237,7 @@ func (p parsed) request() Request {
 		why = LetPreview
 	}
 	return Request{IP: p.ip, JA4: p.ja4, Site: p.site, Status: p.st, Path: p.lp, Why: why,
-		FetchDest: p.sfd, Monitor: p.observe, UA: p.ua}
+		FetchSite: p.sfs, FetchDest: p.sfd, RefHost: p.rh, Monitor: p.observe, UA: p.ua}
 }
 
 // onLine: called from the recv goroutine.  Just increments the

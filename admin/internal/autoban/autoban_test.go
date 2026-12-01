@@ -86,6 +86,47 @@ func (r *rig) walk(ip string, n int, prefix string) {
 	}
 }
 
+// A path is a string anyone can put on a page.  A page with a frame for each
+// of a dozen paths this site does not have, and the browser of whoever opens
+// it has made a scanner's requests in its owner's name: counted, that is a
+// way to have any visitor banned from the site, by somebody who never sent it
+// a request.  The rule counts none of them -- not on a location with no gate,
+// which such a request reaches without a pass, and not for a pass holder --
+// and bans a client that asks for the same paths by itself as before.
+func TestProbeCannotBeTurnedOnAVisitorByAPage(t *testing.T) {
+	const visitor, scanner = "203.0.113.7", "203.0.113.8"
+	for _, why := range []string{nginxlog.LetNoGate, nginxlog.LetAhead, nginxlog.LetCookie} {
+		for _, page := range []struct{ name, site, dest, refHost string }{
+			{"frames on another site's page", "cross-site", "iframe", "elsewhere.example"},
+			{"frames on a page that sends no Referer", "cross-site", "iframe", ""},
+			{"links followed from another site", "cross-site", "document", "elsewhere.example"},
+			{"links in a post on the site itself", "same-origin", "document", "shop.example.com"},
+			{"images in a post on the site itself, an old browser", "", "", "shop.example.com"},
+		} {
+			r := newRig(t, settings.AutoBanBan)
+			for i := 0; i < 3*settings.AutoBanProbeSeedPaths; i++ {
+				q := miss(visitor, fmt.Sprintf("/wp-content/plugins/p%d/readme.txt", i))
+				q.Why, q.FetchSite, q.FetchDest, q.RefHost = why, page.site, page.dest, page.refHost
+				r.e.Request(q)
+				r.clock.add(time.Second)
+			}
+			if trips := r.e.Trips("", 0); len(trips) != 0 || len(r.bans.placed) != 0 {
+				t.Errorf("why=%s, %s: the visitor was named (%d finding(s), %d ban(s))", why, page.name, len(trips), len(r.bans.placed))
+			}
+			// The same paths from a client that asks by itself: banned.
+			for i := 0; i < settings.AutoBanProbeSeedPaths; i++ {
+				q := miss(scanner, fmt.Sprintf("/wp-content/plugins/p%d/readme.txt", i))
+				q.Why = why
+				r.e.Request(q)
+				r.clock.add(time.Second)
+			}
+			if len(r.bans.placed) != 1 || r.bans.placed[0].ip != scanner {
+				t.Errorf("why=%s, after %s: the scanner's ban: %+v", why, page.name, r.bans.placed)
+			}
+		}
+	}
+}
+
 // The rule names a client at the number of different paths set, not before,
 // and the finding says what was counted.
 func TestProbeNamesAClientAtTheNumberOfPathsSet(t *testing.T) {
@@ -122,6 +163,14 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 	type vary func(*nginxlog.Request, int)
 	path := func(format string) vary {
 		return func(q *nginxlog.Request, i int) { q.Path = fmt.Sprintf(format, i) }
+	}
+	// from: the request's Sec-Fetch-Site, Sec-Fetch-Dest and the host its
+	// Referer names, as the line reports them.
+	from := func(site, dest, refHost, format string) vary {
+		return func(q *nginxlog.Request, i int) {
+			q.FetchSite, q.FetchDest, q.RefHost = site, dest, refHost
+			q.Path = fmt.Sprintf(format, i)
+		}
 	}
 	for _, c := range []struct {
 		name    string
@@ -160,13 +209,24 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 		{"a site in monitor mode, a pass holder", func(q *nginxlog.Request, i int) { q.Monitor = true; path("/q%d")(q, i) }, false, false},
 		{"replayed while the daemon was down", func(q *nginxlog.Request, i int) { q.Why = nginxlog.LetDown; path("/q%d")(q, i) }, false, false},
 
-		// What the request was for.
-		{"a navigation", func(q *nginxlog.Request, i int) { q.FetchDest = "document"; path("/q%d")(q, i) }, true, false},
-		{"a frame", func(q *nginxlog.Request, i int) { q.FetchDest = "iframe"; path("/q%d")(q, i) }, true, false},
-		{"a page's own fetch", func(q *nginxlog.Request, i int) { q.FetchDest = "empty"; path("/api/v%d")(q, i) }, false, false},
-		{"a page's images", func(q *nginxlog.Request, i int) { q.FetchDest = "image"; path("/img/bg%d")(q, i) }, false, false},
-		{"a page's styles", func(q *nginxlog.Request, i int) { q.FetchDest = "style"; path("/ext/%d")(q, i) }, false, false},
-		{"a page's scripts", func(q *nginxlog.Request, i int) { q.FetchDest = "script"; path("/js/%d")(q, i) }, false, false},
+		// Who was behind the request: the client itself...
+		{"an address typed into a browser", from("none", "document", "", "/q%d"), true, false},
+		{"a navigation that says no more than that", from("", "document", "", "/q%d"), true, false},
+		{"a program that says Sec-Fetch-Dest: empty and no more", from("", "empty", "", "/api/v%d"), true, false},
+		// ...or a page, which had a browser send it.
+		{"a link followed on the site's own page", from("same-origin", "document", "shop.example.com", "/q%d"), false, false},
+		{"a link followed from a sibling site", from("same-site", "document", "blog.example.com", "/q%d"), false, false},
+		{"a link followed from another site", from("cross-site", "document", "elsewhere.example", "/q%d"), false, false},
+		{"a link followed from a page that sends no Referer", from("cross-site", "document", "", "/q%d"), false, false},
+		{"frames on another site's page", from("cross-site", "iframe", "elsewhere.example", "/q%d"), false, false},
+		{"frames on a page that sends no Referer", from("cross-site", "iframe", "", "/q%d"), false, false},
+		{"a frame that says no more than that", from("", "iframe", "", "/q%d"), false, false},
+		{"a page's own fetch", from("same-origin", "empty", "shop.example.com", "/api/v%d"), false, false},
+		{"a page's images", from("", "image", "", "/img/bg%d"), false, false},
+		{"a page's styles", from("", "style", "", "/ext/%d"), false, false},
+		{"a page's scripts", from("", "script", "", "/js/%d"), false, false},
+		{"a Referer and no Sec-Fetch-*: an old browser on somebody's page", from("", "", "elsewhere.example", "/q%d"), false, false},
+		{"a Referer and no Sec-Fetch-*, naming the site itself", from("", "", "shop.example.com", "/q%d"), false, false},
 
 		// A browser that says nothing of what a request is for: the files a
 		// page is made of are still the page's.

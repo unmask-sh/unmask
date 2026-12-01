@@ -149,9 +149,11 @@ func (c AutoBanRule) Check(name string) error {
 // pass holder, a location with no gate, a path the site's own configuration
 // answers ahead of the gate.  What a client is, is the rule's Key.
 // Different paths, not answers: a page that asks one address again and again
-// and is refused each time is one path.  And not what a page loads by itself
-// -- images, styles, scripts, fonts -- nor the few files every client asks
-// any site for (autoban.Probe4xx has the lists).
+// and is refused each time is one path.  And not what a page had a browser
+// ask for -- its images, styles, scripts and fonts, a link followed from it,
+// a frame it loads: nobody gets a visitor banned by what they put on a page
+// -- nor the few files every client asks any site for (autoban.Probe4xx has
+// the reasons and the lists).
 type AutoBanProbe4xxConfig struct {
 	AutoBanRule `yaml:",inline"`
 	// Paths: how many different paths.  0 -> AutoBanProbeSeedPaths.
