@@ -817,7 +817,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
         <tbody>
           {{range $i, $r := .RLPaths}}
           <tr class="{{ if ge $i 10 }}cp-row-extra{{ end }}">
-            <td class="bcd-mono rl-path-cell cellpop url" data-path="{{$r.Path}}" data-site="{{$r.Site}}" data-scheme="{{$r.Scheme}}" data-port="{{$r.Port}}">{{ if and $r.Site (not $.Site) }}<span class="cp-site{{ if and $.GhostSites (index $.GhostSites $r.Site) }} cp-ghost{{ end }}">{{$r.Site}}</span>{{ end }}{{$r.Path}}</td>
+            <td class="bcd-mono cellpop url" data-path="{{$r.Path}}" data-site="{{$r.Site}}" data-scheme="{{$r.Scheme}}" data-port="{{$r.Port}}">{{ if and $r.Site (not $.Site) }}<span class="cp-site{{ if and $.GhostSites (index $.GhostSites $r.Site) }} cp-ghost{{ end }}">{{$r.Site}}</span>{{ end }}{{$r.Path}}</td>
             <td class="bcd-num">{{comma $r.Count}}</td>
           </tr>
           {{else}}
@@ -1593,59 +1593,6 @@ renderCountryChart('country-chart-all', typeof countriesAll !== 'undefined' ? co
   });
 })();
 
-// rate-limit hit path popover (= top 5 frequent queries per path)
-(function(){
-  const data = {{.RLPathQueriesJSON}};
-  if (!data) return;
-  const cells = document.querySelectorAll('.rl-path-cell');
-  if (!cells.length) return;
-  const pop = document.getElementById('help-popover');
-  if (!pop) return;
-  // each install carries its own pins Map, so even when two installs share the same pop element,
-  // each block's triggers stay managed by separate instances.  No state needed on primary itself
-  // (= in the clone-on-pin scheme primary handles hover only; pinned info lives on the clone DOM).
-  const pin = window.popoverPin.install(pop);
-  let timer = null;
-  function buildHtml(path, list){
-    let html = '<div style="font-weight:700;margin-bottom:.3rem;font-family:ui-monospace,Menlo,monospace">' + path + '</div>';
-    html += '<div style="font-size:.78rem;color:#64748b;margin-bottom:.3rem">top ' + list.length + ' frequent queries</div>';
-    html += list.map(function(r){
-      return '<div style="display:flex;gap:.6rem;margin:.15rem 0;font-size:.82rem">' +
-        '<code style="flex:1;background:#f1f5f9;padding:0 .25em;border-radius:.15rem;font-family:ui-monospace,Menlo,monospace;word-break:break-all">?' + r.Query + '</code>' +
-        '<span style="font-variant-numeric:tabular-nums;font-weight:600">' + r.Count.toLocaleString() + '</span>' +
-        '</div>';
-    }).join('');
-    return html;
-  }
-  cells.forEach(function(cell){
-    const path = cell.dataset.path;
-    const list = data[path] || [];
-    if (!list.length) return;
-    // A cell that also carries the URL popover is handled entirely by that
-    // block, which folds this breakdown into the same popover: two popovers
-    // fighting over one click is worse than either alone, and the operator
-    // wants the address and the queries together anyway.
-    if (cell.classList.contains('cellpop')) return;
-    cell.style.cursor = 'help';
-    cell.style.textDecoration = 'underline dotted #94a3b8';
-    cell.addEventListener('mouseenter', function(e){
-      clearTimeout(timer);
-      if (pin.hasPinFor(cell)) return;
-      const x = e.clientX + window.scrollX;
-      const y = e.clientY + window.scrollY;
-      timer = setTimeout(function(){ pin.showHover(buildHtml(path, list), x, y, cell); }, 150);
-    });
-    cell.addEventListener('mouseleave', function(){ clearTimeout(timer); pin.hideHover(); });
-    cell.addEventListener('click', function(e){
-      e.preventDefault();
-      const x = e.clientX + window.scrollX;
-      const y = e.clientY + window.scrollY;
-      clearTimeout(timer);
-      pin.handleClick(buildHtml(path, list), x, y, cell);
-    });
-  });
-})();
-
 // live tail has been folded into the bot hunt tab (= /admin/hunt/).  Not handled here.
 
 // IP popover (rDNS + family).
@@ -1773,9 +1720,9 @@ renderCountryChart('country-chart-all', typeof countriesAll !== 'undefined' ? co
     var portStr = (port > 0 && port !== 80 && port !== 443) ? ':' + port : '';
     return scheme + '://' + site + portStr + val;
   }
-  // Top query strings per path, for the rate-limit ranking.  Same source the
-  // block above reads; rendered here with esc() because a query string is
-  // client-supplied text that ends up inside innerHTML.
+  // Top query strings per path, for the rate-limit ranking.  Through esc():
+  // a path and a query string are client-supplied text, and this ends up
+  // inside innerHTML.
   var rlQueries = {{.RLPathQueriesJSON}} || {};
   function queryHTML(path){
     var list = rlQueries[path];
