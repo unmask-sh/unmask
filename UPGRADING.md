@@ -124,6 +124,16 @@ render.
   User-Agent**, as nginx logged it.  A crawler names itself well within
   that.  A client that names one only further in is no longer counted as
   that crawler, and a honeypot trip by it bans it.
+- **The honeypot bans a request that says nothing of where it came from,
+  and no other.**  A trip a page caused has banned nobody since 0.1.53.  A
+  trip the browser says its user started -- a typed address, a bookmark, a
+  link opened from a mail or chat app, whatever those redirect to -- now
+  bans nobody either: a link to a trap got whoever opened it banned.  Every
+  trip is answered as the trap says, as before.  What you may notice: a
+  scanner that drives a real browser, or sends a browser's `Sec-Fetch-Site`
+  header, is no longer banned by a trap; and opening a trap's URL in your
+  own browser to try it bans nobody -- request it with `curl`.  In effect
+  as soon as the package has restarted the daemon.
 - **Settings keys: one new, optional.**  `auto_ban` holds the rules of BAN >
   Auto ban, which ban a client by themselves from what the access log shows.
   The first, `auto_ban.probe_4xx`, bans one that asks for many different

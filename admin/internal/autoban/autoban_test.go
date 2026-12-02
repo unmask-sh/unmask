@@ -86,13 +86,14 @@ func (r *rig) walk(ip string, n int, prefix string) {
 	}
 }
 
-// A path is a string anyone can put on a page.  A page with a frame for each
-// of a dozen paths this site does not have, and the browser of whoever opens
-// it has made a scanner's requests in its owner's name: counted, that is a
-// way to have any visitor banned from the site, by somebody who never sent it
-// a request.  The rule counts none of them -- not on a location with no gate,
-// which such a request reaches without a pass, and not for a pass holder --
-// and bans a client that asks for the same paths by itself as before.
+// A path is a string anyone can put on a page, or behind a link.  A page with
+// a frame for each of a dozen paths this site does not have, or a dozen links
+// sent to someone, and the browser of whoever opens them has made a scanner's
+// requests in its owner's name: counted, that is a way to have any visitor
+// banned from the site, by somebody who never sent it a request.  The rule
+// counts none of them -- not on a location with no gate, which such a request
+// reaches without a pass, and not for a pass holder -- and bans a client that
+// asks for the same paths by itself as before.
 func TestProbeCannotBeTurnedOnAVisitorByAPage(t *testing.T) {
 	const visitor, scanner = "203.0.113.7", "203.0.113.8"
 	for _, why := range []string{nginxlog.LetNoGate, nginxlog.LetAhead, nginxlog.LetCookie} {
@@ -102,6 +103,7 @@ func TestProbeCannotBeTurnedOnAVisitorByAPage(t *testing.T) {
 			{"links followed from another site", "cross-site", "document", "elsewhere.example"},
 			{"links in a post on the site itself", "same-origin", "document", "shop.example.com"},
 			{"images in a post on the site itself, an old browser", "", "", "shop.example.com"},
+			{"links sent to the visitor, opened from a mail or chat app", "none", "document", ""},
 		} {
 			r := newRig(t, settings.AutoBanBan)
 			for i := 0; i < 3*settings.AutoBanProbeSeedPaths; i++ {
@@ -209,11 +211,13 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 		{"a site in monitor mode, a pass holder", func(q *nginxlog.Request, i int) { q.Monitor = true; path("/q%d")(q, i) }, false, false},
 		{"replayed while the daemon was down", func(q *nginxlog.Request, i int) { q.Why = nginxlog.LetDown; path("/q%d")(q, i) }, false, false},
 
-		// Who was behind the request: the client itself...
-		{"an address typed into a browser", from("none", "document", "", "/q%d"), true, false},
+		// Who was behind the request: a client that says nothing of it...
 		{"a navigation that says no more than that", from("", "document", "", "/q%d"), true, false},
 		{"a program that says Sec-Fetch-Dest: empty and no more", from("", "empty", "", "/api/v%d"), true, false},
-		// ...or a page, which had a browser send it.
+		// ...or a browser that says it sent it for its user, which is what a
+		// link sent to someone and opened from a mail or chat app says...
+		{"an address its user opened: typed, a bookmark, a link from a mail or chat app", from("none", "document", "", "/q%d"), false, false},
+		// ...or for a page.
 		{"a link followed on the site's own page", from("same-origin", "document", "shop.example.com", "/q%d"), false, false},
 		{"a link followed from a sibling site", from("same-site", "document", "blog.example.com", "/q%d"), false, false},
 		{"a link followed from another site", from("cross-site", "document", "elsewhere.example", "/q%d"), false, false},

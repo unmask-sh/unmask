@@ -2,7 +2,11 @@ package nginxlog
 
 import "testing"
 
-// A honeypot trip bans its client only when nothing says a page caused it.
+// A honeypot trip bans its client only when it says nothing of where it
+// came from: no page (a subresource, a navigation from one, a Referer), and
+// no browser saying its user started it (Sec-Fetch-Site: none -- a typed
+// address carries it, and so does a link opened from a mail or chat app, a
+// bookmark, a QR code, and whatever those redirect to).
 func TestTripBannable(t *testing.T) {
 	cases := []struct {
 		sfs, sfd, rh string
@@ -10,8 +14,11 @@ func TestTripBannable(t *testing.T) {
 		why          string
 	}{
 		{"", "", "", true, "a scanner sends none of the headers"},
-		{"none", "document", "", true, "a URL typed into a browser"},
-		{"none", "empty", "", true, "a fetch from a script on no page"},
+		{"", "document", "", true, "a client that says document and no more"},
+		{"", "empty", "", true, "a program that says empty and no more"},
+		{"bogus", "", "", true, "a value no browser sends counts as no header (forward-auth reads it raw; nginx's map lets only the four through)"},
+		{"none", "document", "", false, "an address its user opened: typed, a bookmark, a link from a mail or chat app, a redirect after any of those"},
+		{"none", "empty", "", false, "a fetch the browser says its user started"},
 		{"cross-site", "image", "", false, "an <img> on a third party's page"},
 		{"cross-site", "document", "", false, "a link clicked on another site"},
 		{"same-origin", "document", "", false, "a link in a post on this site"},
@@ -40,6 +47,19 @@ func TestParseTripFields(t *testing.T) {
 	}
 	if r.honeypotBanAllowed(p) {
 		t.Error("a cross-site image trip was allowed to ban")
+	}
+	// A trap URL behind a link someone was sent, opened from a mail or chat
+	// app: the browser says its user started the navigation, and nothing
+	// more -- no Referer -- as nginx logs it.
+	sent, ok := r.parse("1700000000.123 site=example.com kind= fc=0 hp=1 ip=203.0.113.9 ja4=t13d1516h2_8daaf6152771_b0da82dd1658 hpuri=/wp-login.php bp=0 scheme=https cr=- pv=0 sb=0 sfs=none sfd=document rh= ua=Mozilla/5.0 (X11) Gecko")
+	if !ok {
+		t.Fatal("line of a trip its user opened did not parse")
+	}
+	if sent.sfs != "none" || sent.sfd != "document" || sent.rh != "" {
+		t.Errorf("a trip its user opened: sfs=%q sfd=%q rh=%q", sent.sfs, sent.sfd, sent.rh)
+	}
+	if r.honeypotBanAllowed(sent) {
+		t.Error("a trip its user opened (a link from a mail or chat app) was allowed to ban")
 	}
 	old, ok := r.parse("1700000000.123 site=example.com kind= fc=0 hp=1 ip=203.0.113.9 ja4=- hpuri=/?q=%27 bp=0 scheme=https cr=- pv=0 sb=0 ua=curl/8.0")
 	if !ok {

@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Security
+
+- (2026-12-02) **A link to a honeypot URL no longer bans whoever opens it.**  0.1.53 stopped banning a trip a page caused. A link opened from a mail or chat app, or one redirecting to a trap, still got its opener banned for a day: it arrives as a navigation the user started. Such a trip now bans nobody; a scanner's bare request is banned as before.
+
 ## [0.1.60-rc3] - 2026-12-02 (testing build)
 
 ### Since rc2

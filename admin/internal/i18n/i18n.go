@@ -2701,7 +2701,7 @@ var dict = map[Lang]map[string]string{
 
 		"settings.honeypot.h":              "honeypot のパス",
 		"settings.honeypot.action_h":       "honeypot 踏み時の default 挙動",
-		"settings.honeypot.action_help":    "<strong>動作</strong>: honeypot path を踏んだ client (IP + JA4) は BAN list に入り、以降のアクセスは page を問わず、下で選んだ chain で gate される (default <code>pow_then_captcha</code> = PoW と CAPTCHA の両方が必要)。<code>deny</code> なら即 403。BAN の有効期間は下の TTL 設定に従う。<br><br>BAN は通過 cookie より優先されるため、BAN が有効な間は challenge を解いても次のアクセスで再び gate される。",
+		"settings.honeypot.action_help":    "<strong>動作</strong>: honeypot path を踏んだ client (IP + JA4) は BAN list に入り、以降のアクセスは page を問わず、下で選んだ chain で gate される (default <code>pow_then_captcha</code> = PoW と CAPTCHA の両方が必要)。<code>deny</code> なら即 403。BAN の有効期間は下の TTL 設定に従う。<br><br>BAN は通過 cookie より優先されるため、BAN が有効な間は challenge を解いても次のアクセスで再び gate される。<br><br>BAN されるのは、どこから来たかを何も言わない request (scanner の script の形) だけ。browser が「page のために出した」(page の画像や link) または「利用者が開いた」(打ち込んだ address、bookmark、mail や chat の app から開いた link) と言う request は、同じ応答を返すが BAN しない。page を見せたり link を送ったりするだけで、訪問者を BAN させられないようにするため。BAN を確かめるときは browser ではなく <code>curl</code> などで罠の path を request する。",
 		"settings.bans.manual_action_h":    "手動 BAN の default 挙動",
 		"settings.bans.manual_action_help": "admin が <strong>BAN 管理ページ、または bot ハントの BAN ボタン</strong> で追加した entry に適用される action です。default は <code>captcha_only</code> です (誤判定の救済。人間なら CAPTCHA で通れます)。<strong>絶対に deny</strong> が必要な entry は、bans page の個別 entry で <code>deny</code> を指定します (per-row override)。",
 		"settings.honeypot.desc": `<strong>自社が運用していない</strong> CMS / 管理 path (例: WP 非運用 site の <code>/wp-login.php</code>) を trap として登録します。正規の user が踏むことは絶対に無いので、hit = bot scanner 確定として扱います。<br>
@@ -3123,7 +3123,7 @@ var dict = map[Lang]map[string]string{
 		"autoban.no_log":                 "アクセスログの読み取りが無効です (config.yml の nginx_log)。規則はログを数えるので、この状態では何も数えません。",
 		"autoban.no_status":              "nginx のログにまだ応答の status がありません。この版が描画した設定を nginx が読み込む (reload) と、数え始めます。",
 		"autoban.rule.probe_4xx.name":    "存在しない path を次々に試すアドレス",
-		"autoban.rule.probe_4xx.desc":    "サイトが 400・403・404・405・410 を返した path を、短い時間にいくつも要求したアドレスを BAN します。一覧を順に試すスキャナーの形です。数えるのはサイト自身が答えたリクエストだけで、unmask の確認ページは数えません。通過 cookie の無い相手は確認を置いた場所ではいつも確認ページになるので、そこでは何も溜まりません。当たるのは、サイトまで届いた相手です: 通過 cookie を持つ相手、確認を置いていない location への要求、nginx の設定が確認より先に答える path (return 404 や deny の指定)。ページがブラウザに出させた要求 (ページの画像・CSS・script・font、ページのリンクをたどった要求、ページが読み込む frame。Referer の付いた要求はこれとして扱います)、robots.txt や favicon.ico のようにどのサイトにも来る要求、バイパスの IP とパス、範囲で確かめたクローラー、監視モードのサイトは数えません。",
+		"autoban.rule.probe_4xx.desc":    "サイトが 400・403・404・405・410 を返した path を、短い時間にいくつも要求したアドレスを BAN します。一覧を順に試すスキャナーの形です。数えるのはサイト自身が答えたリクエストだけで、unmask の確認ページは数えません。通過 cookie の無い相手は確認を置いた場所ではいつも確認ページになるので、そこでは何も溜まりません。当たるのは、サイトまで届いた相手です: 通過 cookie を持つ相手、確認を置いていない location への要求、nginx の設定が確認より先に答える path (return 404 や deny の指定)。ブラウザが出した要求 (ページが出させたもの = ページの画像・CSS・script・font、ページのリンクをたどった要求、ページが読み込む frame。Referer の付いた要求もこれとして扱います。利用者が開いたもの = 打ち込んだアドレス、ブックマーク、メールやチャットのアプリから開いたリンク)、robots.txt や favicon.ico のようにどのサイトにも来る要求、バイパスの IP とパス、範囲で確かめたクローラー、監視モードのサイトは数えません。",
 		"autoban.mode":                   "動作",
 		"autoban.mode.off":               "無効",
 		"autoban.mode.observe":           "観察",
@@ -3133,7 +3133,7 @@ var dict = map[Lang]map[string]string{
 		"autoban.probe.window":           "種類を",
 		"autoban.probe.window_unit":      "分のうちに",
 		"autoban.minutes":                "分",
-		"autoban.probe.paths_help":       "同じ path を何度要求しても 1 種類です。ページが出させた要求を数えないのは、無い path へのリンクや frame を並べたページを見せるだけで、訪問者を BAN させられないようにするためです。Referer を付けて来るスキャナーも、一緒に数から外れます。",
+		"autoban.probe.paths_help":       "同じ path を何度要求しても 1 種類です。ブラウザが出した要求 (ページが出させたもの、利用者が開いたもの) を数えないのは、無い path へのリンクや frame を並べたページを見せたり、そのリンクを送ったりするだけで、訪問者を BAN させられないようにするためです。Referer やブラウザの Sec-Fetch-Site を付けて来るスキャナーも、一緒に数から外れます。",
 		"autoban.key":                    "数える単位",
 		"autoban.key.ip_ja4":             "IP アドレス + TLS の指紋 (JA4)",
 		"autoban.key.ip":                 "IP アドレスだけ",
@@ -5787,7 +5787,7 @@ If neither matches, the Operating mode tab decides (default: a transparent PoW f
 
 		"settings.honeypot.h":              "Honeypot paths",
 		"settings.honeypot.action_h":       "Honeypot trip default action",
-		"settings.honeypot.action_help":    "<strong>Behavior</strong>: a client (IP + JA4) that trips a honeypot path is added to the BAN list, and every subsequent request — any page — is gated by the chain selected below (default <code>pow_then_captcha</code> = both PoW and CAPTCHA required). <code>deny</code> rejects with 403 instead. The ban's lifetime follows the TTL setting below.<br><br>Bans take precedence over pass cookies, so while the ban is live the client is gated again on the next request even after solving a challenge.",
+		"settings.honeypot.action_help":    "<strong>Behavior</strong>: a client (IP + JA4) that trips a honeypot path is added to the BAN list, and every subsequent request — any page — is gated by the chain selected below (default <code>pow_then_captcha</code> = both PoW and CAPTCHA required). <code>deny</code> rejects with 403 instead. The ban's lifetime follows the TTL setting below.<br><br>Bans take precedence over pass cookies, so while the ban is live the client is gated again on the next request even after solving a challenge.<br><br>A trip bans only when the request says nothing of where it came from, as a scanner's script does. One a browser says it sent — for a page (an image or a link on it) or for its user (a typed address, a bookmark, a link opened from a mail or chat app) — gets the same answer and bans nobody: otherwise anyone could get a visitor banned by showing them a page or sending them a link. To see a ban, request a trap with a tool such as <code>curl</code>, not from a browser.",
 		"settings.bans.manual_action_h":    "Manual BAN default action",
 		"settings.bans.manual_action_help": "Applied to entries the operator added manually <strong>via the BAN management page or the BAN button on bot hunt</strong>. Default is <code>captcha_only</code> (= human recovers via the captcha when a manual ban is a false positive). Pick <code>deny</code> per row on the bans page when the operator is certain.",
 		"settings.honeypot.desc": `Register CMS / admin paths your site <strong>does NOT run</strong> (e.g. <code>/wp-login.php</code> on a non-WP site) as traps.  Legitimate users will never hit them, so any match is a confirmed bot scanner.<br>
@@ -6198,7 +6198,7 @@ where <code>&lt;site-id&gt;</code> is any <code>[a-z0-9-]{1,32}</code>. Omit to 
 		"autoban.no_log":                 "The access-log reader is off (nginx_log in config.yml). The rules count what the log reports, so nothing is counted.",
 		"autoban.no_status":              "nginx's log lines carry no status yet. The rule starts counting once nginx has loaded the configuration this version renders (a reload).",
 		"autoban.rule.probe_4xx.name":    "An address trying paths that are not there",
-		"autoban.rule.probe_4xx.desc":    "Bans an address that asks for many different paths the site answers 400, 403, 404, 405 or 410 for in a short time: the shape of a scanner working through a list. Only requests the site itself answered are counted, never unmask's own challenge page. A client without a pass is shown the challenge wherever there is one, so it collects nothing there; this reaches the clients that got as far as the site: a pass holder, a request to a location with no challenge on it, a path nginx's own configuration answers ahead of the challenge (a return 404, a deny rule). Not counted: what a page had the browser ask for (its images, CSS, scripts and fonts, a link followed from it, a frame it loads; a request with a Referer is taken for one of these), requests every site gets such as robots.txt and favicon.ico, bypass addresses and paths, crawlers checked by their vendor's ranges, and sites in monitor mode.",
+		"autoban.rule.probe_4xx.desc":    "Bans an address that asks for many different paths the site answers 400, 403, 404, 405 or 410 for in a short time: the shape of a scanner working through a list. Only requests the site itself answered are counted, never unmask's own challenge page. A client without a pass is shown the challenge wherever there is one, so it collects nothing there; this reaches the clients that got as far as the site: a pass holder, a request to a location with no challenge on it, a path nginx's own configuration answers ahead of the challenge (a return 404, a deny rule). Not counted: what a browser says it asked for, for a page (its images, CSS, scripts and fonts, a link followed from it, a frame it loads; a request with a Referer is taken for one of these) or for its user (a typed address, a bookmark, a link opened from a mail or chat app); requests every site gets such as robots.txt and favicon.ico; bypass addresses and paths; crawlers checked by their vendor's ranges; and sites in monitor mode.",
 		"autoban.mode":                   "Mode",
 		"autoban.mode.off":               "Off",
 		"autoban.mode.observe":           "Observe",
@@ -6208,7 +6208,7 @@ where <code>&lt;site-id&gt;</code> is any <code>[a-z0-9-]{1,32}</code>. Omit to 
 		"autoban.probe.window":           "paths, within",
 		"autoban.probe.window_unit":      "minutes",
 		"autoban.minutes":                "minutes",
-		"autoban.probe.paths_help":       "One path asked for many times is one path. What a page had the browser ask for is left out so that nobody gets a visitor banned by putting links or frames to paths that are not there on a page. A scanner that sends a Referer is left out with them.",
+		"autoban.probe.paths_help":       "One path asked for many times is one path. What a browser asked for, for a page or for its user, is left out so that nobody gets a visitor banned by putting links or frames to paths that are not there on a page, or by sending them such links. A scanner that sends a Referer, or a browser's Sec-Fetch-Site, is left out with them.",
 		"autoban.key":                    "Counted per",
 		"autoban.key.ip_ja4":             "IP address + TLS fingerprint (JA4)",
 		"autoban.key.ip":                 "IP address alone",

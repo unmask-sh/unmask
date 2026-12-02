@@ -356,22 +356,36 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 //
 // A trap URL is a string anyone can put on a page: an <img src> on a third
 // party's site, a link in a forum post on this one.  The browser that loads
-// such a page then trips the trap on its owner's behalf, and until now that
-// banned the owner -- a cross-site denial of service against any visitor
-// the attacker could get to view a page, with no way out, since a ban
-// precedes every cookie.  So a trip that a page could have caused -- a
-// subresource fetch, or a navigation that arrived from somewhere (any
-// Sec-Fetch-Site but "none", or a Referer at all) -- bans nobody.  A scanner
-// types the URL or sends none of these headers: it is banned as before.  A
-// scanner that fakes a Referer escapes the ban and still meets the trap's
-// answer on every trip; that trade is the right way round.
+// such a page then trips the trap on its owner's behalf, and that banned the
+// owner -- a denial of service against any visitor the attacker could get to
+// view a page, with no way out, since a ban precedes every cookie.  So a
+// trip a page could have caused -- a subresource fetch, a navigation from a
+// page (Sec-Fetch-Site same-origin, same-site or cross-site), any request
+// with a Referer -- bans nobody.
+//
+// Nor does a trip the browser says its user started (Sec-Fetch-Site: none).
+// A typed address carries that, and so does a link opened from a mail or
+// chat app, a bookmark, a QR code -- and the browser keeps it through
+// redirects, so a link to any address that redirects to a trap arrives so
+// too.  Banned, that was the same denial of service with a link for a page:
+// whoever opened the link was banned for a day.
+//
+// What is banned is a trip that says nothing of where it came from: no
+// Sec-Fetch-Site (anything but the four values a browser sends counts as no
+// header: forward-auth reads it raw, and nginx's map lets only those four
+// through), no Referer, and not a subresource -- a scanner's script.  A
+// browser that sends no Sec-Fetch-* headers -- an old one, or any on a site
+// without HTTPS, the only sites browsers send them to -- looks the same and
+// is banned as before.  A scanner that fakes a Referer or a browser's
+// headers, or drives a real browser, escapes the ban and still meets the
+// trap's answer on every trip; that trade is the right way round.
 //
 // The automatic bans ask the same of every request they count
-// (autoban.Probe4xx): a dozen paths that are not there go on a page as
-// easily as one trap.
+// (autoban.Probe4xx): a dozen paths that are not there go on a page, or
+// behind a dozen links, as easily as one trap.
 func TripBannable(sfs, sfd, refHost string) bool {
 	switch sfs {
-	case "cross-site", "same-site", "same-origin":
+	case "none", "same-origin", "same-site", "cross-site":
 		return false
 	}
 	switch sfd {
@@ -1208,8 +1222,8 @@ type Request struct {
 	Why string
 	// FetchSite, FetchDest, RefHost: the request's Sec-Fetch-Site and
 	// Sec-Fetch-Dest and the host its Referer names, each "" when it sent
-	// none.  Together they say whether a page could have had a browser send
-	// the request (TripBannable).
+	// none.  Together they say whether a browser says it sent the request,
+	// for a page or for its user (TripBannable).
 	FetchSite string
 	FetchDest string
 	RefHost   string

@@ -50,17 +50,19 @@ const Probe4xxID = "probe_4xx"
 //     499.
 //   - Different paths, not answers: a page that asks one address again and
 //     again and is refused each time is one path.
-//   - Not what a page had a browser send.  A path is a string anyone can put
-//     on a page: a frame for each of a dozen paths on a third party's site,
-//     a dozen links in a post on this one, a page's own missing images.  The
-//     browser that loads the page asks for them in its owner's name, and
-//     counted, that is a way to have any visitor banned -- by somebody who
-//     sent the site nothing -- or a dozen 404s nobody sent on purpose.  So a
-//     request counts only when no page can have been behind it: the browser
-//     says its user made it (Sec-Fetch-Site: none) or says nothing, it is
-//     not a subresource, and it carries no Referer.  That is the judgment
-//     the honeypot's ban makes of a trip (nginxlog.TripBannable), and a
-//     scanner sends none of these headers.
+//   - Not what a browser says it sent.  A path is a string anyone can put
+//     on a page -- a frame for each of a dozen paths on a third party's
+//     site, a dozen links in a post on this one, a page's own missing
+//     images -- or behind a link sent to somebody.  The browser that opens
+//     them asks for them in its owner's name, and counted, that is a way to
+//     have any visitor banned by somebody who sent the site nothing, or a
+//     dozen 404s nobody sent on purpose.  So a request counts only when it
+//     says nothing of where it came from: no Sec-Fetch-Site (a page's
+//     request carries one, and so does an address the browser's user
+//     opened -- typed, a bookmark, a link from a mail or chat app), no
+//     Referer, not a subresource.  That is the judgment the honeypot's ban
+//     makes of a trip (nginxlog.TripBannable), and a scanner's script sends
+//     none of these headers.
 //   - Of the requests that say nothing, not the files a page is made of
 //     (staticExt) nor the few every client asks any site for
 //     (everyonesPaths).  A browser that sends no Sec-Fetch-* -- an old one,
@@ -69,18 +71,21 @@ const Probe4xxID = "probe_4xx"
 //
 // What it is not: a wall.  The rule catches the scanner that sends what its
 // library sends, which is nearly all of them.  One written against this rule
-// steps around it -- the headers are the client's to write, and a Referer is
-// enough; the number is there to stay under; and a client that shows a new
-// TLS fingerprint with every request is a new client each time (three
-// fingerprints banned from one address and the ban list takes the address:
-// ban.escalateIP).  Each of those errs towards the visitor on purpose: a
-// link on somebody's page is not the visitor's doing, a gallery whose images
-// moved is dozens of 404s from one person, and an office is one address.
+// steps around it -- the headers are the client's to write, and a Referer,
+// or a browser's Sec-Fetch-Site, is enough; the number is there to stay
+// under; and a client that shows a new TLS fingerprint with every request is
+// a new client each time (three fingerprints banned from one address and the
+// ban list takes the address: ban.escalateIP).  Each of those errs towards
+// the visitor on purpose: a link on somebody's page, or one somebody sent, is
+// not the visitor's doing, a gallery whose images moved is dozens of 404s
+// from one person, and an office is one address.
 //
-// Nor is it proof against a page in one case, the one the honeypot's ban
-// has too: a browser that sends no Sec-Fetch-* headers, on a page that tells
-// it to send no Referer, asks for that page's links and frames as a scanner
-// would, and is counted.
+// Nor is it proof against a browser in one case, the one the honeypot's ban
+// has too: a browser that sends no Sec-Fetch-* headers (an old one, or any
+// on a site without HTTPS).  What it asks for from a page that tells it to
+// send no Referer -- that page's links and frames -- and an address its user
+// opened from outside any page reach the site as a scanner's request does,
+// and are counted.
 //
 // The count is the daemon's own and kept in memory: a restart forgets it,
 // which errs towards the client.
