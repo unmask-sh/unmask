@@ -12,7 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.60-rc4] - 2026-12-02 (testing build)
+
+### Since rc3
+
+- BAN > Auto ban leaves out a request the browser says its user started -- a typed address, a bookmark, a link opened from a mail or chat app -- as the honeypot's ban does from this build on; rc3 counted those, so links to paths that are not there, sent to a visitor, got them banned.
 
 ### Security
 
