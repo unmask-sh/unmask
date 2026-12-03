@@ -1,6 +1,11 @@
 {
-  "latest": "0.1.59",
+  "latest": "0.1.60",
   "releases": [
+    {
+      "version": "0.1.60",
+      "date": "2026-12-03",
+      "notes": "0.1.60 can ban by itself. BAN > Auto ban holds rules that ban with no one looking; the first bans a client that works through paths the site has not got -- ten different paths answered 400, 403, 404, 405 or 410 within five minutes ban it for ten. It is off by default, Observe lists whom it would ban, and it counts a client by its address and TLS fingerprint or by its address alone. Neither the rule nor the honeypot bans a request a browser says a page made or its user started, so a link to a trap or to missing paths, put on a page or sent in a message, gets nobody banned. A form post with a long Referer, and with Privacy Pass on a request under a long Host, no longer gets past the challenge: an answer whose header outgrew nginx's buffer was taken for a daemon that is down. Fail-open now replays a request only for a daemon nginx could not reach, and the daemon answers 500 for a handler that fails. One solved challenge yields one rebind budget, a rate-limit zone counts a path however the request spells it, a site's own limit_req no longer lets a client past a rewrite challenge, a ban on an IPv4 address holds on its ::ffff: spelling, a long User-Agent no longer stalls the access-log reader, and the package scripts no longer write through links. On MariaDB the access-log counters and the hourly rollup no longer stop at a long value. A ban placed during a schema update is kept until it is written, a site's settings forms merge with a save made meanwhile, a long site name no longer makes nginx refuse the configuration, and the module's loader is never put inside a stream block. Restart nginx after upgrading; UPGRADING.md lists the rest."
+    },
     {
       "version": "0.1.59",
       "date": "2026-11-26",

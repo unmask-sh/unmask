@@ -12,44 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [0.1.60-rc4] - 2026-12-02 (testing build)
-
-### Since rc3
-
-- BAN > Auto ban leaves out a request the browser says its user started -- a typed address, a bookmark, a link opened from a mail or chat app -- as the honeypot's ban does from this build on; rc3 counted those, so links to paths that are not there, sent to a visitor, got them banned.
-
-### Security
-
-- (2026-12-02) **A link to a honeypot URL no longer bans whoever opens it.**  0.1.53 stopped banning a trip a page caused. A link opened from a mail or chat app, or one redirecting to a trap, still got its opener banned for a day: it arrives as a navigation the user started. Such a trip now bans nobody; a scanner's bare request is banned as before.
-
-## [0.1.60-rc3] - 2026-12-02 (testing build)
-
-### Since rc2
-
-- BAN > Auto ban: a rule counts a client by its address and TLS fingerprint together, as rc2 did, or by the address alone -- the rule's "Counted per" setting (`auto_ban.probe_4xx.key`: `ip+ja4`, the default, or `ip`).
-
-- BAN > Auto ban leaves out what a page had the browser ask for -- a link followed from it, a frame it loads, any request with a Referer -- as the honeypot's ban does; rc2 counted those, so a page of links or frames to paths that are not there got the visitor who opened it banned.
-
-## [0.1.60-rc2] - 2026-11-30 (testing build)
+## [0.1.60] - 2026-12-03
 
 ### Added
-
 - (2026-11-30) **Automatic bans: an address working through paths that are not there.**  BAN > Auto ban holds rules that ban by themselves. The first counts, per client, the different paths the site answered 400, 403, 404, 405 or 410 for: ten in five minutes bans for ten. Off by default; Observe only lists whom it would ban. The challenge page is never counted. Needs the new nginx configuration.
 
-### Security
-
-- (2026-11-30) **A form post with a long Referer no longer gets past the challenge.**  A refused post is redirected to the page it came from. With a Referer of about 4 KB that answer's header outgrew the buffer nginx reads it into; nginx answered 502, unmask took that for a daemon that is down, and the post reached the site. Since 0.1.53. A longer Referer now gets the challenge.
-
-- (2026-11-30) **With Privacy Pass on, a long Host no longer gets a request past the challenge.**  The challenge page offers a token challenge that carries the request's Host, once per issuer. Under a Host of about 3 KB that header outgrew nginx's buffer, with the result above, for a GET too. Such a Host now gets the challenge without the offer. Privacy Pass is off by default.
-
-- (2026-11-30) **Fail-open replays a request only for a daemon nginx could not reach.**  nginx answers 502 for a daemon that is down and for an answer it could not use, and both were replayed unchallenged. The render now tells them apart -- by the connection from nginx 1.15.7, by the bytes received from 1.11.4 -- and answers 502 for a daemon it reached. Takes effect when nginx reloads.
-
-- (2026-11-30) **The daemon answers 500 for a handler that fails, and sends no header nginx cannot read.**  A handler that panicked closed its connection with no answer, which nginx reports as 502 -- on the challenge route, the daemon-down replay. Every route now answers 500 instead, and a response header past nginx's default buffer is replaced by a 500 and logged.
-
-## [0.1.60-rc1] - 2026-11-27 (testing build)
-
 ### Fixed
-
 - (2026-11-27) **On MariaDB, a preview fetcher's request no longer stops the access-log counters.**  The crawler tables kept a category in 16 characters and `notification-preview` is 20: MariaDB refused it, and with it the minute's whole write, which was retried with the same row for good -- no per-minute counter moved again until a restart. Migration 0054 widens the three columns. SQLite was not affected.
 
 - (2026-11-27) **On MariaDB, a long rule name no longer stops the hourly rollup.**  The stats card counts challenges by the rule behind them, keyed by the rule's name; a name of some 110 characters or more did not fit the key column, and the rollup retried the same batch for good. Migration 0055 widens the column, and the fold cuts a key to it.
@@ -63,6 +31,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2026-11-27) **The module's loader is not placed inside a `stream` block.**  The plugin puts its `load_module` conf in the directory nginx.conf includes ahead of `http`; an include inside a `stream` block that came first was taken for it, nginx refused the line, and the fail-safe then removed the module -- the site ran unprotected. Only an include at main scope counts now; without one the line goes into nginx.conf.
 
 ### Security
+- (2026-12-02) **A link to a honeypot URL no longer bans whoever opens it.**  0.1.53 stopped banning a trip a page caused. A link opened from a mail or chat app, or one redirecting to a trap, still got its opener banned for a day: it arrives as a navigation the user started. Such a trip now bans nobody; a scanner's bare request is banned as before.
+
+- (2026-11-30) **A form post with a long Referer no longer gets past the challenge.**  A refused post is redirected to the page it came from. With a Referer of about 4 KB that answer's header outgrew the buffer nginx reads it into; nginx answered 502, unmask took that for a daemon that is down, and the post reached the site. Since 0.1.53. A longer Referer now gets the challenge.
+
+- (2026-11-30) **With Privacy Pass on, a long Host no longer gets a request past the challenge.**  The challenge page offers a token challenge that carries the request's Host, once per issuer. Under a Host of about 3 KB that header outgrew nginx's buffer, with the result above, for a GET too. Such a Host now gets the challenge without the offer. Privacy Pass is off by default.
+
+- (2026-11-30) **Fail-open replays a request only for a daemon nginx could not reach.**  nginx answers 502 for a daemon that is down and for an answer it could not use, and both were replayed unchallenged. The render now tells them apart -- by the connection from nginx 1.15.7, by the bytes received from 1.11.4 -- and answers 502 for a daemon it reached. Takes effect when nginx reloads.
+
+- (2026-11-30) **The daemon answers 500 for a handler that fails, and sends no header nginx cannot read.**  A handler that panicked closed its connection with no answer, which nginx reports as 502 -- on the challenge route, the daemon-down replay. Every route now answers 500 instead, and a response header past nginx's default buffer is replaced by a 500 and logged.
 
 - (2026-11-27) **One solved challenge yields one rebind budget.**  A pass can follow its holder to a new address a limited number of times (16, ten an hour). Each request to `/unmask/api/bvj` without the `_bvj` cookie returned a credential with a budget of its own, so one proof-of-work could be carried to any number of addresses. The credential is now derived from the pass: asking again returns the same budget.
 
