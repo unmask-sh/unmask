@@ -12,6 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Security
+- (2026-12-03) **The honeypot ban no longer spares a verified crawler's name written in another letter case.**  A client that trips a honeypot under a name unmask checks against its vendor's address ranges, from outside those ranges, is banned as a scanner wearing the name; written as `googlebot` rather than `Googlebot`, the name kept the exemption.  nginx never passed such a request; it now takes the ban as well.
+
 ## [0.1.60] - 2026-12-03
 
 ### Added

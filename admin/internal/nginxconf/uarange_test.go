@@ -2,6 +2,7 @@ package nginxconf
 
 import (
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -189,5 +190,39 @@ func TestBadgeIsGreyWhilePresetsAreStillNewGated(t *testing.T) {
 	n := settings.Nginx{BypassIPEnabledPresets: googleRangePresets, SeenVersion: "v0.1.0"}
 	if !RangePresetsActive(n, `Googlebot\/`) && UpstreamRangeActive(n)[`Googlebot\/`] {
 		t.Error("presets behind the NEW gate: the badge must be grey")
+	}
+}
+
+// The honeypot ban asks RangeVerifiedUAMatch whether a User-Agent wears a
+// name the configuration checks by address.  It reads the name as nginx's
+// maps and classify's matcher do, without regard to letter case: a scanner
+// that wrote "googlebot" was a crawler to the one and unverified to the
+// other, and walked out of the trap unbanned.  Every pattern compiles.
+func TestRangeVerifiedUAMatchReadsANameAsNginxDoes(t *testing.T) {
+	pinFreshSnapshot(t, time.Hour)
+	var n settings.Nginx
+	for _, ua := range []string{
+		"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+		"Mozilla/5.0 (compatible; googlebot/2.1; +http://www.google.com/bot.html)",
+		"Mozilla/5.0 (compatible; GOOGLEBOT/2.1)",
+		"Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+		"Mozilla/5.0 (compatible; BingBot/2.0)",
+		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; gptbot/1.2; +https://openai.com/gptbot)",
+	} {
+		if !classify.IsSearchAI(ua) {
+			t.Fatalf("the test's own User-Agent is not a crawler's: %s", ua)
+		}
+		if !RangeVerifiedUAMatch(n, ua) {
+			t.Errorf("a crawler's name the configuration checks by address, not seen as one: %s", ua)
+		}
+	}
+	// A name no range verifies stays one the name alone speaks for.
+	if ua := "Mozilla/5.0 (compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)"; RangeVerifiedUAMatch(n, ua) {
+		t.Errorf("a name with no range is reported as verified by one: %s", ua)
+	}
+	for pat := range UARangePresets {
+		if uaRangeRE[pat] == nil {
+			t.Errorf("the pattern %q does not compile for the honeypot ban's check", pat)
+		}
 	}
 }

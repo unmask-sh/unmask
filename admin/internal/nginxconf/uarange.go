@@ -187,12 +187,17 @@ func RangeVerifiedUA(n settings.Nginx) map[string]bool {
 	return out
 }
 
-// uaRangeRE: the UARangePresets patterns compiled once.  They are written
-// for nginx's PCRE and stay inside the subset Go's regexp shares with it.
+// uaRangeRE: the UARangePresets patterns compiled once, read as every other
+// matcher built from the crawler list reads them (classify.MatchExpr inside a
+// case-insensitive match) -- as nginx's maps do, and as the check that calls
+// a User-Agent a crawler's does.  Compiled as written, a name in another
+// letter case was a crawler's to that check and not a verified one here, and
+// kept the exemption this exists to take away.  They are written for nginx's
+// PCRE and stay inside the subset Go's regexp shares with it.
 var uaRangeRE = func() map[string]*regexp.Regexp {
 	out := make(map[string]*regexp.Regexp, len(UARangePresets))
 	for pat := range UARangePresets {
-		if re, err := regexp.Compile(pat); err == nil {
+		if re, err := regexp.Compile(`(?i)(?:` + classify.MatchExpr(pat) + `)`); err == nil {
 			out[pat] = re
 		}
 	}
