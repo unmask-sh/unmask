@@ -56,6 +56,11 @@ func TestCrawlerSupplementMerged(t *testing.T) {
 			t.Errorf("%q tags = %v, want [social-preview]", want, tags)
 		}
 	}
+	// OAI-AdsBot is no unfurler: it reads the landing page of an ad submitted
+	// to ChatGPT, and sits where upstream puts AdsBot-Google.
+	if tags := have["OAI-AdsBot"]; len(tags) != 1 || tags[0] != "advertising" {
+		t.Errorf("OAI-AdsBot tags = %v, want [advertising]", tags)
+	}
 	// ...without disturbing upstream.
 	if _, ok := have["Googlebot\\/"]; !ok {
 		t.Error("upstream entries must survive the merge")

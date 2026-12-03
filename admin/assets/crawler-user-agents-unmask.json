@@ -53,5 +53,16 @@
       "NotificationExtension/3 CFNetwork/3860.600.12 Darwin/25.5.0"
     ],
     "addition_date": "2026/07/30"
+  },
+  {
+    "pattern": "OAI-AdsBot",
+    "tags": ["advertising"],
+    "url": "https://platform.openai.com/docs/bots",
+    "description": "OpenAI's crawler for the landing pages of ads submitted to ChatGPT",
+    "instances": [
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-AdsBot/1.0; +https://openai.com/adsbot",
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 (compatible; OAI-AdsBot/1.0; +https://openai.com/adsbot)"
+    ],
+    "addition_date": "2026/12/03"
   }
 ]

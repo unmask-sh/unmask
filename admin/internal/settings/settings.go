@@ -5123,7 +5123,7 @@ func defaults() Settings {
 				"google-common", "google-special", "google-user-triggered",
 				"bing", "duckduckbot", "duckassistbot",
 				"applebot", "amazonbot",
-				"openai-gptbot", "openai-searchbot", "openai-chatgpt-user",
+				"openai-gptbot", "openai-searchbot", "openai-chatgpt-user", "openai-adsbot",
 				"perplexitybot", "perplexity-user",
 				"claude",
 				"chrome-prefetch-proxy",

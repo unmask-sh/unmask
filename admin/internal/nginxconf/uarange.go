@@ -98,10 +98,13 @@ var UARangePresets = map[string][]string{
 	`DuckDuckGo-Favicons-Bot`: {"duckduckbot"},
 	`DuckAssistBot`:           {"duckassistbot"},
 
-	// OpenAI — one list per product.
+	// OpenAI — one list per product.  OAI-AdsBot is not in the upstream
+	// list; the name comes from unmask's supplement to it
+	// (assets/crawler-user-agents-unmask.json).
 	`GPTBot`:        {"openai-gptbot"},
 	`OAI-SearchBot`: {"openai-searchbot"},
 	`ChatGPT-User`:  {"openai-chatgpt-user"},
+	`OAI-AdsBot`:    {"openai-adsbot"},
 
 	// Perplexity — PerplexityBot and the user-triggered fetcher publish
 	// separate lists.

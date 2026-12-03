@@ -165,6 +165,19 @@ var BypassIPGroups = []BypassIPGroup{
 		File:   "iprange/chatgpt-user.json",
 	},
 	{
+		// The crawler that reads the landing page of an ad submitted to
+		// ChatGPT: where it cannot, the ad's review fails.  OpenAI's bots
+		// page gives the list beside the other three.  An install saw it
+		// arrive under a Chrome User-Agent with the name appended and none
+		// of a Chrome's client hints, and the header-integrity tier stopped
+		// it (2026-12): its name was on no list.
+		ID:      "openai-adsbot",
+		Label:   "OpenAI (OAI-AdsBot = checks the landing pages of ads on ChatGPT)",
+		Source:  "https://openai.com/adsbot.json",
+		File:    "iprange/oai-adsbot.json",
+		AddedIn: "v0.1.61",
+	},
+	{
 		ID:        "perplexitybot",
 		Label:     "Perplexity (PerplexityBot)",
 		Source:    "https://www.perplexity.ai/perplexitybot.json",

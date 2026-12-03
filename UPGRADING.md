@@ -47,7 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.61** | Reload | -- | 1 new value, optional | -- |
+| **0.1.61** | Reload | -- | 2 new values, optional | -- |
 | **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
 | **0.1.59** | Restart | -- | 2 new, optional | 0052, 0053 |
 | **0.1.58** | Restart | -- | 1 renamed; 1 new and 1 new value, optional | -- |
@@ -91,6 +91,14 @@ render.
     (`nginx.bypass_ip_enabled_presets`: `datadog-synthetics`).  It is off
     unless you check it: any Datadog account can send from those addresses.
   - A forward-auth install is unchanged: there the name passes as before.
+- **OpenAI's OAI-AdsBot passes from OpenAI's addresses.**  The crawler that
+  reads the landing page of an ad submitted to ChatGPT is a named crawler
+  now, with a preset of its own under Bypass IPs > Official IP range
+  presets (`nginx.bypass_ip_enabled_presets`: `openai-adsbot`).  A fresh
+  install has it on.  An existing one gets it without a save while the UA
+  filter passes the advertising crawlers (the default): the row then shows
+  "auto (from UA policy)".  Ranges you added to Bypass IPs by hand for this
+  crawler can go once the row is on.
 
 ### 0.1.60
 
