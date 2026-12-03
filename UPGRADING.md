@@ -47,6 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
+| **0.1.61** | Reload | -- | 1 new value, optional | -- |
 | **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
 | **0.1.59** | Restart | -- | 2 new, optional | 0052, 0053 |
 | **0.1.58** | Restart | -- | 1 renamed; 1 new and 1 new value, optional | -- |
@@ -60,6 +61,36 @@ render.
 | **0.1.50** | Reload | -- | -- | -- |
 
 ## Details
+
+### 0.1.61
+
+- **nginx: reload.**  The module did not change.
+- **The name `DatadogSynthetics` passes only from Datadog's addresses.**
+  The crawler list has the word among its monitors, which pass on their
+  name, and a Datadog browser test sends it at the end of a browser's
+  User-Agent -- as any client can.  From this release the rendered
+  configuration takes it for the name only on a request from the addresses
+  Datadog publishes for its test locations; from any other address the
+  request is judged like any client's.  What the name gets is what it got:
+  a GET or HEAD skips the challenge, and every other rule applies.  Those
+  addresses are not bypassed.  It is in effect once nginx has reloaded,
+  while "Where an IP range can verify a bot, ignore its UA and match the
+  address" is on (it is unless you turned it off) and the name is set to
+  Pass; the UA filter shows it as "address-checked", and `unmask doctor`
+  reports it.  The list is refreshed with the other published ranges.
+  - Browser tests from a **private location** leave from your own network:
+    add its addresses to Bypass IPs before the reload, or they are
+    challenged after it.  Where you cannot list them, a row for
+    `DatadogSynthetics` under UA filter > "White list -- custom UA
+    patterns" passes the name from any address again, as before this
+    release.
+  - API tests (`Datadog/Synthetics` by default) were never passed on the
+    name, and are not now.  To pass everything Datadog's test locations
+    send -- API tests and requests with a body included -- check the new
+    "Datadog" row under Bypass IPs > Official IP range presets
+    (`nginx.bypass_ip_enabled_presets`: `datadog-synthetics`).  It is off
+    unless you check it: any Datadog account can send from those addresses.
+  - A forward-auth install is unchanged: there the name passes as before.
 
 ### 0.1.60
 

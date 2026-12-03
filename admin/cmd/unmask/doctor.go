@@ -286,6 +286,23 @@ func cmdDoctor(args []string) error {
 		}
 	}
 
+	// 2f. names held to their vendor's addresses (uagate.go): the same two
+	// things.  A gate that stands down returns its name to passing from any
+	// address, which is the state it exists to end.  The gate is in the
+	// configuration rendered for the nginx module, and the line says so:
+	// doctor cannot tell which path an install serves, and forward-auth
+	// does not read the table.
+	if gates, dataAt, suspended := nginxconf.RangeGateSuspended(s.Nginx); suspended {
+		addWarn("address-checked names", fmt.Sprintf(
+			"suspended: address data is %d days old (ceiling %d) — %s pass(es) from any address again, as any named bot does. Run `unmask update-iprange` (or -file with an out-of-band copy) and re-render.",
+			int(time.Since(dataAt).Hours()/24), int(nginxconf.AutoBypassMaxSnapshotAge.Hours()/24),
+			strings.Join(rangeGateNames(gates), ", ")))
+	} else if gates := nginxconf.RangeGatedUA(s.Nginx); len(gates) > 0 {
+		addOK("address-checked names", fmt.Sprintf(
+			"the rendered nginx configuration passes %d name(s) only from the addresses their vendor publishes: %s",
+			len(gates), strings.Join(rangeGateNames(gates), ", ")))
+	}
+
 	// 3. DB ping + tables
 	conn, err := db.Open(s.DB)
 	if err != nil {

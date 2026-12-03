@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -114,18 +115,41 @@ func mainVersion(t *testing.T) string {
 // preset added with an AddedIn beyond the current release (which would ship
 // gated off for everyone, including fresh installs, until the next version
 // bump catches up).
+//
+// One number ahead is let through.  A preset lands on main before the
+// release that first ships it and carries that release's number, while
+// cmd/unmask/main.go still names the release before: the release bumps the
+// line, and a testing build is stamped when it is built.  The next patch is
+// the release in the making; anything further is a number no build of this
+// tree will report.
 func TestConfigInitActivatesEveryShippedPreset(t *testing.T) {
 	s := loadYAML(t, configInitTemplate(t))
 	want := "v" + mainVersion(t)
 	if s.Nginx.SeenVersion != want {
 		t.Fatalf("config-init seen_version = %q, want %q", s.Nginx.SeenVersion, want)
 	}
+	making := nextPatch(t, want)
 	for _, g := range nginxconf.BypassIPGroups {
+		if g.AddedIn == making {
+			continue
+		}
 		if nginxconf.PresetIsNew(s.Nginx.SeenVersion, g.AddedIn) {
-			t.Errorf("preset %q (added %s) ships gated OFF on a fresh %s install",
-				g.ID, g.AddedIn, want)
+			t.Errorf("preset %q (added %s) ships gated OFF on a fresh %s install: "+
+				"its number is past the release in the making (%s)",
+				g.ID, g.AddedIn, want, making)
 		}
 	}
+}
+
+// nextPatch: the patch release after v ("v0.1.59" -> "v0.1.60").
+func nextPatch(t *testing.T, v string) string {
+	t.Helper()
+	i := strings.LastIndexByte(v, '.')
+	n, err := strconv.Atoi(v[i+1:])
+	if i < 0 || err != nil {
+		t.Fatalf("version %q has no patch number", v)
+	}
+	return v[:i+1] + strconv.Itoa(n+1)
 }
 
 // TestConfigInitIssuesTheWideSignature: the one setting a fresh install and

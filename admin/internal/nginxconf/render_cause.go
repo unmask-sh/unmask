@@ -317,6 +317,8 @@ func BlockLabelKey(key string) string {
 		{"unmask_bps_host_", "bypass_paths"},
 		{"unmask_bind_key", "relay"},
 		{"unmask_search_bot_ua", "crawlers"},
+		{"unmask_search_bot_named", "crawlers"},
+		{"unmask_gated_", "crawlers"},
 		{"is_search_bot", "crawlers"},
 		{"unmask_notif_preview_ua", "crawlers"},
 		{"unmask_apple_tls", "crawlers"},

@@ -2180,7 +2180,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         <span class="upstream-since"></span>
       </div>
     </template>
-    <script{{ nonceAttr . }} type="application/json" class="upstream-row-labels">{{ toJSON (dict "rv" (t .Lang "settings.ua.upstream.rv_badge") "pv" (t .Lang "settings.ua.upstream.pv_badge") "pvTitle" (t .Lang "settings.ua.upstream.pv_badge_title") "named" (t .Lang "settings.ua.upstream.named_day") "namedTitle" (t .Lang "settings.ua.upstream.named_day_title") "letHref" (printf "%s/admin/let-through/#let-name" .BasePath)) }}</script>
+    <script{{ nonceAttr . }} type="application/json" class="upstream-row-labels">{{ toJSON (dict "rv" (t .Lang "settings.ua.upstream.rv_badge") "pv" (t .Lang "settings.ua.upstream.pv_badge") "pvTitle" (t .Lang "settings.ua.upstream.pv_badge_title") "gv" (t .Lang "settings.ua.upstream.gv_badge") "gvTitle" (t .Lang "settings.ua.upstream.gv_badge_title") "named" (t .Lang "settings.ua.upstream.named_day") "namedTitle" (t .Lang "settings.ua.upstream.named_day_title") "letHref" (printf "%s/admin/let-through/#let-name" .BasePath)) }}</script>
     {{ range $g := .Upstream.Groups }}
     {{ $catLabel := t $.Lang (printf "settings.ua.upstream.cat.%s" $g.Cat) }}
     <div class="upstream-group" data-cat="{{ $g.Cat }}" data-mode="{{ $g.Mode }}">
@@ -2726,6 +2726,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       // from this row's setting -- see nginxconf.UpstreamRangeActive.
       if (r.rb) main.appendChild(badge('upstream-rv ' + (r.ra ? 'rv-on' : 'rv-off'), LABELS.rv || ''));
       if (r.pv) main.appendChild(badge('upstream-rv ' + (r.pa ? 'rv-on' : 'rv-off'), (LABELS.pv || '') + ' ' + r.pv, LABELS.pvTitle));
+      if (r.gv) main.appendChild(badge('upstream-rv ' + (r.ga ? 'rv-on' : 'rv-off'), LABELS.gv || '', (LABELS.gvTitle || '').replace('%s', r.gv)));
       if (r.nd) {
         // The count links to the addresses behind it (BAN > Let through).
         var nb = badge('upstream-named', (LABELS.named || '%d / %d').replace('%d', r.nd).replace('%d', r.ni || 0), LABELS.namedTitle);

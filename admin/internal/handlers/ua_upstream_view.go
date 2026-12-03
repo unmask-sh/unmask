@@ -72,6 +72,11 @@ type upstreamRowView struct {
 	// know; PreviewActive: the check is live for it (fillPreviewVerify).
 	PreviewASNs   string `json:"pv,omitempty"`
 	PreviewActive bool   `json:"pa,omitempty"`
+	// GateVendor: whose published addresses this name is held to
+	// (nginxconf/uagate.go), "" for a name no gate knows; GateActive: the
+	// gate is in force for it (fillRangeGate).
+	GateVendor string `json:"gv,omitempty"`
+	GateActive bool   `json:"ga,omitempty"`
 }
 
 type upstreamOrphanView struct {

@@ -5112,6 +5112,13 @@ func defaults() Settings {
 			// later release is opt-in for existing installs (absent from their
 			// saved list until they check it); it is ON only in this
 			// fresh-install default.
+			//
+			// "datadog-synthetics" is left out on purpose: those addresses
+			// are not a crawler's, they carry what any Datadog account's
+			// tests send (nginxconf/iprange.go).  The list backs the name
+			// "DatadogSynthetics" without bypassing anything
+			// (nginxconf/uagate.go), and bypasses only where the operator
+			// checks the row.
 			BypassIPEnabledPresets: []string{
 				"google-common", "google-special", "google-user-triggered",
 				"bing", "duckduckbot", "duckassistbot",

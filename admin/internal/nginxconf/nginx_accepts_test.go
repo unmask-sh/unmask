@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -214,6 +215,16 @@ nginx:
 		{name: "path-zones-compose", compose: true, yaml: pathZonesYAML},
 		{name: "path-zones-failsafe", degraded: true, yaml: pathZonesYAML},
 		{name: "path-zones-failsafe-compose", degraded: true, compose: true, yaml: pathZonesYAML},
+		// Address data as an install that syncs has it.  Every case above
+		// renders on data dated too old to verify by (the package's
+		// TestMain), where the crawler names checked by range stay on the UA
+		// list and no name is held to its vendor's addresses: the gate's geo
+		// and maps (uagate.go) are drawn only here -- with the module, and in
+		// the render nginx reads without it.
+		{name: "fresh-ranges", freshRanges: true},
+		{name: "fresh-ranges-compose", compose: true, freshRanges: true},
+		{name: "fresh-ranges-failsafe", degraded: true, freshRanges: true},
+		{name: "fresh-ranges-failsafe-compose", degraded: true, compose: true, freshRanges: true},
 	}
 	for _, c := range cases {
 		c := c
@@ -268,6 +279,10 @@ type acceptCase struct {
 	// degraded: the fail-safe is active -- its marker is in the output
 	// directory before the render, and nginx.conf loads no module.
 	degraded bool
+	// freshRanges: the address data is an hour old, not the package's "too
+	// old to verify by".  The case must then draw a held name's gate, or it
+	// asks nginx nothing the others do not.
+	freshRanges bool
 }
 
 // everyPresetOn switches on every preset group of the honeypot, protected
@@ -296,6 +311,9 @@ func everyPresetOn(s *settings.Settings) {
 // error_log the configuration names.
 func nginxTestRender(t *testing.T, bin string, c acceptCase) (string, error) {
 	t.Helper()
+	if c.freshRanges {
+		pinFreshSnapshot(t, time.Hour)
+	}
 	dir := t.TempDir()
 	y := "secret:\n  bv_secret: \"0123456789abcdef0123456789abcdef\"\nnginx_log:\n  enabled: false\n" + c.yaml
 	if !strings.Contains(c.yaml, "community_bans:") {
@@ -345,6 +363,12 @@ func nginxTestRender(t *testing.T, bin string, c acceptCase) (string, error) {
 	defer SetDryRunSupported(false)
 	if err := Render(s, dir, "test"); err != nil {
 		t.Fatalf("Render: %v", err)
+	}
+	if c.freshRanges {
+		conf, rerr := os.ReadFile(filepath.Join(dir, "http.inc"))
+		if rerr != nil || !strings.Contains(string(conf), "\ngeo $remote_addr $unmask_gated_net {\n") {
+			t.Errorf("the case draws no held name's gate, so nginx is asked nothing the other cases do not (%v)", rerr)
+		}
 	}
 	for name, body := range c.files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {

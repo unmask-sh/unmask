@@ -285,6 +285,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 	upstream := buildUpstreamView(cur)
 	h.fillNamedRescue(r.Context(), &upstream)
 	fillPreviewVerify(&upstream, h.snapshotSettings())
+	fillRangeGate(&upstream, cur)
 
 	// JA4 verdicts: same shape
 	disabledV := toSet(cur.JA4Verdicts.DisabledPresets)

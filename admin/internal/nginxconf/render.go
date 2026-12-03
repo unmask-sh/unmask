@@ -919,6 +919,10 @@ type renderData struct {
 	// $effective_ja4) or the request goes through the normal challenge flow.
 	NotifPreviewPatterns []string
 	NotifPreviewJA4Regex string
+	// RangeGate: the crawler-list names held to their vendor's published
+	// addresses (uagate.go) -- absent from SearchBotPatterns, passed by the
+	// pair map the template draws from this.  nil when no gate is in force.
+	RangeGate *RangeGateRender
 	// RangeVerifiedUACount: crawler UA patterns deliberately absent from
 	// SearchBotPatterns because their vendor's IP-range presets carry the
 	// rescue (see uarange.go).  Rendered as a conf comment so an operator
@@ -1757,6 +1761,9 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	rangeVerified := RangeVerifiedUA(s.Nginx)
 	upstreamGroupWhitePatterns, upstreamGroupBlackPatterns, notifPreviewPatterns, rangeVerifiedWhite := collectUpstreamPatternsByMode(
 		s.Nginx.SearchBots, rangeVerified)
+	// A name held to its vendor's addresses leaves the plain list as well:
+	// the gate's own maps pass it, from those addresses (uagate.go).
+	d.RangeGate, upstreamGroupWhitePatterns = rangeGate(s.Nginx, upstreamGroupWhitePatterns)
 	d.SearchBotPatterns = append(d.SearchBotPatterns, upstreamGroupWhitePatterns...)
 	d.NotifPreviewPatterns = notifPreviewPatterns
 	d.NotifPreviewJA4Regex = classify.AppleCFNetworkJA4B

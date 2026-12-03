@@ -136,6 +136,18 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 2c. A name held to its vendor's addresses (uagate.go) passes on the
+	// name only from them.  Those lists are loaded here, so the IP field
+	// answers it: "in" from one of the addresses, "out" from any other, or
+	// with no address given.
+	gate := ""
+	if cat == "search_ai" && nginxconf.RangeGateHolds(cur, in.UA) {
+		gate = "out"
+		if in.IP != "" && !nginxconf.RangeGateOffAddress(cur, in.UA, in.IP) {
+			gate = "in"
+		}
+	}
+
 	// 3. bypass-IP check (= simplified.  CIDR comparison runs in nginx's geo
 	//    directive, so here we only do exact match against custom bypass_ips.
 	//    Presets (Googlebot etc. IP ranges) require reading the CIDRs
@@ -149,7 +161,7 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 4. summary: the final behavior to surface to the user.
-	summary := summarize(match, cat, bypassIP, rangeVerified)
+	summary := summarize(match, cat, bypassIP, rangeVerified, gate)
 
 	out := map[string]any{
 		"ok":             1,
@@ -157,6 +169,7 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 		"classify":       cat,
 		"bypass_ip":      bypassIP,
 		"range_verified": rangeVerified,
+		"name_gate":      gate,
 		"summary":        summary,
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -184,7 +197,7 @@ func matchedRegex(pat, s string) bool {
 }
 
 // summarize: a one-line "what actually happens" from the user's perspective.
-func summarize(match *playgroundJA4Match, cat string, bypassIP, rangeVerified bool) string {
+func summarize(match *playgroundJA4Match, cat string, bypassIP, rangeVerified bool, gate string) string {
 	if bypassIP {
 		return "[OK] matches bypass IP: skip every check (= neither challenge nor honeypot fires)"
 	}
@@ -202,6 +215,12 @@ func summarize(match *playgroundJA4Match, cat string, bypassIP, rangeVerified bo
 	case "search_ai":
 		if rangeVerified {
 			return "[COND] range-verified crawler UA: passes only from the vendor's official IP ranges (enabled bypass-IP presets); from any other address the UA is treated as a spoof and challenged"
+		}
+		switch gate {
+		case "in":
+			return "[OK] address-checked name, from an address its vendor publishes: passes via the UA-string rescue, as far as any named bot does (the address itself is not bypassed)"
+		case "out":
+			return "[COND] address-checked name: passes via the UA-string rescue only from the addresses its vendor publishes; from any other address the name counts for nothing and the request is judged like any client's"
 		}
 		return "[OK] search / AI bot UA: passes via the UA-string rescue (no published IP range to verify against, or UA rescue explicitly enabled)"
 	case "user_dev":

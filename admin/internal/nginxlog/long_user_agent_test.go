@@ -53,6 +53,7 @@ func newUAProbe(t *testing.T) *uaProbe {
 	t.Cleanup(func() { p.r.Close() })
 	p.r.SetSearchBotCheck(func(ua string) bool { p.search = append(p.search, ua); return classify.IsSearchAI(ua) })
 	p.r.SetRangeVerifiedCheck(func(ua string) bool { p.ranges = append(p.ranges, ua); return false })
+	p.r.SetNameOffAddressCheck(func(ua, ip string) bool { p.ranges = append(p.ranges, ua); return false })
 	p.r.SetCrawlerClassifier(func(ua string) string { p.category = append(p.category, ua); return classify.LookupTag(ua) })
 	p.r.SetCrawlerNamer(func(ua, tag string) string { p.namer = append(p.namer, ua); return classify.LookupCrawlerIn(ua, tag) })
 	p.r.SetCrawlerObserver(func(ip, ua string) { p.observer = append(p.observer, ua) })

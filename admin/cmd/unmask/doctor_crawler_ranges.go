@@ -19,7 +19,9 @@ const crawlerRangesStaleAfter = 30 * 24 * time.Hour
 // checkCrawlerRanges: crawler IP-range freshness.  Range-verified crawler
 // UAs (uarange.go) are rescued by their vendor's published IP ranges instead
 // of the UA string, so range data that stops refreshing eventually
-// challenges genuine crawlers arriving from newly added vendor IPs.
+// challenges genuine crawlers arriving from newly added vendor IPs.  A name
+// held to its vendor's addresses (uagate.go) relies on its list the same way,
+// and that list is in no preset the operator enabled, so it is counted here.
 //
 // Two dates say whether it refreshes.  The files in dir are written by every
 // pull that takes a document, so their dates say that the pull runs.  The
@@ -33,7 +35,9 @@ const crawlerRangesStaleAfter = 30 * 24 * time.Hour
 // was given; now is the moment the ages are measured from.
 func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, addWarn func(t, m string)) {
 	inverted := nginxconf.RangeVerifiedUA(s.Nginx)
-	if len(inverted) == 0 {
+	gates := nginxconf.RangeGatesConfigured(s.Nginx)
+	relying := len(inverted) + len(gates)
+	if relying == 0 {
 		return
 	}
 	const staleAfter = crawlerRangesStaleAfter
@@ -45,6 +49,11 @@ func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, a
 	need := map[string]bool{}
 	for pat := range inverted {
 		for _, id := range nginxconf.UARangePresets[pat] {
+			need[id] = true
+		}
+	}
+	for _, g := range gates {
+		for _, id := range g.Groups {
 			need[id] = true
 		}
 	}
@@ -78,16 +87,16 @@ func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, a
 		} else {
 			addWarn("crawler IP ranges", fmt.Sprintf(
 				"scheduled pulls are off (sync_disabled) and the range data in use is more than %d days old — %d crawler UA pattern(s) rely on it. Import a copy with `unmask update-iprange -file`, upgrade to a newer release, or switch the pulls back on (About tab).",
-				int(staleAfter.Hours()/24), len(inverted)))
+				int(staleAfter.Hours()/24), relying))
 		}
 	case len(missing) > 0:
 		addWarn("crawler IP ranges", fmt.Sprintf(
 			"%d crawler UA pattern(s) rely on vendor IP ranges, but these presets have never been synced (serving the compiled-in snapshot): %s. Check the daemon log for 'iprange sync' errors; a stale snapshot can eventually challenge genuine crawlers from new vendor IPs.",
-			len(inverted), strings.Join(missing, ", ")))
+			relying, strings.Join(missing, ", ")))
 	case now.Sub(oldest) > staleAfter:
 		addWarn("crawler IP ranges", fmt.Sprintf(
 			"synced range files are stale (oldest: %s, %d days) — %d crawler UA pattern(s) rely on them. Check the daemon's iprange sync against %s.",
-			oldestID, days(oldest), len(inverted), hub))
+			oldestID, days(oldest), relying, hub))
 	default:
 		// The files were written lately.  What they were written from may
 		// still be old (see above).  The data in use is the synced copy or
@@ -97,11 +106,21 @@ func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, a
 		if !docAt.IsZero() && now.Sub(docAt) > staleAfter && now.Sub(dataAt) > staleAfter {
 			addWarn("crawler IP ranges", fmt.Sprintf(
 				"the range files were written %d day(s) ago, but from a document generated %d days ago — the pull keeps being handed an old copy, and %d crawler UA pattern(s) rely on it. Check what answers at %s (a mirror or a cache in between), or import a current copy with `unmask update-iprange -file`.",
-				days(oldest), days(docAt), len(inverted), hub))
+				days(oldest), days(docAt), relying, hub))
 			return
 		}
 		addOK("crawler IP ranges", fmt.Sprintf(
 			"%d preset(s) back %d range-verified crawler UA pattern(s); oldest sync %dd ago",
-			len(need), len(inverted), days(oldest)))
+			len(need), relying, days(oldest)))
 	}
+}
+
+// rangeGateNames: the gated names as doctor prints them, "<pattern>
+// (<vendor>)".
+func rangeGateNames(gates []nginxconf.UARangeGate) []string {
+	out := make([]string, 0, len(gates))
+	for _, g := range gates {
+		out = append(out, g.Pattern+" ("+g.Vendor+")")
+	}
+	return out
 }

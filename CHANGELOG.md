@@ -15,6 +15,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Security
+- (2026-12-03) **The name `DatadogSynthetics` passes only from Datadog's published addresses.**  A browser's User-Agent ending in that word passed as a monitor's, unchallenged, from any address, and a bot sent it.  The name now counts only on a request from the addresses Datadog publishes for its test locations; those addresses are not bypassed.  Tests from a private location need their addresses in Bypass IPs.  In effect once nginx reloads.
+
 - (2026-12-03) **The honeypot ban no longer spares a verified crawler's name written in another letter case.**  A client that trips a honeypot under a name unmask checks against its vendor's address ranges, from outside those ranges, is banned as a scanner wearing the name; written as `googlebot` rather than `Googlebot`, the name kept the exemption.  nginx never passed such a request; it now takes the ban as well.
 
 ## [0.1.60] - 2026-12-03

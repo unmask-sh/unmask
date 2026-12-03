@@ -191,6 +191,39 @@ map $http_user_agent $unmask_search_bot_ua {
     "~*{{ uarx . }}" 1;
 {{- end }}
 }
+{{- if .RangeGate }}
+# Names held to their vendor's addresses (uagate.go).  The vendor publishes
+# where it sends from, but those addresses carry what its customers wrote --
+# a monitoring service's test locations run any account's tests -- so they
+# are not bypassed, and the name alone is free to claim.  The two together
+# get the name-only rescue above and no more: the UA map names the vendor,
+# the geo block names the list the client is on, and the pair must be one
+# the configuration knows.  From any other address the name is no name.
+map $http_user_agent $unmask_gated_ua {
+    default "";
+{{- range .RangeGate.UAs }}
+    "~*{{ uarx .Pattern }}" "{{ .Token }}";
+{{- end }}
+}
+geo $remote_addr $unmask_gated_net {
+    default "";
+{{- range .RangeGate.Nets }}
+    {{ .Prefix }} "{{ .ID }}";
+{{- end }}
+}
+map "$unmask_gated_ua:$unmask_gated_net" $unmask_gated_name {
+    default 0;
+{{- range .RangeGate.Pairs }}
+    "{{ . }}" 1;
+{{- end }}
+}
+map "$unmask_search_bot_ua$unmask_gated_name" $unmask_search_bot_named {
+    default 0;
+    "10"    1;   # on the UA list
+    "01"    1;   # a held name, from its vendor's addresses
+    "11"    1;
+}
+{{- end }}
 {{- if .NotifPreviewPatterns }}
 # Notification-preview fetchers (Apple notification service extensions pulling
 # a push notification's rich preview) run on subscribers' OWN devices --
@@ -210,13 +243,13 @@ map $effective_ja4 $unmask_apple_tls {
     default 0;
     "~{{ .NotifPreviewJA4Regex }}" 1;
 }
-map "$unmask_search_bot_ua$unmask_notif_preview_ua$unmask_apple_tls:$request_method" $is_search_bot {
+map "{{ if .RangeGate }}$unmask_search_bot_named{{ else }}$unmask_search_bot_ua{{ end }}$unmask_notif_preview_ua$unmask_apple_tls:$request_method" $is_search_bot {
     default 0;
     "~^1..:(?:GET|HEAD)$"  1;   # plain UA-list rescue, on a fetch
     "~^011:(?:GET|HEAD)$"  1;   # notification-preview UA backed by the Apple TLS stack
 }
 {{- else }}
-map "$unmask_search_bot_ua:$request_method" $is_search_bot {
+map "{{ if .RangeGate }}$unmask_search_bot_named{{ else }}$unmask_search_bot_ua{{ end }}:$request_method" $is_search_bot {
     default 0;
     "~^1:(?:GET|HEAD)$" 1;      # plain UA-list rescue, on a fetch
 }

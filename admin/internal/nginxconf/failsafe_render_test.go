@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -230,7 +231,20 @@ func TestDegradedRenderDefinesEveryVariable(t *testing.T) {
 			withLogAndBans(s)
 			s.Nginx.RateComposeMode = "always"
 		},
+		// Address data as an install that syncs has it (freshData below):
+		// a name held to its vendor's addresses is drawn as its gate
+		// (uagate.go), a geo and three maps that read one another and that
+		// $is_search_bot then reads.  On the data every other variant
+		// renders with, none of them is drawn.
+		"held_names": withLogAndBans,
+		"held_names_compose": func(s *settings.Settings) {
+			withLogAndBans(s)
+			s.Nginx.RateComposeMode = "always"
+		},
 	}
+	// freshData: the variants rendered on address data an hour old, where
+	// the package's tests otherwise date it too old to verify by.
+	freshData := map[string]bool{"held_names": true, "held_names_compose": true}
 	names := make([]string, 0, len(variants))
 	for n := range variants {
 		names = append(names, n)
@@ -238,7 +252,13 @@ func TestDegradedRenderDefinesEveryVariable(t *testing.T) {
 	sort.Strings(names)
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
+			if freshData[name] {
+				pinFreshSnapshot(t, time.Hour)
+			}
 			_, files := renderFiles(t, true, variants[name])
+			if freshData[name] && !strings.Contains(files["http.inc"], "\ngeo $remote_addr $unmask_gated_net {\n") {
+				t.Fatal("the variant draws no held name's gate")
+			}
 			used, defined := map[string]bool{}, map[string]bool{}
 			for _, body := range files {
 				body = withoutComments(body)

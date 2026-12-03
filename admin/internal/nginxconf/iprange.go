@@ -205,6 +205,27 @@ var BypassIPGroups = []BypassIPGroup{
 		File:    "iprange/chrome-prefetch-proxy.json",
 		AddedIn: "v0.1.0",
 	},
+	{
+		// The addresses Datadog's managed locations test a site from: its
+		// synthetics.json, which the site aggregator converts to the shared
+		// schema (see repo-site iprangefetch).
+		//
+		// Unlike every list above, these addresses carry requests their
+		// vendor's customers wrote: a Synthetics test sends the method,
+		// headers and body its author chose at the URL its author chose, and
+		// anyone with a Datadog account can write one.  So the list is not
+		// on by default, no User-Agent pattern derives it (uarange.go), and
+		// what it does for every install is hold the name
+		// "DatadogSynthetics" to these addresses (uagate.go), which bypasses
+		// nothing.  The row is for the operator who monitors the site with
+		// Datadog and wants every such test through, an API test and a POST
+		// among them.
+		ID:      "datadog-synthetics",
+		Label:   "Datadog (Synthetic Monitoring = tests from Datadog's managed locations, which any Datadog account can run)",
+		Source:  "https://ip-ranges.datadoghq.com/synthetics.json",
+		File:    "iprange/datadog-synthetics.json",
+		AddedIn: "v0.1.61",
+	},
 }
 
 // iprangePayload: shared JSON schema across vendors.

@@ -233,6 +233,34 @@ const storedModes = () => {
     ok(Object.keys(after).length === 0, 'cleanup: config.yml must hold no crawler set on its own: ' + JSON.stringify(after));
   }
 
+  // 6. A name held to its vendor's addresses wears a badge of its own, with
+  //    the vendor and a title that says what it means (the range legend is
+  //    about presets, which this is not).  Its colour follows the age of the
+  //    address data, so it is not asked here.
+  const HELD = '.upstream-modal[data-cat="monitoring"]';
+  await page.click('.upstream-group[data-cat="monitoring"] .upstream-detail-btn');
+  await page.waitForFunction(sel => document.querySelector(sel).style.display === 'flex', {}, HELD);
+  const held = await page.evaluate(sel => {
+    const modal = document.querySelector(sel);
+    const badgeOf = pat => {
+      const row = modal.querySelector('.upstream-row[data-pattern="' + pat + '"]');
+      const b = row && row.querySelector('.upstream-rv');
+      return { row: !!row, text: b ? b.textContent : '', title: b ? b.title : '', shown: !!b && b.getClientRects().length > 0 };
+    };
+    return { dd: badgeOf('DatadogSynthetics'), other: badgeOf('UptimeRobot') };
+  }, HELD);
+  ok(held.dd.row && held.dd.shown && held.dd.text.length > 3 && held.dd.title.indexOf('Datadog') >= 0 && held.dd.title.indexOf('%s') < 0,
+    'the DatadogSynthetics row must wear the address-checked badge, its title naming the vendor: ' + JSON.stringify(held.dd));
+  ok(held.other.row && held.other.text === '', 'a monitor no gate knows wears no badge: ' + JSON.stringify(held.other));
+  if (process.env.UI_E2E_SHOT_DIR) {
+    try {
+      await page.type(HELD + ' .upstream-modal-filter', 'Datadog');
+      await page.screenshot({ path: require('path').join(process.env.UI_E2E_SHOT_DIR, 'crawler-modes-address-checked.png') });
+    } catch (e) {}
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(sel => document.querySelector(sel).style.display === 'none', {}, HELD);
+
   await browser.close();
   if (fails.length) {
     console.error('FAIL crawler-modes:\n  ' + fails.join('\n  '));

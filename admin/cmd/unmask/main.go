@@ -876,6 +876,11 @@ func cmdServe(args []string) error {
 			nlog.SetRangeVerifiedCheck(func(ua string) bool {
 				return nginxconf.RangeVerifiedUAMatch(h.SnapshotSettings().Nginx, ua)
 			})
+			// And a name held to its vendor's addresses keeps it only on
+			// a request from them.
+			nlog.SetNameOffAddressCheck(func(ua, ip string) bool {
+				return nginxconf.RangeGateOffAddress(h.SnapshotSettings().Nginx, ua, ip)
+			})
 			nlog.SetHoneypotCallback(func(ip, ja4, uri, site, scheme string) {
 				// site is $host from the access line, so the reason can name the
 				// vhost that was probed.  On a multi-site install a path alone

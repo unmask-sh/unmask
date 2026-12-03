@@ -97,3 +97,40 @@ func TestHoneypotBanSearchBotRange(t *testing.T) {
 		t.Error("a name without a vendor range lost its exemption")
 	}
 }
+
+// A name the configuration holds to its vendor's addresses is a crawler's
+// name only on a request from them.  Worn from anywhere else it buys no
+// immunity from the trap.
+func TestHoneypotBanAddressHeldName(t *testing.T) {
+	r := &Reader{}
+	r.SetSearchBotCheck(func(ua string) bool { return ua == "DatadogSynthetics" || ua == "SomeFeedReader" })
+	// The vendor's one address here is 192.0.2.10.
+	r.SetNameOffAddressCheck(func(ua, ip string) bool { return ua == "DatadogSynthetics" && ip != "192.0.2.10" })
+	line := func(ua, ip, bp string) parsed {
+		p, ok := r.parse("1700000000.123 site=example.com kind= fc=1 hp=1 ip=" + ip + " ja4=- hpuri=/.env bp=" + bp + " scheme=https cr=- pv=0 sb=0 ua=" + ua)
+		if !ok {
+			t.Fatalf("line for %q from %s did not parse", ua, ip)
+		}
+		return p
+	}
+	if r.honeypotBanAllowed(line("DatadogSynthetics", "192.0.2.10", "0")) {
+		t.Error("the name from the vendor's address was allowed to ban")
+	}
+	if !r.honeypotBanAllowed(line("DatadogSynthetics", "203.0.113.9", "0")) {
+		t.Error("the name from outside the vendor's addresses kept a crawler's exemption")
+	}
+	// An address the operator bypasses -- their own test location -- is
+	// theirs to vouch for.
+	if r.honeypotBanAllowed(line("DatadogSynthetics", "203.0.113.9", "1")) {
+		t.Error("the name from a bypassed address was allowed to ban")
+	}
+	// A name no gate holds is exempt wherever it comes from, as it was.
+	if r.honeypotBanAllowed(line("SomeFeedReader", "203.0.113.9", "0")) {
+		t.Error("a name without a gate lost its exemption")
+	}
+	// With no check registered the name is any crawler's.
+	r.SetNameOffAddressCheck(nil)
+	if r.honeypotBanAllowed(line("DatadogSynthetics", "203.0.113.9", "0")) {
+		t.Error("no check registered: the name lost its exemption")
+	}
+}

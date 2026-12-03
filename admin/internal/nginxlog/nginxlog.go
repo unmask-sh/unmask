@@ -177,6 +177,11 @@ type Reader struct {
 	// request was in fact passed on that range (bp=1): the name alone is
 	// what a scanner wears.  nil-safe (every rescued name stays exempt).
 	rangeVerifiedUA func(ua string) bool
+	// nameOffAddress: (UA, address) -> true when the UA wears a name the
+	// configuration holds to its vendor's addresses (nginxconf/uagate.go)
+	// and the address is not one of them.  The name is then nobody's, and
+	// keeps no exemption.  nil-safe (every rescued name stays exempt).
+	nameOffAddress func(ua, ip string) bool
 
 	// httpsRedirectOn: live "is nginx.https_redirect on?" probe.  Wired by main
 	// to the settings snapshot.  A JA4-less line means the request carried no TLS
@@ -308,6 +313,16 @@ func (r *Reader) SetRangeVerifiedCheck(f func(ua string) bool) {
 	r.rangeVerifiedUA = f
 }
 
+// SetNameOffAddressCheck registers the (UA, address) -> "a name held to its
+// vendor's addresses, worn from somewhere else" function (see
+// nameOffAddress).
+func (r *Reader) SetNameOffAddressCheck(f func(ua, ip string) bool) {
+	if r == nil {
+		return
+	}
+	r.nameOffAddress = f
+}
+
 // SetHTTPSRedirectCheck: register the live nginx.https_redirect probe that
 // suppresses a honeypot auto-ban for a request nginx answered with a 301 (see
 // the httpsRedirectOn field).
@@ -341,7 +356,15 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 		// ranges that was NOT passed on that range: that is a scanner
 		// wearing "Googlebot", and the name used to buy it immunity from
 		// the trap it had just walked into.
-		if r.rangeVerifiedUA == nil || !r.rangeVerifiedUA(ua) || p.bypassed {
+		//
+		// Nor a name the configuration holds to its vendor's addresses
+		// (it bypasses none of them, so bp= does not say) when the
+		// request came from somewhere else.  An address the operator
+		// bypasses is theirs to vouch for -- their own test location --
+		// and keeps the exemption.
+		offRange := r.rangeVerifiedUA != nil && r.rangeVerifiedUA(ua)
+		offGate := r.nameOffAddress != nil && r.nameOffAddress(ua, p.ip)
+		if p.bypassed || !offRange && !offGate {
 			return false
 		}
 	}
