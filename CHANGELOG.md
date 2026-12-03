@@ -18,6 +18,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2026-12-03) **OpenAI's OAI-AdsBot is a named crawler, passed from OpenAI's addresses.**  The crawler that reads the landing page of an ad submitted to ChatGPT was on no list: the header-integrity check stopped it, and the ad's review failed.  It now has a bypass-IP preset, `openai-adsbot`, fed from OpenAI's `adsbot.json`, and its name from any other address is no pass.  Existing installs get the preset through the auto-from-UA rule.
 
 ### Fixed
+- (2026-12-03) **The config-watch log asks for an nginx reload only when one is needed.**  When config.yml changed on disk, the daemon's log ended "reload nginx to apply" whatever had changed, also for bypass addresses alone, which nginx's module reads as it runs.  It now says that nothing nginx has to load changed and no reload is needed.
+
 - (2026-12-03) **A preview render no longer rewrites the bypass list the running nginx uses.**  `render-nginx -out-dir` into another directory, `render-nginx -dry-run` and `unmask doctor` also wrote the module's run-time bypass list beside the ban file, so a copy of config.yml rendered to see the difference changed what nginx bypassed at once.  Only a render into the configuration's own output directory writes it now.
 
 ### Security

@@ -104,6 +104,20 @@ func Render(s settings.Settings, outDir, version string) error {
 // file changed, keeps why (cause) and what moved (per block) beside the
 // files, for the reload notice to tell the operator.
 func RenderFor(s settings.Settings, outDir, version string, cause RenderCause) error {
+	return renderFor(s, outDir, version, cause, nil)
+}
+
+// RenderForChange is RenderFor, and says whether the render changed
+// anything nginx has to load: what the reload notice goes by.  False for a
+// render that moved only bypass addresses, which the module reads as it
+// runs, or nothing at all.  For a caller that tells the operator what to do
+// next.
+func RenderForChange(s settings.Settings, outDir, version string, cause RenderCause) (changed bool, err error) {
+	err = renderFor(s, outDir, version, cause, &changed)
+	return changed, err
+}
+
+func renderFor(s settings.Settings, outDir, version string, cause RenderCause, changedOut *bool) error {
 	// One render at a time in this process: the settings save, the IP-range
 	// pull and the GeoIP update each render, and two interleaved renders
 	// could leave a set of files that are not one render -- an http.inc whose
@@ -310,6 +324,9 @@ func RenderFor(s settings.Settings, outDir, version string, cause RenderCause) e
 		if data.NginxLogEnabled {
 			writeReloadNeeded(outDir, id)
 		}
+	}
+	if changedOut != nil {
+		*changedOut = changed
 	}
 	return nil
 }

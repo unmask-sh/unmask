@@ -163,9 +163,14 @@ func (h *Handler) adoptConfigFile(ctx context.Context, sig string) {
 	settingsMu.Unlock()
 
 	h.applyLiveSettings(loaded)
-	rendered := "nginx's configuration is rendered from it; reload nginx to apply"
-	if err := nginxconf.RenderFor(loaded, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByConfigFile}); err != nil {
+	// What the operator has to do next depends on what the render moved: a
+	// bypass address is read by the module as it runs, and "reload nginx"
+	// after a change of only those sent the reader to do one for nothing.
+	rendered := "nginx's configuration is rendered from it and changed; reload nginx to apply"
+	if changed, err := nginxconf.RenderForChange(loaded, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByConfigFile}); err != nil {
 		rendered = "rendering nginx's configuration from it FAILED: " + err.Error()
+	} else if !changed {
+		rendered = "nginx's configuration is rendered from it with nothing nginx has to load changed: no reload is needed for it (a bypass address is read as nginx runs)"
 	}
 	beforeYAML, _ := auditSnapshotYAML(before)
 	afterYAML, _ := auditSnapshotYAML(loaded)

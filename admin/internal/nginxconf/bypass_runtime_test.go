@@ -229,6 +229,39 @@ func TestIsLiveOutputDir(t *testing.T) {
 	}
 }
 
+// RenderForChange says what the reload notice goes by: whether this render
+// moved anything nginx has to load.  A caller that tells the operator to
+// reload asks it, so that a change of bypass rows alone -- read by the module
+// as nginx runs -- does not send anyone to reload for nothing.
+func TestRenderForChange(t *testing.T) {
+	s, outDir, _ := bypassRenderSettings(t)
+	render := func(what string) bool {
+		t.Helper()
+		changed, err := RenderForChange(s, outDir, "test", RenderCause{Kind: RenderByConfigFile})
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return changed
+	}
+	if !render("the first render") {
+		t.Error("the first render reported nothing for nginx to load")
+	}
+	// In another second, so the render stamps differ (see
+	// TestBypassOnlyChangeNeedsNoReload).
+	time.Sleep(1100 * time.Millisecond)
+	if render("the same settings again") {
+		t.Error("a render of the same settings reported a change")
+	}
+	s.Nginx.BypassIPs = append(s.Nginx.BypassIPs, "198.51.100.64/26")
+	if render("a bypass row added") {
+		t.Error("a change of bypass rows alone reported something for nginx to load")
+	}
+	s.Nginx.StatsExcludeIPs = append(s.Nginx.StatsExcludeIPs, "192.0.2.10")
+	if !render("a statistics exclusion added") {
+		t.Error("a change nginx has to load was not reported")
+	}
+}
+
 // A change to the bypass ranges alone keeps the render id and raises neither
 // the reload marker nor the substantive-change marker: the module reads them
 // at run time.  A change nginx does have to load -- the statistics
