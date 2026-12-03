@@ -99,6 +99,16 @@ render.
   filter passes the advertising crawlers (the default): the row then shows
   "auto (from UA policy)".  Ranges you added to Bypass IPs by hand for this
   crawler can go once the row is on.
+- **A render into another directory leaves the bypass list in use alone.**
+  `unmask render-nginx -out-dir` into a directory other than
+  `nginx.output_dir`, `render-nginx -dry-run` and `unmask doctor` used to
+  rewrite the bypass list nginx's module reads as it runs (`bypass-ip.txt`,
+  beside the ban file) from the configuration they were given; they leave
+  it alone now, and a preview's list is written beside its other files.
+  If your nginx includes the rendered files from a directory you pass with
+  `-out-dir` and `nginx.output_dir` names another, set `nginx.output_dir`
+  to that directory: the render into it is the one that keeps the list up
+  to date.
 
 ### 0.1.60
 

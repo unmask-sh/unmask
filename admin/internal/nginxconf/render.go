@@ -111,10 +111,7 @@ func RenderFor(s settings.Settings, outDir, version string, cause RenderCause) e
 	renderMu.Lock()
 	defer renderMu.Unlock()
 	if outDir == "" {
-		outDir = s.Nginx.OutputDir
-	}
-	if outDir == "" {
-		outDir = "/var/lib/unmask/nginx"
+		outDir = LiveOutputDir(s)
 	}
 	// outDir is already the nginx-specific dir (= /var/lib/unmask/nginx/);
 	// the renderer writes directly into it, no sub-directory.  When apache
@@ -266,8 +263,22 @@ func RenderFor(s settings.Settings, outDir, version string, cause RenderCause) e
 		}
 		changed = true
 	}
-	// The same bypass list, for the module to read at run time.
-	if err := writeBypassRuntimeFile(data.BanFilePath, data.BypassIPs, data.StatsExcludeIPs); err != nil {
+	// The same bypass list, for the module to read at run time.  The module
+	// reads it from beside the ban file, wherever these files were rendered
+	// to, and takes a change at once, with no reload.  So only the render
+	// into the configuration's own directory writes it there.  A render
+	// into another one is a look at what a configuration would produce
+	// (render-nginx -out-dir, -dry-run, doctor's own): it used to write the
+	// list as well, and what the running nginx bypassed changed there and
+	// then, from settings nobody had applied -- a copy of config.yml edited
+	// to see the difference was enough.  Such a render leaves its list
+	// beside its other files, to be compared with the one in use (and
+	// writes none where that would be the one in use: PreviewBypassPath).
+	bypassPath := BypassRuntimePath(data.BanFilePath)
+	if !IsLiveOutputDir(s, outDir) {
+		bypassPath = PreviewBypassPath(s, outDir)
+	}
+	if err := writeBypassRuntimeFile(bypassPath, data.BypassIPs, data.StatsExcludeIPs); err != nil {
 		log.Printf("unmask: WARNING: bypass list for the module not written: %v (the ranges in http.inc apply until it is)", err)
 	}
 	// The http.inc just written `include`s the community-bans map files when
@@ -600,14 +611,71 @@ func BypassRuntimePath(banFilePath string) string {
 	return banFilePath[:i+1] + BypassRuntimeFile
 }
 
+// DefaultOutputDir is where the files are rendered when nginx.output_dir
+// names no directory.
+const DefaultOutputDir = "/var/lib/unmask/nginx"
+
+// LiveOutputDir is the directory the configuration renders into, and nginx is
+// set up to read: nginx.output_dir, or the default.  The value is read the
+// way the daemon reads it before it hands it to RenderFor, space around it
+// dropped, so that the two name one directory.
+func LiveOutputDir(s settings.Settings) string {
+	if d := strings.TrimSpace(s.Nginx.OutputDir); d != "" {
+		return d
+	}
+	return DefaultOutputDir
+}
+
+// IsLiveOutputDir reports whether dir is the directory s renders into
+// (LiveOutputDir; "" is that directory, as it is to RenderFor).  A render
+// into any other is a preview: it writes that directory and nothing the
+// running nginx reads.
+func IsLiveOutputDir(s settings.Settings, dir string) bool {
+	return dir == "" || sameDir(dir, LiveOutputDir(s))
+}
+
+// sameDir reports whether a and b name one directory: as written, made
+// absolute and cleaned, or -- for one that exists -- with its symlinks
+// followed.
+func sameDir(a, b string) bool {
+	norm := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		return filepath.Clean(p)
+	}
+	return norm(a) == norm(b)
+}
+
+// BypassRuntimePathOf: where the module of an nginx that runs s's
+// configuration reads the run-time bypass list; "" when it reads none.
+func BypassRuntimePathOf(s settings.Settings) string {
+	return BypassRuntimePath(trimSpaceAndQuotes(s.Nginx.Honeypot.BanFilePath))
+}
+
+// PreviewBypassPath: where a render of s into dir -- a directory other than
+// the configuration's own -- leaves its bypass list: beside its other files.
+// "" when dir is the directory that holds the ban file: the file of that name
+// there is the list the module reads, a preview replaces nothing in use, and
+// it writes no list.
+func PreviewBypassPath(s settings.Settings, dir string) string {
+	if live := BypassRuntimePathOf(s); live != "" && sameDir(dir, filepath.Dir(live)) {
+		return ""
+	}
+	return filepath.Join(dir, BypassRuntimeFile)
+}
+
 // writeBypassRuntimeFile writes the bypass list -- the rendered geo's own
-// entries -- for the module to read at run time: one address or range a
-// line, under a header.  Written whole and renamed into place (a worker reads
-// one list or the other), only when the text changed, so a render that
-// moves nothing does not make every worker read it again.  0644: nginx's
-// workers read it, and it holds nothing secret.
-func writeBypassRuntimeFile(banFilePath string, lists ...[]string) error {
-	path := BypassRuntimePath(banFilePath)
+// entries -- to path, for the module to read at run time: one address or
+// range a line, under a header.  Written whole and renamed into place (a
+// worker reads one list or the other), only when the text changed, so a
+// render that moves nothing does not make every worker read it again.  0644:
+// nginx's workers read it, and it holds nothing secret.  An empty path (a
+// ban file that names no directory: BypassRuntimePath) writes nothing.
+func writeBypassRuntimeFile(path string, lists ...[]string) error {
 	if path == "" {
 		return nil
 	}

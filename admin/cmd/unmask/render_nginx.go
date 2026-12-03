@@ -11,10 +11,16 @@
 // Usage:
 //
 //	unmask render-nginx                       # write to config.yml output_dir
-//	unmask render-nginx -out-dir /var/lib/unmask/nginx  # explicit dir
+//	unmask render-nginx -out-dir DIR          # write to DIR
 //	unmask render-nginx -dry-run              # print to stdout only
 //
 // Apply with a separate `nginx -s reload` (= unmask does not touch nginx itself).
+//
+// A render into a directory other than the configuration's own (-out-dir
+// elsewhere, -dry-run) is a preview: it writes that directory and nothing the
+// running nginx reads.  The module's run-time bypass list in particular,
+// which sits beside the ban file and is read with no reload, is left as it
+// is; the preview's own is written beside its other files.
 package main
 
 import (
@@ -34,7 +40,7 @@ import (
 func cmdRenderNginx(args []string) error {
 	fs := flag.NewFlagSet("render-nginx", flag.ExitOnError)
 	configPath := fs.String("config", "", "path to config.yml")
-	outDir := fs.String("out-dir", "", "output dir (= falls back to nginx.output_dir in config.yml when empty)")
+	outDir := fs.String("out-dir", "", "output dir (= falls back to nginx.output_dir in config.yml when empty); another directory gets a preview, which leaves what the running nginx reads alone")
 	dryRun := fs.Bool("dry-run", false, "render to stdout instead of files")
 	_ = fs.Parse(args)
 
@@ -128,11 +134,11 @@ func cmdRenderNginx(args []string) error {
 
 	dst := *outDir
 	if dst == "" {
-		dst = s.Nginx.OutputDir
+		dst = nginxconf.LiveOutputDir(s) // Render's own fallback
 	}
-	if dst == "" {
-		dst = "/var/lib/unmask/nginx" // Render's own default
-	}
+	// A directory other than the configuration's own: a preview (see the
+	// top of this file).
+	preview := !nginxconf.IsLiveOutputDir(s, dst)
 	// Read the PoW difficulty the running nginx is still enforcing BEFORE the
 	// render overwrites it, so the warning below can compare the two.
 	prevDiff := renderedPowDifficulty(filepath.Join(dst, "http.inc"))
@@ -157,6 +163,20 @@ func cmdRenderNginx(args []string) error {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "")
+	if preview {
+		// Not "nothing nginx reads was written": what nginx includes is
+		// nginx.conf's to say, and this command has not read it.
+		fmt.Fprintf(os.Stderr, "NOTE: preview. %s is not this configuration's output directory (%s).\n", dst, nginxconf.LiveOutputDir(s))
+		if live := nginxconf.BypassRuntimePathOf(s); live != "" {
+			fmt.Fprintf(os.Stderr, "      The bypass list nginx's module reads as it runs (%s) was left as it is;\n", live)
+			if own := nginxconf.PreviewBypassPath(s, dst); own != "" {
+				fmt.Fprintf(os.Stderr, "      the one this configuration would write is %s.\n", own)
+			} else {
+				fmt.Fprintf(os.Stderr, "      this directory is the one that holds it, so the preview wrote no list of its own.\n")
+			}
+		}
+		return nil
+	}
 	fmt.Fprintln(os.Stderr, "To apply:  sudo nginx -s reload")
 	// Lowering the PoW difficulty is the one config change that BREAKS the site
 	// until the reload lands, and it does so silently.  The daemon starts

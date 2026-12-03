@@ -3,6 +3,7 @@ package nginxconf
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,8 +97,135 @@ func TestBypassRuntimePathNeedsADirectory(t *testing.T) {
 	if got := BypassRuntimePath("/var/lib/unmask/nginx/banned.txt"); got != "/var/lib/unmask/nginx/bypass-ip.txt" {
 		t.Errorf("BypassRuntimePath = %q", got)
 	}
-	if err := writeBypassRuntimeFile("banned.txt", []string{"192.0.2.1"}); err != nil {
+	if err := writeBypassRuntimeFile(BypassRuntimePath("banned.txt"), []string{"192.0.2.1"}); err != nil {
 		t.Errorf("no directory is not an error: %v", err)
+	}
+}
+
+// A render into a directory other than the configuration's own is a look at
+// what the configuration would produce, and it writes that directory only.
+// The module takes the run-time bypass list from beside the ban file with no
+// reload, so a preview that wrote it changed what the site bypassed there and
+// then: `render-nginx -out-dir` with an edited copy of config.yml did, on a
+// production host.  The preview's list is left beside its other files.
+func TestPreviewRenderLeavesTheLiveBypassListAlone(t *testing.T) {
+	s, outDir, banDir := bypassRenderSettings(t)
+	if err := Render(s, outDir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(banDir, BypassRuntimeFile)
+	before, err := os.ReadFile(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat0, _ := os.Stat(live)
+
+	// The copy an operator edits to see the difference: one row dropped, one
+	// added.
+	edited := s
+	edited.Nginx.BypassIPs = []string{"203.0.113.0/24", "192.0.2.50"}
+	for name, dir := range map[string]string{
+		"-out-dir elsewhere":    filepath.Join(t.TempDir(), "preview"),
+		"a dry run's temp dir":  t.TempDir(),
+		"a directory inside it": filepath.Join(outDir, "preview"),
+	} {
+		if err := Render(edited, dir, "test"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		after, _ := os.ReadFile(live)
+		stat1, _ := os.Stat(live)
+		if string(after) != string(before) || !os.SameFile(stat0, stat1) || !stat0.ModTime().Equal(stat1.ModTime()) {
+			t.Fatalf("%s: the preview rewrote the list the running nginx reads:\n%s", name, after)
+		}
+		own, err := os.ReadFile(filepath.Join(dir, BypassRuntimeFile))
+		if err != nil {
+			t.Fatalf("%s: the preview left no list of its own: %v", name, err)
+		}
+		if !strings.Contains(string(own), "\n192.0.2.50\n") || strings.Contains(string(own), "198.51.100.7") {
+			t.Errorf("%s: the preview's list is not the edited configuration's:\n%s", name, own)
+		}
+		// The rest of the preview is the edited configuration's too.
+		conf, _ := os.ReadFile(filepath.Join(dir, "http.inc"))
+		if !strings.Contains(string(conf), "    192.0.2.50 1;") {
+			t.Errorf("%s: the preview's http.inc lacks the added row", name)
+		}
+	}
+
+	// A preview pointed at the directory that holds the ban file: the file
+	// of the list's name there is the one in use, so the preview writes its
+	// other files and no list.
+	if err := Render(edited, banDir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(live)
+	stat1, _ := os.Stat(live)
+	if string(after) != string(before) || !stat0.ModTime().Equal(stat1.ModTime()) {
+		t.Fatalf("a preview into the ban file's directory rewrote the list the running nginx reads:\n%s", after)
+	}
+	if _, err := os.Stat(filepath.Join(banDir, "http.inc")); err != nil {
+		t.Errorf("the preview into the ban file's directory rendered nothing: %v", err)
+	}
+	if got := PreviewBypassPath(edited, banDir); got != "" {
+		t.Errorf("PreviewBypassPath for the ban file's directory = %q, want none", got)
+	}
+	if got, want := PreviewBypassPath(edited, "/tmp/elsewhere"), "/tmp/elsewhere/"+BypassRuntimeFile; got != want {
+		t.Errorf("PreviewBypassPath = %q, want %q", got, want)
+	}
+
+	// Rendered into its own directory, the same configuration is applied --
+	// by the directory's name, by "" (the configuration's own), with a
+	// trailing slash, or through a symlink to it.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(outDir, link); err != nil {
+		t.Fatal(err)
+	}
+	for i, dir := range []string{outDir, "", outDir + string(filepath.Separator), link} {
+		row := "192.0.2." + strconv.Itoa(60+i)
+		edited.Nginx.BypassIPs = []string{"203.0.113.0/24", row}
+		if err := Render(edited, dir, "test"); err != nil {
+			t.Fatalf("render into %q: %v", dir, err)
+		}
+		if b, _ := os.ReadFile(live); !strings.Contains(string(b), "\n"+row+"\n") || strings.Contains(string(b), "198.51.100.7") {
+			t.Errorf("render into %q (the configuration's own directory) did not write the list nginx reads:\n%s", dir, b)
+		}
+	}
+}
+
+// IsLiveOutputDir: the configuration's own directory, however it is written.
+func TestIsLiveOutputDir(t *testing.T) {
+	var s settings.Settings
+	for dir, want := range map[string]bool{
+		"":                             true,
+		DefaultOutputDir:               true,
+		DefaultOutputDir + "/":         true,
+		DefaultOutputDir + "/../nginx": true,
+		DefaultOutputDir + "/preview":  false,
+		"/tmp/unmask-render-123":       false,
+		"/etc/unmask":                  false,
+	} {
+		if got := IsLiveOutputDir(s, dir); got != want {
+			t.Errorf("no output_dir set: IsLiveOutputDir(%q) = %v, want %v", dir, got, want)
+		}
+	}
+	// Written with space around it, as a quoted value can be: the daemon
+	// drops the space before it passes the directory on, and that render is
+	// the live one.
+	for _, written := range []string{"/srv/unmask/out", " /srv/unmask/out ", "/srv/unmask/out/"} {
+		s.Nginx.OutputDir = written
+		for dir, want := range map[string]bool{
+			"":                 true,
+			"/srv/unmask/out":  true,
+			"/srv/unmask/out/": true,
+			DefaultOutputDir:   false,
+		} {
+			if got := IsLiveOutputDir(s, dir); got != want {
+				t.Errorf("output_dir %q: IsLiveOutputDir(%q) = %v, want %v", written, dir, got, want)
+			}
+		}
+	}
+	s.Nginx.OutputDir = "   "
+	if got := LiveOutputDir(s); got != DefaultOutputDir {
+		t.Errorf("an output_dir of spaces renders into %q, want the default", got)
 	}
 }
 
