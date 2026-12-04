@@ -12,17 +12,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.61-rc1] - 2026-12-04 (testing build)
 
 ### Added
+
 - (2026-12-03) **OpenAI's OAI-AdsBot is a named crawler, passed from OpenAI's addresses.**  The crawler that reads the landing page of an ad submitted to ChatGPT was on no list: the header-integrity check stopped it, and the ad's review failed.  It now has a bypass-IP preset, `openai-adsbot`, fed from OpenAI's `adsbot.json`, and its name from any other address is no pass.  Existing installs get the preset through the auto-from-UA rule.
 
 ### Fixed
+
 - (2026-12-03) **The config-watch log asks for an nginx reload only when one is needed.**  When config.yml changed on disk, the daemon's log ended "reload nginx to apply" whatever had changed, also for bypass addresses alone, which nginx's module reads as it runs.  It now says that nothing nginx has to load changed and no reload is needed.
 
 - (2026-12-03) **A preview render no longer rewrites the bypass list the running nginx uses.**  `render-nginx -out-dir` into another directory, `render-nginx -dry-run` and `unmask doctor` also wrote the module's run-time bypass list beside the ban file, so a copy of config.yml rendered to see the difference changed what nginx bypassed at once.  Only a render into the configuration's own output directory writes it now.
 
 ### Security
+
 - (2026-12-03) **The name `DatadogSynthetics` passes only from Datadog's published addresses.**  A browser's User-Agent ending in that word passed as a monitor's, unchallenged, from any address, and a bot sent it.  The name now counts only on a request from the addresses Datadog publishes for its test locations; those addresses are not bypassed.  Tests from a private location need their addresses in Bypass IPs.  In effect once nginx reloads.
 
 - (2026-12-03) **The honeypot ban no longer spares a verified crawler's name written in another letter case.**  A client that trips a honeypot under a name unmask checks against its vendor's address ranges, from outside those ranges, is banned as a scanner wearing the name; written as `googlebot` rather than `Googlebot`, the name kept the exemption.  nginx never passed such a request; it now takes the ban as well.
