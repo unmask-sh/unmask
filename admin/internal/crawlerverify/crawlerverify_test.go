@@ -256,3 +256,70 @@ func TestYandexClaimIsTheRobotsMarkNotTheWord(t *testing.T) {
 		}
 	}
 }
+
+// The forward lookup compares addresses, not spellings.  A listener that
+// takes both families writes an IPv4 client as ::ffff:a.b.c.d, and the
+// resolver answers in the plain IPv4 spelling: the string comparison made
+// that genuine crawler Forged, and the caller bans a Forged crawler.  The
+// PTR answers are given under both spellings, so what is tested is the
+// comparison, not which spelling the reverse lookup is asked with.
+func TestVerify_MappedIPv4ClientIsVerified(t *testing.T) {
+	const host = "crawl-192-0-2-1.googlebot.com"
+	f := &fakeResolver{
+		ptr: map[string][]string{"::ffff:192.0.2.1": {host + "."}, "192.0.2.1": {host + "."}},
+		fwd: map[string][]string{host: {"192.0.2.1"}},
+	}
+	r := newV(f).Verify(context.Background(), "::ffff:192.0.2.1", "Googlebot/2.1")
+	if r.Status != Verified || r.Crawler != "Googlebot" {
+		t.Fatalf("got %+v, want Verified/Googlebot for the mapped spelling of the forward answer", r)
+	}
+}
+
+// No web server is known to write an IPv6 client in another spelling than
+// the canonical one; the comparison does not depend on it all the same.
+func TestVerify_IPv6ClientInAnotherSpellingIsVerified(t *testing.T) {
+	const host = "crawl.googlebot.com"
+	f := &fakeResolver{
+		ptr: map[string][]string{"2001:DB8:0:0:0:0:0:1": {host + "."}, "2001:db8::1": {host + "."}},
+		fwd: map[string][]string{host: {"2001:db8::1"}},
+	}
+	r := newV(f).Verify(context.Background(), "2001:DB8:0:0:0:0:0:1", "Googlebot/2.1")
+	if r.Status != Verified {
+		t.Fatalf("got %+v, want Verified", r)
+	}
+}
+
+// Comparing addresses is no looser than comparing strings: a forward answer
+// that is another address is still a forgery, in either spelling.
+func TestVerify_MappedClientWithAnotherForwardAddressIsForged(t *testing.T) {
+	f := &fakeResolver{
+		ptr: map[string][]string{"::ffff:192.0.2.1": {"x.googlebot.com."}, "192.0.2.1": {"x.googlebot.com."}},
+		fwd: map[string][]string{"x.googlebot.com": {"192.0.2.2", "::ffff:192.0.2.3", "2001:db8::1"}},
+	}
+	r := newV(f).Verify(context.Background(), "::ffff:192.0.2.1", "Googlebot/2.1")
+	if r.Status != Forged {
+		t.Fatalf("got %+v, want Forged", r)
+	}
+}
+
+// The two spellings of one client are one cache entry: the resolver is asked
+// once, and Cached answers for either spelling.
+func TestVerify_MappedAndPlainShareOneCacheEntry(t *testing.T) {
+	const host = "crawl-192-0-2-1.googlebot.com"
+	f := &fakeResolver{
+		ptr: map[string][]string{"::ffff:192.0.2.1": {host + "."}, "192.0.2.1": {host + "."}},
+		fwd: map[string][]string{host: {"192.0.2.1"}},
+	}
+	v := newV(f)
+	v.Verify(context.Background(), "::ffff:192.0.2.1", "Googlebot/2.1")
+	v.Verify(context.Background(), "192.0.2.1", "Googlebot/2.1")
+	if f.addrHit != 1 {
+		t.Errorf("the resolver was asked %d times for one client in two spellings, want once", f.addrHit)
+	}
+	if _, ok := v.Cached("192.0.2.1", "Googlebot/2.1"); !ok {
+		t.Error("Cached has no entry for the plain spelling")
+	}
+	if _, ok := v.Cached("::ffff:192.0.2.1", "Googlebot/2.1"); !ok {
+		t.Error("Cached has no entry for the mapped spelling")
+	}
+}

@@ -15,7 +15,9 @@ package crawlerverify
 
 import (
 	"context"
+	"errors"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -195,6 +197,7 @@ func New(res Resolver) *Verifier {
 // VerifyAsync to populate the cache for next time.  A UA that claims no crawler
 // is definitively NotApplicable (ok=true), never a lookup.
 func (v *Verifier) Cached(ip, ua string) (Result, bool) {
+	ip = canonIP(ip)
 	c := matchClaim(ua)
 	if c == nil {
 		return Result{Status: NotApplicable}, true
@@ -217,6 +220,7 @@ func (v *Verifier) VerifyAsync(ip, ua string) { v.enqueue(ip, ua, nil) }
 func (v *Verifier) VerifyAsyncNotify(ip, ua string, onDone func(Result)) { v.enqueue(ip, ua, onDone) }
 
 func (v *Verifier) enqueue(ip, ua string, onDone func(Result)) {
+	ip = canonIP(ip)
 	c := matchClaim(ua)
 	if c == nil {
 		return
@@ -274,6 +278,7 @@ func (v *Verifier) startWorkers() {
 // actually claims a verifiable crawler; otherwise it returns NotApplicable with
 // no lookups.  Results are cached by (ip, crawler).
 func (v *Verifier) Verify(ctx context.Context, ip, ua string) Result {
+	ip = canonIP(ip)
 	c := matchClaim(ua)
 	if c == nil {
 		return Result{Status: NotApplicable}
@@ -318,11 +323,52 @@ func (v *Verifier) lookup(ctx context.Context, ip string, c *crawler) Result {
 		return Result{Status: Unresolved, Crawler: c.name, Host: host}
 	}
 	for _, a := range addrs {
-		if a == ip {
+		if sameIP(a, ip) {
 			return Result{Status: Verified, Crawler: c.name, Host: host}
 		}
 	}
 	return Result{Status: Forged, Crawler: c.name, Host: host}
+}
+
+// parseIP reads an address the one way the verifier compares addresses: no
+// zone, and an IPv4 address in the IPv4-mapped IPv6 form (::ffff:a.b.c.d,
+// as a listener that takes both families writes its IPv4 clients) as the
+// IPv4 address it is.  The forward lookup used to compare strings, and a
+// resolver answers in the plain IPv4 spelling: a genuine crawler written in
+// the mapped form never matched its own answer, came out Forged, and the
+// caller bans a Forged crawler.
+func parseIP(s string) (netip.Addr, error) {
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	if a.Zone() != "" {
+		return netip.Addr{}, errors.New("an address with a zone")
+	}
+	return a.Unmap(), nil
+}
+
+// sameIP reports whether a and b are one address as parseIP reads them; two
+// strings that do not both read as addresses are compared as strings, as
+// before.
+func sameIP(a, b string) bool {
+	x, errA := parseIP(a)
+	y, errB := parseIP(b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	return x == y
+}
+
+// canonIP is ip in the canonical spelling of the address parseIP reads, so
+// that every spelling of one client looks up, caches and compares as one;
+// what does not read as an address is left as it came, as before.
+func canonIP(ip string) string {
+	a, err := parseIP(ip)
+	if err != nil {
+		return ip
+	}
+	return a.String()
 }
 
 func (v *Verifier) cacheGet(key string) (Result, bool) {
