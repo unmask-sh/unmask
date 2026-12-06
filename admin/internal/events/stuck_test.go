@@ -202,3 +202,40 @@ func TestStuckVisitorsCountsTheDaemonsMarksAndIPv6Prefixes(t *testing.T) {
 		t.Errorf("examples = %+v, want the /64 with 12 failures", r.Examples)
 	}
 }
+
+// A pass the daemon refused (its own cookie verified for nothing) is a pass
+// for the "pass not honoured" loop, and not one for Passed.
+func TestStuckVisitorsReadsARefusedPassForTheLoop(t *testing.T) {
+	d, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: t.TempDir() + "/s.sqlite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := db.Migrate(d); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	now := time.Now().UTC().Add(-time.Minute)
+	ins := func(ip, phase string, pl map[string]any, at time.Time) {
+		t.Helper()
+		pl["orig_path"] = "/a"
+		if err := Insert(ctx, d, &Event{IPPacked: PackIP(ip), Site: "s1", Phase: phase, UserAgent: "Mozilla/5.0 Chrome/126",
+			Payload: pl, OccurredAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 3; i++ {
+		ip := fmt.Sprintf("192.0.2.%d", 60+i)
+		ins(ip, "load", map[string]any{}, now)
+		ins(ip, "bv_pow_only", map[string]any{"pass_refused": 1}, now)
+		ins(ip, "serve", map[string]any{"force_reason": "none"}, now.Add(time.Second))
+	}
+	r, err := StuckVisitors(ctx, d, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Stuck != 3 || r.Rechallenged != 3 || r.Passed != 0 || r.Loaders != 3 {
+		t.Errorf("refused passes: stuck %d (re-challenged %d), passed %d of %d loaders; want 3 (3), 0 of 3: %+v",
+			r.Stuck, r.Rechallenged, r.Passed, r.Loaders, r.Examples)
+	}
+}

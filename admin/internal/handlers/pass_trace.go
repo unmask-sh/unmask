@@ -254,26 +254,41 @@ func isPassPhase(phase string) bool {
 // not count: it records a roam, not a solve, and the rebind path writes its
 // own row.  Freshness is the beacon token's lifetime, measured from the
 // issue time the entry carries, which the server supplied.
-func (h *Handler) vouchedPass(r *http.Request, site string, now time.Time) (key, kind, id string) {
+//
+// refused is the other answer the daemon has first-hand: the request carries
+// a _bv and no entry of it verifies for the request's bind key and host
+// under the site's settings -- the page reports a pass the daemon would not
+// let through itself (a proxy in front whose addresses the web server was
+// not told to look through, a challenge script solving for other settings).
+// An entry that verifies but is not fresh, or is a rebound one, is a pass
+// the client holds: neither vouched nor refused.  A request with no _bv at
+// all is neither: a client that keeps no cookie looks the same.
+func (h *Handler) vouchedPass(r *http.Request, site string, now time.Time) (key, kind, id string, refused bool) {
 	cfg := h.cfg()
 	ch := cfg.Challenge.Resolve(site)
 	bind := bindKeyFor(r)
 	host := requestHost(r)
+	seen, verified := false, false
 	for _, c := range r.Cookies() {
 		if c.Name != "_bv" || c.Value == "" || len(c.Value) > 1024 {
 			continue
 		}
+		seen = true
 		entry, k, pid, issued, ok := cookies.MatchingEntryID(c.Value, cfg.Secret.BVSecret, bind, host,
 			ch.PowCookieValidSecondsResolved(), ch.CaptchaCookieValidSecondsResolved(), ch.ResolvedPowDifficulty())
-		if !ok || k == "rebind" {
+		if !ok {
+			continue
+		}
+		verified = true
+		if k == "rebind" {
 			continue
 		}
 		if age := now.Unix() - issued; age > int64(passTraceFresh/time.Second) || age < -60 {
 			continue
 		}
-		return bind + "|" + entry, k, pid
+		return bind + "|" + entry, k, pid, false
 	}
-	return "", "", ""
+	return "", "", "", seen && !verified
 }
 
 // recordBVJPass keeps the pass the /bvj issue proves, should the page's own

@@ -23,16 +23,30 @@ import (
 //     verification (a stale challenge script solving the old proof-of-work).
 //
 // Both are counted per address, against the addresses that ran the challenge
-// at all, and both from what the daemon itself saw: a pass only as the
-// daemon vouched for it (pass_verified), a failed answer only as the daemon
-// itself refused it (verify_refused, written on the page's beacon when the
-// same address's /api/verify was refused under the same beacon token).  The
-// page's word alone used to be enough -- a beacon that said "verify_ng", a
-// pass beacon no cookie stood behind -- and a few addresses that each sent
-// one such beacon opened the breaker.  An IPv6 address counts as its /64,
-// the least one client is given, here as in every per-address budget: one
-// machine holds a whole /64 of addresses.  What remains open is in the
-// comment on settings.OverBlockConfig.AutoPassthrough.
+// at all, and both from what the daemon itself saw.  The beacon handler
+// writes three marks for this, and drops a page's claim to any of them:
+//
+//   - pass_verified: the pass beacon's own request carries a fresh _bv entry
+//     that verifies -- a pass the daemon vouches for;
+//   - pass_refused: that request carries a _bv and no entry of it verifies --
+//     a pass the page reports and the daemon would not honour itself (a proxy
+//     in front whose addresses the web server was not told to look through,
+//     a script solving for other settings than the daemon holds);
+//   - verify_refused: on a verify_ng beacon, when the same address's
+//     /api/verify was refused under the same beacon token.
+//
+// The first loop reads a pass the daemon vouched for or refused, the second
+// a refused answer; Passed counts vouched passes only.  The page's word
+// alone used to be enough -- a beacon that said "verify_ng", a pass beacon
+// no cookie stood behind -- and a few addresses that each sent one such
+// beacon opened the breaker.  Left unseen on purpose: a browser that presents
+// no cookie at all on its pass beacon.  The daemon cannot tell it from a
+// crawler that keeps none, which is anyone's to send.
+//
+// An IPv6 address counts as its /64, the least one client is given, here as
+// in every per-address budget: one machine holds a whole /64 of addresses.
+// What remains open is in the comment on
+// settings.OverBlockConfig.AutoPassthrough.
 //
 // The breaker used to divide challenge serves by addresses instead, and one
 // scanner hammering a site with a browser's user-agent lifted that average
@@ -171,8 +185,10 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	// Passes, then the challenges served to the same addresses: a serve of the
 	// passed page within loopGap is the pass not honoured.  A pass counts only
 	// as the daemon vouched for it (the request's own cookie, or a pass the
-	// daemon recorded itself): a pass beacon is otherwise the page's word,
-	// and a serve after it is any client asking for the page twice.
+	// daemon recorded itself) or refused it (the request's cookie verifies
+	// for nothing): a pass beacon is otherwise the page's word, and a serve
+	// after it is any client asking for the page twice.  Passed is the
+	// vouched ones alone.
 	type key struct{ ip, site, path string }
 	passedAt := map[key][]time.Time{}
 	var passIPs [][]byte
@@ -192,10 +208,12 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 			return r, err
 		}
 		m := readPayloadMarks(payload)
-		if !m.PassVerified {
+		if !m.PassVerified && !m.PassRefused {
 			continue
 		}
-		passed[visitorKey(ipb)] = true
+		if m.PassVerified {
+			passed[visitorKey(ipb)] = true
+		}
 		t, ok := eventTime(at)
 		if !ok {
 			continue
@@ -294,6 +312,7 @@ func payloadPathReason(payload *string) (path, reason string) {
 type payloadMarks struct {
 	Path, Reason  string
 	PassVerified  bool // pass_verified: the daemon vouched for the pass
+	PassRefused   bool // pass_refused: the pass's own cookie verified for nothing
 	VerifyRefused bool // verify_refused: the daemon's verify refused this client
 }
 
@@ -305,11 +324,13 @@ func readPayloadMarks(payload *string) payloadMarks {
 		OrigPath      string `json:"orig_path"`
 		ForceReason   string `json:"force_reason"`
 		PassVerified  any    `json:"pass_verified"`
+		PassRefused   any    `json:"pass_refused"`
 		VerifyRefused any    `json:"verify_refused"`
 	}
 	_ = json.Unmarshal([]byte(*payload), &p)
 	return payloadMarks{Path: p.OrigPath, Reason: p.ForceReason,
-		PassVerified: p.PassVerified == float64(1), VerifyRefused: p.VerifyRefused == float64(1)}
+		PassVerified: p.PassVerified == float64(1), PassRefused: p.PassRefused == float64(1),
+		VerifyRefused: p.VerifyRefused == float64(1)}
 }
 
 // visitorSQL is visitorKey in SQL, for a COUNT(DISTINCT ...): the packed

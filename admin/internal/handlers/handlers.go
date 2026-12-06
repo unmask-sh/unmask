@@ -3546,9 +3546,9 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 	// or written already off the /bvj issue, is answered and not written.
 	now := time.Now()
 	limit := h.cfg().Challenge.Resolve(site).DebugRateLimitPer5Min
-	passKey, passKind, passID := "", "", ""
+	passKey, passKind, passID, passRefused := "", "", "", false
 	if isPassPhase(p.Phase) {
-		passKey, passKind, passID = h.vouchedPass(r, site, now)
+		passKey, passKind, passID, passRefused = h.vouchedPass(r, site, now)
 	}
 	kept := passKey != "" && h.passTrace.beaconPass(passKey, now)
 	if !kept && !h.passTrace.take("beacon|"+limitAddr(ip), string(pkt), limit, now) {
@@ -3583,9 +3583,17 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		// vouched pass); the page's word for them goes.
 		delete(raw, "trace")
 		delete(raw, "pass_verified")
+		delete(raw, "pass_refused")
 		if passKey != "" {
 			raw["pass_verified"] = 1
 			raw["pass_kind"] = passKind
+		}
+		// pass_refused: the request carries a _bv and the daemon verifies
+		// none of it (vouchedPass) -- the pass the page reports is one the
+		// daemon itself would not honour.  The over-block breaker reads it
+		// as a pass for the "pass not honoured" loop (events.StuckVisitors).
+		if passRefused {
+			raw["pass_refused"] = 1
 		}
 		// The CAPTCHA score is the daemon's mark too: what /verify computed
 		// for this page (verifyScores, by beacon token), written on the
