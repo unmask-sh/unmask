@@ -289,6 +289,20 @@ render.
   sign-in lock see that server's own address.  Nothing changes for a
   daemon reached on the loopback or the unix socket (the package's
   default).
+- **Several nodes: `admin_secret` goes with the accounts.**  A rule for the
+  configuration; nothing in this release changes.  The key signs the
+  admin's sessions, and a session names its account by the account's
+  number in the database.  Nodes that hold the same key and each keep
+  their own SQLite can therefore accept each other's sessions, as
+  whichever account has that number there, and a sign-out or a password
+  change on one node does not end the session on another.  What every
+  node of a site shares is `bv_secret` and `captcha_secret_base`, the keys
+  of the visitor's pass and of the CAPTCHA.  Where a whole `config.yml`
+  was copied from node to node, give each node that keeps its own SQLite
+  its own `admin_secret` (any random string); the operators sign in again
+  on that node once the daemon has read the file.  Nodes on one MariaDB
+  share the accounts and may share the key: an admin reached through one
+  address in front of several nodes needs both.
 - **The over-block breaker counts only what the daemon itself saw.**  It
   used to take a failed answer and a pass as the challenge page reported
   them.  A failed answer now counts only when the daemon's own verify
@@ -755,9 +769,10 @@ item under 0.1.54 below applies to an upgrade from 0.1.53 to 0.1.55.
   Nothing to configure: an install whose `config.yml` has no `admin_secret`
   gets one generated and kept at `/var/lib/unmask/admin_secret` (0600, the
   daemon's user).  To carry the key in `config.yml` instead (a backup, or a
-  second daemon host behind one admin address) set `secret.admin_secret` to
-  any random string; `unmask config-init` writes one on a fresh install.  The
-  key must never reach nginx's files; `unmask doctor` reports it if it does.
+  second daemon host on the same database behind one admin address) set
+  `secret.admin_secret` to any random string; `unmask config-init` writes
+  one on a fresh install.  The key must never reach nginx's files;
+  `unmask doctor` reports it if it does.
 - **nginx: restart, and re-render.**  Besides the module changes above, the
   plugin's ban lookup now reads `$unmask_ban_ja4`, which the new `http.inc`
   defines on `$effective_ja4` (an older plugin ignores the map), so JA4 bans

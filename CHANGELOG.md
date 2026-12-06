@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Security
+
+- (2026-12-06) **Several nodes: `admin_secret` goes with the accounts.**  A session names its account by the account's number, so nodes that hold the same `admin_secret` and each keep their own SQLite can accept each other's sessions, as whichever account has that number there.  Give each such node its own value; nodes on one MariaDB may share it.  A configuration rule, now in UPGRADING.md and the FAQ; the code is unchanged.
+
 ## [0.1.61-rc2] - 2026-12-06 (testing build)
 
 ### Added
