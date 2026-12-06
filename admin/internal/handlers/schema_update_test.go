@@ -869,7 +869,15 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 
 	const ip = "198.51.100.7"
 	const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
-	within := func(name string, limit time.Duration, fn func() int) int {
+	// What a wait for the lock costs is the busy timeout, five seconds a
+	// request, on top of the path's own time.  A path without one answers in
+	// milliseconds -- except that a handler compresses the page's script once,
+	// on its first page, and under the race detector on a loaded machine that
+	// alone took over two seconds, and the first forward-auth check over
+	// one.  The limit sits between the two, so the test says "waited for the
+	// lock" and not "the machine was busy".
+	const limit = 4 * time.Second
+	within := func(name string, fn func() int) int {
 		t.Helper()
 		t0 := time.Now()
 		code := fn()
@@ -891,7 +899,7 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 
 	// The challenge page.
 	var page string
-	code := within("the challenge page", time.Second, func() int {
+	code := within("the challenge page", func() int {
 		rr := httptest.NewRecorder()
 		h.ServeChallengeOrJSON(rr, req(http.MethodGet, "/unmask/challenge/?u=%2F", ""))
 		page = rr.Body.String()
@@ -907,7 +915,7 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 	// Its beacons.
 	bt := issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
 	for _, phase := range []string{"load", "pow_pass"} {
-		if code := within("the "+phase+" beacon", time.Second, func() int {
+		if code := within("the "+phase+" beacon", func() int {
 			rr := httptest.NewRecorder()
 			h.DebugBeacon(rr, req(http.MethodPost, "/unmask/api/debug", `{"phase":"`+phase+`","flags":3,"reload_count":0,"ua":"x","bt":"`+bt+`"}`))
 			return rr.Code
@@ -919,7 +927,7 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 	// The verification that issues the cookie.
 	ct := agedCT("test-base", ip)
 	var cookie string
-	if code := within("the verification", time.Second, func() int {
+	if code := within("the verification", func() int {
 		rr := httptest.NewRecorder()
 		h.VerifyJSON(rr, req(http.MethodPost, "/unmask/api/verify",
 			`{"token":"x","ct":"`+ct+`","sig":{"hasMouseEvents":true,"clickAt":3000,"mouseTrail":[[10,10,1],[40,33,80],[70,55,160],[100,77,240],[130,99,320]],"windowSize":[1280,800]}}`))
@@ -938,7 +946,7 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 
 	// The forward-auth check, without and with the cookie just issued.
 	for _, c := range []struct{ name, cookie string }{{"the forward-auth check", ""}, {"the forward-auth check with a cookie", cookie}} {
-		within(c.name, time.Second, func() int {
+		within(c.name, func() int {
 			r := req(http.MethodGet, "/unmask/api/check", "")
 			r.RemoteAddr = "127.0.0.1:5555"
 			r.Header.Set("X-Original-URI", "/")
@@ -953,7 +961,7 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 	}
 
 	// An automatic ban (a honeypot hit) is kept, not thrown at the lock.
-	within("an automatic ban", time.Second, func() int {
+	within("an automatic ban", func() int {
 		h.BanMgr.AddWithSourceAction(ctx, "203.0.113.50", "", ban.SourceHoneypot, "trap", "", "deny")
 		return 0
 	})
