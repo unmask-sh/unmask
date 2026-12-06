@@ -199,6 +199,7 @@ func TestMetricsExpositionIsWellFormed(t *testing.T) {
 		"unmask_nginxlog_dropped_total":      "counter",
 		"unmask_events_bad_rows_total":       "counter",
 		"unmask_events_dropped_total":        "counter",
+		"unmask_pass_budget_evicted_total":   "counter",
 		"unmask_db_query_seconds":            "summary",
 	}
 	for name, typ := range want {

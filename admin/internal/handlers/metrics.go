@@ -14,6 +14,7 @@
 //	unmask_nginxlog_dropped_total                  access-log lines dropped at a full receiver queue (counter)
 //	unmask_events_bad_rows_total                   event rows dropped because the database refused their data (counter)
 //	unmask_events_dropped_total                    events dropped by the batch writer's backlog cap (counter)
+//	unmask_pass_budget_evicted_total               clients the pass budget's full table dropped (counter)
 //	unmask_db_query_seconds_sum / _count{op=...}   time spent in the exporter's own database reads (summary)
 //
 // A scrape reads memory and a few files, and the database once a minute at
@@ -225,6 +226,12 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "# HELP unmask_events_dropped_total events the batch writer dropped at its backlog cap since the daemon started")
 	fmt.Fprintln(w, "# TYPE unmask_events_dropped_total counter")
 	fmt.Fprintf(w, "unmask_events_dropped_total %d\n", events.GlobalFlusherDropped())
+	// The pass budget's table makes room when full by dropping the clients
+	// with the fewest passes of the day: a count that climbs means something
+	// is making clients faster than the day retires them.
+	fmt.Fprintln(w, "# HELP unmask_pass_budget_evicted_total clients the pass budget dropped from its full table (those with the fewest passes of the day) since the daemon started")
+	fmt.Fprintln(w, "# TYPE unmask_pass_budget_evicted_total counter")
+	fmt.Fprintf(w, "unmask_pass_budget_evicted_total %d\n", h.solveBudget.Evicted())
 
 	// The exporter's own database reads: a sum and a count per op, which is
 	// a summary (without quantiles) and was declared a counter, a type whose
