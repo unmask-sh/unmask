@@ -30,9 +30,9 @@ type solveBudget struct {
 	mu      sync.Mutex
 	counts  map[string]*solveCount
 	sweptAt time.Time
-	// perAddr is how many keys of counts each address (an IPv6 /48) holds,
-	// for solveBudgetKeysPerAddr.
-	perAddr map[string]int
+	// perAddr is the keys of counts each address (an IPv6 /48) holds, for
+	// solveBudgetKeysPerAddr (at most that many each; drop maintains it).
+	perAddr map[string]map[string]struct{}
 	// seq numbers a pass reported without an identity, so each is its own.
 	seq uint64
 	// sig is the part of the settings whose change makes every client solve
@@ -91,8 +91,10 @@ const (
 	// are the browser builds and TLS stacks behind it: an office NAT with
 	// the four big browsers, two or three versions of each, desktop and
 	// mobile, and the HTTP stacks of a few apps comes to a few dozen.  64
-	// leaves room over that.  A client that rotates its fingerprint past it
-	// draws no further budget, and cannot fill the table from one address.
+	// leaves room over that.  A new fingerprint past it takes the place of
+	// the address's weakest key (displaceFor), so a client that rotates its
+	// fingerprint cannot fill the table from one address, and its throw-away
+	// keys displace each other rather than a client with a real count.
 	solveBudgetKeysPerAddr = 64
 	// solveBudgetSubsMax bounds the /64s tracked per key.  A newcomer past
 	// it takes the place of the /64 with the fewest passes, whose count is
@@ -137,20 +139,29 @@ func (b *solveBudget) addLocked(key, addr, ip, sig string, id uint64, limit int,
 	}
 	settling = !b.changedAt.IsZero() && now.Sub(b.changedAt) < solveBudgetWindow
 	if b.counts == nil {
-		b.counts, b.perAddr, b.sweptAt = map[string]*solveCount{}, map[string]int{}, now
+		b.counts, b.perAddr, b.sweptAt = map[string]*solveCount{}, map[string]map[string]struct{}{}, now
 	} else if now.Sub(b.sweptAt) > time.Hour {
 		b.sweepStale(now)
 	}
 	c := b.counts[key]
 	if c == nil {
-		if b.perAddr[addr] >= solveBudgetKeysPerAddr {
-			return 0, settling, 0, len(b.counts)
+		if len(b.perAddr[addr]) >= solveBudgetKeysPerAddr {
+			weak := b.displaceFor(addr, now)
+			if weak == "" {
+				return 0, settling, 0, len(b.counts)
+			}
+			b.drop(weak)
 		}
 		size = len(b.counts)
 		evicted = b.makeRoom(now)
 		c = &solveCount{since: now}
 		b.counts[key] = c
-		b.perAddr[addr]++
+		keys := b.perAddr[addr]
+		if keys == nil {
+			keys = map[string]struct{}{}
+			b.perAddr[addr] = keys
+		}
+		keys[key] = struct{}{}
 	} else if now.Sub(c.since) > solveBudgetWindow {
 		*c = solveCount{since: now}
 	}
@@ -261,11 +272,37 @@ func (b *solveBudget) evictFewest(n int) int {
 func (b *solveBudget) drop(key string) {
 	delete(b.counts, key)
 	addr := budgetKeyAddr(key)
-	if b.perAddr[addr] <= 1 {
-		delete(b.perAddr, addr)
-	} else {
-		b.perAddr[addr]--
+	if keys := b.perAddr[addr]; keys != nil {
+		delete(keys, key)
+		if len(keys) == 0 {
+			delete(b.perAddr, addr)
+		}
 	}
+}
+
+// displaceFor picks the key of addr a new fingerprint takes the place of,
+// once the address holds solveBudgetKeysPerAddr: a key whose day is over
+// first, then the fewest passes of the day, the older of two equals.  A
+// settled key (banned, or its ban withheld) is not displaced while its day
+// lasts -- it is what keeps the ban once a day -- so "" when every key of
+// the address is settled, and the newcomer goes uncounted.  A linear look
+// over at most solveBudgetKeysPerAddr keys.  The caller holds b.mu.
+func (b *solveBudget) displaceFor(addr string, now time.Time) string {
+	var weak string
+	var wc *solveCount
+	for k := range b.perAddr[addr] {
+		c := b.counts[k]
+		if now.Sub(c.since) > solveBudgetWindow {
+			return k
+		}
+		if c.settled {
+			continue
+		}
+		if wc == nil || c.n < wc.n || (c.n == wc.n && c.since.Before(wc.since)) {
+			weak, wc = k, c
+		}
+	}
+	return weak
 }
 
 // budgetKeyAddr is the address part of a budget key (address "|" JA4).
@@ -294,17 +331,19 @@ func (b *solveBudget) Evicted() uint64 {
 // fingerprint who each showed a few.  When none does, banning any of them
 // would shut a neighbour out for the ban's lifetime (a ban is enforced
 // before any pass, so it cannot be solved away), and nobody is banned.
-func (b *solveBudget) settle(key, ip string) (target string, ok bool) {
+// brought is how many of the key's passes the target's /64 brought (for
+// IPv6; 0 for IPv4).
+func (b *solveBudget) settle(key, ip string) (target string, brought int, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	c := b.counts[key]
 	if c == nil || c.settled {
-		return "", false
+		return "", 0, false
 	}
 	subs, n := c.subs, c.n
 	c.settled, c.ids, c.subs = true, nil, nil
 	if budgetAddr(ip) == ip { // IPv4: the key is the address
-		return ip, true
+		return ip, 0, true
 	}
 	var top *solveSub
 	for i := range subs {
@@ -313,9 +352,9 @@ func (b *solveBudget) settle(key, ip string) (target string, ok bool) {
 		}
 	}
 	if top == nil || top.n*2 <= n {
-		return "", true
+		return "", 0, true
 	}
-	return top.last, true
+	return top.last, top.n, true
 }
 
 // withheldLog says once a minute that a client over the budget was not
@@ -379,7 +418,7 @@ func (h *Handler) countPass(ip, ja4, site, kind, id string) {
 	if settling || n <= pb.ResolvedPerDay() {
 		return
 	}
-	target, first := h.solveBudget.settle(key, ip)
+	target, brought, first := h.solveBudget.settle(key, ip)
 	if !first {
 		return
 	}
@@ -398,7 +437,7 @@ func (h *Handler) countPass(ip, ja4, site, kind, id string) {
 	if addr != ip {
 		// An IPv6 client: the row is the /64's that brought most of the
 		// passes, which does not show an address of it.
-		reason += ", the last of them from " + target
+		reason += fmt.Sprintf(", %d of them from this /64, the last seen from %s", brought, target)
 	}
 	h.BanMgr.AddAutoNet(context.Background(), target, ja4, scope, ban.SourceRateLimitAbuse, reason,
 		pb.ResolvedAction(), int64(pb.ResolvedBanHours())*3600)

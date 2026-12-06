@@ -173,3 +173,98 @@ func TestPassBudgetBansThe64ThatSpentTheBudget(t *testing.T) {
 		}
 	}
 }
+
+// Past the bound of keys an address holds, a new fingerprint used to go
+// uncounted until the address's keys went stale, so a crowded address -- or
+// one where somebody showed 64 throw-away fingerprints first -- hid the
+// client the budget is for.  A newcomer takes the place of the address's
+// weakest key now: the throw-away keys displace each other, and a client
+// with a real count stays counted and is banned at the budget.
+func TestPassBudgetNewFingerprintDisplacesTheWeakest(t *testing.T) {
+	h := passBudgetHandler(t)
+	const ip, ja4 = "198.51.100.91", "t13d1517h2_8daaf6152771_dcad5a053991"
+	junk := func(from, to int) {
+		for j := from; j < to; j++ {
+			h.countPass(ip, fmt.Sprintf("t13d1517h2_%012x_junk", j), "", "captcha", "")
+		}
+	}
+	keys := func() int {
+		h.solveBudget.mu.Lock()
+		defer h.solveBudget.mu.Unlock()
+		n := 0
+		for k := range h.solveBudget.counts {
+			if strings.HasPrefix(k, ip+"|") {
+				n++
+			}
+		}
+		return n
+	}
+	junk(0, 100) // the address is full before the client comes
+	h.countPass(ip, ja4, "", "captcha", "c-1")
+	h.countPass(ip, ja4, "", "captcha", "c-2")
+	junk(100, 500)
+	if n := keys(); n > solveBudgetKeysPerAddr {
+		t.Errorf("the address holds %d keys, over the bound of %d", n, solveBudgetKeysPerAddr)
+	}
+	h.solveBudget.mu.Lock()
+	c := h.solveBudget.counts[ip+"|"+ja4]
+	h.solveBudget.mu.Unlock()
+	if c == nil || len(c.ids) != 2 {
+		t.Fatalf("the client with two passes was not kept with its count: %+v", c)
+	}
+	h.countPass(ip, ja4, "", "captcha", "c-3")
+	h.countPass(ip, ja4, "", "captcha", "c-4")
+	if !passBudgetBanned(h, ip, ja4) {
+		t.Error("the client was not banned at the budget")
+	}
+}
+
+// A settled key holds the ban once a day and is not displaced: an address
+// whose keys are all settled counts no newcomer and keeps every key.
+func TestPassBudgetSettledKeysAreNotDisplaced(t *testing.T) {
+	h := passBudgetHandler(t)
+	const ip = "198.51.100.92"
+	for j := 0; j < solveBudgetKeysPerAddr; j++ {
+		for i := 1; i <= 4; i++ {
+			h.countPass(ip, fmt.Sprintf("t13d1517h2_%012x_settled", j), "", "captcha", fmt.Sprintf("p-%d-%d", j, i))
+		}
+	}
+	const late = "t13d1517h2_8daaf6152771_000000000009"
+	for i := 1; i <= 4; i++ {
+		h.countPass(ip, late, "", "captcha", fmt.Sprintf("late-%d", i))
+	}
+	h.solveBudget.mu.Lock()
+	defer h.solveBudget.mu.Unlock()
+	// (Not read off the ban list: 64 fingerprints banned at one address
+	// carry the ban to the address, the newcomer's fingerprint included.)
+	if h.solveBudget.counts[ip+"|"+late] != nil {
+		t.Error("a newcomer was counted at an address whose keys are all settled")
+	}
+	for j := 0; j < solveBudgetKeysPerAddr; j++ {
+		if h.solveBudget.counts[ip+"|"+fmt.Sprintf("t13d1517h2_%012x_settled", j)] == nil {
+			t.Errorf("settled key %d was displaced", j)
+		}
+	}
+}
+
+// The row of an IPv6 client's ban is the /64 that brought most of the
+// passes: its reason says how many of them that /64 brought and the last
+// address seen from it, not "the last of them".
+func TestPassBudgetIPv6BanReasonNamesThe64(t *testing.T) {
+	h := passBudgetHandler(t)
+	const ja4 = "t13d1517h2_8daaf6152771_dcad5a053991"
+	h.countPass("2001:db8:9:1::1", ja4, "", "captcha", "a-1")
+	h.countPass("2001:db8:9:1::2", ja4, "", "captcha", "a-2")
+	h.countPass("2001:db8:9:1::3", ja4, "", "captcha", "a-3")
+	h.countPass("2001:db8:9:2::1", ja4, "", "captcha", "b-1")
+	var reason string
+	for _, e := range h.BanMgr.Snapshot() {
+		if e.IP == "2001:db8:9:1::/64" {
+			reason = e.Reason
+		}
+	}
+	const want = "4 challenge passes in a day (budget 3), 3 of them from this /64, the last seen from 2001:db8:9:1::3"
+	if !strings.Contains(reason, want) {
+		t.Errorf("the /64's reason: %q, want it to contain %q", reason, want)
+	}
+}
