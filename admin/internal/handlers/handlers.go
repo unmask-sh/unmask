@@ -3614,6 +3614,14 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		// the over-block breaker counts a failure by; the page's word that
 		// its answer failed is the beacon's phase alone, and stays that.
 		delete(raw, "verify_refused")
+		// deny, deny_rule and rl are the serve paths' marks for a request the
+		// daemon refused or rate-limited.  On a beacon they are the page's
+		// word: the live counter took them for a refusal under a reason the
+		// client named, and the hunt showed the client's deny_rule as the
+		// rule of its own row.
+		delete(raw, "deny")
+		delete(raw, "deny_rule")
+		delete(raw, "rl")
 		if p.Phase == string(events.PhaseVerifyNG) {
 			if addr, ok := h.verifyRefusals.get(p.BT, now); ok && addr == limitAddr(ip) {
 				raw["verify_refused"] = 1

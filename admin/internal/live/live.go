@@ -105,6 +105,23 @@ type minSlot struct {
 // against a configuration far larger than any seen, not a sampling choice.
 const maxRules = 256
 
+// maxReasons bounds the distinct reasons one minute keeps, and maxNameLen the
+// length of a reason or a rule kept as it is.  The daemon's own reasons are a
+// couple of dozen short names (the deny paths' axes, banned, the rate limits)
+// and its rules are AS numbers, country codes, verdict names and custom rule
+// ids of at most 32 characters, so neither bound is ever reached by them.
+// They are there so that what one minute holds does not depend on its
+// callers: a name past either is counted under OtherRefusal, so the total
+// stays the number of refusals while the memory stays fixed.
+const (
+	maxReasons = 64
+	maxNameLen = 64
+)
+
+// OtherRefusal is the name a refusal is counted under when its reason or rule
+// is not kept as it is (maxReasons, maxNameLen).
+const OtherRefusal = "other"
+
 // Counter is the ring.  The zero value is not ready; use New.
 type Counter struct {
 	mu    sync.Mutex
@@ -208,16 +225,21 @@ func (c *Counter) ObserveEvent(now time.Time, phase, cc string, p map[string]any
 			m |= Of(RateLimit)
 		}
 		c.Hit(now, cc, m)
+		// The refusal is read here and nowhere else: only the daemon's serve
+		// paths write the deny mark, while a beacon's payload is the page's
+		// JSON with whatever keys the client put in it.  Read outside the
+		// phase, a beacon carrying the mark counted as a request the daemon
+		// refused, under a reason and a rule the client named.
+		if flag(p, "deny") {
+			reason, _ := p["force_reason"].(string)
+			rule, _ := p["deny_rule"].(string)
+			if reason == "" {
+				reason = "axis_deny"
+			}
+			c.Refuse(now, reason, rule)
+		}
 	case phase == "abandon" && unruledPoW(p):
 		c.Hit(now, cc, Of(Abandon))
-	}
-	if flag(p, "deny") {
-		reason, _ := p["force_reason"].(string)
-		rule, _ := p["deny_rule"].(string)
-		if reason == "" {
-			reason = "axis_deny"
-		}
-		c.Refuse(now, reason, rule)
 	}
 }
 
@@ -265,6 +287,14 @@ func (c *Counter) Refuse(now time.Time, reason, rule string) {
 	}
 	if ms.refused == nil {
 		ms.refused = map[string]uint32{}
+	}
+	if _, seen := ms.refused[reason]; len(reason) > maxNameLen || (!seen && len(ms.refused) >= maxReasons) {
+		// A reason this minute cannot keep has no rule worth keeping either:
+		// the rule only means something under the reason it belongs to.
+		reason, rule = OtherRefusal, ""
+	}
+	if len(rule) > maxNameLen {
+		rule = OtherRefusal
 	}
 	ms.refused[reason]++
 	if rule == "" {

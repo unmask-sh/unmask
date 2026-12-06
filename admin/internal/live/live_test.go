@@ -1,8 +1,12 @@
 package live
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/events"
 )
 
 func TestHitAndSnapshotWindows(t *testing.T) {
@@ -301,5 +305,85 @@ func TestMinuteRing(t *testing.T) {
 	// The second ring's last minute is unchanged by the longer one.
 	if sn.Last[Requests] != 1 || sn.Countries["JP"].N != 1 {
 		t.Errorf("last minute: %v %v", sn.Last, sn.Countries)
+	}
+}
+
+// A refusal is the daemon's own record: only its serve paths write the deny
+// mark.  A beacon's payload is the page's JSON, keys and all, so a beacon
+// carrying the mark and a reason of its choosing is no refusal, whatever
+// phase the page may report; the same payload on a serve event is one.
+func TestRefusalsComeOnlyFromServeEvents(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	payload := func() map[string]any {
+		return map[string]any{"deny": 1, "force_reason": "made_up_reason", "deny_rule": "made_up_rule", "rl": 1}
+	}
+	c := New()
+	for _, phase := range []string{"load", "pow_pass", "captcha", "bv_pow_only", "bv_captcha_only",
+		"bv_pow_then_captcha", "verify_ng", "error", "cookie_err", "abandon"} {
+		if !events.IsBeaconPhase(phase) {
+			t.Fatalf("%q is no longer a beacon phase: update the list", phase)
+		}
+		c.ObserveEvent(now, phase, "US", payload())
+	}
+	sn := c.Snapshot(now)
+	if len(sn.Refused30) != 0 || len(sn.Rules30) != 0 || sn.Last30[Deny] != 0 || sn.Last30[RateLimit] != 0 {
+		t.Fatalf("beacons counted as refusals: refused %v, rules %v, deny %d, rate limit %d",
+			sn.Refused30, sn.Rules30, sn.Last30[Deny], sn.Last30[RateLimit])
+	}
+
+	c.ObserveEvent(now, "serve", "US", payload())
+	sn = c.Snapshot(now)
+	if sn.Refused30["made_up_reason"] != 1 || sn.Rules30["made_up_reason"]["made_up_rule"] != 1 || sn.Last30[Deny] != 1 {
+		t.Errorf("a serve event's refusal: refused %v, rules %v, deny %d; want it counted once",
+			sn.Refused30, sn.Rules30, sn.Last30[Deny])
+	}
+}
+
+// What one minute keeps of the refusals is bounded whatever the caller
+// passes: no more distinct reasons than maxReasons (plus OtherRefusal), and
+// no reason or rule longer than maxNameLen kept as it is.  Nothing is
+// dropped from the count: a name the minute cannot keep is counted as
+// OtherRefusal.
+func TestRefuseBoundsWhatAMinuteKeeps(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	c := New()
+	const extra = 50
+	for i := 0; i < maxReasons+extra; i++ {
+		c.Refuse(now, fmt.Sprintf("reason_%d", i), fmt.Sprintf("rule_%d", i))
+	}
+	long := strings.Repeat("x", maxNameLen+1)
+	c.Refuse(now, long, "16509")
+	c.Refuse(now, "reason_0", long)
+	total := maxReasons + extra + 2
+
+	sn := c.Snapshot(now)
+	if len(sn.Refused30) > maxReasons+1 {
+		t.Errorf("one minute kept %d reasons, want at most %d", len(sn.Refused30), maxReasons+1)
+	}
+	if len(sn.Rules30) > maxReasons+1 {
+		t.Errorf("one minute kept rules under %d reasons, want at most %d", len(sn.Rules30), maxReasons+1)
+	}
+	var sum uint32
+	for reason, n := range sn.Refused30 {
+		sum += n
+		if len(reason) > maxNameLen {
+			t.Errorf("an over-long reason was kept (%d bytes)", len(reason))
+		}
+	}
+	for _, rs := range sn.Rules30 {
+		for rule := range rs {
+			if len(rule) > maxNameLen {
+				t.Errorf("an over-long rule was kept (%d bytes)", len(rule))
+			}
+		}
+	}
+	if sum != uint32(total) {
+		t.Errorf("refusals counted = %d, want %d", sum, total)
+	}
+	if sn.Refused30[OtherRefusal] != extra+1 {
+		t.Errorf("%s = %d, want %d (the reasons past the bound and the over-long one)", OtherRefusal, sn.Refused30[OtherRefusal], extra+1)
+	}
+	if sn.Refused30["reason_0"] != 2 || sn.Rules30["reason_0"]["rule_0"] != 1 || sn.Rules30["reason_0"][OtherRefusal] != 1 {
+		t.Errorf("a kept reason with an over-long rule: refused %d, rules %v", sn.Refused30["reason_0"], sn.Rules30["reason_0"])
 	}
 }
