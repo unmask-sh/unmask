@@ -192,6 +192,53 @@ render.
   request's own header and needs nothing more.  The log line changed, so
   nginx needs the reload above for this one; until then a trip is judged
   as before.
+- **A trap does not fire on a bypass path.**  The settings page says a
+  bypass path is let through every check, the trap included, and nginx
+  kept that for its answer -- but the access-log line said a trap had
+  matched for any URL that fit a trap pattern, and the daemon bans from
+  that line.  A client that called a bypass path with such a URL (the
+  query counts: an API consumer, a webhook sender, your own server
+  passing on a visitor's search text) was answered by the site and then
+  banned on every URL for the length of the trap's ban.  The line says no
+  trap on a bypass path now, with or without the gate.  A POST to a path
+  bypassed for GET, HEAD and OPTIONS only is judged as before, and so is
+  a trap URL on a location that merely has no gate.  The log line
+  changed, so nginx needs the reload above for this one; until then such
+  a request is banned as before.  If callers of a bypass path were banned
+  by a trap, remove those bans on the bans page: their reason names the
+  trap and the URL.
+- **The automatic bans do not count a streaming video's files.**  The 4xx
+  rule leaves out the files a page is made of when a request names no
+  Sec-Fetch-Dest.  Playlists (`.m3u8`, `.mpd`), segments (`.ts`, `.m4s`,
+  `.aac`) and subtitles (`.vtt`) are on that list now, so a player that
+  meets an expired or removed stream is not taken for a scanner.  There is
+  no setting, and nginx needs no reload for it.
+- **An automatic ban no longer replaces a ban you placed.**  The ban list
+  holds one ban per address and fingerprint, and every automatic ban -- a
+  trap's, the pass budget's, a forged crawler's, an escalation to the
+  whole address -- was written over whatever stood there.  A client you
+  had banned for good, or with the action deny, got a trap's ban that ends
+  in a day instead the first time it requested a trap URL, and your reason
+  was gone.  A ban an operator placed now stays as placed until an
+  operator changes or lifts it.  Between automatic bans the later end and
+  the stricter action are kept.  If you rely on manual bans, look through
+  the bans page once: one that was replaced before this release shows the
+  trap as its source and an end within a day, and has to be placed again.
+  There is no setting, and nginx needs no reload for it.
+- **The list of automatic bans is bounded.**  A client that is banned
+  already as a whole address, or as an IPv6 /64, no longer adds a row for
+  every new TLS fingerprint or address it shows to a trap: the ban that
+  covers it is refreshed instead, at most once an hour (or half the ban's
+  length when that is shorter).  And the automatic bans stop at 50,000
+  rows, 5,000 of them on a prefix: past that, the ones that end soonest
+  make room for new ones.  Bans an operator placed are never counted or
+  dropped.  `/metrics` counts the dropped ones
+  (`unmask_ban_auto_dropped_total`), and the daemon's log says so once a
+  minute while it happens.  With a long list, where one write of the ban
+  file takes long, a stream of new bans is written out less often (the gap
+  is ten times the write, at most five seconds), so a new ban can take a
+  few seconds to reach nginx then.  There is no setting, and nginx needs
+  no reload for it.
 - **Four shipped patterns bound what they repeat.**  The two rows that read
   Safari's User-Agent, the notification-preview entry of the crawler list
   and one row of the WordPress honeypot preset left "any characters" open
@@ -223,6 +270,10 @@ render.
   `unmask_pass_budget_evicted_total` on `/metrics` counts those drops.
   IPv4 is unchanged.  There is no setting, and nginx needs no reload for
   it.
+- **`/metrics` says how full the pass budget's table is.**  Two new
+  gauges: `unmask_pass_budget_clients` (the clients the table holds, of
+  200,000) and `unmask_pass_budget_passes` (the passes it holds for
+  them).  Nothing else changes.
 - **The admin UI no longer takes a link-local IPv6 peer for the unix
   socket.**  A web server that reaches the daemon over TCP from an `fe80::`
   address had its `X-Real-IP` and `X-Forwarded-Host` believed, as the
@@ -243,6 +294,21 @@ render.
   its thresholds are unchanged.  Behind a balancer, an answer refused by
   one node and reported to another is not counted.  There is no setting,
   and nginx needs no reload for it.
+- **The live page's refusals come from the daemon's own record, and a
+  beacon nested deeper than the page sends is refused.**  The challenge
+  page's beacon is stored with the page's JSON as its payload, and a
+  client could put the daemon's own marks into it: the live page then
+  counted refusals the daemon never made, under reasons the client
+  named, and kept every distinct reason in memory.  The live counter now
+  reads a refusal only from the daemon's own record of a served request,
+  and keeps a bounded number of reasons a minute.  A beacon nested deeper
+  than eight levels is answered 400: one such row made the statistics
+  queries that read the payload in SQL fail on SQLite for as long as the
+  row was in their range.  A row like that stored before this release
+  still does; if statistics cards show "data incomplete" with a
+  `malformed JSON` line in the daemon's log, the row leaves with the
+  event retention.  There is no setting, and nginx needs no reload for
+  it.
 - **A range from a feed is checked and written in one spelling.**  The
   floor on how wide a crawler's published range may be (a /8, or a /16 for
   IPv6) was read past by a range whose prefix length is written with a

@@ -14,15 +14,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- (2026-12-06) **`/metrics`: how full the pass budget's table is.**  Two gauges, `unmask_pass_budget_clients` and `unmask_pass_budget_passes`, say how many clients the pass budget's table holds and how many passes it holds for them, next to the count of clients dropped from a full table.
+
 ### Deprecated
 
 - (2026-12-06) **forward-auth mode is deprecated: 0.1.61 is the last release that carries it.**  The next release removes the decision endpoint as nginx's `auth_request` and Apache's `mod_lua` use it, the packaged `/etc/unmask/forward-auth/` files, the snippets and `unmask-web-apache`.  Move to the nginx module, or put the gateway container in front of a server that cannot load one.  The installer no longer offers forward-auth, and `unmask doctor` warns where it finds it wired.
 
 ### Fixed
 
+- (2026-12-06) **Automatic bans: a broken video stream is not a scan.**  The 4xx rule (off by default) left out a page's own files when a request named no Sec-Fetch-Dest, but not a streaming video's playlists, segments and subtitles.  A player that met an expired stream asked for a dozen of them, and its viewer could be banned.  Those six extensions are left out now.
+
 - (2026-12-06) **The ban dialog and the bans page say what a challenge-action ban does.**  A ban whose action is a CAPTCHA or a proof of work shows that page on every request, and solving it lifts nothing while the ban lasts; the help read as if a mistaken ban could be solved through.  The texts say so now, and name `pow_then_captcha` as the default for a manual ban.
 
 ### Security
+
+- (2026-12-06) **Beacon: the page's JSON no longer reaches the live counter or breaks the statistics.**  A beacon is stored with the client's JSON.  With the daemon's own marks in it, the live page counted refusals that never happened and kept every reason named, without bound; nested a thousand levels deep, one row made SQLite's statistics queries fail.  Refusals now come from the daemon's records only, and deep nesting is refused.
+
+- (2026-12-06) **Bans: the list of automatic bans is bounded.**  A client already banned as a whole address, or as an IPv6 /64, still added a row for every new TLS fingerprint or address it showed to a trap; past 64 MiB the module reads no ban file.  Such a client adds no row now, and automatic bans stop at 50,000: those ending soonest make room.  Operators' bans are never dropped.
+
+- (2026-12-06) **Bans: an automatic ban no longer replaces a ban an operator placed.**  Every automatic ban was written over whatever stood on its address and fingerprint.  A client an operator had banned for good, or with action deny, got a trap's day-long ban instead the first time it requested a trap URL.  An operator's ban now stays as placed; between automatic bans the later end and the stricter action are kept.
+
+- (2026-12-06) **Honeypot: a trap does not fire on a bypass path.**  nginx let a bypass path through before the trap, but the log line still said a trap matched, and the daemon bans from that line: an API consumer or a webhook sender whose query matched a trap pattern was answered, then banned on every URL.  The line now says no trap on a bypass path.  Takes an nginx reload.
 
 - (2026-12-06) **Honeypot: a request that carries an `Origin` header bans nobody.**  A browser's WebSocket handshake carries no Sec-Fetch-* header and no Referer, only `Origin`, so a page anywhere could open a WebSocket to a trap URL and have its visitor banned as a scanner.  Such a trip now gets the trap's answer and no ban, and the automatic bans do not count it.  nginx needs a reload.
 
