@@ -223,12 +223,17 @@ type Manager struct {
 	// how many times (the tests).  repeatTrips: automatic bans asked for on
 	// a client already banned the same way (RepeatedTrips).  operatorKept:
 	// automatic bans not placed because an operator's ban holds the key
-	// (OperatorBansKept).  All under mu.
-	flushTimer   *time.Timer
-	lastFlushAt  time.Time
-	flushes      int
-	repeatTrips  uint64
-	operatorKept uint64
+	// (OperatorBansKept).  autoDropped: automatic bans dropped at a cap
+	// (AutoBansDropped); dropLoggedAt, oversizeLoggedAt: once-a-minute
+	// clocks for makeRoom's line and flush's warning.  All under mu.
+	flushTimer       *time.Timer
+	lastFlushAt      time.Time
+	flushes          int
+	repeatTrips      uint64
+	operatorKept     uint64
+	autoDropped      uint64
+	dropLoggedAt     time.Time
+	oversizeLoggedAt time.Time
 }
 
 // flushDebounce is the window within which requests to write the file are
@@ -623,12 +628,13 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 		expires = now + int64(m.duration.Seconds())
 	}
 	if bannedBy == "" {
-		// Settled against the ban already on the key: an operator's is left
-		// as it is, an automatic one keeps its later end and its stricter
-		// action (settleAuto).
+		// Settled against the bans already there: a wider row that bans the
+		// client already takes the place of a row of its own (covered); an
+		// operator's ban on the key is left as it is, an automatic one
+		// keeps its later end and its stricter action (settleAuto).
 		b := autoBan{ip: ip, ja4: ja4, scope: DeriveScope(ip, ja4), source: source, reason: reason,
 			action: action, bannedAt: now, expiresAt: expires}
-		if !m.settleAuto(&b, now) {
+		if m.covered(ctx, b, now) || !m.settleAuto(&b, now) {
 			return
 		}
 		source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
@@ -758,7 +764,7 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		expires = now + expiresSec
 	}
 	b := autoBan{ip: ip, ja4: ja4, scope: scope, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
-	if !m.settleAuto(&b, now) {
+	if m.covered(ctx, b, now) || !m.settleAuto(&b, now) {
 		return
 	}
 	source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
@@ -1845,6 +1851,17 @@ func (m *Manager) flush() (err error) {
 		buf.WriteString(e.action)
 		buf.WriteByte('\n')
 	}
+	if buf.Len() > banFileMax {
+		m.mu.Lock()
+		say := time.Since(m.oversizeLoggedAt) > time.Minute
+		if say {
+			m.oversizeLoggedAt = time.Now()
+		}
+		m.mu.Unlock()
+		if say {
+			log.Printf("ban: ERROR: the ban file is %d bytes, above the %d MiB the nginx module reads: nginx keeps the list it had, and a worker started now enforces no ban at all; lift bans (BAN page) until it is smaller", buf.Len(), banFileMax>>20)
+		}
+	}
 
 	if dir := filepath.Dir(m.filePath); dir != "" && dir != "." {
 		_ = os.MkdirAll(dir, 0o755)
@@ -1879,6 +1896,11 @@ func (m *Manager) flush() (err error) {
 	m.mu.Unlock()
 	return nil
 }
+
+// banFileMax is the largest ban file the nginx module reads:
+// UNMASK_BAN_FILE_MAX in nginx-module/src/ngx_http_unmask_module.c.  A
+// larger one is not loaded at all.
+const banFileMax = 64 << 20
 
 // dataRoot is the package's data directory: the one tree whose directories
 // the daemon opens for nginx's worker (ensureReadable).

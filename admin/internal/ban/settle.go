@@ -3,6 +3,9 @@ package ban
 import (
 	"context"
 	"fmt"
+	"log"
+	"math"
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -133,9 +136,13 @@ func (m *Manager) onKey(ip, ja4, scope string, now int64) (standingBan, bool) {
 //     ban as it stands -- the same source, action and end; a reason alone
 //     is not worth a write of the file -- nothing is written, as for a
 //     repeated trip, and it is counted as one (RepeatedTrips).
+//
+// A ban that will be a new row makes room for itself first when the
+// automatic bans are at their cap (makeRoom).
 func (m *Manager) settleAuto(b *autoBan, now int64) bool {
 	cur, ok := m.onKey(b.ip, b.ja4, b.scope, now)
 	if !ok {
+		m.makeRoom(b.ip, now)
 		return true
 	}
 	if isOperatorRow(cur.e.bannedBy, cur.e.source) {
@@ -144,6 +151,18 @@ func (m *Manager) settleAuto(b *autoBan, now int64) bool {
 		m.mu.Unlock()
 		return false
 	}
+	if !m.mergeOnto(cur, b) {
+		m.mu.Lock()
+		m.repeatTrips++
+		m.mu.Unlock()
+		return false
+	}
+	return true
+}
+
+// mergeOnto merges the automatic ban b with the automatic ban cur standing
+// on its key, the way settleAuto says, and reports whether that changes cur.
+func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
 	if !m.atLeastAsStrict(b.action, b.source, cur.e.action, cur.e.source) {
 		b.source, b.action = cur.e.source, cur.e.action
 		if cur.haveReason {
@@ -153,13 +172,235 @@ func (m *Manager) settleAuto(b *autoBan, now int64) bool {
 		}
 	}
 	b.expiresAt = laterEnd(cur.e.expiresAt, b.expiresAt)
-	if b.source == cur.e.source && b.action == cur.e.action && b.expiresAt == cur.e.expiresAt {
-		m.mu.Lock()
-		m.repeatTrips++
-		m.mu.Unlock()
+	return b.source != cur.e.source || b.action != cur.e.action || b.expiresAt != cur.e.expiresAt
+}
+
+// covered handles an automatic ban whose client a wider live row bans
+// already (mirror.cover): an address-wide row for a ban on the address and
+// a fingerprint, a prefix row for a ban on an address in it.  It reports
+// whether it did, and then b gets no row of its own.  A client that showed a
+// new fingerprint on every connection to a trap URL, or a new address of its
+// /64, added a row a request, past the address-wide ban and the /64 ban the
+// escalations had placed, and nothing bounded the list.
+//
+// The covering row is an operator's: nothing is written.  An automatic one
+// is refreshed the way a repeated trip refreshes a row (recentlyPlaced): at
+// most once a refresh interval, its end moved to the later of the two and
+// its action raised to the stricter (mergeOnto) -- within the interval only
+// to raise the action.  Counted as a repeated trip either way.  Nothing is
+// announced: the client was announced when the covering ban was placed.
+func (m *Manager) covered(ctx context.Context, b autoBan, now int64) bool {
+	if !m.ensureMirror() {
 		return false
 	}
+	skip := m.matchSkip()
+	m.mirrorMu.RLock()
+	cov, ok := m.mirror.cover(b.ip, b.ja4, b.scope, now, skip)
+	m.mirrorMu.RUnlock()
+	if !ok {
+		return false
+	}
+	m.mu.Lock()
+	m.repeatTrips++
+	m.mu.Unlock()
+	if !cov.automatic() {
+		return true
+	}
+	raise := !m.atLeastAsStrict(cov.action, cov.source, b.action, b.source)
+	if since := now - int64(m.refreshInterval()/time.Second); cov.bannedAt > since && !raise {
+		return true
+	}
+	r := autoBan{ip: cov.ip, ja4: cov.ja4, scope: cov.scope, source: b.source, reason: b.reason,
+		action: b.action, bannedAt: now, expiresAt: b.expiresAt}
+	if !m.mergeOnto(standingBan{e: cov}, &r) || m.DB.WritesHeld() {
+		return true
+	}
+	written, err := m.writeAuto(ctx, autoBanWriteWithin, r, now)
+	if err != nil || !written {
+		if err == nil {
+			m.notTaken()
+		}
+		return true // the covering ban stands as it is
+	}
+	m.mirrorPut(mirrorEntry{ip: r.ip, ja4: r.ja4, scope: r.scope, source: r.source, action: r.action, bannedAt: now, expiresAt: r.expiresAt})
+	m.markDirty()
+	m.requestFlush()
 	return true
+}
+
+// The caps on automatic bans.  Every row is a line of the ban file, which
+// the daemon rewrites whole at every change and every nginx worker reads
+// whole when it changes, and past 64 MiB (banFileMax) the module does not
+// read at all -- so no ban, an operator's included, would hold in a worker
+// started after that.  50,000 automatic rows is a few MiB of file and far
+// above what a site's traps and budgets place in a day; the prefix rows
+// have a cap of their own, 5,000, because the module compares a request
+// that matched no exact key with the prefix rows one by one.  An operator's
+// rows are not counted and never dropped.  Variables for the tests.
+var (
+	autoBansMax   = 50000
+	autoPrefixMax = 5000
+)
+
+// roomBatch is how many rows one making of room drops at a cap: about 5%,
+// so that it does not happen at every ban.
+func roomBatch(limit int) int {
+	return max(1, limit/20)
+}
+
+// makeRoom drops the automatic bans that end soonest when a new automatic
+// row on ip would pass a cap, from the table, the mirror and (at the write
+// that follows the new ban) the file.  New bans are not refused at a full
+// list: whoever filled it first could then switch automatic bans off for
+// everyone.  The bans kept during a schema update count towards the caps;
+// while it holds the writes nothing can be deleted, and the kept bans have
+// a limit of their own (heldBansMax).
+func (m *Manager) makeRoom(ip string, now int64) {
+	_, isPrefix := parsePrefixKey(ip)
+	heldAll, heldPrefix := 0, 0
+	m.mu.Lock()
+	for _, h := range m.held {
+		if !isOperatorRow(h.bannedBy, h.source) && (h.expiresAt == 0 || h.expiresAt > now) {
+			heldAll++
+			if _, ok := parsePrefixKey(h.ip); ok {
+				heldPrefix++
+			}
+		}
+	}
+	m.mu.Unlock()
+	m.mirrorMu.RLock()
+	mr := m.mirror
+	if mr == nil {
+		m.mirrorMu.RUnlock()
+		return
+	}
+	needPrefix := isPrefix && mr.autoPrefix+heldPrefix >= autoPrefixMax
+	needAll := mr.auto+heldAll >= autoBansMax
+	if !needPrefix && !needAll {
+		m.mirrorMu.RUnlock()
+		return
+	}
+	var all, prefixes []mirrorEntry
+	for _, idx := range []map[string][]mirrorEntry{mr.tuple, mr.ja4, mr.ip} {
+		for _, list := range idx {
+			for _, e := range list {
+				if e.automatic() {
+					all = append(all, e)
+				}
+			}
+		}
+	}
+	for _, mp := range mr.prefix {
+		if mp.e.automatic() {
+			all = append(all, mp.e)
+			prefixes = append(prefixes, mp.e)
+		}
+	}
+	m.mirrorMu.RUnlock()
+	if m.DB.WritesHeld() {
+		return
+	}
+	victims := map[string]mirrorEntry{}
+	if needPrefix {
+		for _, e := range soonest(prefixes, roomBatch(autoPrefixMax)) {
+			victims[banKey(e.ip, e.ja4, e.scope)] = e
+		}
+	}
+	if needAll {
+		for _, e := range soonest(all, roomBatch(autoBansMax)) {
+			victims[banKey(e.ip, e.ja4, e.scope)] = e
+		}
+	}
+	dropped := m.dropAuto(victims)
+	if dropped == 0 {
+		return
+	}
+	m.mu.Lock()
+	m.autoDropped += uint64(dropped)
+	say := time.Since(m.dropLoggedAt) > time.Minute
+	if say {
+		m.dropLoggedAt = time.Now()
+	}
+	m.mu.Unlock()
+	m.markDirty()
+	if say {
+		log.Printf("ban: the automatic bans reached their cap (%d, of them %d on a prefix): the %d that end soonest were dropped to make room; an operator's bans are never dropped", autoBansMax, autoPrefixMax, dropped)
+	}
+}
+
+// soonest is the n entries of list that end soonest, a ban that never ends
+// last, the older first among equal ends.
+func soonest(list []mirrorEntry, n int) []mirrorEntry {
+	end := func(e mirrorEntry) int64 {
+		if e.expiresAt == 0 {
+			return math.MaxInt64
+		}
+		return e.expiresAt
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if a, b := end(list[i]), end(list[j]); a != b {
+			return a < b
+		}
+		return list[i].bannedAt < list[j].bannedAt
+	})
+	return list[:min(n, len(list))]
+}
+
+// dropAuto deletes the automatic bans victims from the table and the
+// mirror, and reports how many rows went.  The statements name automatic
+// rows only, so an operator's row put on one of the keys meanwhile stays.
+func (m *Manager) dropAuto(victims map[string]mirrorEntry) int {
+	if len(victims) == 0 {
+		return 0
+	}
+	const notOperator = `COALESCE(banned_by, '') = '' AND source <> ?`
+	var ids []int64
+	dropped := 0
+	for _, e := range victims {
+		if e.id != 0 {
+			ids = append(ids, e.id)
+			continue
+		}
+		// Written since the last load: no id in the mirror yet.
+		res := m.DB.Gorm.Exec(`DELETE FROM unmask_ban WHERE ip = ? AND ja4 = ? AND scope = ? AND `+notOperator,
+			e.ip, e.ja4, e.scope, SourceManual)
+		if res.Error != nil {
+			log.Printf("ban: dropping automatic bans to make room: %v", res.Error)
+			return dropped
+		}
+		dropped += int(res.RowsAffected)
+	}
+	for len(ids) > 0 {
+		chunk := ids[:min(500, len(ids))]
+		ids = ids[len(chunk):]
+		res := m.DB.Gorm.Exec(`DELETE FROM unmask_ban WHERE id IN ? AND `+notOperator, chunk, SourceManual)
+		if res.Error != nil {
+			log.Printf("ban: dropping automatic bans to make room: %v", res.Error)
+			break
+		}
+		dropped += int(res.RowsAffected)
+	}
+	// Out of the mirror too; a row whose delete failed comes back at the
+	// next load.
+	m.mirrorMu.Lock()
+	if m.mirror != nil {
+		for _, e := range victims {
+			m.mirror.remove(e.ip, e.ja4, e.scope)
+		}
+	}
+	m.mirrorMu.Unlock()
+	return dropped
+}
+
+// AutoBansDropped is how many automatic bans were dropped at a cap to make
+// room for newer ones since the daemon started.
+func (m *Manager) AutoBansDropped() uint64 {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.autoDropped
 }
 
 // storedReason reads the reason of the row on a key: the mirror does not

@@ -47,7 +47,18 @@ type mirror struct {
 	ip     map[string][]mirrorEntry // "<ip>": the ip_only rows on one address
 	prefix []mirrorPrefix           // the ip_only rows on a prefix, longest first
 	byIP   map[string][]mirrorEntry // every row naming one address, any scope: the JA4-less check
-	n      int
+	// by64: the single IPv6 addresses an automatic row names, by their /64,
+	// with how many such rows each has -- what escalate64 counts from, so
+	// that it does not walk every address of the mirror at every IPv6 ban.
+	// An address whose rows have run out stays until the next load; the
+	// count reads each row's end.
+	by64 map[netip.Prefix]map[string]int
+	n    int
+	// auto, autoPrefix: the automatic entries held, and those of them on a
+	// prefix -- what the caps on automatic bans count (makeRoom).  An entry
+	// that has run out counts until the next load, which follows every
+	// write of the file.
+	auto, autoPrefix int
 }
 
 func newMirror() *mirror {
@@ -56,6 +67,53 @@ func newMirror() *mirror {
 		ja4:   map[string][]mirrorEntry{},
 		ip:    map[string][]mirrorEntry{},
 		byIP:  map[string][]mirrorEntry{},
+		by64:  map[netip.Prefix]map[string]int{},
+	}
+}
+
+// automatic reports whether the entry is an automatic ban (isOperatorRow).
+func (e *mirrorEntry) automatic() bool {
+	return !isOperatorRow(e.bannedBy, e.source)
+}
+
+// slash64 is the /64 of a single IPv6 address; ok is false for anything
+// else (an IPv4 or v4-mapped address, a prefix, what does not parse).
+func slash64(ip string) (netip.Prefix, bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || !a.Is6() || a.Is4In6() || a.Zone() != "" {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(a, 64).Masked(), true
+}
+
+// count keeps the mirror's tallies as e comes in (d = 1) or goes (d = -1).
+func (mr *mirror) count(e mirrorEntry, prefix bool, d int) {
+	mr.n += d
+	if !e.automatic() {
+		return
+	}
+	mr.auto += d
+	if prefix {
+		mr.autoPrefix += d
+		return
+	}
+	p, ok := slash64(e.ip)
+	if !ok {
+		return
+	}
+	set := mr.by64[p]
+	if set == nil {
+		if d < 0 {
+			return
+		}
+		set = map[string]int{}
+		mr.by64[p] = set
+	}
+	if set[e.ip] += d; set[e.ip] <= 0 {
+		delete(set, e.ip)
+		if len(set) == 0 {
+			delete(mr.by64, p)
+		}
 	}
 }
 
@@ -91,7 +149,10 @@ func banKey(ip, ja4, scope string) string {
 	}
 }
 
-// add files e under its key.  e.scope is the effective scope.
+// add files e under its key.  e.scope is the effective scope.  A prefix is
+// appended: a load puts the prefixes in order once at its end
+// (sortPrefixes), and a single ban goes into its place (put).  Sorting at
+// every prefix made a load of P prefix rows cost P squared.
 func (mr *mirror) add(e mirrorEntry) {
 	switch e.scope {
 	case ScopeJA4Only:
@@ -99,9 +160,7 @@ func (mr *mirror) add(e mirrorEntry) {
 	case ScopeIPOnly:
 		if p, ok := parsePrefixKey(e.ip); ok {
 			mr.prefix = append(mr.prefix, mirrorPrefix{prefix: p, e: e})
-			// Longest prefix first: the more specific row wins, as in the module.
-			sort.SliceStable(mr.prefix, func(i, j int) bool { return mr.prefix[i].prefix.Bits() > mr.prefix[j].prefix.Bits() })
-			mr.n++
+			mr.count(e, true, 1)
 			return
 		}
 		mr.ip[e.ip] = append(mr.ip[e.ip], e)
@@ -111,18 +170,26 @@ func (mr *mirror) add(e mirrorEntry) {
 	if e.ip != "" {
 		mr.byIP[e.ip] = append(mr.byIP[e.ip], e)
 	}
-	mr.n++
+	mr.count(e, false, 1)
+}
+
+// sortPrefixes puts the prefixes longest first: the more specific row wins,
+// as in the module.  Stable, so rows of one length keep the load's order.
+func (mr *mirror) sortPrefixes() {
+	sort.SliceStable(mr.prefix, func(i, j int) bool { return mr.prefix[i].prefix.Bits() > mr.prefix[j].prefix.Bits() })
 }
 
 // remove takes out the entries on the upsert's key (ip, ja4, scope).
 func (mr *mirror) remove(ip, ja4, scope string) {
 	same := func(e mirrorEntry) bool { return e.ip == ip && e.ja4 == ja4 && e.scope == scope }
-	drop := func(m map[string][]mirrorEntry, key string) {
+	drop := func(m map[string][]mirrorEntry, key string, counted bool) {
 		list := m[key]
 		kept := list[:0]
 		for _, e := range list {
 			if same(e) {
-				mr.n--
+				if counted {
+					mr.count(e, false, -1)
+				}
 				continue
 			}
 			kept = append(kept, e)
@@ -135,13 +202,13 @@ func (mr *mirror) remove(ip, ja4, scope string) {
 	}
 	switch scope {
 	case ScopeJA4Only:
-		drop(mr.ja4, ja4)
+		drop(mr.ja4, ja4, true)
 	case ScopeIPOnly:
 		if _, ok := parsePrefixKey(ip); ok {
 			kept := mr.prefix[:0]
 			for _, mp := range mr.prefix {
 				if same(mp.e) {
-					mr.n--
+					mr.count(mp.e, true, -1)
 					continue
 				}
 				kept = append(kept, mp)
@@ -149,22 +216,69 @@ func (mr *mirror) remove(ip, ja4, scope string) {
 			mr.prefix = kept
 			return
 		}
-		drop(mr.ip, ip)
+		drop(mr.ip, ip, true)
 	default:
-		drop(mr.tuple, ip+"|"+ja4)
+		drop(mr.tuple, ip+"|"+ja4, true)
 	}
 	if ip != "" {
 		// byIP is the second index of the same rows: not counted twice.
-		n := mr.n
-		drop(mr.byIP, ip)
-		mr.n = n
+		drop(mr.byIP, ip, false)
 	}
 }
 
 // put replaces the entries on e's key with e, as the table's upsert does.
+// A prefix goes into its place among the others, after those of its length.
 func (mr *mirror) put(e mirrorEntry) {
 	mr.remove(e.ip, e.ja4, e.scope)
+	if e.scope == ScopeIPOnly {
+		if p, ok := parsePrefixKey(e.ip); ok {
+			i := sort.Search(len(mr.prefix), func(i int) bool { return mr.prefix[i].prefix.Bits() < p.Bits() })
+			mr.prefix = append(mr.prefix, mirrorPrefix{})
+			copy(mr.prefix[i+1:], mr.prefix[i:])
+			mr.prefix[i] = mirrorPrefix{prefix: p, e: e}
+			mr.count(e, true, 1)
+			return
+		}
+	}
 	mr.add(e)
+}
+
+// cover finds the live row that already bans every request an automatic
+// ban on (ip, ja4, scope) would: for a ban on an address and a fingerprint,
+// a row on the address alone, in either spelling (altSpelling); for that
+// and for a ban on an address alone, a prefix row that holds the address (a
+// v4-mapped address read as IPv4, as match reads it); for a ban on a
+// prefix, a shorter prefix row that holds it.
+func (mr *mirror) cover(ip, ja4, scope string, now int64, skip func(*mirrorEntry) bool) (mirrorEntry, bool) {
+	p, isPrefix := parsePrefixKey(ip)
+	switch {
+	case scope == ScopeIPJA4 && ja4 != "" && !isPrefix:
+		if e, ok := first(mr.ip[ip], now, skip); ok {
+			return e, true
+		}
+		if alt := altSpelling(ip); alt != "" {
+			if e, ok := first(mr.ip[alt], now, skip); ok {
+				return e, true
+			}
+		}
+	case scope == ScopeIPOnly:
+	default:
+		return mirrorEntry{}, false
+	}
+	for i := range mr.prefix {
+		mp := &mr.prefix[i]
+		if !mp.e.live(now) || (skip != nil && skip(&mp.e)) {
+			continue
+		}
+		if isPrefix {
+			if mp.prefix.Bits() < p.Bits() && mp.prefix.Addr().Is4() == p.Addr().Is4() && mp.prefix.Contains(p.Addr()) {
+				return mp.e, true
+			}
+		} else if addrInPrefix(mp.prefix, ip) {
+			return mp.e, true
+		}
+	}
+	return mirrorEntry{}, false
 }
 
 // first returns the first entry of list in force at now that skip does not
@@ -277,6 +391,7 @@ func (m *Manager) loadMirror() ([]mirrorEntry, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	mr.sortPrefixes()
 	m.mirrorMu.Lock()
 	m.mirror = mr
 	m.mirrorMu.Unlock()
@@ -338,8 +453,20 @@ func (m *Manager) mirrorMatch(ip, ja4 string) (e mirrorEntry, found, loaded bool
 	if !m.ensureMirror() {
 		return mirrorEntry{}, false, false
 	}
+	skip := m.matchSkip()
+	now := time.Now().Unix()
+	m.mirrorMu.RLock()
+	defer m.mirrorMu.RUnlock()
+	e, found = m.mirror.match(ip, ja4, now, skip)
+	return e, found, true
+}
+
+// matchSkip rules out, for a lookup, the entries that do not hold: a row
+// lifted during a hold, and an automatic ban on a CDN's egress (left out of
+// the file).
+func (m *Manager) matchSkip() func(*mirrorEntry) bool {
 	lifted := m.liftedIDs()
-	skip := func(e *mirrorEntry) bool {
+	return func(e *mirrorEntry) bool {
 		if lifted != nil && e.id != 0 && lifted[e.id] {
 			return true
 		}
@@ -350,11 +477,6 @@ func (m *Manager) mirrorMatch(ip, ja4 string) (e mirrorEntry, found, loaded bool
 		}
 		return false
 	}
-	now := time.Now().Unix()
-	m.mirrorMu.RLock()
-	defer m.mirrorMu.RUnlock()
-	e, found = m.mirror.match(ip, ja4, now, skip)
-	return e, found, true
 }
 
 // MirrorSize is the number of live bans held in memory, for diagnostics.
@@ -484,12 +606,10 @@ func (m *Manager) escalate64(ctx context.Context, ip, source, action string, now
 			}
 		}
 		if !have {
-			for addr, list := range mr.byIP {
-				if b, err := netip.ParseAddr(addr); err != nil || !p.Contains(b) {
-					continue
-				}
+			for addr := range mr.by64[p] {
+				list := mr.byIP[addr]
 				for i := range list {
-					if e := &list[i]; e.bannedBy == "" && e.bannedAt >= since && e.live(now) {
+					if e := &list[i]; e.automatic() && e.bannedAt >= since && e.live(now) {
 						addrs[addr] = true
 						break
 					}
