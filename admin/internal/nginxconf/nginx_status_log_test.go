@@ -19,7 +19,7 @@ import (
 // on the render, and reads the line the daemon's log format writes for a
 // request the site answered: the status it was answered with (st=), and the
 // path beside it (lp=), and whether a bypass matched it whatever the gate
-// did (bx=).
+// did (bx=), and whether it carried an Origin header (og=).
 //
 // A pass holder's line carries no path -- nearly every line of a site is
 // one, and the path is the long part -- except when the site answered 4xx:
@@ -103,8 +103,9 @@ func TestNginxLogsWhatAPassHolderWasRefused(t *testing.T) {
 
 	pass := mintPowPass(t, secret, addr, host, time.Now().Unix())
 	// get asks for target under tag (the query, so the line can be found),
-	// with the pass or without, and returns the status.
-	get := func(target, tag string, withPass bool) string {
+	// with the pass or without, with the header lines hdr, and returns the
+	// status.
+	get := func(target, tag string, withPass bool, hdr string) string {
 		t.Helper()
 		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 5*time.Second)
 		if err != nil {
@@ -116,7 +117,7 @@ func TestNginxLogsWhatAPassHolderWasRefused(t *testing.T) {
 		if withPass {
 			cookie = "Cookie: _bv=" + pass + "\r\n"
 		}
-		fmt.Fprintf(c, "GET %s?%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n%sConnection: close\r\n\r\n", target, tag, host, tag, cookie)
+		fmt.Fprintf(c, "GET %s?%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n%s%sConnection: close\r\n\r\n", target, tag, host, tag, cookie, hdr)
 		raw, _ := io.ReadAll(c)
 		if len(raw) < len("HTTP/1.1 200") {
 			t.Fatalf("GET %s: nginx answered %q", target, raw)
@@ -143,20 +144,24 @@ func TestNginxLogsWhatAPassHolderWasRefused(t *testing.T) {
 		what, target, tag string
 		withPass          bool
 		status, tail      string
+		hdr               string
 	}{
 		// A pass holder, a page that is there: no path on the line.
-		{"a pass holder's page", "/shop/cart", "t-ok", true, "200", " why=cookie lp= st=200 bx=0 ua=t-ok"},
+		{"a pass holder's page", "/shop/cart", "t-ok", true, "200", " why=cookie lp= st=200 bx=0 og= ua=t-ok", ""},
 		// The same client, a path the site answers 404 for: the path is there.
-		{"a pass holder's 404", "/gone/wp-login.php", "t-gone", true, "404", " why=cookie lp=/gone/wp-login.php st=404 bx=0 ua=t-gone"},
+		{"a pass holder's 404", "/gone/wp-login.php", "t-gone", true, "404", " why=cookie lp=/gone/wp-login.php st=404 bx=0 og= ua=t-gone", ""},
 		// A location with no gate: the line has always carried its path, and
 		// carries the status now.
-		{"an ungated 404, no pass", "/open/.env", "t-open", false, "404", " why=nogate lp=/open/.env st=404 bx=0 ua=t-open"},
-		{"an ungated 404, a pass holder", "/open/x.php", "t-open-pass", true, "404", " why=cookie lp=/open/x.php st=404 bx=0 ua=t-open-pass"},
+		{"an ungated 404, no pass", "/open/.env", "t-open", false, "404", " why=nogate lp=/open/.env st=404 bx=0 og= ua=t-open", ""},
+		{"an ungated 404, a pass holder", "/open/x.php", "t-open-pass", true, "404", " why=cookie lp=/open/x.php st=404 bx=0 og= ua=t-open-pass", ""},
 		// A bypass path on a location with no gate: why= is nogate (and bp=
 		// 1) whatever the request was, and bx= says the operator exempts it.
-		{"an ungated 404 on a bypass path", "/open/hook/x.php", "t-open-hook", false, "404", " why=nogate lp=/open/hook/x.php st=404 bx=1 ua=t-open-hook"},
+		{"an ungated 404 on a bypass path", "/open/hook/x.php", "t-open-hook", false, "404", " why=nogate lp=/open/hook/x.php st=404 bx=1 og= ua=t-open-hook", ""},
+		// An Origin header, whatever its value: only its presence is logged.
+		{"an ungated 404 with Origin: null", "/open/ws", "t-origin-null", false, "404", " why=nogate lp=/open/ws st=404 bx=0 og=1 ua=t-origin-null", "Origin: null\r\n"},
+		{"an ungated 404 with an Origin", "/open/ws2", "t-origin", false, "404", " why=nogate lp=/open/ws2 st=404 bx=0 og=1 ua=t-origin", "Origin: https://elsewhere.example\r\n"},
 	} {
-		if got := get(c.target, c.tag, c.withPass); got != c.status {
+		if got := get(c.target, c.tag, c.withPass, c.hdr); got != c.status {
 			t.Errorf("%s: answered %s, want %s", c.what, got, c.status)
 		}
 		if line := lineOf(c.tag); !strings.HasSuffix(line, c.tail) {

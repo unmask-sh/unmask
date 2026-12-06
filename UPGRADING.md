@@ -131,6 +131,16 @@ render.
   a verified preview never.  The line carries a
   new field for the bypass (`bx=`), so this takes the reload above; until
   then a bypass on such a location is counted as before.
+- **A trap no longer bans a request that carries an `Origin` header.**  A
+  browser's WebSocket handshake carries no Sec-Fetch-* header and no
+  Referer, only `Origin`, so a page anywhere could open a WebSocket to a
+  trap URL and have its visitor banned as a scanner.  The access-log line
+  says now whether the request carried the header (`og=`, never its
+  value), and such a trip gets the trap's answer and no ban; the automatic
+  bans' rules do not count it either.  A forward-auth install reads the
+  request's own header and needs nothing more.  The log line changed, so
+  nginx needs the reload above for this one; until then a trip is judged
+  as before.
 
 ### 0.1.60
 

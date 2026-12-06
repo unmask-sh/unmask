@@ -63,9 +63,10 @@ const Probe4xxID = "probe_4xx"
 //     says nothing of where it came from: no Sec-Fetch-Site (a page's
 //     request carries one, and so does an address the browser's user
 //     opened -- typed, a bookmark, a link from a mail or chat app), no
-//     Referer, not a subresource.  That is the judgment the honeypot's ban
-//     makes of a trip (nginxlog.TripBannable), and a scanner's script sends
-//     none of these headers.
+//     Referer, no Origin (a browser's WebSocket handshake carries that and
+//     nothing else), not a subresource.  That is the judgment the honeypot's
+//     ban makes of a trip (nginxlog.TripBannable), and a scanner's script
+//     sends none of these headers.
 //   - Nor a request over plain HTTP, where a browser sends no Sec-Fetch-*
 //     at all and so says nothing of where any request came from.
 //   - Of the requests that say nothing, not the files a page is made of
@@ -227,7 +228,7 @@ func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Ti
 	cfg := p.cfg()
 	if r.IP == "" || r.Monitor || !probeStatus(r.Status) || !probeReason(r.Why, cfg.CountNamedCrawlers) ||
 		!probeClientCounts(r, cfg.CountNamedCrawlers) ||
-		!nginxlog.TripBannable(r.FetchSite, r.FetchDest, r.RefHost, r.Plaintext) || !probePath(r.Path) {
+		!nginxlog.TripBannable(r.FetchSite, r.FetchDest, r.RefHost, r.Origin, r.Plaintext) || !probePath(r.Path) {
 		return nil
 	}
 	need := cfg.ResolvedPaths()

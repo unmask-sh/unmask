@@ -315,7 +315,7 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 	// The veto that reads fields of the line first: the one that reads the
 	// User-Agent is the reader's dearest step, and a trip that bans nobody
 	// anyway does not have to pay for it.
-	if !TripBannable(p.sfs, p.sfd, p.rh, p.plaintext()) {
+	if !TripBannable(p.sfs, p.sfd, p.rh, p.og, p.plaintext()) {
 		return false
 	}
 	ua := p.uaClass
@@ -345,7 +345,8 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 
 // TripBannable reports whether a honeypot trip may ban the client that made
 // it, from the request's Sec-Fetch-Site, Sec-Fetch-Dest, the host its
-// Referer names and whether it came over plain HTTP.  The trip itself is always answered as the trap says; the
+// Referer names, whether it carried an Origin header and whether it came
+// over plain HTTP.  The trip itself is always answered as the trap says; the
 // question here is only whether the (address, fingerprint) behind it gets
 // the day-long ban.
 //
@@ -365,10 +366,19 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 // too.  Banned, that was the same denial of service with a link for a page:
 // whoever opened the link was banned for a day.
 //
+// Nor does a trip that carries an Origin header, whatever its value ("null"
+// from an opaque origin included).  A browser's WebSocket handshake carries
+// no Sec-Fetch-* and no Referer -- Chrome sends neither on it, whatever the
+// page's referrer policy -- but always Origin, which a page cannot take off.
+// A page anywhere could open a WebSocket to a trap URL, and its visitor was
+// banned as a scanner.  The same holds for any request a browser's network
+// stack sends on a page's behalf with Origin and nothing else.
+//
 // What is banned is a trip that says nothing of where it came from: no
 // Sec-Fetch-Site (anything but the four values a browser sends counts as no
 // header: forward-auth reads it raw, and nginx's map lets only those four
-// through), no Referer, and not a subresource -- a scanner's script.  An
+// through), no Referer, no Origin, and not a subresource -- a scanner's
+// script.  An
 // old browser that sends no Sec-Fetch-* headers looks the same and is
 // banned as before.
 //
@@ -382,7 +392,7 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 // at all therefore gets the trap's answer and no ban; a scanner that probes
 // both ports is banned by its HTTPS trip.
 //
-// A scanner that fakes a Referer or a browser's headers, sends
+// A scanner that fakes a Referer, an Origin or a browser's headers, sends
 // X-Forwarded-Proto: http to a site that trusts it, or drives a real
 // browser, escapes the ban and still meets the trap's answer on every trip;
 // that trade is the right way round.
@@ -390,8 +400,8 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 // The automatic bans ask the same of every request they count
 // (autoban.Probe4xx): a dozen paths that are not there go on a page, or
 // behind a dozen links, as easily as one trap.
-func TripBannable(sfs, sfd, refHost string, plaintext bool) bool {
-	if plaintext {
+func TripBannable(sfs, sfd, refHost string, origin, plaintext bool) bool {
+	if plaintext || origin {
 		return false
 	}
 	switch sfs {
@@ -998,7 +1008,9 @@ var lineRE = regexp.MustCompile(
 		// bx: a bypass address or path matched the request, whether or not a
 		// gate saw it (bp= says what a gate did, and is 1 on every line no
 		// gate saw).  Absent from configurations rendered before the field.
-		`(?: st=([0-9]{3}))?(?: bx=([01]))?(?: ua=(.*))?` +
+		// og: the request carried an Origin header ("1"; "" without one).
+		// Absent from configurations rendered before the field.
+		`(?: st=([0-9]{3}))?(?: bx=([01]))?(?: og=(1?))?(?: ua=(.*))?` +
 		// The match runs to the end of the line.  Unanchored, a line whose
 		// Host carried a space and fields of its own (nginx before 1.21.1
 		// passes such a Host through) parsed as those fields, the line's
@@ -1093,6 +1105,11 @@ type parsed struct {
 	// unlike bypassed (bp=), which is 1 on every line of a location with no
 	// gate.  false on a line from a configuration that predates the field.
 	bx bool
+	// og: the request carried an Origin header (http.inc
+	// $unmask_origin_log: its presence only, "null" included).  false on a
+	// line from a configuration that predates the field.  The honeypot ban
+	// reads it (TripBannable).
+	og bool
 	ua string
 	// uaClass: the head of ua the classifiers are handed (classUA).
 	uaClass string
@@ -1207,8 +1224,9 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		lp:       m[24],
 		st:       status3(m[25]),
 		bx:       m[26] == "1",
-		ua:       wholeOr(uaWhole, m[27]),
-		uaClass:  classUA(m[27]),
+		og:       m[27] == "1",
+		ua:       wholeOr(uaWhole, m[28]),
+		uaClass:  classUA(m[28]),
 	}, true
 }
 
@@ -1246,6 +1264,9 @@ type Request struct {
 	FetchSite string
 	FetchDest string
 	RefHost   string
+	// Origin: the request carried an Origin header, as a browser's
+	// WebSocket handshake does in place of Sec-Fetch-* (TripBannable).
+	Origin bool
 	// Plaintext: the request came over plain HTTP, where a browser says
 	// nothing of where a request came from (TripBannable).
 	Plaintext bool
@@ -1282,7 +1303,7 @@ func (p parsed) request() Request {
 		why = LetPreview
 	}
 	return Request{IP: p.ip, JA4: p.ja4, Site: p.site, Status: p.st, Path: p.lp, Why: why,
-		FetchSite: p.sfs, FetchDest: p.sfd, RefHost: p.rh, Plaintext: p.plaintext(),
+		FetchSite: p.sfs, FetchDest: p.sfd, RefHost: p.rh, Origin: p.og, Plaintext: p.plaintext(),
 		Named: p.sb, Bypassed: p.bx, Preview: p.pv, Monitor: p.observe, UA: p.ua}
 }
 

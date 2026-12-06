@@ -2567,8 +2567,9 @@ map "$unmask_why_log:$status" $unmask_lp_log {
 # scheme=$unmask_forwarded_proto is the visitor's scheme (http / https): the
 # edge's X-Forwarded-Proto behind a terminating LB, else $scheme -- the key the
 # HTTPS redirect (server.inc) uses, so the daemon reads from the line whether
-# a honeypot trip was a plaintext request nginx bounced (it inferred that from
-# an empty JA4 before), and a honeypot ban's reason names the URL in full.
+# a honeypot trip came over plain HTTP, where a browser says nothing of where
+# a request came from and no trip bans (it inferred that from an empty JA4
+# before), and a honeypot ban's reason names the URL in full.
 # Optional to the daemon's parser, like bp: a line from a configuration
 # rendered before this field still parses.
 {{- if .MonitorMode }}
@@ -2602,6 +2603,16 @@ map $http_sec_fetch_dest $unmask_sfd_log {
 map $http_referer $unmask_ref_host {
     default                                             "";
     "~*^https?://(?<ref_host_log>[A-Za-z0-9.:-]{1,253})"  $ref_host_log;
+}
+# og=1: the request carried an Origin header, "null" included.  A browser's
+# WebSocket handshake carries no Sec-Fetch-* and no Referer -- only Origin,
+# which a page cannot take off -- so without it a page anywhere could open a
+# WebSocket to a trap URL and have its visitor banned as a scanner.  Only the
+# header's presence is logged, never its bytes.  Optional to the daemon's
+# parser, like every field after bp: a line without it reads as no Origin.
+map $http_origin $unmask_origin_log {
+    default "1";
+    ""      "";
 }
 # bv=: the pass cookie as the request carried it, for the daemon's count of
 # the distinct passes behind each address (unmask_pass_ip_day).  Only once the
@@ -2653,7 +2664,7 @@ map $unmask_hp_uri $unmask_hp_uri_log {
 map "" $unmask_module_caps {
     default "";
 }
-log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$serve_bot_challenge ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed ua=$http_user_agent';
+log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$serve_bot_challenge ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log ua=$http_user_agent';
 {{- if .NginxLogEnabled }}
 # if=$unmask_log_keep drops nginx.stats_exclude_ips from the dashboard feed.
 access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_log_keep;

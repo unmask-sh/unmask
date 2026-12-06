@@ -1,6 +1,13 @@
 #!/bin/bash
-# 80: a trap bans only a request that says nothing of where it came from,
-# and over plain HTTP no request can say anything.
+# 80: a trap bans only a request that says nothing of where it came from:
+# not one that carries an Origin header, and none over plain HTTP, where no
+# request can say anything.
+#
+# A browser's WebSocket handshake carries no Sec-Fetch-* and no Referer --
+# only Origin ("null" from an opaque origin), which a page cannot take off.
+# A page anywhere could open a WebSocket to a trap URL and have its visitor
+# banned as a scanner.  So a trip with an Origin gets the trap's answer and
+# bans nobody.
 #
 # A browser sends Sec-Fetch-* only to an HTTPS destination, and a page can
 # tell it to send no Referer: over plain HTTP a link somebody was sent, or
@@ -9,14 +16,18 @@
 # no TLS fingerprint).  So a plaintext trip gets the trap's answer and bans
 # nobody, whatever nginx.https_redirect says (it is off in this stack).
 #
+#   - a trap request with only an Origin      -> the trap's answer, no ban
+#   - the same with Origin: null              -> the trap's answer, no ban
+#   - the same request with nothing           -> the trap's answer, banned
 #   - a bare trap request over plain HTTP     -> the trap's answer, no ban
 #   - the same request over HTTPS             -> the trap's answer, banned
 #
 # Asked of the daemon's forward-auth endpoint directly (like scenarios 05 and
 # 47), which reads the request's own headers: the access-log reader that
 # bans for the nginx module is off in this harness, and its side is covered
-# by the Go tests (nginxlog's TestOnLineHoneypotPlaintextBansNobody and
-# TestTripBannable).  Whether a client is banned is read off a second,
+# by the Go tests (nginxlog's TestOnLineHoneypotPlaintextBansNobody,
+# TestParseTripFields and TestTripBannable) and, for the og= field nginx
+# writes, by the render tests on a real nginx (TestNginxLogsWhatAPassHolderWasRefused).  Whether a client is banned is read off a second,
 # ordinary request from its address: a ban answers it with reason ban:*.
 #
 # Addresses of this scenario's own: no other scenario bans or bypasses them.
@@ -68,6 +79,11 @@ trip() {
     esac
 }
 
+trip "a WebSocket handshake from another site's page" 192.0.2.50 free \
+    -H "Origin: https://elsewhere.example" -H "Upgrade: websocket" -H "Connection: Upgrade" \
+    -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
+trip "a trap request with only Origin: null"           192.0.2.51 free -H "Origin: null"
+trip "the same trap request with nothing"               192.0.2.52 banned
 trip "a bare trap request over plain HTTP" 192.0.2.54 free -H "X-Original-Scheme: http"
 trip "a bare trap request over HTTPS"      192.0.2.55 banned -H "X-Original-Scheme: https"
 

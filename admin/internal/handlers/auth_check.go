@@ -496,7 +496,7 @@ func (h *Handler) AuthCheck(w http.ResponseWriter, r *http.Request) {
 			}
 			if d, ok := honeypotDecide(r.Context(), uri, matchers, cfg, h.BanMgr, ip, host, scheme,
 				nginxlog.TripBannable(r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Sec-Fetch-Dest"), refererHost(r.Header.Get("Referer")),
-					strings.EqualFold(scheme, "http"))); ok {
+					r.Header.Get("Origin") != "", strings.EqualFold(scheme, "http"))); ok {
 				decisions = append(decisions, d)
 			}
 			if d, ok := protectedDecide(uri, matchers, cfg, site); ok {
@@ -988,13 +988,13 @@ func honeypotDecide(ctx context.Context, uri string, matchers pathMatchers, cfg 
 		return axisDecision{}, false
 	}
 	// bannable: whether this trip may ban its client at all
-	// (nginxlog.TripBannable, from the request's Sec-Fetch-Site, Sec-Fetch-Dest
-	// and Referer, and its scheme).  A trip a page caused -- a subresource, a
-	// navigation from elsewhere -- one the browser says its user started -- a
-	// link opened from a mail or chat app -- and any over plain HTTP, where a
-	// browser says nothing of either, is answered as the trap says but bans
-	// nobody, or an <img> on a third party's page, or a link sent to anybody,
-	// could ban whoever saw it.
+	// (nginxlog.TripBannable, from the request's Sec-Fetch-Site, Sec-Fetch-Dest,
+	// Referer and Origin, and its scheme).  A trip a page caused -- a
+	// subresource, a navigation from elsewhere, a WebSocket it opened -- one
+	// the browser says its user started -- a link opened from a mail or chat
+	// app -- and any over plain HTTP, where a browser says nothing of either,
+	// is answered as the trap says but bans nobody, or an <img> on a third
+	// party's page, or a link sent to anybody, could ban whoever saw it.
 	if banMgr != nil && bannable {
 		// Persist the RAW per-preset/per-URL override ("" = inherit) as the ban's
 		// action column so every subsequent request -- native (ban-file read) and
