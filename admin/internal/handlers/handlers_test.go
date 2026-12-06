@@ -434,6 +434,48 @@ func TestAdminClientIPSocketPeer(t *testing.T) {
 	}
 }
 
+// A link-local IPv6 peer reaches a daemon that listens beyond the loopback
+// over TCP, and Go names it with its zone.  It is not the web server on the
+// unix socket: what it says of the client's address and of the host is not
+// believed, and it does not read /metrics by naming the loopback.
+func TestLinkLocalPeerIsNotTheUnixSocket(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"":                      true,
+		"@":                     true,
+		"127.0.0.1:5555":        false,
+		"[::1]:5555":            false,
+		"[2001:db8::7]:5555":    false,
+		"[fe80::1%eth0]:5555":   false,
+		"[fe80::1%25eth0]:5555": false,
+		"fe80::1%eth0":          false,
+	} {
+		if got := peerIsUnixSocket(addr); got != want {
+			t.Errorf("peerIsUnixSocket(%q) = %v, want %v", addr, got, want)
+		}
+	}
+
+	cfg := settings.Settings{}
+	req := httptest.NewRequest(http.MethodGet, "/unmask/admin/", nil)
+	req.RemoteAddr = "[fe80::1%eth0]:5555"
+	req.Host = "daemon.internal:9477"
+	req.Header.Set("X-Real-IP", "127.0.0.1")
+	req.Header.Set("X-Forwarded-Host", "admin.example.com")
+	if got := adminClientIP(req, cfg); got == "127.0.0.1" {
+		t.Errorf("adminClientIP(link-local peer) = %q: the peer's X-Real-IP was believed", got)
+	}
+	if got := adminClientHost(req, cfg); got == "admin.example.com" {
+		t.Errorf("adminClientHost(link-local peer) = %q: the peer's X-Forwarded-Host was believed", got)
+	}
+
+	h := &Handler{}
+	h.settingsPtr.Store(&cfg)
+	rec := httptest.NewRecorder()
+	h.Metrics(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("/metrics for a link-local peer that names the loopback: status %d, want 403", rec.Code)
+	}
+}
+
 // TestResolveHostFilterEncodedCookie guards the multi-select host picker bug:
 // the picker JS writes the cookie with encodeURIComponent, so a comma-joined
 // host list arrives as "a%2Cb" — resolveHostFilter must percent-decode before

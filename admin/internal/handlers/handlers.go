@@ -3762,12 +3762,22 @@ func adminClientIP(r *http.Request, cfg settings.Settings) string {
 // peerIsUnixSocket reports whether the request arrived over a unix-domain
 // socket: its RemoteAddr has no parseable IP ("" / "@" for an unnamed or
 // abstract socket), unlike a TCP peer which is always host:port.
+//
+// A link-local IPv6 peer is a TCP peer too, and Go writes it with its zone
+// ("[fe80::1%eth0]:port"), which net.ParseIP does not read: taken as it
+// stands it was "no IP", so a machine on the same link as a daemon that
+// listens beyond the loopback was the web server on the socket -- its
+// X-Real-IP and X-Forwarded-Host believed.  The zone is cut off first.
 func peerIsUnixSocket(remoteAddr string) bool {
 	host := remoteAddr
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		host = h
 	}
-	return net.ParseIP(strings.Trim(host, "[]")) == nil
+	host = strings.Trim(host, "[]")
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	return net.ParseIP(host) == nil
 }
 
 func readCookieMax(r *http.Request, name string, maxlen int) string {
