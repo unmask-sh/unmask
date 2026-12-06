@@ -129,13 +129,13 @@ func (m *Manager) onKey(ip, ja4, scope string, now int64) (standingBan, bool) {
 //   - No live ban there (none, or one that has run out): b as it is.
 //   - An operator's: nothing.  Their ban stays as they placed it, and the
 //     client stays banned by it.  Counted (OperatorBansKept).
-//   - An automatic one: the later of the two ends, and the stricter of the
-//     two actions (actionRank); the source and the reason go with the
-//     action -- b's when its action is the one kept, b's too when the two
-//     are equally strict (the newer ban says why).  When that leaves the
-//     ban as it stands -- the same source, action and end; a reason alone
-//     is not worth a write of the file -- nothing is written, as for a
-//     repeated trip, and it is counted as one (RepeatedTrips).
+//   - An automatic one: nothing is written -- counted as a repeated trip
+//     (RepeatedTrips) -- unless b is strictly stricter or moves the end
+//     by a refresh interval or more (mergeOnto).  Otherwise the later of
+//     the two ends and the stricter of the two actions (actionRank); the
+//     source and the reason go with the action -- b's when its action is
+//     the one kept, b's too when the two are equally strict (the newer ban
+//     says why).
 //
 // A ban that will be a new row makes room for itself first when the
 // automatic bans are at their cap (makeRoom).
@@ -161,8 +161,25 @@ func (m *Manager) settleAuto(b *autoBan, now int64) bool {
 }
 
 // mergeOnto merges the automatic ban b with the automatic ban cur standing
-// on its key, the way settleAuto says, and reports whether that changes cur.
+// on its key, the way settleAuto says, and reports whether there is
+// anything to write.
+//
+// Nothing is, decided from memory alone, when b is not strictly stricter
+// than cur and does not move cur's end by a refresh interval or more (cur
+// never ends, or ends within an interval of b): the bound recentlyPlaced
+// puts on a repeated trip -- at most one write a refresh interval per key,
+// and a few more as the action gets stricter.  A client under a stricter or
+// another source's ban that kept tripping a trap otherwise moved the end a
+// second at a time, a write of the row and the file a second, and read the
+// standing reason from the table at every trip.  A change of the source or
+// the reason alone is never worth a write.
 func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
+	end := laterEnd(cur.e.expiresAt, b.expiresAt)
+	moves := cur.e.expiresAt != 0 && (end == 0 || end-cur.e.expiresAt >= int64(m.refreshInterval()/time.Second))
+	stricter := !m.atLeastAsStrict(cur.e.action, cur.e.source, b.action, b.source)
+	if !stricter && !moves {
+		return false
+	}
 	if !m.atLeastAsStrict(b.action, b.source, cur.e.action, cur.e.source) {
 		b.source, b.action = cur.e.source, cur.e.action
 		if cur.haveReason {
@@ -171,8 +188,8 @@ func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
 			b.reason = r
 		}
 	}
-	b.expiresAt = laterEnd(cur.e.expiresAt, b.expiresAt)
-	return b.source != cur.e.source || b.action != cur.e.action || b.expiresAt != cur.e.expiresAt
+	b.expiresAt = end
+	return true
 }
 
 // covered handles an automatic ban whose client a wider live row bans
