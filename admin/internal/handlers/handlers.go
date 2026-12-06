@@ -3495,6 +3495,47 @@ func (h *Handler) CaptchaNew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"a": a, "b": b, "token": token, "ct": ct})
 }
 
+// maxBeaconDepth is how deep a beacon's JSON may nest, the body's own object
+// counting as one.  The page's beacons are flat -- scalars, one array of
+// strings, at most a small object passed through as a detail -- so they
+// reach two or three.  The body becomes the event's payload, and Go's decoder
+// reads nesting far deeper than the databases' JSON functions do (SQLite's
+// stop at 1000 levels, MariaDB's much earlier): a row nested past them made
+// every statistics query that reads payload_json in SQL fail while the row
+// was in its window.  Eight is far above the page and far below either.
+const maxBeaconDepth = 8
+
+// jsonNestsDeeper reports whether the JSON text b opens more than max arrays
+// or objects inside one another.  It counts brackets outside strings rather
+// than asking a decoder, so how leniently a decoder reads cannot change the
+// answer; b is assumed to be JSON that already decoded.
+func jsonNestsDeeper(b []byte, max int) bool {
+	depth, inString, escaped := 0, false, false
+	for _, c := range b {
+		switch {
+		case inString:
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+		case c == '"':
+			inString = true
+		case c == '[' || c == '{':
+			depth++
+			if depth > max {
+				return true
+			}
+		case c == ']' || c == '}':
+			depth--
+		}
+	}
+	return false
+}
+
 // DebugBeacon: POST {base}/api/debug — JS inside the challenge HTML sends phase beacons here.
 func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 	if !pagePOST(w, r) {
@@ -3513,7 +3554,7 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		BT          string `json:"bt"`
 	}
 	// Keep the raw body too and save it into the payload.
-	if err := json.Unmarshal(body, &p); err != nil {
+	if err := json.Unmarshal(body, &p); err != nil || jsonNestsDeeper(body, maxBeaconDepth) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid_json"})
 		return
 	}
