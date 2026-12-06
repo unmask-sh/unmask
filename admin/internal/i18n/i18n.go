@@ -756,6 +756,7 @@ var dict = map[Lang]map[string]string{
 		"overview.reason.geo_deny":                      "国で遮断",
 		"overview.reason.community_deny":                "共有 BAN で遮断",
 		"overview.reason.axis_deny":                     "遮断 (その他)",
+		"overview.reason.other":                         "その他",
 		"overview.reason.none":                          "ルール該当なし (通常の challenge)",
 		"overview.reason.test":                          "テストページ",
 		"overview.reason.unknown":                       "理由の記録なし",
@@ -2707,7 +2708,7 @@ var dict = map[Lang]map[string]string{
 		"settings.bans.manual_action_h": "手動 BAN の default 挙動",
 		"settings.honeypot.desc": `<strong>自社が運用していない</strong> CMS / 管理 path (例: WP 非運用 site の <code>/wp-login.php</code>) を trap として登録します。正規の user が踏むことは絶対に無いので、hit = bot scanner 確定として扱います。<br>
 一致した access は <strong>BAN list に追加</strong>され、BAN 後の挙動は下の<strong>「踏んだ後の default 挙動」</strong>で選びます (詳細は同じ欄の <code>?</code>)。<br>
-<strong>preset は default 全 OFF</strong>: 自社が運用していない CMS の group だけ手動で ON にします (実際に運用中の path を honeypot 化すると、正規の user を巻き込むため)。`,
+<strong>path の preset は default 全 OFF</strong>: 自社が運用していない CMS の group だけ手動で ON にします (実際に運用中の path を honeypot 化すると、正規の user を巻き込むため)。<strong>SQL injection signatures</strong> の group だけは default で ON です (path ではなく、URL に現れる攻撃の形に一致するため)。`,
 		"settings.honeypot.extra_desc":          "<div class=\"path-syntax\"><b>パターン形式: 正規表現</b> (先頭固定で書きます / 大文字小文字は区別しません)<br>よく使う書き方:<br>・<code>^/wp-admin/</code> — その配下すべて<br>・<code>^/xmlrpc\\.php$</code> — その 1 file だけ (<code>.</code> は <code>\\.</code> と書くと確実)<br>・<code>^/(wp-login|wp-admin)</code> — 複数をまとめて<br>末尾 <code>$</code> は完全一致、無ければ前方一致です。</div>1 行 1 regex。case-insensitive で評価します。用途 (A) なら自社が触らない path、用途 (B) なら自社の管理画面 path を入れます。<br>各行のパターン欄右端のボタンで <strong>正規表現 / 部分一致 / 完全一致</strong> を切り替えられます (部分一致・完全一致は記号のエスケープ不要)。",
 		"settings.honeypot.empty_pattern":       "(regex 未設定)",
 		"settings.honeypot.placeholder.pattern": "regex (例: /secret-admin-panel)",
@@ -3855,6 +3856,7 @@ var dict = map[Lang]map[string]string{
 		"overview.reason.geo_deny":                 "Denied by country",
 		"overview.reason.community_deny":           "Denied by shared bans",
 		"overview.reason.axis_deny":                "Denied (other)",
+		"overview.reason.other":                    "Other",
 		"overview.reason.none":                     "No rule matched (routine challenge)",
 		"overview.reason.test":                     "Test page",
 		"overview.reason.unknown":                  "No reason recorded",
@@ -5794,7 +5796,7 @@ If neither matches, the Operating mode tab decides (default: a transparent PoW f
 		"settings.bans.manual_action_h": "Manual BAN default action",
 		"settings.honeypot.desc": `Register CMS / admin paths your site <strong>does NOT run</strong> (e.g. <code>/wp-login.php</code> on a non-WP site) as traps.  Legitimate users will never hit them, so any match is a confirmed bot scanner.<br>
 Matching requests are <strong>added to the BAN list</strong>; what happens after the BAN is configured in <strong>"Action on trip"</strong> below (see its <code>?</code> for the chain options).<br>
-<strong>All presets are OFF by default</strong>: enable only the groups that match CMS stacks you don't actually run (turning an in-use path into a honeypot would CAPTCHA legitimate users).`,
+<strong>The path presets are OFF by default</strong>: enable only the groups that match CMS stacks you don't actually run (turning an in-use path into a honeypot would CAPTCHA legitimate users).  One group is ON by default, <strong>SQL injection signatures</strong>: it names no path, only the shape of an attack in the URL.`,
 		"settings.honeypot.extra_desc":          "<div class=\"path-syntax\"><b>Pattern syntax: regular expression</b> (anchor it yourself; case-insensitive)<br>Common shapes:<br>- <code>^/wp-admin/</code> — everything under it<br>- <code>^/xmlrpc\\.php$</code> — that one file (write <code>.</code> as <code>\\.</code>)<br>- <code>^/(wp-login|wp-admin)</code> — several at once<br>A trailing <code>$</code> means exact; without it the match is a prefix.</div>One regex per line. Evaluated case-insensitively. For use (A), enter paths your site never serves; for use (B), enter your admin / management paths.<br>The button at the right of each pattern field switches how it is read: <strong>regex / contains / exact</strong> (the literal modes need no escaping).",
 		"settings.honeypot.empty_pattern":       "(no regex)",
 		"settings.honeypot.placeholder.pattern": "regex (e.g. /secret-admin-panel)",
