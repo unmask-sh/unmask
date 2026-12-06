@@ -46,8 +46,12 @@ type scoreStash = btStash[float64]
 
 const scoreStashMax = 100000
 
-// put remembers v for bt; a bt that is not a beacon token is not kept
-// (the beacon it would be read on would be refused anyway).
+// put remembers v for bt.  A bt longer than any beacon token is not kept.
+// The refusals are put only under a token the daemon issued (a refusal
+// takes no budget); a score only once the answer's budget was taken.
+// Expired entries are swept when a new key lands at a multiple of 256: a
+// held key does not change the size, and swept on every put of it, the
+// table was walked each time.
 func (s *btStash[V]) put(bt string, v V, now time.Time) {
 	if bt == "" || len(bt) > 200 {
 		return
@@ -57,7 +61,7 @@ func (s *btStash[V]) put(bt string, v V, now time.Time) {
 	if s.m == nil || len(s.m) >= scoreStashMax {
 		s.m = map[string]btEntry[V]{}
 	}
-	if len(s.m)%256 == 0 {
+	if _, held := s.m[bt]; !held && len(s.m)%256 == 0 {
 		for k, e := range s.m {
 			if now.Sub(e.at) > beaconTokenTTL {
 				delete(s.m, k)

@@ -3200,11 +3200,15 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// token, with the address it went to, for the verify_ng beacon the page
 	// sends next (verifyRefusals): the over-block breaker counts a failure
 	// only as the daemon itself refused it.  A refusal of the budget (429)
-	// is not a failed answer, and is not remembered.
+	// is not a failed answer, and is not remembered.  Nor is one under a
+	// token the daemon did not issue: the beacon that would read it is
+	// refused anyway, and a refusal takes no budget, so the table would be
+	// keyed by whatever string a client cared to post, as often as it liked.
 	sw := &statusWriter{ResponseWriter: w}
 	w = sw
 	defer func() {
-		if sw.code >= 400 && sw.code != http.StatusTooManyRequests {
+		if sw.code >= 400 && sw.code != http.StatusTooManyRequests &&
+			verifyBeaconToken(payload.BT, h.cfg().Secret.CaptchaSecretBase) {
 			h.verifyRefusals.put(payload.BT, limitAddr(ip), time.Now())
 		}
 	}()
