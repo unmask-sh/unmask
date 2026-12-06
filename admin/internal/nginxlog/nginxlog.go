@@ -995,7 +995,10 @@ var lineRE = regexp.MustCompile(
 		`(?: sfs=([a-z-]*))?(?: sfd=([a-z]*))?(?: rh=([A-Za-z0-9.:-]*))?(?: bv=([0-9A-Za-z.~]*))?(?: bvid=([0-9a-f]*))?(?: mo=([0-9a-f]*))?(?: mc=([a-z0-9,]*))?(?: why=([a-z]*))?(?: lp=(\S*))?` +
 		// st: the status the request was answered with ($status, three
 		// digits).  Absent from configurations rendered before the field.
-		`(?: st=([0-9]{3}))?(?: ua=(.*))?` +
+		// bx: a bypass address or path matched the request, whether or not a
+		// gate saw it (bp= says what a gate did, and is 1 on every line no
+		// gate saw).  Absent from configurations rendered before the field.
+		`(?: st=([0-9]{3}))?(?: bx=([01]))?(?: ua=(.*))?` +
 		// The match runs to the end of the line.  Unanchored, a line whose
 		// Host carried a space and fields of its own (nginx before 1.21.1
 		// passes such a Host through) parsed as those fields, the line's
@@ -1085,6 +1088,11 @@ type parsed struct {
 	// st: the status the request was answered with ($status); 0 on a line
 	// from a configuration that predates the field.
 	st int
+	// bx: a bypass address or path matched the request (http.inc
+	// $unmask_bypassed), read whether a gate saw the request or not --
+	// unlike bypassed (bp=), which is 1 on every line of a location with no
+	// gate.  false on a line from a configuration that predates the field.
+	bx bool
 	ua string
 	// uaClass: the head of ua the classifiers are handed (classUA).
 	uaClass string
@@ -1198,8 +1206,9 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		why:      m[23],
 		lp:       m[24],
 		st:       status3(m[25]),
-		ua:       wholeOr(uaWhole, m[26]),
-		uaClass:  classUA(m[26]),
+		bx:       m[26] == "1",
+		ua:       wholeOr(uaWhole, m[27]),
+		uaClass:  classUA(m[27]),
 	}, true
 }
 
@@ -1240,6 +1249,15 @@ type Request struct {
 	// Plaintext: the request came over plain HTTP, where a browser says
 	// nothing of where a request came from (TripBannable).
 	Plaintext bool
+	// Named, Bypassed, Preview: what the configuration makes of the
+	// client whether or not a gate saw the request -- a crawler's name it
+	// lets through (sb=), a bypass address or path (bx=), a link preview it
+	// verified by its network (pv=).  Why says only what a gate decided, and
+	// on a location with no gate it is nogate whatever the request was.
+	// Each false on a line from a configuration that predates its field.
+	Named    bool
+	Bypassed bool
+	Preview  bool
 	// Monitor: the site is in monitor mode (nothing is enforced on it).
 	Monitor bool
 	// UA: the User-Agent, as logged.
@@ -1264,7 +1282,8 @@ func (p parsed) request() Request {
 		why = LetPreview
 	}
 	return Request{IP: p.ip, JA4: p.ja4, Site: p.site, Status: p.st, Path: p.lp, Why: why,
-		FetchSite: p.sfs, FetchDest: p.sfd, RefHost: p.rh, Plaintext: p.plaintext(), Monitor: p.observe, UA: p.ua}
+		FetchSite: p.sfs, FetchDest: p.sfd, RefHost: p.rh, Plaintext: p.plaintext(),
+		Named: p.sb, Bypassed: p.bx, Preview: p.pv, Monitor: p.observe, UA: p.ua}
 }
 
 // onLine: called from the recv goroutine.  Just increments the

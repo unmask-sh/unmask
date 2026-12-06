@@ -120,6 +120,17 @@ render.
   probes over HTTPS is banned there as before.  A site with no HTTPS at
   all gets the trap's answer and no ban.  There is no setting.  The daemon
   alone makes this change: nginx needs no reload for it.
+- **The automatic bans leave a crawler's name, a bypass and a verified
+  link preview alone on a location without the gate.**  On a location that
+  does not include `protect.inc` the log said only that no gate saw the
+  request, and the rule counted a crawler passed on its name, a bypass
+  address or path, and a link preview checked by its network, there too.
+  It reads what the configuration makes of the client from the line now: a
+  crawler's name is counted only while "Count crawlers passed on their name
+  alone too" is on (`auto_ban.probe_4xx.count_named_crawlers`), a bypass and
+  a verified preview never.  The line carries a
+  new field for the bypass (`bx=`), so this takes the reload above; until
+  then a bypass on such a location is counted as before.
 
 ### 0.1.60
 

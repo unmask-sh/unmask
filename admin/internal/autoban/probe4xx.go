@@ -36,9 +36,12 @@ const Probe4xxID = "probe_4xx"
 //     address (the crawlers checked by their vendor's ranges among them), a
 //     bypass path, a verified signature or token, a link preview checked by
 //     its network.  Nor a site in monitor mode, where nothing is enforced,
-//     nor a request replayed while the daemon was down.
+//     nor a request replayed while the daemon was down.  On a location with
+//     no gate the line's why= is nogate whatever the request was, so the
+//     bypass, the preview and the crawler's name are read off the line's
+//     own fields too (probeClientCounts).
 //   - A crawler passed on its name alone only when the settings say so
-//     (CountNamedCrawlers).  A name is what a scanner wears, and counting
+//     (CountNamedCrawlers), wherever it asked.  A name is what a scanner wears, and counting
 //     them is where the rule finds most; but a crawler that really is one
 //     asks for pages that are gone after every reorganisation of a site, and
 //     a search engine answered 403 for the ban's time, again and again, is
@@ -163,6 +166,17 @@ func probeReason(why string, named bool) bool {
 	return true
 }
 
+// probeClientCounts: does a request count, by what the configuration makes
+// of its client whatever let it through?  The why= of a line says what a
+// gate decided, and a location with no gate (no protect.inc) says nogate
+// for every request -- a crawler's name the configuration passes, a bypass
+// address or path, a link preview it verified -- so the line's own flags
+// for those are read here as well.  named takes in the crawlers passed on
+// their name alone, as in probeReason.
+func probeClientCounts(r nginxlog.Request, named bool) bool {
+	return !r.Bypassed && !r.Preview && (named || !r.Named)
+}
+
 // staticExt: the extensions of the files a page is made of.  A request with
 // no Sec-Fetch-Dest (an old browser, a plain-HTTP page) for one of these is
 // taken for the page's own.
@@ -212,6 +226,7 @@ func probeAddr(ip string) string {
 func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding {
 	cfg := p.cfg()
 	if r.IP == "" || r.Monitor || !probeStatus(r.Status) || !probeReason(r.Why, cfg.CountNamedCrawlers) ||
+		!probeClientCounts(r, cfg.CountNamedCrawlers) ||
 		!nginxlog.TripBannable(r.FetchSite, r.FetchDest, r.RefHost, r.Plaintext) || !probePath(r.Path) {
 		return nil
 	}

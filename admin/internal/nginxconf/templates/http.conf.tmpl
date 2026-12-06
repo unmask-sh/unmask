@@ -2557,6 +2557,12 @@ map "$unmask_why_log:$status" $unmask_lp_log {
 # own `return 444` closed, 499 for one the client closed first).  With why=
 # it says what a client that got through to the site was answered there.
 # Optional to the daemon's parser, like every field after bp.
+# bx=: $unmask_bypassed itself -- a bypass address or path matched the
+# request -- whether or not a gate saw it.  bp= says what a gate did and is 1
+# on every line no gate saw, and why= is nogate there whatever the request
+# was, so on a location without protect.inc only this tells the automatic
+# bans that the operator exempts the client or the path.  Optional to the
+# daemon's parser, like every field after bp.
 
 # scheme=$unmask_forwarded_proto is the visitor's scheme (http / https): the
 # edge's X-Forwarded-Proto behind a terminating LB, else $scheme -- the key the
@@ -2647,7 +2653,7 @@ map $unmask_hp_uri $unmask_hp_uri_log {
 map "" $unmask_module_caps {
     default "";
 }
-log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$serve_bot_challenge ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status ua=$http_user_agent';
+log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$serve_bot_challenge ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed ua=$http_user_agent';
 {{- if .NginxLogEnabled }}
 # if=$unmask_log_keep drops nginx.stats_exclude_ips from the dashboard feed.
 access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_log_keep;

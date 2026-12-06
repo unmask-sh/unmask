@@ -35,6 +35,14 @@ func TestParseStatusField(t *testing.T) {
 	if !ok || p.st != 0 || p.why != "name" || p.lp != "/feed" || p.ua != "Bot st=404" {
 		t.Errorf("a line without the field: ok=%v st=%d why=%q lp=%q ua=%q", ok, p.st, p.why, p.lp, p.ua)
 	}
+	// bx= after st=: read, and a User-Agent that spells it does not become it.
+	p, ok = r.parse(strings.Replace(statusLine("203.0.113.9", "nogate", "/x", "404", "", "0", "", "curl/8 bx=1"), " st=404 ", " st=404 bx=1 ", 1))
+	if !ok || !p.bx || p.st != 404 || p.ua != "curl/8 bx=1" {
+		t.Errorf("a line with bx=1: ok=%v bx=%v st=%d ua=%q", ok, p.bx, p.st, p.ua)
+	}
+	if p, ok := r.parse(statusLine("203.0.113.9", "nogate", "/x", "404", "", "0", "", "curl/8 bx=1")); !ok || p.bx {
+		t.Errorf("a line without bx=: ok=%v bx=%v", ok, p.bx)
+	}
 	// Not three digits is not a status: the line is none the configuration
 	// writes, and is not taken for one.
 	for _, st := range []string{"40", "4040", "4x4", "-"} {
@@ -49,7 +57,8 @@ func TestParseStatusField(t *testing.T) {
 // configuration checked by its network told from a name alone -- whether the
 // site only watches, and what says whether a page had a browser send the
 // request (Sec-Fetch-Site, Sec-Fetch-Dest, the host its Referer names, and
-// whether it came over plain HTTP, where a browser says none of that).
+// whether it came over plain HTTP, where a browser says none of that), and
+// what the configuration makes of the client whatever let it through.
 func TestRequestObserverIsHandedTheLine(t *testing.T) {
 	r := &Reader{}
 	var got []Request
@@ -63,18 +72,26 @@ func TestRequestObserverIsHandedTheLine(t *testing.T) {
 	r.onLine(strings.Replace(framed, " sfs= sfd=iframe rh= ", " sfs=cross-site sfd=iframe rh=elsewhere.example ", 1))
 	plain := statusLine("203.0.113.14", "nogate", "/y", "404", "", "0", "", "Mozilla/5.0")
 	r.onLine(strings.Replace(plain, " scheme=https ", " scheme=http ", 1))
-	if len(got) != 6 {
-		t.Fatalf("the observer was handed %d lines, want 6 (the one that does not parse is nobody's)", len(got))
+	// A location with no gate: why=nogate and bp=1 whatever the request
+	// was; sb=, bx= and pv= say what the configuration makes of it.
+	named := statusLine("203.0.113.15", "nogate", "/z", "404", "", "1", "", "SomeBot/1.0")
+	named = strings.Replace(named, " bp=0 ", " bp=1 ", 1)
+	named = strings.Replace(named, " sb=0 ", " sb=1 ", 1)
+	r.onLine(strings.Replace(named, " st=404 ", " st=404 bx=1 ", 1))
+	if len(got) != 7 {
+		t.Fatalf("the observer was handed %d lines, want 7 (the one that does not parse is nobody's)", len(got))
 	}
 	want := []Request{
 		{IP: "203.0.113.9", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 404, Path: "/.env", Why: LetCookie, UA: "scanner/1.0"},
-		{IP: "203.0.113.10", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 200, Path: "/feed", Why: LetPreview, FetchDest: "document", UA: "PreviewBot/1.0"},
+		{IP: "203.0.113.10", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 200, Path: "/feed", Why: LetPreview, FetchDest: "document", Preview: true, UA: "PreviewBot/1.0"},
 		{IP: "203.0.113.11", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 200, Path: "/feed", Why: LetName, Monitor: true, UA: "NameBot/1.0"},
 		{IP: "203.0.113.12", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 403, UA: "curl/8"},
 		{IP: "203.0.113.13", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 404, Path: "/x", Why: LetNoGate,
 			FetchSite: "cross-site", FetchDest: "iframe", RefHost: "elsewhere.example", UA: "Mozilla/5.0"},
 		{IP: "203.0.113.14", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 404, Path: "/y", Why: LetNoGate,
 			Plaintext: true, UA: "Mozilla/5.0"},
+		{IP: "203.0.113.15", JA4: "t13d1516h2_8daaf6152771_02713d6af862", Site: "shop.example.com", Status: 404, Path: "/z", Why: LetNoGate,
+			Named: true, Bypassed: true, Preview: true, UA: "SomeBot/1.0"},
 	}
 	for i := range want {
 		if got[i] != want[i] {
@@ -84,7 +101,7 @@ func TestRequestObserverIsHandedTheLine(t *testing.T) {
 	// Taken off, it is told nothing more.
 	r.SetRequestObserver(nil)
 	r.onLine(statusLine("203.0.113.9", "cookie", "/.env", "404", "", "0", "", "scanner/1.0"))
-	if len(got) != 6 {
+	if len(got) != 7 {
 		t.Errorf("a removed observer was handed a line")
 	}
 }

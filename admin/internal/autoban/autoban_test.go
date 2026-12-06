@@ -210,6 +210,25 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 		{"a site in monitor mode, judged", func(q *nginxlog.Request, i int) { q.Why = nginxlog.LetWatch; path("/q%d")(q, i) }, false, false},
 		{"a site in monitor mode, a pass holder", func(q *nginxlog.Request, i int) { q.Monitor = true; path("/q%d")(q, i) }, false, false},
 		{"replayed while the daemon was down", func(q *nginxlog.Request, i int) { q.Why = nginxlog.LetDown; path("/q%d")(q, i) }, false, false},
+		// A location with no gate says nogate for every request: what the
+		// configuration makes of the client is read off the line's own fields.
+		{"a crawler's name alone, on a location with no gate", func(q *nginxlog.Request, i int) {
+			q.Why, q.Named = nginxlog.LetNoGate, true
+			path("/q%d")(q, i)
+		}, false, false},
+		{"a crawler's name alone, on a location with no gate, taken in by the settings", func(q *nginxlog.Request, i int) {
+			q.Why, q.Named = nginxlog.LetNoGate, true
+			path("/q%d")(q, i)
+		}, true, true},
+		{"a bypass address or path, on a location with no gate", func(q *nginxlog.Request, i int) {
+			q.Why, q.Bypassed = nginxlog.LetNoGate, true
+			path("/q%d")(q, i)
+		}, false, true},
+		{"a link preview checked by its network, on a location with no gate", func(q *nginxlog.Request, i int) {
+			q.Why, q.Preview = nginxlog.LetNoGate, true
+			path("/q%d")(q, i)
+		}, false, true},
+		{"a crawler's name alone, with a pass", func(q *nginxlog.Request, i int) { q.Named = true; path("/q%d")(q, i) }, false, false},
 
 		// Who was behind the request: a client that says nothing of it...
 		{"a navigation that says no more than that", from("", "document", "", "/q%d"), true, false},
