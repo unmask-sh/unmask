@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"net/http"
 	"sync"
 	"time"
 )
@@ -21,28 +22,40 @@ import (
 // single-use proof-of-load token already lives with.  Entries live as long as
 // a beacon token does and are swept as the stash is used; past scoreStashMax
 // the stash starts over rather than grow.
-type scoreStash struct {
+//
+// verifyRefusals is the same stash for the other outcome the daemon knows
+// first-hand: that its verify refused the page's answer, and from which
+// address (limitAddr).  The page's verify_ng beacon carries the daemon's
+// mark (verify_refused) only when the same address's verify was refused
+// under the same beacon token; the over-block breaker counts a failure only
+// by that mark (events.StuckVisitors).  A verify_ng beacon is otherwise the
+// page's word, which anyone holding a beacon token can send from as many
+// addresses as they have.
+type btStash[V comparable] struct {
 	mu sync.Mutex
-	m  map[string]scoreEntry
+	m  map[string]btEntry[V]
 }
 
-type scoreEntry struct {
-	score float64
-	at    time.Time
+type btEntry[V comparable] struct {
+	v  V
+	at time.Time
 }
+
+// scoreStash: the CAPTCHA score of each verify, by beacon token.
+type scoreStash = btStash[float64]
 
 const scoreStashMax = 100000
 
-// put remembers score for bt; a bt that is not a beacon token is not kept
+// put remembers v for bt; a bt that is not a beacon token is not kept
 // (the beacon it would be read on would be refused anyway).
-func (s *scoreStash) put(bt string, score float64, now time.Time) {
+func (s *btStash[V]) put(bt string, v V, now time.Time) {
 	if bt == "" || len(bt) > 200 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.m == nil || len(s.m) >= scoreStashMax {
-		s.m = map[string]scoreEntry{}
+		s.m = map[string]btEntry[V]{}
 	}
 	if len(s.m)%256 == 0 {
 		for k, e := range s.m {
@@ -51,22 +64,23 @@ func (s *scoreStash) put(bt string, score float64, now time.Time) {
 			}
 		}
 	}
-	s.m[bt] = scoreEntry{score: score, at: now}
+	s.m[bt] = btEntry[V]{v: v, at: now}
 }
 
-// get is the score put for bt, if one was and it is not older than a beacon
+// get is the value put for bt, if one was and it is not older than a beacon
 // token lives.
-func (s *scoreStash) get(bt string, now time.Time) (float64, bool) {
+func (s *btStash[V]) get(bt string, now time.Time) (V, bool) {
+	var zero V
 	if bt == "" {
-		return 0, false
+		return zero, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[bt]
 	if !ok || now.Sub(e.at) > beaconTokenTTL {
-		return 0, false
+		return zero, false
 	}
-	return e.score, true
+	return e.v, true
 }
 
 // isCaptchaOutcomePhase: the beacons that report how a CAPTCHA verify went --
@@ -78,4 +92,25 @@ func isCaptchaOutcomePhase(phase string) bool {
 		return true
 	}
 	return false
+}
+
+// statusWriter remembers the status an answer was given, for the verify's
+// record of its own refusals (VerifyJSON).
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.code == 0 {
+		w.code = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
 }

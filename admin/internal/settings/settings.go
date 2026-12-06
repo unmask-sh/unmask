@@ -2935,6 +2935,18 @@ type OverBlockConfig struct {
 	// AutoPassthrough: while tripped, also flip serveBotChallenge to passthrough
 	// (= issue a signed _bv, let visitors through).  Default false = alert only;
 	// the operator decides whether to drop protection automatically.
+	//
+	// The breaker counts only what the daemon saw -- answers its verify
+	// refused, passes it vouched for, an IPv6 address as its /64 -- so a
+	// beacon a client makes up opens nothing.  What remains is what it exists
+	// to see: real refusals from enough addresses.  Whoever holds enough
+	// addresses (MinStuckIPs, and StuckPercent of those that ran the
+	// challenge in the window) can still have each of them load the page and
+	// fail the answer on purpose, and so open the breaker from outside.  On
+	// its own that is a false alarm; with AutoPassthrough it would stop the
+	// challenge for everyone, their bots included, for as long as they keep
+	// it open.  That is why handing out passes while it is open stays off by
+	// default.
 	AutoPassthrough bool `yaml:"auto_passthrough,omitempty"`
 }
 

@@ -22,12 +22,21 @@ func (m textMailer) SendAlt(to, subject, text, html string) error {
 	return nil
 }
 
-// obEvent writes one challenge event for the breaker tests.
+// obEvent writes one challenge event for the breaker tests.  A pass and a
+// failed answer carry the daemon's marks, as the beacon handler writes them
+// for a pass it vouched for and an answer its verify refused (the breaker
+// counts no other; over_block_beacon_test.go drives the handlers).
 func obEvent(t *testing.T, h *Handler, ip, phase, path, reason string, at time.Time) {
 	t.Helper()
 	pl := map[string]any{"orig_path": path}
 	if reason != "" {
 		pl["force_reason"] = reason
+	}
+	switch phase {
+	case "verify_ng":
+		pl["verify_refused"] = 1
+	case "bv_pow_only", "bv_captcha_only", "bv_pow_then_captcha":
+		pl["pass_verified"] = 1
 	}
 	if err := events.Insert(context.Background(), h.DB, &events.Event{
 		IPPacked: events.PackIP(ip), Site: "s1", Phase: phase, UserAgent: "Mozilla/5.0 Chrome/126", Payload: pl, OccurredAt: at,

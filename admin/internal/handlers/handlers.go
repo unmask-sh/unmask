@@ -283,6 +283,10 @@ type Handler struct {
 	// verifyScores keeps the CAPTCHA score of each verify for the beacon
 	// that reports its outcome, by the page's beacon token (verify_score.go).
 	verifyScores scoreStash
+	// verifyRefusals keeps, by the page's beacon token, the address whose
+	// verify the daemon refused, for the verify_ng beacon that reports it
+	// (verify_score.go; the over-block breaker counts only those).
+	verifyRefusals btStash[string]
 	// SchemaCommand builds the process that applies a schema update; nil
 	// means this binary's `migrate`.  Tests put their own in.
 	SchemaCommand func(by string) (*exec.Cmd, error)
@@ -3192,6 +3196,18 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := clientIP(r)
+	// Every refusal from here on is remembered under the page's beacon
+	// token, with the address it went to, for the verify_ng beacon the page
+	// sends next (verifyRefusals): the over-block breaker counts a failure
+	// only as the daemon itself refused it.  A refusal of the budget (429)
+	// is not a failed answer, and is not remembered.
+	sw := &statusWriter{ResponseWriter: w}
+	w = sw
+	defer func() {
+		if sw.code >= 400 && sw.code != http.StatusTooManyRequests {
+			h.verifyRefusals.put(payload.BT, limitAddr(ip), time.Now())
+		}
+	}()
 	bindKey := bindKeyFor(r) // what the issued _bv is bound to: the address, or a relay's range
 	host := requestHost(r)   // binds the issued _bv to this vhost
 	reqJA4 := safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))
@@ -3579,6 +3595,16 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		if isCaptchaOutcomePhase(p.Phase) {
 			if score, ok := h.verifyScores.get(p.BT, now); ok {
 				raw["score"] = score
+			}
+		}
+		// verify_refused is the daemon's mark as well: this address's verify
+		// was refused under this page's token (verifyRefusals).  It is what
+		// the over-block breaker counts a failure by; the page's word that
+		// its answer failed is the beacon's phase alone, and stays that.
+		delete(raw, "verify_refused")
+		if p.Phase == string(events.PhaseVerifyNG) {
+			if addr, ok := h.verifyRefusals.get(p.BT, now); ok && addr == limitAddr(ip) {
+				raw["verify_refused"] = 1
 			}
 		}
 	}

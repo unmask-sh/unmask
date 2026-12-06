@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"sort"
 	"strings"
 	"time"
@@ -22,10 +23,21 @@ import (
 //     verification (a stale challenge script solving the old proof-of-work).
 //
 // Both are counted per address, against the addresses that ran the challenge
-// at all.  The breaker used to divide challenge serves by addresses instead,
-// and one scanner hammering a site with a browser's user-agent lifted that
-// average over the threshold while every person in the window passed: two
-// false alarms on one install in an afternoon (2026-10-07).  An address that
+// at all, and both from what the daemon itself saw: a pass only as the
+// daemon vouched for it (pass_verified), a failed answer only as the daemon
+// itself refused it (verify_refused, written on the page's beacon when the
+// same address's /api/verify was refused under the same beacon token).  The
+// page's word alone used to be enough -- a beacon that said "verify_ng", a
+// pass beacon no cookie stood behind -- and a few addresses that each sent
+// one such beacon opened the breaker.  An IPv6 address counts as its /64,
+// the least one client is given, here as in every per-address budget: one
+// machine holds a whole /64 of addresses.  What remains open is in the
+// comment on settings.OverBlockConfig.AutoPassthrough.
+//
+// The breaker used to divide challenge serves by addresses instead, and one
+// scanner hammering a site with a browser's user-agent lifted that average
+// over the threshold while every person in the window passed: two false
+// alarms on one install in an afternoon (2026-10-07).  An address that
 // ran the challenge and was then shown it again, or failed it, is a visitor
 // the product is failing; one that never ran it is not.
 //
@@ -50,14 +62,17 @@ const stuckExamples = 5
 // StuckReport is one window's reading.
 type StuckReport struct {
 	Minutes int
-	// Loaders: distinct addresses that ran the challenge (a load event).
+	// Loaders: distinct addresses that ran the challenge (a load event),
+	// an IPv6 address counted as its /64.
 	Loaders int
-	// Stuck: distinct addresses either re-challenged on the same page right
-	// after passing (Rechallenged) or failing verification (VerifyFailed).
+	// Stuck: distinct addresses (an IPv6 one as its /64) either re-challenged
+	// on the same page right after a pass the daemon vouched for
+	// (Rechallenged) or refused by the daemon's verify (VerifyFailed).
 	Stuck        int
 	Rechallenged int
 	VerifyFailed int
-	// Passed: distinct addresses that passed.
+	// Passed: distinct addresses (an IPv6 one as its /64) with a pass the
+	// daemon vouched for.
 	Passed int
 	// Serves / ServeIPs / Loads: the window's challenge volume, for the
 	// report's reader (set only when asked for: counting every serve of a
@@ -67,7 +82,8 @@ type StuckReport struct {
 	Examples []StuckExample
 }
 
-// StuckExample is one stuck address.
+// StuckExample is one stuck address: IP is the address, or for IPv6 the /64
+// it was counted as.
 type StuckExample struct {
 	IP, Site, Path string
 	// Rechallenged: times it was shown the challenge again within loopGap of
@@ -102,31 +118,33 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	if withVolume {
 		phases = "'serve'," + phases
 	}
+	// Passes are counted below, where their payload is read (pass_verified).
 	err := d.QueryRowContext(ctx, `SELECT
 	           COALESCE(SUM(CASE WHEN phase = 'serve' THEN 1 ELSE 0 END), 0),
 	           COUNT(DISTINCT CASE WHEN phase = 'serve' THEN ip_address END),
 	           COALESCE(SUM(CASE WHEN phase = 'load' THEN 1 ELSE 0 END), 0),
-	           COUNT(DISTINCT CASE WHEN phase = 'load' THEN ip_address END),
-	           COUNT(DISTINCT CASE WHEN phase IN (`+passIn+`) THEN ip_address END)
+	           COUNT(DISTINCT CASE WHEN phase = 'load' THEN `+visitorSQL+` END)
 	         FROM unmask_event
 	         WHERE phase IN (`+phases+`) AND date_created > `+since).
-		Scan(&r.Serves, &r.ServeIPs, &r.Loads, &r.Loaders, &r.Passed)
+		Scan(&r.Serves, &r.ServeIPs, &r.Loads, &r.Loaders)
 	if err != nil {
 		return r, err
 	}
 
-	marks := map[string]*StuckExample{} // by packed address
+	marks := map[string]*StuckExample{} // by visitor (visitorKey)
 	mark := func(ipb []byte, site, path string) *StuckExample {
-		k := string(ipb)
+		k := visitorKey(ipb)
 		e := marks[k]
 		if e == nil {
-			e = &StuckExample{IP: unpackIP(ipb), Site: site, Path: path}
+			e = &StuckExample{IP: visitorName(ipb), Site: site, Path: path}
 			marks[k] = e
 		}
 		return e
 	}
 
-	// Answers that failed verification.
+	// Answers the daemon's verify refused.  A verify_ng beacon without the
+	// daemon's mark is the page's word only: anyone holding a beacon token
+	// can send one, from as many addresses as they have.
 	rows, err := d.QueryContext(ctx, `SELECT ip_address, site, payload_json FROM unmask_event
 	         WHERE phase = 'verify_ng' AND date_created > `+since)
 	if err != nil {
@@ -139,8 +157,11 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 			rows.Close()
 			return r, err
 		}
-		path, _ := payloadPathReason(payload)
-		mark(ipb, deref(site), path).VerifyFailed++
+		m := readPayloadMarks(payload)
+		if !m.VerifyRefused {
+			continue
+		}
+		mark(ipb, deref(site), m.Path).VerifyFailed++
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -148,11 +169,15 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	}
 
 	// Passes, then the challenges served to the same addresses: a serve of the
-	// passed page within loopGap is the pass not honoured.
+	// passed page within loopGap is the pass not honoured.  A pass counts only
+	// as the daemon vouched for it (the request's own cookie, or a pass the
+	// daemon recorded itself): a pass beacon is otherwise the page's word,
+	// and a serve after it is any client asking for the page twice.
 	type key struct{ ip, site, path string }
 	passedAt := map[key][]time.Time{}
 	var passIPs [][]byte
 	seenIP := map[string]bool{}
+	passed := map[string]bool{} // by visitorKey
 	rows, err = d.QueryContext(ctx, `SELECT ip_address, site, payload_json, date_created FROM unmask_event
 	         WHERE phase IN (`+passIn+`) AND date_created > `+since)
 	if err != nil {
@@ -166,12 +191,16 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 			rows.Close()
 			return r, err
 		}
+		m := readPayloadMarks(payload)
+		if !m.PassVerified {
+			continue
+		}
+		passed[visitorKey(ipb)] = true
 		t, ok := eventTime(at)
 		if !ok {
 			continue
 		}
-		path, _ := payloadPathReason(payload)
-		k := key{string(ipb), deref(site), path}
+		k := key{string(ipb), deref(site), m.Path}
 		passedAt[k] = append(passedAt[k], t)
 		if !seenIP[string(ipb)] {
 			seenIP[string(ipb)] = true
@@ -182,6 +211,7 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	if err := rows.Err(); err != nil {
 		return r, err
 	}
+	r.Passed = len(passed)
 	for start := 0; start < len(passIPs); start += 200 {
 		chunk := passIPs[start:min(start+200, len(passIPs))]
 		args := make([]any, len(chunk))
@@ -254,15 +284,56 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 // payloadPathReason reads the page a challenge was for and why it was served
 // from an event's payload.
 func payloadPathReason(payload *string) (path, reason string) {
+	m := readPayloadMarks(payload)
+	return m.Path, m.Reason
+}
+
+// payloadMarks is what the breaker reads of an event's payload: the page and
+// the reason, and the daemon's own marks on a beacon (the beacon handler
+// drops a page's claim to either before it writes the row).
+type payloadMarks struct {
+	Path, Reason  string
+	PassVerified  bool // pass_verified: the daemon vouched for the pass
+	VerifyRefused bool // verify_refused: the daemon's verify refused this client
+}
+
+func readPayloadMarks(payload *string) payloadMarks {
 	if payload == nil || *payload == "" {
-		return "", ""
+		return payloadMarks{}
 	}
 	var p struct {
-		OrigPath    string `json:"orig_path"`
-		ForceReason string `json:"force_reason"`
+		OrigPath      string `json:"orig_path"`
+		ForceReason   string `json:"force_reason"`
+		PassVerified  any    `json:"pass_verified"`
+		VerifyRefused any    `json:"verify_refused"`
 	}
 	_ = json.Unmarshal([]byte(*payload), &p)
-	return p.OrigPath, p.ForceReason
+	return payloadMarks{Path: p.OrigPath, Reason: p.ForceReason,
+		PassVerified: p.PassVerified == float64(1), VerifyRefused: p.VerifyRefused == float64(1)}
+}
+
+// visitorSQL is visitorKey in SQL, for a COUNT(DISTINCT ...): the packed
+// address, or the first eight bytes (the /64) of an IPv6 one.  A four-byte
+// IPv4 address and an eight-byte prefix never compare equal.
+const visitorSQL = "CASE WHEN LENGTH(ip_address) = 16 THEN SUBSTR(ip_address, 1, 8) ELSE ip_address END"
+
+// visitorKey is the visitor a packed address counts as: an IPv4 address is
+// itself, an IPv6 one its /64.
+func visitorKey(ipb []byte) string {
+	if len(ipb) == 16 {
+		return string(ipb[:8])
+	}
+	return string(ipb)
+}
+
+// visitorName names the visitor visitorKey counts: the address, or the /64.
+func visitorName(ipb []byte) string {
+	if len(ipb) == 16 {
+		if a, ok := netip.AddrFromSlice(ipb); ok {
+			return netip.PrefixFrom(a, 64).Masked().String()
+		}
+	}
+	return unpackIP(ipb)
 }
 
 // eventTime reads date_created, which arrives as text on SQLite and as a time

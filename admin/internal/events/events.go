@@ -688,7 +688,7 @@ const payloadMax = 4000
 // force_rule, orig_path, ref) and orders it by (seq, elapsed_ms), and the
 // short words a phase carries.  Everything else, the device attributes and
 // the user agent among them, is what made the record big.
-var truncatedPayloadKeys = []string{"bt", "force_reason", "force_rule", "orig_path", "ref", "seq", "elapsed_ms", "ch_mode", "chmode", "kind", "method", "http_status", "cap_reason", "abandon_phase", "pass_verified", "pass_kind", "rl", "test"}
+var truncatedPayloadKeys = []string{"bt", "force_reason", "force_rule", "orig_path", "ref", "seq", "elapsed_ms", "ch_mode", "chmode", "kind", "method", "http_status", "cap_reason", "abandon_phase", "pass_verified", "pass_kind", "verify_refused", "rl", "test"}
 
 // truncatedPayload is the payload_json stored for a payload past
 // payloadMax.  The whole payload used to be replaced by the mark alone,
