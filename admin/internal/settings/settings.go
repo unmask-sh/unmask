@@ -1496,9 +1496,11 @@ func (c PrivacyPassConfig) IssuerConfigs() []privacypass.IssuerConfig {
 // rate-limit chain modes: deny / pow_only / pow_then_captcha / captcha_only.
 // An empty field falls back to "pow_then_captcha" -- the same chain every
 // other unset axis resolves to, so an operator does not have to remember which
-// tier is the exception.  It still ends in a CAPTCHA, so a false positive on a
-// manual entry recovers when the visitor is actually human; the operator can
-// pick "deny" per row when certainty is high, or captcha_only to drop the
+// tier is the exception.  The action is what a banned client is shown, not
+// whether it gets through: the ban list is read ahead of the pass cookie, so
+// a client that solves the chain is shown it again for as long as the ban
+// lasts, and an entry made by mistake is undone by removing it.  The operator
+// can pick "deny" per row for the blocked page, or captcha_only to drop the
 // proof-of-work leg.
 //
 // The community feed is NOT a ban source here: its entries are never copied
@@ -1513,8 +1515,8 @@ type BansConfig struct {
 // ResolveAction returns the effective action for a given ban source.
 // "honeypot" defers to honeypotDefault (= HoneypotConfig.DefaultAction)
 // so the operator's pick on the honeypot tab keeps working.
-// manual falls back to "captcha_only" so a human still recovers from a
-// mis-identified ban; unknown sources hard-deny.
+// manual falls back to the same chain (pow_then_captcha); unknown sources
+// hard-deny.
 func (b BansConfig) ResolveAction(source, honeypotDefault string) string {
 	resolve := func(v, fallback string) string {
 		v = strings.TrimSpace(v)
@@ -4458,8 +4460,10 @@ func (c ReuseLimitConfig) PassWindowErr() error {
 // times a day, and the reuse cap never sees it reuse anything.  Over the
 // budget the client is banned for BanHours (source rate_limit_abuse, the
 // address and the fingerprint together) under Action: captcha_only by
-// default, so a pass no longer passes and a CAPTCHA does; deny for the deny
-// page.  Counted from the passes the daemon sees, each once: the ones the
+// default, which shows the client a CAPTCHA on every request for as long as
+// the ban lasts (solving it lifts nothing: the ban list is read ahead of the
+// pass); deny for the deny page.  Counted from the passes the daemon sees,
+// each once: the ones the
 // challenge page reports (pass_trace.go) and the ones the access log shows
 // an address presenting (pass_budget.go, ObservePass) -- so a client that
 // mints its cookies itself and reports nothing is counted by the passes it

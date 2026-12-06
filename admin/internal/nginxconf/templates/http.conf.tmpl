@@ -734,8 +734,9 @@ map "" $unmask_chmode { default ""; }
 # $unmask_ban_action_effective so the operator's choice on the bans tab
 # (= manual / community_bans) or the honeypot tab takes effect with zero
 # hand-written nginx.conf branches.  /unmask/* is masked off so a banned
-# visitor can still fetch the challenge HTML and clear the BAN -- without
-# this guard the rewrite would loop on each challenge asset request.
+# visitor can still fetch the challenge HTML and what it loads -- without
+# this guard the rewrite would loop on each challenge asset request.  (The
+# ban itself holds: solving the challenge lifts nothing.)
 #
 # The mask reads $uri, the path nginx has normalized and routes by -- the one
 # that decides whether the request goes to unmask's own location.  It read
