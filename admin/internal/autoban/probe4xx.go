@@ -37,12 +37,14 @@ const Probe4xxID = "probe_4xx"
 //     bypass path, a verified signature or token, a link preview checked by
 //     its network.  Nor a site in monitor mode, where nothing is enforced,
 //     nor a request replayed while the daemon was down.  On a location with
-//     no gate the line's why= is nogate whatever the request was, so the
-//     bypass, the preview and the crawler's name are read off the line's
-//     own fields too (probeClientCounts).
+//     no gate the line's why= is nogate for every request without a pass,
+//     so the bypass, the preview and the crawler's name are read off the
+//     line's own fields too (probeClientCounts).
 //   - A crawler passed on its name alone only when the settings say so
-//     (CountNamedCrawlers), wherever it asked.  A name is what a scanner wears, and counting
-//     them is where the rule finds most; but a crawler that really is one
+//     (CountNamedCrawlers), wherever it asked; a pass holder that wears a
+//     crawler's name is a pass holder, and counted.  A name is what a
+//     scanner wears, and counting them is where the rule finds most; but a
+//     crawler that really is one
 //     asks for pages that are gone after every reorganisation of a site, and
 //     a search engine answered 403 for the ban's time, again and again, is
 //     the accident this project does not have twice.  The honeypot's ban
@@ -172,12 +174,21 @@ func probeReason(why string, named bool) bool {
 // probeClientCounts: does a request count, by what the configuration makes
 // of its client whatever let it through?  The why= of a line says what a
 // gate decided, and a location with no gate (no protect.inc) says nogate
-// for every request -- a crawler's name the configuration passes, a bypass
-// address or path, a link preview it verified -- so the line's own flags
-// for those are read here as well.  named takes in the crawlers passed on
-// their name alone, as in probeReason.
+// for every request without a pass -- a crawler's name the configuration
+// passes, a bypass address or path, a link preview it verified -- so the
+// line's own flags for those are read here as well.  named takes in the
+// crawlers passed on their name alone, as in probeReason.
+//
+// A pass holder is counted as the pass holder it is, whatever name its
+// User-Agent wears (why= is cookie for a valid pass on every location, the
+// ones with no gate included).  A crawler passed on its name is handed no
+// pass, so the exception has nobody to spare there; and with it, a client
+// that solved once would step out of this rule by naming a crawler.
 func probeClientCounts(r nginxlog.Request, named bool) bool {
-	return !r.Bypassed && !r.Preview && (named || !r.Named)
+	if r.Bypassed || r.Preview {
+		return false
+	}
+	return named || !r.Named || r.Why == nginxlog.LetCookie
 }
 
 // staticExt: the extensions of the files a page is made of.  A request with

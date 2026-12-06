@@ -228,7 +228,15 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 			q.Why, q.Preview = nginxlog.LetNoGate, true
 			path("/q%d")(q, i)
 		}, false, true},
-		{"a crawler's name alone, with a pass", func(q *nginxlog.Request, i int) { q.Named = true; path("/q%d")(q, i) }, false, false},
+		// A pass holder is counted as one whatever name it wears: a crawler
+		// passed on its name holds no pass, and a client that solved once
+		// must not step out of the rule by naming a crawler.
+		{"a pass holder that wears a crawler's name", func(q *nginxlog.Request, i int) { q.Named = true; path("/q%d")(q, i) }, true, false},
+		{"a pass holder that wears a crawler's name, on a location with no gate (why= is cookie there too)", func(q *nginxlog.Request, i int) {
+			q.Why, q.Named = nginxlog.LetCookie, true
+			path("/q%d")(q, i)
+		}, true, false},
+		{"a pass holder on a bypass path, wearing a crawler's name", func(q *nginxlog.Request, i int) { q.Named, q.Bypassed = true, true; path("/q%d")(q, i) }, false, false},
 
 		// Who was behind the request: a client that says nothing of it...
 		{"a navigation that says no more than that", from("", "document", "", "/q%d"), true, false},
