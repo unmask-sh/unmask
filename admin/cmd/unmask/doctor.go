@@ -606,7 +606,7 @@ func cmdDoctor(args []string) error {
 	checkAdminBind(s, addOK, addWarn)
 	checkRealIP(conn, s, addOK, addWarn, addErr)
 	checkRealIPFrom(s, addOK, addWarn)
-	checkApacheConnPeer(addWarn)
+	checkForwardAuthDeprecated(s, checkApacheConnPeer(addWarn), addWarn)
 	checkNativeFailsafe(s.Nginx.OutputDir, addErr)
 	checkNginxConfTest(addOK, addWarn, addErr)
 	checkSelfBuiltNginx(addOK, addWarn)
@@ -1280,7 +1280,10 @@ func checkRealIP(conn *db.DB, s settings.Settings, addOK, addWarn, addErr func(t
 // this is a best-effort line scan of the httpd config tree (comment lines
 // ignored, to skip the shipped snippet's commented example): an active
 // LuaHookAccessChecker for unmask + no UNMASK_CONN_PEER => WARN.
-func checkApacheConnPeer(addWarn func(t, m string)) {
+//
+// It reports whether Apache forward-auth is wired at all, for
+// checkForwardAuthDeprecated.
+func checkApacheConnPeer(addWarn func(t, m string)) (wired bool) {
 	roots := []string{
 		"/etc/httpd",   // RHEL / Rocky / Alma
 		"/etc/apache2", // Debian / Ubuntu / Alpine
@@ -1318,11 +1321,12 @@ func checkApacheConnPeer(addWarn func(t, m string)) {
 		})
 	}
 	if !scanned || !hasLuaHook {
-		return // no Apache forward-auth detected (or no read access) -> silent
+		return false // no Apache forward-auth detected (or no read access) -> silent
 	}
 	if !hasConnPeer {
 		addWarn("apache JA4 gate", "Apache forward-auth is active (LuaHookAccessChecker) but no conn-peer RewriteRule (E=UNMASK_CONN_PEER:%{CONN_REMOTE_ADDR}) was found in the httpd config; without it X-Unmask-Conn-Peer is empty and the daemon can't confirm a forwarded X-Client-JA4 arrived via a trusted LB, so a client reaching Apache directly could forge one. Add `RewriteEngine On` + the RewriteRule to each protected <VirtualHost> (see snippets/apache-forward-auth.conf).")
 	}
+	return true
 }
 
 // checkNginxConfTest runs `nginx -t` against the LIVE host config (not the
