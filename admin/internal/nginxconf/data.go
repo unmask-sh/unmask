@@ -310,7 +310,12 @@ var HoneypotPresetGroups = []HoneypotGroup{
 			`/wp-login\.php`,
 			`/wp-admin`,
 			`/xmlrpc\.php`,
-			`/wp-content/themes/.*\.php`,
+			// Bounded, not ".*": the map is read for every request and the
+			// URL is the client's to write, and an open repetition in the
+			// middle of an unanchored pattern runs to the end of the URL at
+			// each place the prefix is found
+			// (TestShippedPatternsLeaveNoWideRepetitionOpen).
+			`/wp-content/themes/.{0,200}\.php`,
 		},
 	},
 	{

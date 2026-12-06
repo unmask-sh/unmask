@@ -35,17 +35,39 @@ var asWritten = map[string]bool{
 	`ICBot\/`: true,
 }
 
+// bounded holds the patterns whose expression puts an upper bound on a
+// repetition the pattern leaves open.  nginx tries a map's pattern at every
+// position of the User-Agent, and an open ".*" in the middle of one runs to
+// the end of the header on each try before it fails: the cost of one request
+// grows with the square of what the client sent.  Go's engine does not work
+// that way, but both read one expression (MatchExpr), so the bound is put
+// there.  It is far past what a client really sends between the two names --
+// a version number.  As with asWritten, the pattern itself stays the entry's
+// name everywhere else: the per-crawler setting is keyed by it.
+//
+// A pattern added to the list with such a repetition fails
+// nginxconf's TestShippedPatternsLeaveNoWideRepetitionOpen until it has a
+// row here.
+var bounded = map[string]string{
+	`Notification(Service)?Extension/.*CFNetwork`: `Notification(Service)?Extension/.{0,100}CFNetwork`,
+}
+
 // MatchExpr is the expression a crawler-list pattern is matched with, inside
-// a case-insensitive match: the pattern, or for one that is matched as
-// written (asWritten) the pattern in a group that restores case.  Every
+// a case-insensitive match: the pattern -- with its open repetition bounded,
+// for the few that have one (bounded) -- or for one that is matched as
+// written (asWritten) the same in a group that restores case.  Every
 // matcher built from the list here goes through it (joinAlt,
 // buildCrawlerDetail), and so do the User-Agent maps the nginx configuration
 // renders (nginxconf's "uarx").
 func MatchExpr(pattern string) string {
-	if asWritten[pattern] {
-		return `(?-i:` + pattern + `)`
+	expr := pattern
+	if b, ok := bounded[pattern]; ok {
+		expr = b
 	}
-	return pattern
+	if asWritten[pattern] {
+		return `(?-i:` + expr + `)`
+	}
+	return expr
 }
 
 // AsWrittenPatterns lists the patterns matched as written, for the tests

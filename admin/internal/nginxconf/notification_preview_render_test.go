@@ -18,7 +18,9 @@ func TestNotificationPreviewRenderGuarded(t *testing.T) {
 
 	for _, want := range []string{
 		`map $http_user_agent $unmask_notif_preview_ua {`,
-		`"~*Notification(Service)?Extension/.*CFNetwork" 1;`,
+		// The list's pattern with its open repetition bounded, as the map
+		// and the daemon's matchers both read it (classify.MatchExpr).
+		`"~*Notification(Service)?Extension/.{0,100}CFNetwork" 1;`,
 		`map $effective_ja4 $unmask_apple_tls {`,
 		`"~` + classify.AppleCFNetworkJA4B + `" 1;`,
 		`map "$unmask_search_bot_ua$unmask_notif_preview_ua$unmask_apple_tls:$request_method" $is_search_bot {`,

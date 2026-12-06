@@ -3,6 +3,7 @@ package classify
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/assets"
@@ -109,5 +110,63 @@ func TestCaseStillFoldsForTheRest(t *testing.T) {
 		if name, tag := LookupCrawler(ua); name != want {
 			t.Errorf("LookupCrawler(%q) = %q in %q, want %q", ua, name, tag, want)
 		}
+	}
+}
+
+// Each pattern whose open repetition MatchExpr bounds is an entry of the
+// crawler list, and its bounded expression still matches each User-Agent the
+// list gives for it -- as the nginx map will read it, and by the tag matcher,
+// which goes through the same expression.  What it stops matching is a
+// User-Agent with more between the two names than the bound allows, which no
+// client sends.
+func TestBoundedPatternsStillNameTheirCrawlers(t *testing.T) {
+	var list []struct {
+		Pattern   string   `json:"pattern"`
+		Instances []string `json:"instances"`
+	}
+	if err := json.Unmarshal(sanitizeUTF8(assets.CrawlerUserAgentsJSON), &list); err != nil {
+		t.Fatal(err)
+	}
+	byPattern := map[string]int{}
+	for i, e := range list {
+		byPattern[e.Pattern] = i + 1
+	}
+	if len(bounded) == 0 {
+		t.Fatal("no pattern is bounded: the test checks nothing")
+	}
+	for p, expr := range bounded {
+		i := byPattern[p]
+		if i == 0 {
+			t.Errorf("%q has a bounded expression and is not a pattern of the crawler list", p)
+			continue
+		}
+		if MatchExpr(p) != expr && MatchExpr(p) != `(?-i:`+expr+`)` {
+			t.Errorf("MatchExpr(%q) = %q, not its bounded expression %q", p, MatchExpr(p), expr)
+		}
+		if strings.Contains(expr, ".*") || strings.Contains(expr, ".+") {
+			t.Errorf("the bounded expression of %q still has an open repetition: %q", p, expr)
+		}
+		asNginx := regexp.MustCompile(`(?i)` + MatchExpr(p))
+		e := list[i-1]
+		if len(e.Instances) == 0 {
+			t.Errorf("%q: the list gives no User-Agent to hold the expression to", p)
+		}
+		for _, ua := range e.Instances {
+			if !asNginx.MatchString(ua) {
+				t.Errorf("the bounded expression of %q no longer matches its User-Agent %q", p, ua)
+			}
+			if LookupTag(ua) == "" {
+				t.Errorf("LookupTag(%q) = \"\": the client %q names is not recognised", ua, p)
+			}
+		}
+	}
+	// The notification-preview entry: an app's extension with a long version
+	// between the names still matches; a header stuffed between them does not.
+	re := regexp.MustCompile(`(?i)` + MatchExpr(`Notification(Service)?Extension/.*CFNetwork`))
+	if ua := "NotificationServiceExtension/2026.11.3.4471 (com.example.app; build:4471) CFNetwork/3860.600.12 Darwin/25.5.0"; !re.MatchString(ua) {
+		t.Errorf("a long version between the names is no longer matched: %q", ua)
+	}
+	if ua := "NotificationExtension/" + strings.Repeat("x", 300) + " CFNetwork/1"; re.MatchString(ua) {
+		t.Error("300 bytes between the names still match: the repetition is not bounded")
 	}
 }
