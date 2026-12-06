@@ -65,6 +65,55 @@ render.
 ### 0.1.61
 
 - **nginx: reload.**  The module did not change.
+- **forward-auth is deprecated: this is the last release that carries it.**
+  forward-auth mode -- nginx's `auth_request`, or Apache's `mod_lua`, asking
+  the daemon about every request -- has taken bug and security fixes only
+  since October, and goes away with the release after this one: the decision
+  endpoint as those two use it, the packaged
+  `/etc/unmask/forward-auth/server.inc` and `protect.inc`, the snippets in
+  the source tree and the `unmask-web-apache` package.  Nothing changes for
+  an install that uses it in this release, beyond the two fixes in the next
+  item.  Before the release after it:
+  - nginx: install `unmask-plugin-nginx` (it places the module for the
+    nginx you run), put `include /var/lib/unmask/nginx/server.inc;` and
+    `include /var/lib/unmask/nginx/protect.inc;` where the two forward-auth
+    includes stand, then `nginx -t` and restart nginx.
+  - Apache, or an nginx that cannot load a module: put the gateway
+    container in front of the server
+    (<https://unmask.sh/install/#gateway>).
+
+  `unmask doctor` warns on a host where it finds forward-auth wired (an
+  `auth_request /_unmask/check;` in nginx's configuration, or Apache's
+  `LuaHookAccessChecker`), and the installer's messages no longer offer it.
+- **forward-auth: the packaged configuration clears the headers only the
+  module sets, and the decision reads the fingerprint from `X-Client-JA4`
+  alone.**  The daemon takes a set of request headers as nginx's word (the
+  key a pass is bound to, the rule that decided a request, a TLS
+  fingerprint); on the forward-auth path nothing cleared them, so a client
+  could send them.  `/etc/unmask/forward-auth/server.inc` and the nginx and
+  Apache snippets now clear all of them, and the daemon no longer reads a
+  fingerprint from `X-Original-JA4` at all.  The daemon's half needs
+  nothing.  For the configuration's half: a `server.inc` you edited is kept
+  on upgrade, with the new one beside it (`.rpmnew`, `.dpkg-dist` or
+  `.apk-new`) -- take its `proxy_set_header ... "";` lines over; a snippet
+  you pasted into a site is yours to update from `snippets/`; then reload
+  nginx or Apache.
+  The nginx module's own configuration always overwrote these headers and
+  is not affected.
+- **Docker: a new gateway container binds the daemon to the loopback.**
+  The image's entrypoint wrote `server.bind: 0.0.0.0` into the
+  `config.yml` it generates on a first start, which left the daemon's own
+  port (9477) open to the container's network beside nginx's.  A container
+  created from this release binds `127.0.0.1` while nginx runs in the same
+  container, and `0.0.0.0` only when `UNMASK_DAEMON_ADDR` says nginx
+  reaches the daemon from elsewhere; `UNMASK_BIND` sets the address
+  outright.  A volume from an earlier release keeps the file it has: the
+  entrypoint says so at every start while that file still binds every
+  interface with nginx beside it.  Set `server.bind: 127.0.0.1` in the
+  volume's `config.yml` and restart the container -- unless something
+  outside the container reaches port 9477 on purpose (a published port, a
+  metrics scrape, an nginx on the host), in which case start it with
+  `UNMASK_BIND=0.0.0.0` to say so.
 - **The name `DatadogSynthetics` passes only from Datadog's addresses.**
   The crawler list has the word among its monitors, which pass on their
   name, and a Datadog browser test sends it at the end of a browser's
@@ -126,11 +175,13 @@ render.
   request, and the rule counted a crawler passed on its name, a bypass
   address or path, and a link preview checked by its network, there too.
   It reads what the configuration makes of the client from the line now: a
-  crawler's name is counted only while "Count crawlers passed on their name
-  alone too" is on (`auto_ban.probe_4xx.count_named_crawlers`), a bypass and
-  a verified preview never.  The line carries a
-  new field for the bypass (`bx=`), so this takes the reload above; until
-  then a bypass on such a location is counted as before.
+  crawler passed on its name is counted only while "Count crawlers passed
+  on their name alone too" is on
+  (`auto_ban.probe_4xx.count_named_crawlers`), a bypass and a verified
+  preview never.  A client that holds a pass is counted as before,
+  whatever name its User-Agent wears.  The line carries a new field for
+  the bypass (`bx=`), so this takes the reload above; until then a bypass
+  on such a location is counted as before.
 - **A trap no longer bans a request that carries an `Origin` header.**  A
   browser's WebSocket handshake carries no Sec-Fetch-* header and no
   Referer, only `Origin`, so a page anywhere could open a WebSocket to a
@@ -141,6 +192,76 @@ render.
   request's own header and needs nothing more.  The log line changed, so
   nginx needs the reload above for this one; until then a trip is judged
   as before.
+- **Four shipped patterns bound what they repeat.**  The two rows that read
+  Safari's User-Agent, the notification-preview entry of the crawler list
+  and one row of the WordPress honeypot preset left "any characters" open
+  in their middle; each now allows a bounded stretch there.  What stops
+  matching: a User-Agent with more than 200 bytes between `Version/x ` and
+  `Safari/` is not read as Safari's (it is judged without a browser
+  family, which contradicts nothing); a notification extension whose name
+  and `CFNetwork` are more than 100 bytes apart is not passed as one; a
+  theme URL with more than 200 bytes before `.php` does not trip the
+  WordPress trap.  Patterns you wrote are not touched.  The rendered maps
+  change, so this takes the reload above.
+- **The challenge page's endpoints refuse a POST that is not the page's.**
+  `/unmask/api/verify`, `/unmask/api/debug` and `/unmask/api/bvj` answer
+  415 to a body that is not `application/json` and 403 to a request the
+  browser marks cross-site.  The challenge page always sent JSON; a script
+  of your own that posts to these endpoints (a monitor, a test) must send
+  `Content-Type: application/json`.  A challenge page left open across the
+  upgrade completes as before, except that a proof of work solved on it
+  gets no roaming credential (`_bvj`) until the page is loaded again.  The
+  daemon alone makes this change.
+- **The pass budget bans the /64 that spent it, and keeps its counts when
+  its table fills.**  For an IPv6 client the budget counts a /48, and the
+  ban used to land on the /64 that happened to show the pass over the
+  budget.  It now goes to the /64 that brought more than half of the day's
+  passes; where none did, nobody is banned and the daemon logs a line.  So
+  a /48 whose passes are spread over many /64s is no longer banned by the
+  budget.  One address is counted under at most 64 TLS fingerprints, and a
+  full table drops its lowest counts instead of starting over;
+  `unmask_pass_budget_evicted_total` on `/metrics` counts those drops.
+  IPv4 is unchanged.  There is no setting, and nginx needs no reload for
+  it.
+- **The admin UI no longer takes a link-local IPv6 peer for the unix
+  socket.**  A web server that reaches the daemon over TCP from an `fe80::`
+  address had its `X-Real-IP` and `X-Forwarded-Host` believed, as the
+  socket's are.  They are not believed now: the admin allowlists and the
+  sign-in lock see that server's own address.  Nothing changes for a
+  daemon reached on the loopback or the unix socket (the package's
+  default).
+- **The over-block breaker counts only what the daemon itself saw.**  It
+  used to take a failed answer and a pass as the challenge page reported
+  them.  A failed answer now counts only when the daemon's own verify
+  refused it; a pass only as the daemon read it off the pass report's own
+  request -- a pass it vouches for, or one that verifies for nothing (the
+  loop of a site behind a proxy whose addresses nginx was not told to look
+  through); and an IPv6 address counts as its /64.  A browser that reports
+  a pass and presents no cookie at all is no longer counted: the daemon
+  cannot tell it from a crawler that keeps none.  So the numbers in the
+  breaker's notification can be lower than before for the same traffic;
+  its thresholds are unchanged.  Behind a balancer, an answer refused by
+  one node and reported to another is not counted.  There is no setting,
+  and nginx needs no reload for it.
+- **A range from a feed is checked and written in one spelling.**  The
+  floor on how wide a crawler's published range may be (a /8, or a /16 for
+  IPv6) was read past by a range whose prefix length is written with a
+  leading zero: the check did not read it as a range, and nginx did.  The
+  check now reads a range as nginx reads it, and the daemon writes every
+  range it took from a feed in the canonical spelling.  A range file on
+  disk that holds another spelling of a range is rendered differently
+  once, so `unmask render-nginx` reports a change the first time and the
+  reload above takes it in; the ranges themselves are the same, less any
+  that was too wide.
+- **Crawler verification by reverse DNS compares addresses, not their
+  spellings.**  With `crawler_verify` on (it is off by default) and a
+  listener that takes both address families, nginx names an IPv4 client
+  as `::ffff:a.b.c.d`; the forward lookup answers `a.b.c.d`, the two
+  strings differed, and a genuine crawler outside the published ranges
+  was taken for a forged one and banned.  On such a server, look through
+  the bans of IPv4 addresses whose reason reads `forged <name> (rDNS)`
+  and remove the ones that should not be there.  There is no setting,
+  and nginx needs no reload for it.
 
 ### 0.1.60
 

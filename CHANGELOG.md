@@ -12,6 +12,44 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Deprecated
+
+- (2026-12-06) **forward-auth mode is deprecated: 0.1.61 is the last release that carries it.**  The next release removes the decision endpoint as nginx's `auth_request` and Apache's `mod_lua` use it, the packaged `/etc/unmask/forward-auth/` files, the snippets and `unmask-web-apache`.  Move to the nginx module, or put the gateway container in front of a server that cannot load one.  The installer no longer offers forward-auth, and `unmask doctor` warns where it finds it wired.
+
+### Fixed
+
+- (2026-12-06) **The ban dialog and the bans page say what a challenge-action ban does.**  A ban whose action is a CAPTCHA or a proof of work shows that page on every request, and solving it lifts nothing while the ban lasts; the help read as if a mistaken ban could be solved through.  The texts say so now, and name `pow_then_captcha` as the default for a manual ban.
+
+### Security
+
+- (2026-12-06) **Honeypot: a request that carries an `Origin` header bans nobody.**  A browser's WebSocket handshake carries no Sec-Fetch-* header and no Referer, only `Origin`, so a page anywhere could open a WebSocket to a trap URL and have its visitor banned as a scanner.  Such a trip now gets the trap's answer and no ban, and the automatic bans do not count it.  nginx needs a reload.
+
+- (2026-12-06) **Honeypot: a request over plain HTTP bans nobody.**  A browser sends Sec-Fetch-* only to an HTTPS site, so an `http://` link somebody was sent, or an image on another site's page, reached a trap saying as little as a scanner does, and with no TLS fingerprint the ban held the visitor's whole address.  A plaintext trip now gets the trap's answer and no ban.
+
+- (2026-12-06) **Challenge endpoints refuse a POST another site's page sent.**  `/unmask/api/verify`, `/api/debug` and `/api/bvj` read neither Content-Type nor Sec-Fetch-Site, so a page elsewhere could make its visitors' browsers spend the per-address CAPTCHA answer budget and keep everyone behind that address from answering for minutes.  They now answer 415 to a body that is not JSON and 403 to a cross-site request, before any budget is taken.
+
+- (2026-12-06) **Pass budget: a full table keeps its high counts, and an IPv6 ban goes to the /64 that spent the budget.**  At 200,000 keys the table started over, so a client that makes keys cheaply could wipe every count; it now drops its lowest counts.  An IPv6 ban landed on whichever /64 showed the last pass; it goes to the /64 that brought most of them, or to nobody.
+
+- (2026-12-06) **Over-block breaker: only what the daemon itself saw is counted.**  The breaker that warns of visitors stuck at the challenge read failures and passes off the page's beacons; a few addresses each sending a made-up beacon opened it: a false alarm, or with `auto_passthrough` (off by default) no challenge for anyone.  It counts answers the daemon refused, passes it vouched for or refused, and an IPv6 client as its /64.
+
+- (2026-12-06) **Automatic bans: a crawler's name, a bypass and a verified preview are left alone where no gate runs.**  On a location without `protect.inc` the probe rule counted a crawler passed on its name, a bypass address or path and a verified link preview, so a crawler fetching dead links there could be banned.  The rule now reads all three from the log line; the bypass part needs the nginx reload.
+
+- (2026-12-06) **Log reader: a kept field no longer keeps its whole log line.**  Every field the reader parses was a substring of the line, so a table that kept an address or a path kept the whole line, as long as the client's User-Agent made it.  The tables bound entries, not bytes, and long User-Agents could grow the daemon's memory far past that.  Kept strings now own their bytes.
+
+- (2026-12-06) **Shipped patterns bound what they repeat.**  Four regular expressions nginx runs on every request (the two rows that read Safari's User-Agent, the notification-preview entry of the crawler list and a WordPress honeypot row) left a repetition over any character open in their middle, so the time a request took could grow with the square of a header's length.  Each is bounded, and a test holds every shipped pattern to it.
+
+- (2026-12-06) **forward-auth: the shipped configurations clear the headers only the module sets.**  On the forward-auth path a client could send request headers the daemon takes as nginx's word: a pass's binding key, the deciding rule, a second name for its TLS fingerprint, and with that one pass as a notification-preview fetcher.  The packaged configuration and both snippets now clear them, and the decision reads the fingerprint from `X-Client-JA4` alone.
+
+- (2026-12-06) **Docker: a new gateway container binds the daemon to the loopback.**  The image's entrypoint wrote `server.bind: 0.0.0.0` into the configuration it generates, which left the daemon's own port open to the container's network beside nginx's.  A new container binds 127.0.0.1 while nginx runs in the same container; `UNMASK_BIND` sets it outright, and an existing volume is told at each start while it still binds every interface.
+
+- (2026-12-06) **A link-local IPv6 peer is no longer taken for the web server on the unix socket.**  A daemon that listens beyond the loopback believed `X-Real-IP` and `X-Forwarded-Host` from a TCP peer whose address carries a zone, as link-local IPv6 addresses do: the admin allowlists and the sign-in lock went by what it said, and `/metrics` answered it.  The package's default, a daemon on 127.0.0.1, was not affected.
+
+- (2026-12-06) **A feed's range is checked as nginx reads it.**  The floor on how wide a published crawler range may be did not see a range whose prefix length is written with a leading zero, and nginx read it at the width the number said: one such row in a vendor's list would have passed every client in it unchallenged.  Ranges are read one way and written in the canonical spelling.
+
+- (2026-12-06) **Crawler verification compares addresses, not spellings.**  With `crawler_verify` on (off by default) and a listener that takes both address families, nginx names an IPv4 client `::ffff:a.b.c.d` while the forward lookup answers `a.b.c.d`; the two strings differed, so a genuine search crawler outside the published ranges was taken for a forged one and banned.  The verifier now parses both and compares the addresses.
+
 ## [0.1.61-rc1] - 2026-12-04 (testing build)
 
 ### Added
