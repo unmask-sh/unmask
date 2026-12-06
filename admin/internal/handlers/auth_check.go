@@ -1688,10 +1688,20 @@ func forwardAuthTrustedPeers(cfg settings.Settings) []string {
 	return peers
 }
 
-// resolveForwardedJA4 extracts the client JA4 from the X-Client-JA4
-// (fallback X-Original-JA4) request header, gated on the connection peer
-// being inside forwardAuthTrustedPeers().  Any other case returns ""
-// (= no JA4; the ja4 axis stays silent).
+// resolveForwardedJA4 extracts the client JA4 from the X-Client-JA4 request
+// header, gated on the connection peer being inside
+// forwardAuthTrustedPeers().  Any other case returns "" (= no JA4; the ja4
+// axis stays silent).
+//
+// X-Client-JA4 is the only name.  X-Original-JA4 was read as a second one
+// when the first was empty, and no configuration we ship ever set or cleared
+// it: the package's forward-auth server.inc gates X-Client-JA4 on a trusted
+// load balancer ("" for anyone else) and forwarded the client's own
+// X-Original-JA4 beside it, from the loopback peer this function trusts.  A
+// client there chose the fingerprint the decision judged it by -- and the
+// decision lets a notification-preview fetcher through on its User-Agent
+// and Apple's TLS fingerprint together (notifPreviewRescue), which is a
+// guard only while the fingerprint is not the client's to write.
 //
 // Why peer-based: the upstream proxy (nginx native plugin / nginx
 // auth_request / Apache mod_lua / an LB / CDN) is what
@@ -1701,10 +1711,7 @@ func forwardAuthTrustedPeers(cfg settings.Settings) []string {
 // proxy snippet overwriting any client-supplied X-Client-JA4 before it
 // forwards the request.
 func resolveForwardedJA4(r *http.Request, cfg settings.Settings) string {
-	ja4 := firstNonEmpty(
-		r.Header.Get("X-Client-JA4"),
-		r.Header.Get("X-Original-JA4"),
-	)
+	ja4 := r.Header.Get("X-Client-JA4")
 	if ja4 == "" {
 		return ""
 	}
@@ -1772,7 +1779,7 @@ func peerIsTrustedProxy(remoteAddr string, cidrs []string) bool {
 // Returns the reason string (suitable for payload.lb_warning) or "" when no
 // warning applies.  Cheap: a couple of header reads + a CIDR scan.
 func detectLBHeaderWarning(r *http.Request, cfg settings.Settings) string {
-	hasJA4 := r.Header.Get("X-Client-JA4") != "" || r.Header.Get("X-Original-JA4") != ""
+	hasJA4 := r.Header.Get("X-Client-JA4") != ""
 	hasSite := r.Header.Get("X-Unmask-Site") != ""
 	if !hasJA4 && !hasSite {
 		return ""

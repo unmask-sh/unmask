@@ -482,8 +482,12 @@ func TestResolveForwardedJA4(t *testing.T) {
 		{"LB-trust CIDR, peer outside -> loopback still honored", extraCIDR("172.16.0.0/12"), "127.0.0.1:5", goodJA4, "", goodJA4},
 		{"no header -> empty", nil, "127.0.0.1:5", "", "", ""},
 		{"malformed JA4 -> empty", nil, "127.0.0.1:5", "'; DROP TABLE", "", ""},
-		{"X-Original-JA4 fallback", nil, "127.0.0.1:5", "", goodJA4, goodJA4},
-		{"X-Client-JA4 wins over fallback", nil, "127.0.0.1:5", goodJA4, fallbackJA4, goodJA4},
+		// X-Original-JA4 was a second name for the header, read when the
+		// first was empty: the package's forward-auth configuration gates
+		// X-Client-JA4 and forwarded this one as the client sent it, so the
+		// client named its own fingerprint.  It is no name at all now.
+		{"X-Original-JA4 alone -> not a fingerprint", nil, "127.0.0.1:5", "", goodJA4, ""},
+		{"X-Original-JA4 beside X-Client-JA4 -> ignored", nil, "127.0.0.1:5", goodJA4, fallbackJA4, goodJA4},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

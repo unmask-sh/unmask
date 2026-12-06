@@ -80,3 +80,32 @@ func TestNotificationPreviewGuardedRescue(t *testing.T) {
 		t.Errorf("the pattern set to pass on its own must keep the guarded rescue, got %q", got)
 	}
 }
+
+// The fingerprint that backs the rescue is the one the front server names in
+// X-Client-JA4, which every configuration we ship gates or sets itself.  The
+// decision also read X-Original-JA4 when that header was empty, and the
+// package's forward-auth configuration forwarded a client's own copy of it:
+// the guard was then two copied header lines instead of one.
+func TestNotificationPreviewRescueReadsOneFingerprintHeader(t *testing.T) {
+	const uaNotif = "NotificationExtension/3 CFNetwork/3826.600.41.2.1 Darwin/24.6.0"
+	const ja4Apple = "t13d2014h2_a09f3c656075_14788d8d241b"
+
+	h := &Handler{RateLimiter: ratelimit.New()}
+	h.SetSettings(settings.Settings{Secret: settings.Secret{BVSecret: "test-secret"}})
+	r := httptest.NewRequest(http.MethodGet, "/unmask/api/check", nil)
+	r.RemoteAddr = "127.0.0.1:5555" // the front server, as the daemon sees it
+	r.Header.Set("X-Original-URI", "/article/detail/123/")
+	r.Header.Set("X-Original-IP", "203.0.113.61")
+	r.Header.Set("X-Original-Host", "news.example.jp")
+	r.Header.Set("User-Agent", uaNotif)
+	// What the package's /_unmask/check handed over for a direct visitor: no
+	// X-Client-JA4 (gated to "" off a trusted load balancer), and whatever
+	// X-Original-JA4 the visitor sent.
+	r.Header.Set("X-Original-JA4", ja4Apple)
+	w := httptest.NewRecorder()
+	h.AuthCheck(w, r)
+	if got := w.Result().Header.Get("X-Unmask-Action"); got == "pass" {
+		t.Errorf("a fingerprint the client wrote in X-Original-JA4 backed the rescue: action %q (%s)",
+			got, w.Result().Header.Get("X-Unmask-Reason"))
+	}
+}
