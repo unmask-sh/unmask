@@ -9,16 +9,17 @@
 # The recommended setup is the native module (= JA4 capture + .so module):
 # install unmask-plugin-nginx beside this package, and its postinstall places
 # the `load_module` line.  The forward-auth snippets shipped here work without
-# the module (no JA4 fingerprint; the path is frozen: bug and security fixes
-# only).  This package provides the proxy / location definitions shared by
-# both setups.
+# the module (no JA4 fingerprint) and are deprecated: 0.1.61 is the last
+# release that carries them.  This package provides the proxy / location
+# definitions shared by both setups.
 
 description: |
   nginx web integration for unmask (conf.d snippets).
   Wires nginx to the daemon: the upstream, and the includes that carry the
   /unmask/ locations (admin UI, setup wizard, challenge page) for both
   setups -- the native module (recommended; install unmask-plugin-nginx)
-  and the frozen forward-auth mode (auth_request, no JA4, fixes only).
+  and the deprecated forward-auth mode (auth_request, no JA4; unmask 0.1.61
+  is the last release that carries it).
   After install, add the server.inc include to your server block, reload
   nginx and open https://your-host/unmask/admin/setup/.
 

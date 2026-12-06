@@ -16,8 +16,8 @@ description: |
   Install it with unmask-plugin-nginx (the nginx dynamic module, where the
   JA4 fingerprint comes from) and unmask-web-nginx (the nginx snippets);
   that is the recommended setup.  The forward-auth snippets bundled under
-  /usr/share/unmask/snippets/ (nginx auth_request, Apache mod_lua) are a
-  frozen path: bug and security fixes only, and no JA4.
+  /usr/share/unmask/snippets/ (nginx auth_request, Apache mod_lua) are
+  deprecated: unmask 0.1.61 is the last release that carries them.
 
 contents:
   # admin server

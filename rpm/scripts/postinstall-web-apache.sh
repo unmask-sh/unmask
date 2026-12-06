@@ -93,6 +93,12 @@ else
     echo "unmask-web-apache: Apache binary not found — install httpd / apache2 first."
 fi
 
+# forward-auth is deprecated, and this package is forward-auth.  Said on
+# every install and upgrade, before the banner below (which a finished setup
+# skips): the operator who has to move is reading this output now.
+echo "unmask-web-apache: DEPRECATED -- unmask 0.1.61 is the last release that carries forward-auth, and this package goes with it."
+echo "  -> put the unmask gateway container in front of Apache instead: https://unmask.sh/install/#gateway"
+
 # setup wizard URL + token hint.
 #
 # Only while the setup is still to be done -- the token is there until the

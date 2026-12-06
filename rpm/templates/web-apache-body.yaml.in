@@ -8,12 +8,14 @@
 
 description: |
   Apache HTTP Server integration for unmask (forward-auth through mod_lua).
+  DEPRECATED: unmask 0.1.61 is the last release that carries forward-auth,
+  and this package goes with it.  Put the unmask gateway container in front
+  of Apache instead: https://unmask.sh/install/#gateway
   Drops a config in /etc/httpd/conf.d/ (conf-available/ on Debian) so
   /unmask/admin/, /unmask/challenge/ and the forward-auth check are reachable
-  through your existing httpd.  This path is frozen: bug and security fixes
-  only, and no JA4 fingerprint, which needs the TLS handshake only the nginx
-  module sees.  After install, restart httpd and open
-  https://your-host/unmask/admin/.
+  through your existing httpd.  No JA4 fingerprint, which needs the TLS
+  handshake only the nginx module sees.  After install, restart httpd and
+  open https://your-host/unmask/admin/.
 
 depends:
   - unmask
