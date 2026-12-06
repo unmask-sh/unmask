@@ -270,6 +270,14 @@ render.
   `unmask_pass_budget_evicted_total` on `/metrics` counts those drops.
   IPv4 is unchanged.  There is no setting, and nginx needs no reload for
   it.
+- **The pass budget keeps counting when the log reader's table of the day
+  is full.**  The reader records the passes each address showed in a day
+  (200,000 addresses, 500,000 passes), and it told the budget of a pass
+  only while that table had room.  A pass it has no room to record is now
+  reported all the same, so on a site busy enough to fill the table the
+  budget may place bans late in the day that it did not place before.  The
+  statistics are unchanged.  There is no setting, and nginx needs no
+  reload for it.
 - **`/metrics` says how full the pass budget's table is.**  Two new
   gauges: `unmask_pass_budget_clients` (the clients the table holds, of
   200,000) and `unmask_pass_budget_passes` (the passes it holds for

@@ -30,6 +30,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- (2026-12-06) **Pass budget: a full table of the day's passes no longer hides a client.**  The log reader told the pass budget of a pass only while its own table of the day had room.  With that table full (200,000 addresses or 500,000 passes), a client that makes its own passes and reports no solve went uncounted until the day ended.  Such a pass is reported now; statistics are unchanged.
+
 - (2026-12-06) **Beacon: the page's JSON no longer reaches the live counter or breaks the statistics.**  A beacon is stored with the client's JSON.  With the daemon's own marks in it, the live page counted refusals that never happened and kept every reason named, without bound; nested a thousand levels deep, one row made SQLite's statistics queries fail.  Refusals now come from the daemon's records only, and deep nesting is refused.
 
 - (2026-12-06) **Bans: the list of automatic bans is bounded.**  A client already banned as a whole address, or as an IPv6 /64, still added a row for every new TLS fingerprint or address it showed to a trap; past 64 MiB the module reads no ban file.  Such a client adds no row now, and automatic bans stop at 50,000: those ending soonest make room.  Operators' bans are never dropped.
