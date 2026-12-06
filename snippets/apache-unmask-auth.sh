@@ -1,6 +1,9 @@
 #!/bin/sh
 # unmask auth helper for Apache mod_authnz_external (= for environments without mod_lua).
 #
+# DEPRECATED.  unmask 0.1.61 is the last release that carries forward-auth
+# mode: see the note at the top of apache-forward-auth.conf, and UPGRADING.md.
+#
 # Flow:
 #   Apache forks this script on every user request, exporting environment
 #   variables (= USER, HTTP_HOST etc.).  The script curls unmask /api/check

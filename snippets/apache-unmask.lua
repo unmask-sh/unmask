@@ -1,5 +1,8 @@
 -- unmask auth handler for Apache 2.4+ mod_lua.
 --
+-- DEPRECATED.  unmask 0.1.61 is the last release that carries forward-auth
+-- mode: see the note at the top of apache-forward-auth.conf, and UPGRADING.md.
+--
 -- Flow:
 --   client → Apache → handle_request(r)
 --                   ├→ HTTP GET to unmask /api/check (via luasocket)

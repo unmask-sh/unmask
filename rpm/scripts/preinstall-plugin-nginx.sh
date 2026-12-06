@@ -24,8 +24,8 @@ ERROR: nginx command not found.
 unmask-plugin-nginx is the plugin that loads a dynamic module into the
 nginx binary.  Install it only on hosts where nginx is already present.
 
-(= the plugin is not required if you run only the unmask main package in
-forward-auth mode)
+(= without an nginx of your own, run the gateway container instead:
+https://unmask.sh/install/#gateway)
 
 ================================================================
 EOF
@@ -58,9 +58,9 @@ How to fix:
        make build-module      NGINX_VERSION=${ACTUAL}
        make package-plugin-nginx NGINX_VERSION=${ACTUAL}
 
-  (3) Give up the plugin and run in forward-auth mode (= unmask main
-      package alone is enough).  You lose the JA4 fingerprint, but every
-      other feature still works.
+  (3) Run the gateway container in front of this server instead (nginx
+      with the module, and the daemon, in one image):
+      https://unmask.sh/install/#gateway
 
 ================================================================
 EOF

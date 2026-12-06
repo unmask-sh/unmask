@@ -86,11 +86,12 @@ workflow in CI (every nginx version the plugin ships).
 - Run `go test -timeout 20m ./...` from `admin/` before submitting (the
   handlers package can take longer than go test's default ten minutes on a
   slow machine).
-- forward-auth mode is frozen: its decision path
-  (`admin/internal/handlers/auth_check.go`, reached through `auth_request` or
-  Apache `mod_lua`) takes bug and security fixes only.  Wire a new feature into
-  the nginx module path (the `nginxconf` templates and the module); it needs no
-  forward-auth counterpart.
+- forward-auth mode is deprecated: 0.1.61 is the last release that carries it,
+  and its decision path (`admin/internal/handlers/auth_check.go`, reached
+  through `auth_request` or Apache `mod_lua`) is being removed.  Do not add to
+  it; wire a feature into the nginx module path (the `nginxconf` templates and
+  the module).  The Web Bot Auth and Privacy Pass verification in the same
+  handler stays: the module's detour calls it.
 
 ## Release gate
 

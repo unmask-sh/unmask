@@ -1,5 +1,12 @@
 # /etc/unmask/forward-auth/server.inc — forward-auth mode server-scope snippet.
 #
+# DEPRECATED.  unmask 0.1.61 is the last release that carries forward-auth
+# mode: the release after it removes this file, protect.inc beside it and the
+# decision endpoint behind them.  Move to the nginx module -- install
+# unmask-plugin-nginx and include /var/lib/unmask/nginx/server.inc and
+# protect.inc in place of these two -- or, where this nginx cannot load a
+# module, put the gateway container in front.  UPGRADING.md has the steps.
+#
 # Usage: include from directly inside an existing server block via
 # `include /etc/unmask/forward-auth/server.inc;`.
 # That makes https://<your-host>/unmask/admin/ (= admin UI) and

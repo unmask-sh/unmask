@@ -193,25 +193,27 @@ check "a token at the pre-0.1.9 path: the banner, with it" 1 "$(grep -c 'Setup t
 rm -rf "$T"
 
 # --- the banner names the include that works on this host ----------------------
-# Without the module: the native module is what to install, and the
-# forward-auth include is the way in until then.
+# Without the module: the native module is what to install, and the gateway
+# container is what the banner names for an nginx that cannot load one.  The
+# forward-auth include, offered in that place until 0.1.60, is not.
 new_root Permissive "" 252
 printf 'f00dfacecafe\n' > "$T/var/lib/unmask/.setup-token"
 post 1
 check "no module: [1] is the native module" 1 "$(grep -c '\[1\] Recommended — the native nginx module' "$T/out")"
 check "no module: the native include is named" 1 "$(grep -c "include $T/var/lib/unmask/nginx/server.inc;" "$T/out")"
-check "no module: the forward-auth include is the way in meanwhile" 1 "$(grep -c "include $T/etc/unmask/forward-auth/server.inc;" "$T/out")"
-check "no module: the protect line is forward-auth's" 1 "$(grep -c "include $T/etc/unmask/forward-auth/protect.inc;  # fires" "$T/out")"
+check "no module: the forward-auth includes are not offered" 0 "$(grep -c "/etc/unmask/forward-auth/" "$T/out")"
+check "no module: the gateway container is named instead" 1 "$(grep -c 'https://unmask.sh/install/#gateway' "$T/out")"
+check "no module: the protect line is the native one" 1 "$(grep -c "include $T/var/lib/unmask/nginx/protect.inc;  # fires" "$T/out")"
 rm -rf "$T"
 # With the module (unmask-plugin-nginx placed its .so): the native include is
-# [1], and forward-auth is named once as the other path.
+# [1], and forward-auth is not named.
 new_root Permissive "" 252
 printf 'f00dfacecafe\n' > "$T/var/lib/unmask/.setup-token"
 : > "$T/modules/ngx_http_unmask_module.so"
 post 1
 check "module: [1] adds the native include" 1 "$(grep -c '\[1\] Recommended — add 1 line' "$T/out")"
 check "module: the native include comes first" 1 "$(grep -c "^            include $T/var/lib/unmask/nginx/server.inc;" "$T/out")"
-check "module: forward-auth is named once, as the other way" 1 "$(grep -c "include $T/etc/unmask/forward-auth/server.inc;" "$T/out")"
+check "module: the forward-auth includes are not offered" 0 "$(grep -c "/etc/unmask/forward-auth/" "$T/out")"
 check "module: the protect line is the native one" 1 "$(grep -c "include $T/var/lib/unmask/nginx/protect.inc;  # fires" "$T/out")"
 check "module: no line calls forward-auth recommended" 0 "$(grep -c 'Recommended.*forward-auth' "$T/out")"
 rm -rf "$T"
@@ -228,7 +230,7 @@ check "no nginx: the script ends well" 0 "$rc"
 check "no nginx: it says so" 1 "$(grep -c 'unmask-web-nginx: no nginx command on this host yet' "$T/out")"
 check "no nginx: the upstream is wired where a packaged nginx reads it" "$T/var/lib/unmask/nginx/upstream.conf" "$(readlink "$T/etc/nginx/conf.d/00-unmask-upstream.conf" 2>/dev/null)"
 check "no nginx: http.inc is left unwired (nothing loads the module yet)" no "$([ -e "$T/etc/nginx/conf.d/00-unmask.conf" ] && echo yes || echo no)"
-check "no nginx: nothing is said about forward-auth mode" 0 "$(grep -c 'forward-auth mode (http.inc left unwired)' "$T/out")"
+check "no nginx: nothing is said about a missing plugin" 0 "$(grep -c 'native plugin not installed' "$T/out")"
 check "no nginx: the banner says what [1] waits for" 1 "$(grep -c 'No nginx command on this host yet' "$T/out")"
 check "no nginx, no plugin: [1] is the native module" 1 "$(grep -c '\[1\] Recommended — the native nginx module' "$T/out")"
 rm -rf "$T"

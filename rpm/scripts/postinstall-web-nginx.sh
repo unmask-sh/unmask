@@ -315,13 +315,13 @@ if [ -z "$NGINX_LACKS" ] && [ -n "$PLUGIN_MODPATH" ] && [ -e "$PLUGIN_MODPATH/ng
         echo "unmask-web-nginx: repointed $RENDERED_LINK -> $RENDERED_SRC"
     fi
 else
-    # forward-auth mode (no native plugin): http.inc would fail nginx -t, so
-    # leave it unwired and clear any stale symlink from a prior native install.
+    # No native plugin: http.inc would fail nginx -t, so leave it unwired and
+    # clear any stale symlink from a prior native install.
     rm -f /etc/nginx/conf.d/00-unmask.conf /etc/nginx/http.d/00-unmask.conf "$OWN_HTTP_DIR/00-unmask.conf"
     # Without an nginx there is no telling which of the two it will be: the
     # plugin wires http.inc itself once it has placed a module.
     if [ "$HAVE_NGINX" = 1 ] && [ -z "$NGINX_LACKS" ]; then
-        echo "unmask-web-nginx: native plugin not installed -> forward-auth mode (http.inc left unwired)"
+        echo "unmask-web-nginx: native plugin not installed -> http.inc left unwired (install unmask-plugin-nginx)"
     fi
 fi
 
@@ -530,11 +530,11 @@ echo ""
 # The include the banner names is the one that works on this host.  With the
 # native module installed (unmask-plugin-nginx, the recommended setup and
 # the one the README walks through), the rendered server.inc carries the
-# /unmask/ locations and the JA4 wiring; without it, only the forward-auth
-# snippet can be included (its server.inc needs no plugin variable).  The
-# banner used to name the forward-auth include as "[1] Recommended" on every
-# host, plugin or not, and an operator who followed it wired the frozen path
-# -- no JA4, fixes only -- on an install that had the module.
+# /unmask/ locations and the JA4 wiring; without it there is nothing to
+# include yet, and the banner names the package to install -- and, for an
+# nginx that cannot load a module, the gateway container.  It named the
+# forward-auth include in that place until 0.1.60: forward-auth is on its way
+# out (UPGRADING.md), and a new install is no longer sent down it.
 #
 # With no nginx on the host there is no module to find yet.  The banner then
 # goes by the plugin package: where it is installed the module follows the
@@ -562,8 +562,6 @@ if [ "$BANNER_NATIVE" = 1 ]; then
     echo ""
     echo "        then:  sudo nginx -t && sudo nginx -s reload"
     echo "        open:  https://<your-domain>/unmask/admin/setup/"
-    echo "        (The forward-auth path, include /etc/unmask/forward-auth/server.inc;, is"
-    echo "         the other way in: no JA4 fingerprint, bug and security fixes only.)"
     PROTECT_INC=/var/lib/unmask/nginx/protect.inc
 else
     echo "  [1] Recommended — the native nginx module"
@@ -572,14 +570,12 @@ else
     echo ""
     echo "            include /var/lib/unmask/nginx/server.inc;"
     echo ""
-    echo "        Without the module, the forward-auth path works in its place"
-    echo "        (no JA4 fingerprint, bug and security fixes only):"
-    echo ""
-    echo "            include /etc/unmask/forward-auth/server.inc;"
-    echo ""
     echo "        then:  sudo nginx -t && sudo nginx -s reload"
     echo "        open:  https://<your-domain>/unmask/admin/setup/"
-    PROTECT_INC=/etc/unmask/forward-auth/protect.inc
+    echo ""
+    echo "        Where this nginx cannot load a module, run the gateway container in"
+    echo "        front of it instead: https://unmask.sh/install/#gateway"
+    PROTECT_INC=/var/lib/unmask/nginx/protect.inc
 fi
 echo ""
 echo "  [2] Direct port (= dev / lab, or private network)"
@@ -593,9 +589,6 @@ echo "        open:  http://localhost:9477/unmask/admin/setup/"
 echo ""
 echo "  After setup, add protection to your location { } block:"
 echo "        include $PROTECT_INC;  # fires the bot challenge"
-if [ "$BANNER_NATIVE" = 1 ]; then
-    echo "        (forward-auth: /etc/unmask/forward-auth/protect.inc)"
-fi
 echo ""
 echo "================================================================"
 echo ""

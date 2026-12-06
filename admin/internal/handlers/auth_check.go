@@ -1,13 +1,15 @@
 // Core of forward-auth mode.
 //
-// FROZEN (2026-10-01).  forward-auth is no longer a documented way to deploy
-// unmask; the nginx module is, on the host or in the gateway container.  The
-// decision path here keeps its behavior for the installs that use it (its e2e
-// scenarios stay green) and takes bug and security fixes, but new axes and
-// features are wired into the nginx module path only -- the nginxconf
-// templates, the module, ServeChallenge -- and are not mirrored here.
+// DEPRECATED (2026-12-06).  0.1.61 is the last release that carries
+// forward-auth: the decision path here is removed after it, with the packaged
+// configuration and the Apache integration.  Until then it keeps its behavior
+// (its e2e scenarios stay green) and takes no new work -- no new axes, no
+// features, and no fix the removal makes moot.  It had been frozen since
+// 2026-10-01: the nginx module, on the host or in the gateway container, is
+// how unmask is deployed, and everything new is wired there -- the nginxconf
+// templates, the module, ServeChallenge.
 //
-// Not frozen: the veto-pass verification in this handler (Web Bot Auth,
+// Staying: the veto-pass verification in this handler (Web Bot Auth,
 // Privacy Pass).  The nginx module detours a request that carries such a
 // credential, and is about to be challenged, to this endpoint for the check
 // (server.inc.tmpl: /_unmask/_signed_route, /_unmask/_pat_route).

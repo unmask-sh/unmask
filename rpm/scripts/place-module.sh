@@ -991,9 +991,9 @@ layer.  Install gcompat and rerun the unmask-plugin-nginx install:
 `apk add unmask-plugin-nginx` should already pull it in -- this branch
 fires only when gcompat was explicitly excluded.)
 
-Alternatively, run unmask in forward-auth mode -- the main `unmask`
-package alone is enough; nginx subrequests the admin daemon.  See
-https://unmask.sh/install/  ->  pick "nginx · auth_request".
+Alternatively, run the gateway container in front of this server --
+nginx with the module, and the daemon, in one image.  See
+https://unmask.sh/install/#gateway
 
 The .so binaries stay under /usr/share/unmask/plugin/ for inspection.
 ================================================================
@@ -1207,8 +1207,8 @@ no_module_report() {
         echo "     the next run of this script places it like a bundled one."
         echo "  3) Install a later unmask-plugin-nginx that bundles ${_nr_ver}:"
         echo "     https://unmask.sh/install/ lists the versions each release ships."
-        echo "  4) Run without the module: forward-auth mode needs the main package"
-        echo "     alone (https://unmask.sh/install/)."
+        echo "  4) Run the gateway container in front of this server instead:"
+        echo "     https://unmask.sh/install/#gateway"
         echo "================================================================"
     } >&2
 }

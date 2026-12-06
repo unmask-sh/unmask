@@ -1,5 +1,8 @@
 # /etc/unmask/forward-auth/protect.inc — thin snippet that turns protection on.
 #
+# DEPRECATED.  unmask 0.1.61 is the last release that carries forward-auth
+# mode: see the note at the top of server.inc, and UPGRADING.md.
+#
 # Usage:
 #   - Place inside any location to protect just that location
 #     location / {
