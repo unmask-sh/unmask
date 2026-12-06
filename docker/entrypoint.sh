@@ -10,7 +10,8 @@
 #   - db.driver: sqlite, sqlite_path: /var/lib/unmask/unmask.sqlite
 #   - secret.bv_secret / captcha_secret_base / admin_secret: random 32B on the first run (= if a
 #     yml already exists it is never touched; generated only on the first run).
-#   - server.bind: 0.0.0.0,  port: 9477,  base_path: /unmask
+#   - server.bind: $UNMASK_BIND (default 127.0.0.1; 0.0.0.0 when
+#     UNMASK_DAEMON_ADDR is not the loopback),  port: 9477,  base_path: /unmask
 #   - nginx.upstream_addr: $UNMASK_DAEMON_ADDR (default 127.0.0.1:9477) = what
 #     the rendered nginx config proxies /unmask/ to; compose sets unmask:9477
 #   - nginx_log.socket_path: /run/unmask/log.sock (share /run/unmask with nginx)
@@ -60,6 +61,16 @@ if [ ! -f "$CFG" ]; then
     if [ -n "${UNMASK_GATEWAY}${UNMASK_UPSTREAM:-}${UNMASK_SERVER_NAME:-}${UNMASK_ACME_EMAIL:-}${UNMASK_TLS_CERT:-}${UNMASK_TLS_MODE:-}" ]; then
         GATEWAY_REDIRECT_LINE="    https_redirect: true"
     fi
+    # server.bind.  nginx reaches the daemon at UNMASK_DAEMON_ADDR; the image
+    # sets the loopback, where its own nginx is, and then the loopback is all
+    # the daemon listens on.  An address that is not the loopback says nginx
+    # is somewhere else (a sidecar reaching this container by name), and the
+    # daemon listens on every interface, as it always did.  UNMASK_BIND
+    # overrides both.
+    case "${UNMASK_DAEMON_ADDR:-127.0.0.1:9477}" in
+        127.*|localhost|localhost:*|"[::1]"*|unix:*) BIND_DEFAULT=127.0.0.1 ;;
+        *) BIND_DEFAULT=0.0.0.0 ;;
+    esac
     # Private from its first byte.  The file carries bv_secret,
     # captcha_secret_base and admin_secret, and a bind mount
     # (docker-compose.example.yml: unmask-config:/etc/unmask) puts it on the
@@ -97,7 +108,15 @@ challenge:
             builtin_score_threshold: 0.5
 
 server:
-    bind: 0.0.0.0
+    # nginx runs in this container and reaches the daemon on the loopback,
+    # so nothing else needs this port.  The daemon believes whoever
+    # connects to it about the visitor's address, as it believes nginx: a
+    # neighbour on the same Docker network must not be able to connect.
+    # UNMASK_BIND on the first start names another address, for a daemon
+    # that something outside the container reaches (a published port, an
+    # nginx on the host); so does a UNMASK_DAEMON_ADDR that is not the
+    # loopback (0.0.0.0 then).
+    bind: $(yaml_str "${UNMASK_BIND:-$BIND_DEFAULT}")
     port: 9477
     base_path: /unmask
 
@@ -110,7 +129,9 @@ nginx:
 ${GATEWAY_REDIRECT_LINE}
     # Where the rendered nginx config proxies /unmask/ to.  A sidecar nginx
     # container reaches this one by service name (compose: unmask:9477); a
-    # host nginx talking to a published port keeps the loopback default.
+    # host nginx talking to a published port keeps the loopback default
+    # here, and this container is started with UNMASK_BIND=0.0.0.0 (a
+    # published port arrives on the container's own address).
     upstream_addr: $(yaml_str "${UNMASK_DAEMON_ADDR:-127.0.0.1:9477}")
     metrics_allow_from:
         - 127.0.0.1
@@ -176,6 +197,21 @@ EOF
     token=$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')
     ( umask 077; printf '%s\n' "$token" > /var/lib/unmask/.setup-token )
     echo "==> unmask setup token (enter this in the wizard): $token"
+fi
+
+# A config.yml this script wrote before 0.1.61 binds the daemon to every
+# interface of the container, and an existing file is never rewritten
+# here.  Say so on every start until the operator has decided: nginx in
+# this container uses the loopback, so the wider bind only serves a
+# neighbour on the same Docker network -- or a port published on purpose,
+# which UNMASK_BIND=0.0.0.0 declares and which keeps this quiet (as does a
+# UNMASK_DAEMON_ADDR that is not the loopback: nginx is elsewhere then).
+case "${UNMASK_DAEMON_ADDR:-127.0.0.1:9477}" in
+    127.*|localhost|localhost:*|"[::1]"*|unix:*) nginx_is_here=1 ;;
+    *) nginx_is_here= ;;
+esac
+if [ -n "$nginx_is_here" ] && [ -z "${UNMASK_BIND:-}" ] && grep -Eq '^[[:space:]]+bind:[[:space:]]*"?(0\.0\.0\.0|::)"?[[:space:]]*$' "$CFG" 2>/dev/null; then
+    echo "entrypoint: $CFG binds the daemon to every interface of the container (server.bind). nginx in this container reaches it on the loopback: set server.bind to 127.0.0.1 and restart, unless something outside the container connects to port 9477 (then start with UNMASK_BIND=0.0.0.0 to keep it and silence this line)." >&2
 fi
 
 # Volumes are populated by whichever container mounts them first, and the

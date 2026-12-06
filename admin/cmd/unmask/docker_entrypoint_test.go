@@ -24,11 +24,31 @@ func entrypointConfig(t *testing.T, env ...string) (settings.Settings, error) {
 // and whatever stubs names beside them), and returns that root.
 func entrypointRun(t *testing.T, stubs map[string]string, env ...string) string {
 	t.Helper()
+	root, path := entrypointRoot(t, stubs)
+	if out, err := entrypointExec(root, path, env...); err != nil {
+		t.Fatalf("entrypoint: %v\n%s", err, out)
+	}
+	return root
+}
+
+// entrypointExec runs the script entrypointRoot prepared, with env, and
+// returns what it printed.
+func entrypointExec(root, path string, env ...string) ([]byte, error) {
+	cmd := exec.Command("sh", path, "version")
+	cmd.Env = append([]string{"PATH=" + filepath.Join(root, "bin") + ":" + os.Getenv("PATH")}, env...)
+	return cmd.CombinedOutput()
+}
+
+// entrypointRoot prepares the throwaway root entrypointRun describes and the
+// script pointed into it, and runs nothing: a test that wants a config.yml
+// to be there already writes it first.
+func entrypointRoot(t *testing.T, stubs map[string]string) (root, path string) {
+	t.Helper()
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "docker", "entrypoint.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
+	root = t.TempDir()
 	for _, d := range []string{"etc/unmask", "var/lib/unmask", "run/unmask", "bin"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -40,7 +60,7 @@ func entrypointRun(t *testing.T, stubs map[string]string, env ...string) string 
 		"/var/lib/unmask", filepath.Join(root, "var", "lib", "unmask"),
 		"/run/unmask", filepath.Join(root, "run", "unmask"),
 	).Replace(string(src))
-	path := filepath.Join(root, "entrypoint.sh")
+	path = filepath.Join(root, "entrypoint.sh")
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -55,12 +75,77 @@ func entrypointRun(t *testing.T, stubs map[string]string, env ...string) string 
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", path, "version")
-	cmd.Env = append([]string{"PATH=" + filepath.Join(root, "bin") + ":" + os.Getenv("PATH")}, env...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("entrypoint: %v\n%s", err, out)
+	return root, path
+}
+
+// The first start bound the daemon to every interface of the container,
+// while the image's own nginx reaches it on the loopback.  What the wider
+// bind served was a neighbour on the same Docker network -- and the daemon
+// believes whoever connects to it about the visitor's address, the way it
+// believes nginx.  The skeleton binds the loopback; UNMASK_BIND names
+// another address for a daemon that is meant to be reached from outside the
+// container; and a volume written before says so in the log on every start,
+// since an existing config.yml is never rewritten.
+func TestDockerEntrypointBindsTheDaemonToTheLoopback(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
 	}
-	return root
+	s, err := entrypointConfig(t, "UNMASK_GATEWAY=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Server.Bind != "127.0.0.1" {
+		t.Errorf("a first start binds the daemon to %q, want the loopback", s.Server.Bind)
+	}
+	s, err = entrypointConfig(t, "UNMASK_GATEWAY=1", "UNMASK_BIND=0.0.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Server.Bind != "0.0.0.0" {
+		t.Errorf("UNMASK_BIND=0.0.0.0 gave server.bind %q", s.Server.Bind)
+	}
+	// nginx said to be elsewhere (a sidecar that reaches this container by
+	// name): the daemon has to be reachable from it, as it always was.
+	s, err = entrypointConfig(t, "UNMASK_DAEMON_ADDR=unmask:9477")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Server.Bind != "0.0.0.0" {
+		t.Errorf("UNMASK_DAEMON_ADDR=unmask:9477 gave server.bind %q: a sidecar nginx could not reach the daemon", s.Server.Bind)
+	}
+
+	const notice = "binds the daemon to every interface"
+	for _, tc := range []struct {
+		name, bind string
+		env        []string
+		want       bool
+	}{
+		{"a volume from before", "0.0.0.0", nil, true},
+		{"the same, quoted", `"0.0.0.0"`, nil, true},
+		{"the same, declared", "0.0.0.0", []string{"UNMASK_BIND=0.0.0.0"}, false},
+		{"the loopback", "127.0.0.1", nil, false},
+		{"a volume from before, nginx elsewhere", "0.0.0.0", []string{"UNMASK_DAEMON_ADDR=unmask:9477"}, false},
+	} {
+		root, path := entrypointRoot(t, nil)
+		cfg := "server:\n    bind: " + tc.bind + "\n    port: 9477\n"
+		if err := os.WriteFile(filepath.Join(root, "etc", "unmask", "config.yml"), []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := entrypointExec(root, path, tc.env...)
+		if err != nil {
+			t.Fatalf("%s: entrypoint: %v\n%s", tc.name, err, out)
+		}
+		if got := strings.Contains(string(out), notice); got != tc.want {
+			t.Errorf("%s: the start says the bind is wide = %v, want %v\n%s", tc.name, got, tc.want, out)
+		}
+		after, err := os.ReadFile(filepath.Join(root, "etc", "unmask", "config.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(after) != cfg {
+			t.Errorf("%s: the start rewrote an existing config.yml:\n%s", tc.name, after)
+		}
+	}
 }
 
 // The config.yml the first start writes holds bv_secret, captcha_secret_base

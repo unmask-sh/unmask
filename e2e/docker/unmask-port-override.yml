@@ -1,7 +1,13 @@
 # Publishes the unmask daemon on the loopback so a test can drive the setup
 # wizard and the settings forms directly, without nginx's challenge in the
 # way (curl has a bot fingerprint and would be challenged on :443).
+#
+# A published port arrives on the container's own address, not on its
+# loopback, where the image binds the daemon by default: UNMASK_BIND says
+# the daemon is meant to be reached from outside the container.
 services:
   unmask:
+    environment:
+      UNMASK_BIND: 0.0.0.0
     ports:
       - "127.0.0.1:19477:9477"
