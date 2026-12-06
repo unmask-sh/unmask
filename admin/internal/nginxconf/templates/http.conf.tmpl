@@ -825,11 +825,26 @@ map $unmask_hp_global $serve_bot_challenge {
 }
 {{- end }}
 
-# Honeypot trip URI: carry $request_uri into the access log ONLY when a honeypot
-# path matched ($serve_bot_challenge=1), so a native-mode ban can record which
+# The trap flag the access log carries (hp=): $serve_bot_challenge, except on a
+# bypass path.  The decision chain lets a bypass path through before it asks
+# the trap, so nginx answers such a request from the site; but the daemon bans
+# from the log line alone and sees nothing else of the decision, so a line
+# that said hp=1 for it banned the client everywhere -- an API consumer or a
+# webhook sender whose query happened to match a trap pattern, on the very
+# path the operator had exempted from every check.  A POST to a path exempted
+# for GET, HEAD and OPTIONS only is not a bypass path ($is_bypass_path is 0
+# for it) and keeps its trap.  Both inputs are evaluated for every line
+# already (bx= reads $is_bypass_path), so this adds no match per request.
+map "$is_bypass_path$serve_bot_challenge" $unmask_hp_log {
+    default "0";
+    "01"    "1";
+}
+
+# Honeypot trip URI: carry $request_uri into the access log ONLY when the log
+# says a trap tripped ($unmask_hp_log=1), so a native-mode ban can record which
 # trap URL it came from.  Empty for every normal request -- keeps the
 # high-volume unmask_minimal access-log line lean.
-map $serve_bot_challenge $unmask_hp_uri {
+map $unmask_hp_log $unmask_hp_uri {
     default "";
     "1"     $request_uri;
 }
@@ -2388,7 +2403,7 @@ log_format unmask '$remote_addr [$time_local] "$request" $status '
                   '"$http_user_agent" '
                   'ja4=$effective_ja4 v=$ja4_verdict a=$ja4_action '
                   'diag=$ja4_diag '
-                  'bv_kind=$bv_kind hp=$serve_bot_challenge rl=$rl_hit why=$unmask_why_log';
+                  'bv_kind=$bv_kind hp=$unmask_hp_log rl=$rl_hit why=$unmask_why_log';
 
 # -----------------------------------------------------------------------------
 # access_log for the cookie-traversal dashboard (unix datagram socket)
@@ -2672,7 +2687,7 @@ map $unmask_hp_uri $unmask_hp_uri_log {
 map "" $unmask_module_caps {
     default "";
 }
-log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$serve_bot_challenge ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log ua=$http_user_agent';
+log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$unmask_hp_log ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log ua=$http_user_agent';
 {{- if .NginxLogEnabled }}
 # if=$unmask_log_keep drops nginx.stats_exclude_ips from the dashboard feed.
 access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_log_keep;
