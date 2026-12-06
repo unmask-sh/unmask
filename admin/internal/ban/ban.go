@@ -228,6 +228,8 @@ type Manager struct {
 	// clocks for makeRoom's line and flush's warning.  All under mu.
 	flushTimer       *time.Timer
 	lastFlushAt      time.Time
+	lastFlushTook    time.Duration // how long the last write took (flushWindow)
+	flushTimerWait   time.Duration // the wait the due write was armed with (the tests)
 	flushes          int
 	repeatTrips      uint64
 	operatorKept     uint64
@@ -1674,9 +1676,25 @@ func (m *Manager) shouldFlush() bool {
 	return m.dirty
 }
 
+// flushWindowMax caps the window between two writes of the file
+// (flushWindow).
+const flushWindowMax = 5 * time.Second
+
+// flushWindow is the window between two writes of the file after one that
+// took took: flushDebounce, or ten times the write when that is longer, at
+// most flushWindowMax.  A write reads the whole table and writes the whole
+// file, on the caller's goroutine -- the access log's receive loop for a
+// trap's ban -- and every nginx worker reads the file again: with tens of
+// thousands of rows one write took a good part of the fixed 200 ms, and a
+// stream of new bans kept the loop writing most of the time.  A ban on a
+// small list still goes out at once.
+func flushWindow(took time.Duration) time.Duration {
+	return min(max(flushDebounce, 10*took), flushWindowMax)
+}
+
 // requestFlush asks for the file to be written: at once when none was
-// written within flushDebounce, else once at the end of the window for every
-// request made meanwhile.  Nothing to do without a file.
+// written within the window (flushWindow), else once at the end of the
+// window for every request made meanwhile.  Nothing to do without a file.
 func (m *Manager) requestFlush() {
 	if m.filePath == "" {
 		return
@@ -1686,7 +1704,7 @@ func (m *Manager) requestFlush() {
 		m.mu.Unlock()
 		return // one is due, and writes the list as it is then
 	}
-	wait := flushDebounce - time.Since(m.lastFlushAt)
+	wait := flushWindow(m.lastFlushTook) - time.Since(m.lastFlushAt)
 	if wait <= 0 {
 		m.mu.Unlock()
 		if err := m.flush(); err != nil {
@@ -1694,6 +1712,7 @@ func (m *Manager) requestFlush() {
 		}
 		return
 	}
+	m.flushTimerWait = wait
 	m.flushTimer = time.AfterFunc(wait, func() {
 		m.mu.Lock()
 		m.flushTimer = nil
@@ -1735,6 +1754,7 @@ func (m *Manager) flush() (err error) {
 	}
 	m.flushMu.Lock()
 	defer m.flushMu.Unlock()
+	started := time.Now()
 	fp := m.actionsFingerprint()
 	m.mu.Lock()
 	resolver := m.actionResolver
@@ -1892,6 +1912,7 @@ func (m *Manager) flush() (err error) {
 	m.mu.Lock()
 	m.flushed = true
 	m.lastFlushAt = time.Now()
+	m.lastFlushTook = m.lastFlushAt.Sub(started)
 	m.flushes++
 	m.mu.Unlock()
 	return nil

@@ -251,7 +251,12 @@ func TestFlushIsDebounced(t *testing.T) {
 			t.Errorf("the file lacks %q after the window", want)
 		}
 	}
-	// A quiet spell, then one ban: written before the call returns.
+	// A quiet spell, then one ban: written before the call returns.  The
+	// window follows the last write's duration (flushWindow), which a
+	// loaded runner can stretch; a small list's write is taken as quick.
+	mgr.mu.Lock()
+	mgr.lastFlushTook = 0
+	mgr.mu.Unlock()
 	time.Sleep(flushDebounce + 50*time.Millisecond)
 	before := mgr.flushCount()
 	if err := mgr.AddManualWithScope(ctx, "203.0.113.200", "", ScopeIPOnly, "alone", "op", "deny", 0); err != nil {

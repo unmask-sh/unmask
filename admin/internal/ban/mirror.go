@@ -265,16 +265,27 @@ func (mr *mirror) cover(ip, ja4, scope string, now int64, skip func(*mirrorEntry
 	default:
 		return mirrorEntry{}, false
 	}
+	// The address parsed once, and containment tested first: this runs for
+	// every automatic ban recentlyPlaced does not catch, on the access log's
+	// receive loop, over up to autoPrefixMax rows and the operator's.  The
+	// end and skip (the lifted rows, the CDN egress lookup) are asked only
+	// of a row that holds the address.
+	var a netip.Addr
+	if !isPrefix {
+		var err error
+		if a, err = netip.ParseAddr(ip); err != nil {
+			return mirrorEntry{}, false
+		}
+	}
 	for i := range mr.prefix {
 		mp := &mr.prefix[i]
-		if !mp.e.live(now) || (skip != nil && skip(&mp.e)) {
-			continue
-		}
+		var holds bool
 		if isPrefix {
-			if mp.prefix.Bits() < p.Bits() && mp.prefix.Addr().Is4() == p.Addr().Is4() && mp.prefix.Contains(p.Addr()) {
-				return mp.e, true
-			}
-		} else if addrInPrefix(mp.prefix, ip) {
+			holds = mp.prefix.Bits() < p.Bits() && mp.prefix.Addr().Is4() == p.Addr().Is4() && mp.prefix.Contains(p.Addr())
+		} else {
+			holds = prefixHolds(mp.prefix, a)
+		}
+		if holds && mp.e.live(now) && (skip == nil || !skip(&mp.e)) {
 			return mp.e, true
 		}
 	}
@@ -338,21 +349,27 @@ func (mr *mirror) match(ip, ja4 string, now int64, skip func(*mirrorEntry) bool)
 		if err != nil {
 			return mirrorEntry{}, false
 		}
+		// Containment first, a few nanoseconds a row; the end and skip (the
+		// lifted rows, the CDN egress lookup) only for a row that holds
+		// the address.
 		for i := range mr.prefix {
 			mp := &mr.prefix[i]
-			if !mp.e.live(now) || (skip != nil && skip(&mp.e)) {
-				continue
-			}
-			b := a
-			if b.Is4In6() && mp.prefix.Addr().Is4() {
-				b = b.Unmap()
-			}
-			if mp.prefix.Contains(b) {
+			if prefixHolds(mp.prefix, a) && mp.e.live(now) && (skip == nil || !skip(&mp.e)) {
 				return mp.e, true
 			}
 		}
 	}
 	return mirrorEntry{}, false
+}
+
+// prefixHolds reports whether p holds the address a, a v4-mapped address
+// read as IPv4 against an IPv4 prefix (addrInPrefix, with the address
+// parsed once by the caller).
+func prefixHolds(p netip.Prefix, a netip.Addr) bool {
+	if a.Is4In6() && p.Addr().Is4() {
+		a = a.Unmap()
+	}
+	return p.Contains(a)
 }
 
 // loadMirror reads the live rows of the table into a new mirror and installs
