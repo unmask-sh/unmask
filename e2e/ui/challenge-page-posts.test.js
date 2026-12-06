@@ -66,7 +66,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     return { plain: plain.status, json: json.status };
   }, BASE);
   ok(got.plain === 415, 'a text/plain beacon answered ' + got.plain + ', want 415');
-  ok(got.json === 200, 'the page\'s JSON beacon answered ' + got.json + ', want 200');
+  // The JSON one is taken: 200, or 429 once the address's beacon budget (20
+  // in five minutes) is spent.  Every test of the suite reaches the one
+  // daemon from 127.0.0.1, and the challenge pages the tests before this one
+  // opened can have used it up.  The daemon counts the budget after it has
+  // checked the type, the body and the page's token, so a 429 says the type
+  // was let through as surely as a 200 does.
+  ok(got.json === 200 || got.json === 429, 'the page\'s JSON beacon answered ' + got.json + ', want 200 (or 429, the address\'s beacon budget)');
   await card.close().catch(() => {});
 
   await browser.close();
