@@ -2,10 +2,12 @@ package nginxlog
 
 import (
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // retainedHeap is the heap still allocated after a full collection.
@@ -79,6 +81,58 @@ func TestReaderKeepsNoLineAlive(t *testing.T) {
 		if withLong > 3*withShort+1<<20 {
 			t.Errorf("%s: the lines with a long User-Agent keep %d KB, against %d KB with a short one: the tables keep the lines alive",
 				c.name, withLong/1024, withShort/1024)
+		}
+	}
+}
+
+// TestOwnFieldsCoversEveryStringField: every string field of a parsed line
+// is off the line after ownFields, whichever fields the struct has by then.
+// The two tests above measure what the reader's tables keep today; a field
+// added to parsed later and kept by a table of its own would keep the line
+// again, and nothing above would say so.  This one reads the struct: a new
+// string field fails here until ownFields copies it, or until it joins the
+// fields named below as left on the line, with the reason.
+func TestOwnFieldsCoversEveryStringField(t *testing.T) {
+	// ua and uaClass are the long part of the line: what keeps them cuts
+	// them first and copies the cut (keepOwn), so ownFields leaves them.
+	onLine := map[string]bool{"ua": true, "uaClass": true}
+
+	line := strings.Repeat("x", 4096)
+	var p parsed
+	v := reflect.ValueOf(&p).Elem()
+	field := func(i int) *string { return (*string)(unsafe.Pointer(v.Field(i).UnsafeAddr())) }
+	n := 0
+	for i := 0; i < v.NumField(); i++ {
+		switch v.Field(i).Kind() {
+		case reflect.String:
+			*field(i) = line[i*8 : i*8+8]
+			n++
+		case reflect.Bool, reflect.Int, reflect.Float64:
+		default:
+			// A slice, a map or a struct could hold strings of the line too,
+			// and this test does not look inside one.
+			t.Fatalf("parsed.%s is a %s: say here whether it can hold a part of the line", v.Type().Field(i).Name, v.Field(i).Kind())
+		}
+	}
+	if n < 15 {
+		t.Fatalf("only %d string fields found in parsed: the test is not reading the struct", n)
+	}
+	p.ownFields()
+
+	lo := uintptr(unsafe.Pointer(unsafe.StringData(line)))
+	hi := lo + uintptr(len(line))
+	for i := 0; i < v.NumField(); i++ {
+		if v.Field(i).Kind() != reflect.String {
+			continue
+		}
+		name := v.Type().Field(i).Name
+		at := uintptr(unsafe.Pointer(unsafe.StringData(*field(i))))
+		inLine := at >= lo && at < hi
+		switch {
+		case onLine[name] && !inLine:
+			t.Errorf("parsed.%s is copied by ownFields now: take it off this test's list of fields left on the line", name)
+		case !onLine[name] && inLine:
+			t.Errorf("parsed.%s still points into the line after ownFields: a table that keeps it keeps the whole line", name)
 		}
 	}
 }
