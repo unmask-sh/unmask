@@ -221,11 +221,14 @@ type Manager struct {
 	// flushTimer: a write of the file due at the end of the debounce window
 	// (requestFlush).  lastFlushAt: when the file was last written; flushes:
 	// how many times (the tests).  repeatTrips: automatic bans asked for on
-	// a client already banned the same way (RepeatedTrips).  All under mu.
-	flushTimer  *time.Timer
-	lastFlushAt time.Time
-	flushes     int
-	repeatTrips uint64
+	// a client already banned the same way (RepeatedTrips).  operatorKept:
+	// automatic bans not placed because an operator's ban holds the key
+	// (OperatorBansKept).  All under mu.
+	flushTimer   *time.Timer
+	lastFlushAt  time.Time
+	flushes      int
+	repeatTrips  uint64
+	operatorKept uint64
 }
 
 // flushDebounce is the window within which requests to write the file are
@@ -619,6 +622,17 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 	if m.duration > 0 {
 		expires = now + int64(m.duration.Seconds())
 	}
+	if bannedBy == "" {
+		// Settled against the ban already on the key: an operator's is left
+		// as it is, an automatic one keeps its later end and its stricter
+		// action (settleAuto).
+		b := autoBan{ip: ip, ja4: ja4, scope: DeriveScope(ip, ja4), source: source, reason: reason,
+			action: action, bannedAt: now, expiresAt: expires}
+		if !m.settleAuto(&b, now) {
+			return
+		}
+		source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
+	}
 	if m.DB.WritesHeld() {
 		// A schema update holds the write lock.  This runs on the access
 		// log's receive loop (a honeypot hit), which must not stand still
@@ -637,7 +651,18 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 	// access log's receive loop.  A write that cannot be made at once is
 	// kept the way a hold keeps it -- in force from the file and the checks
 	// -- and the loop writes it the moment it can.
-	err := m.upsertWithin(ctx, autoBanWriteWithin, ip, ja4, source, reason, now, expires, bannedBy, action, DeriveScope(ip, ja4))
+	var err error
+	if bannedBy == "" {
+		var written bool
+		written, err = m.writeAuto(ctx, autoBanWriteWithin, autoBan{ip: ip, ja4: ja4, scope: DeriveScope(ip, ja4),
+			source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}, now)
+		if err == nil && !written {
+			m.notTaken()
+			return
+		}
+	} else {
+		err = m.upsertWithin(ctx, autoBanWriteWithin, ip, ja4, source, reason, now, expires, bannedBy, action, DeriveScope(ip, ja4))
+	}
 	if err != nil {
 		m.hold(heldBan{ip: ip, ja4: ja4, source: source, reason: reason, bannedBy: bannedBy,
 			action: action, scope: DeriveScope(ip, ja4), bannedAt: now, expiresAt: expires})
@@ -732,6 +757,11 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 	if expiresSec > 0 {
 		expires = now + expiresSec
 	}
+	b := autoBan{ip: ip, ja4: ja4, scope: scope, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
+	if !m.settleAuto(&b, now) {
+		return
+	}
+	source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
 	keep := func() {
 		m.hold(heldBan{ip: ip, ja4: ja4, source: source, reason: reason,
 			action: action, scope: scope, bannedAt: now, expiresAt: expires})
@@ -742,9 +772,14 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		keep()
 		return
 	}
-	if err := m.upsertWithin(ctx, autoBanWriteWithin, ip, ja4, source, reason, now, expires, "", action, scope); err != nil {
+	written, err := m.writeAuto(ctx, autoBanWriteWithin, b, now)
+	if err != nil {
 		keep()
 		m.wakeLoop()
+		return
+	}
+	if !written {
+		m.notTaken()
 		return
 	}
 	m.mirrorPut(mirrorEntry{ip: ip, ja4: ja4, scope: scope, source: source, action: action, bannedAt: now, expiresAt: expires})
@@ -1032,9 +1067,16 @@ func (m *Manager) hold(b heldBan) bool {
 	defer m.mu.Unlock()
 	// One entry per ban, as in the table (the upsert's key): a scanner that
 	// trips the honeypot again and again refreshes its entry instead of
-	// filling the list.  An entry announced once stays announced.
+	// filling the list.  An entry announced once stays announced.  An
+	// operator's entry is not replaced by an automatic ban, as their row is
+	// not (settleAuto has merged an automatic ban with an automatic entry
+	// already).
 	for i := range m.held {
 		if h := &m.held[i]; h.ip == b.ip && h.ja4 == b.ja4 && h.scope == b.scope {
+			if !isOperatorRow(b.bannedBy, b.source) && isOperatorRow(h.bannedBy, h.source) &&
+				(h.expiresAt == 0 || h.expiresAt > time.Now().Unix()) {
+				return true
+			}
 			b.announced = b.announced || h.announced
 			*h = b
 			return true
@@ -1138,17 +1180,35 @@ func (m *Manager) writeHeld() {
 	// list with no row behind it, and the next write of the ban file left
 	// it out.
 	written := make(map[heldBan]bool, len(held))
+	n := 0
 	for _, b := range held {
-		if err := m.upsert(context.Background(), b.ip, b.ja4, b.source, b.reason, b.bannedAt, b.expiresAt, b.bannedBy, b.action, b.scope); err != nil {
+		// An automatic ban is written the way it is at once (writeAuto): an
+		// operator's row placed on its key since it was kept is left alone,
+		// and the kept ban leaves the list unwritten and unannounced.
+		taken := true
+		var err error
+		if isOperatorRow(b.bannedBy, b.source) {
+			err = m.upsert(context.Background(), b.ip, b.ja4, b.source, b.reason, b.bannedAt, b.expiresAt, b.bannedBy, b.action, b.scope)
+		} else {
+			taken, err = m.writeAuto(context.Background(), 0, autoBan{ip: b.ip, ja4: b.ja4, scope: b.scope, source: b.source,
+				reason: b.reason, action: b.action, bannedAt: b.bannedAt, expiresAt: b.expiresAt}, time.Now().Unix())
+		}
+		if err != nil {
 			log.Printf("ban upsert (kept during the schema update; it stays kept and is tried again): %v", err)
 			continue
 		}
 		written[b] = true
+		if !taken {
+			m.mu.Lock()
+			m.operatorKept++
+			m.mu.Unlock()
+			continue
+		}
+		n++
 		if m.OnCreated != nil && !b.announced {
 			m.OnCreated(b.ip, b.ja4, b.source, b.reason, b.bannedBy)
 		}
 	}
-	n := len(written)
 	// The mirror reads the rows back before the kept bans leave the list:
 	// a check in between must find each ban in one or the other.
 	if n > 0 || deleted > 0 {
@@ -1942,14 +2002,21 @@ func (m *Manager) escalateIP(ctx context.Context, ip, source, action string, now
 		return
 	}
 	reason := fmt.Sprintf("escalated: %d fingerprints from this address were banned within a day", len(ja4s))
-	if err := m.upsertWithin(ctx, autoBanWriteWithin, ip, "", source, reason, now, expires, "", action, ScopeIPOnly); err != nil {
+	b := autoBan{ip: ip, scope: ScopeIPOnly, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
+	if !m.settleAuto(&b, now) {
 		return
 	}
-	m.mirrorPut(mirrorEntry{ip: ip, scope: ScopeIPOnly, source: source, action: action, bannedAt: now, expiresAt: expires})
+	if written, err := m.writeAuto(ctx, autoBanWriteWithin, b, now); err != nil || !written {
+		if err == nil {
+			m.notTaken()
+		}
+		return
+	}
+	m.mirrorPut(mirrorEntry{ip: ip, scope: ScopeIPOnly, source: b.source, action: b.action, bannedAt: now, expiresAt: b.expiresAt})
 	m.markDirty()
 	m.requestFlush()
 	if m.OnCreated != nil {
-		m.OnCreated(ip, "", source, reason, "")
+		m.OnCreated(ip, "", b.source, b.reason, "")
 	}
 }
 

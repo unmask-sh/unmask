@@ -509,13 +509,20 @@ func (m *Manager) escalate64(ctx context.Context, ip, source, action string, now
 		return
 	}
 	reason := fmt.Sprintf("escalated: %d addresses in the same /64 were banned within a day", len(addrs))
-	if err := m.upsertWithin(ctx, autoBanWriteWithin, key, "", source, reason, now, expires, "", action, ScopeIPOnly); err != nil {
+	b := autoBan{ip: key, scope: ScopeIPOnly, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
+	if !m.settleAuto(&b, now) {
 		return
 	}
-	m.mirrorPut(mirrorEntry{ip: key, scope: ScopeIPOnly, source: source, action: action, bannedAt: now, expiresAt: expires})
+	if written, err := m.writeAuto(ctx, autoBanWriteWithin, b, now); err != nil || !written {
+		if err == nil {
+			m.notTaken()
+		}
+		return
+	}
+	m.mirrorPut(mirrorEntry{ip: key, scope: ScopeIPOnly, source: b.source, action: b.action, bannedAt: now, expiresAt: b.expiresAt})
 	m.markDirty()
 	m.requestFlush()
 	if m.OnCreated != nil {
-		m.OnCreated(key, "", source, reason, "")
+		m.OnCreated(key, "", b.source, b.reason, "")
 	}
 }

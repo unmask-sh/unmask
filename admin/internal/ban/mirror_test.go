@@ -149,7 +149,7 @@ func TestKeptBansAnswerBeforeTheMirror(t *testing.T) {
 
 // A banned scanner that keeps tripping the trap costs nothing: no row
 // written, no file written, nothing announced -- until the refresh interval
-// has passed, or the ban would be a different one (another action).
+// has passed, or the ban would be a different one (a stricter action).
 func TestRepeatedTripsAreNotRewritten(t *testing.T) {
 	d, mgr, _ := openMirrorTest(t)
 	ctx := context.Background()
@@ -157,7 +157,7 @@ func TestRepeatedTripsAreNotRewritten(t *testing.T) {
 	mgr.OnCreated = func(ip, ja4, source, reason, bannedBy string) { created++ }
 	const ip, ja4 = "203.0.113.8", "t13d_a"
 	for i := 0; i < 50; i++ {
-		mgr.AddWithSourceAction(ctx, ip, ja4, SourceHoneypot, fmt.Sprintf("trap /%d", i), "", "")
+		mgr.AddWithSourceAction(ctx, ip, ja4, SourceHoneypot, fmt.Sprintf("trap /%d", i), "", "pow_only")
 	}
 	mgr.settle()
 	if created != 1 {
@@ -173,7 +173,8 @@ func TestRepeatedTripsAreNotRewritten(t *testing.T) {
 	if err := d.QueryRow(`SELECT reason FROM unmask_ban WHERE ip = ?`, ip).Scan(&reason); err != nil || reason != "trap /0" {
 		t.Errorf("the row was rewritten: reason %q (%v), want the first trip's", reason, err)
 	}
-	// The operator changed the trap's action: the next trip rewrites the row.
+	// The operator made the trap's action stricter: the next trip rewrites
+	// the row.  (A milder one would not: a standing ban is not softened.)
 	mgr.AddWithSourceAction(ctx, ip, ja4, SourceHoneypot, "trap /x", "", "captcha_only")
 	if created != 2 {
 		t.Errorf("a trip under a new action did not rewrite the ban (OnCreated %d)", created)
@@ -181,10 +182,13 @@ func TestRepeatedTripsAreNotRewritten(t *testing.T) {
 	if action, _, _ := mgr.IsBannedActionSource(ctx, ip, ja4); action != "captcha_only" {
 		t.Errorf("the check answers %q after the rewrite, want captcha_only", action)
 	}
-	// Once the row is older than the refresh interval, a trip refreshes it.
+	// Once the row is older than the refresh interval, a trip refreshes it
+	// (its end, which is as much older, moves on).
 	mgr.mirrorMu.Lock()
 	for i := range mgr.mirror.tuple[ip+"|"+ja4] {
-		mgr.mirror.tuple[ip+"|"+ja4][i].bannedAt -= 2 * int64(mgr.refreshInterval()/time.Second)
+		age := int64(mgr.refreshInterval()/time.Second) + 1
+		mgr.mirror.tuple[ip+"|"+ja4][i].bannedAt -= age
+		mgr.mirror.tuple[ip+"|"+ja4][i].expiresAt -= age
 	}
 	mgr.mirrorMu.Unlock()
 	mgr.AddWithSourceAction(ctx, ip, ja4, SourceHoneypot, "trap /y", "", "captcha_only")
