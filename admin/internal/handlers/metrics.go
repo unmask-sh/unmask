@@ -15,6 +15,8 @@
 //	unmask_events_bad_rows_total                   event rows dropped because the database refused their data (counter)
 //	unmask_events_dropped_total                    events dropped by the batch writer's backlog cap (counter)
 //	unmask_pass_budget_evicted_total               clients the pass budget's full table dropped (counter)
+//	unmask_pass_budget_clients                     clients the pass budget's table holds (gauge)
+//	unmask_pass_budget_passes                      passes the pass budget's table holds over all clients (gauge)
 //	unmask_ban_auto_dropped_total                  automatic bans dropped at the cap to make room (counter)
 //	unmask_db_query_seconds_sum / _count{op=...}   time spent in the exporter's own database reads (summary)
 //
@@ -233,6 +235,15 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "# HELP unmask_pass_budget_evicted_total clients the pass budget dropped from its full table (those with the fewest passes of the day) since the daemon started")
 	fmt.Fprintln(w, "# TYPE unmask_pass_budget_evicted_total counter")
 	fmt.Fprintf(w, "unmask_pass_budget_evicted_total %d\n", h.solveBudget.Evicted())
+	// How full the table is: the clients against its capacity, and the
+	// passes they hold, which is what its memory grows with past the
+	// clients themselves (up to the day's budget and one each).
+	fmt.Fprintf(w, "# HELP unmask_pass_budget_clients clients the pass budget's table holds (its capacity is %d)\n", solveBudgetKeysMax)
+	fmt.Fprintln(w, "# TYPE unmask_pass_budget_clients gauge")
+	fmt.Fprintf(w, "unmask_pass_budget_clients %d\n", h.solveBudget.Clients())
+	fmt.Fprintln(w, "# HELP unmask_pass_budget_passes distinct passes the pass budget's table holds over all its clients")
+	fmt.Fprintln(w, "# TYPE unmask_pass_budget_passes gauge")
+	fmt.Fprintf(w, "unmask_pass_budget_passes %d\n", h.solveBudget.Passes())
 	// The ban list makes room the same way at its cap on automatic bans: by
 	// dropping those that end soonest (an operator's are never dropped).
 	fmt.Fprintln(w, "# HELP unmask_ban_auto_dropped_total automatic bans dropped at the ban list's cap to make room for newer ones (those that end soonest) since the daemon started")

@@ -48,6 +48,11 @@ type solveBudget struct {
 	evicted          uint64
 	evictLoggedAt    time.Time
 	withheldLoggedAt time.Time
+	// passes is how many pass identities the table holds in all -- the sum
+	// of len(ids) over counts -- kept where the sets change, so /metrics
+	// can show the table's memory without walking it under the lock the
+	// access-log reader waits on.
+	passes int
 }
 
 // solveCount is one client's day: the passes seen, by identity, up to one
@@ -135,7 +140,7 @@ func (b *solveBudget) addLocked(key, addr, ip, sig string, id uint64, limit int,
 			b.changedAt = now
 		}
 		b.sig = sig
-		b.counts = nil
+		b.counts, b.passes = nil, 0
 	}
 	settling = !b.changedAt.IsZero() && now.Sub(b.changedAt) < solveBudgetWindow
 	if b.counts == nil {
@@ -163,6 +168,7 @@ func (b *solveBudget) addLocked(key, addr, ip, sig string, id uint64, limit int,
 		}
 		keys[key] = struct{}{}
 	} else if now.Sub(c.since) > solveBudgetWindow {
+		b.passes -= len(c.ids)
 		*c = solveCount{since: now}
 	}
 	if c.settled {
@@ -173,6 +179,7 @@ func (b *solveBudget) addLocked(key, addr, ip, sig string, id uint64, limit int,
 	}
 	if _, seen := c.ids[id]; !seen && len(c.ids) <= limit {
 		c.ids[id] = struct{}{}
+		b.passes++
 		c.n = len(c.ids)
 		c.tally(ip)
 	}
@@ -270,6 +277,9 @@ func (b *solveBudget) evictFewest(n int) int {
 
 // drop removes key and its address's claim on it.  The caller holds b.mu.
 func (b *solveBudget) drop(key string) {
+	if c := b.counts[key]; c != nil {
+		b.passes -= len(c.ids)
+	}
 	delete(b.counts, key)
 	addr := budgetKeyAddr(key)
 	if keys := b.perAddr[addr]; keys != nil {
@@ -322,6 +332,27 @@ func (b *solveBudget) Evicted() uint64 {
 	return b.evicted
 }
 
+// Clients is how many clients the table holds (at most solveBudgetKeysMax).
+func (b *solveBudget) Clients() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.counts)
+}
+
+// Passes is how many pass identities the table holds over all its clients:
+// what its memory grows with beyond the clients themselves.
+func (b *solveBudget) Passes() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.passes
+}
+
 // settle decides key's ban, once a day: false when it is already decided.
 // It drops the pass set, which has said what it had to say, and returns the
 // address to ban through -- ip itself for IPv4, the /64 that brought most of
@@ -341,6 +372,7 @@ func (b *solveBudget) settle(key, ip string) (target string, brought int, ok boo
 		return "", 0, false
 	}
 	subs, n := c.subs, c.n
+	b.passes -= len(c.ids)
 	c.settled, c.ids, c.subs = true, nil, nil
 	if budgetAddr(ip) == ip { // IPv4: the key is the address
 		return ip, 0, true
