@@ -17,10 +17,10 @@ package nginxconf
 
 import (
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -381,24 +381,40 @@ func loadAll() {
 			if v == "" {
 				v = pre.IPv6Prefix
 			}
-			if v == "" || seen[v] {
+			// Read the row once, as nginx's geo, the module's run-time list
+			// and the daemon's matcher read it (feedrange.Parse), and keep
+			// it in the spelling Go gives the parsed value.  The row went
+			// on as it came before, so a length written with leading zeros
+			// ("/08") passed a width check that could not read it and was
+			// then applied at the width its number says; and each consumer
+			// had its own parser to read the text with.  A canonical
+			// spelling is also what keeps the unquoted geo{} render
+			// (http.conf.tmpl) free of anything but an address and a
+			// length.  A padded row within the floor is kept: a vendor
+			// that pads its lengths must not lose its crawler's ranges.
+			if v == "" {
 				continue
 			}
-			// Validate before the prefix reaches the unquoted geo{} render
-			// (= http.conf.tmpl:84 `{{ . }} 1;`).  Hub compromise or yaml
-			// override could otherwise inject directives.
-			if _, _, err := net.ParseCIDR(v); err != nil && net.ParseIP(v) == nil {
+			pfx, ok := feedrange.Parse(v)
+			if !ok {
 				continue
 			}
 			// And not a range wider than a feed may carry: the pull refuses
 			// a source with one (iprange_sync.go), and a file that is
 			// already on disk -- written by a daemon from before that, or
 			// by hand -- is read by the same rule.
-			if feedrange.Check(v) != nil {
+			if feedrange.TooWide(pfx) {
 				continue
 			}
-			seen[v] = true
-			g.prefixes = append(g.prefixes, v)
+			c := pfx.Masked().String()
+			if !strings.Contains(v, "/") {
+				c = pfx.Addr().String()
+			}
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			g.prefixes = append(g.prefixes, c)
 		}
 		sort.Strings(g.prefixes)
 		g.creation = parseCreationTime(p.CreationTime)

@@ -48,3 +48,43 @@ func TestTooWide(t *testing.T) {
 		t.Errorf("the error does not name the range and the floor: %v", err)
 	}
 }
+
+// A length written with leading zeros is read as a number by every consumer
+// of a feed's ranges (net.ParseCIDR, nginx's geo, the module's run-time
+// list), and refused by netip.ParsePrefix.  The check reads as the consumers
+// do: a padded range wider than the floor is refused, and a padded range
+// within it is not.
+func TestCheckReadsAPaddedLengthAsItsConsumersDo(t *testing.T) {
+	for s, want := range map[string]string{
+		"192.0.2.0/07": "192.0.0.0/7", "198.51.100.0/00": "0.0.0.0/0", "203.0.113.0/0007": "202.0.0.0/7",
+		"2001:db8::/015": "2000::/15", "2001:db8::/00": "::/0", "::ffff:192.0.2.0/096": "::ffff:0.0.0.0/96",
+	} {
+		err := Check(s)
+		if err == nil {
+			t.Errorf("Check(%q) = nil, want it refused", s)
+			continue
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Check(%q) = %v, want it to name %s", s, err, want)
+		}
+	}
+	for _, s := range []string{"192.0.2.0/024", "203.0.113.0/08", "2001:db8::/032", "2001:db8::/016", "203.0.113.7/032"} {
+		if err := Check(s); err != nil {
+			t.Errorf("Check(%q) = %v, want nil", s, err)
+		}
+	}
+	for s, want := range map[string]string{
+		"192.0.2.0/024": "192.0.2.0/24", "198.51.100.77/24": "198.51.100.0/24", "203.0.113.7": "203.0.113.7/32",
+		"2001:db8::/032": "2001:db8::/32", "::ffff:192.0.2.1": "::ffff:192.0.2.1/128",
+	} {
+		p, ok := Parse(s)
+		if !ok || p.Masked().String() != want {
+			t.Errorf("Parse(%q) = %v, %v, want %s", s, p, ok, want)
+		}
+	}
+	for _, s := range []string{"", "not-a-range", "10.0.0.0/33", "fe80::1%eth0", "192.0.2.0/+8", " 192.0.2.0/24"} {
+		if p, ok := Parse(s); ok {
+			t.Errorf("Parse(%q) = %v, want it unread", s, p)
+		}
+	}
+}
