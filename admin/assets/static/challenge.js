@@ -1180,8 +1180,12 @@
     fetch(API_BASE + '/verify',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
+      // bt: the page's beacon token, as the other two verifies send it: what
+      // the daemon knows of a verify first-hand (here, that it refused the
+      // answer) it writes on the beacon that reports the outcome.
       body:JSON.stringify({answer:parseInt(ans), token:captchaToken, ct:captchaCt, pow:powProof,
-                           iv:mathInputEvents, dt:(mathShownAt ? Date.now()-mathShownAt : 0)})
+                           iv:mathInputEvents, dt:(mathShownAt ? Date.now()-mathShownAt : 0),
+                           bt:(window.UNMASK && window.UNMASK.beacon_token) || ''})
     }).then(parseJSON)
     .then(function(res){
       if(res.data.ok===1){
