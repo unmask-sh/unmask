@@ -130,7 +130,9 @@ const (
 	// the paths kept over all of them -- a client's set is as large as the
 	// number set, which goes to 500.  Past either the counts start over,
 	// erring towards the client.  Together they bound the rule's memory to
-	// tens of megabytes whatever the traffic.
+	// tens of megabytes whatever the traffic: a client's key and its sample
+	// paths are copies of their own, so what a line kept alive is not
+	// counted against them (TestProbeKeepsNoLineAlive).
 	probeClientsMax = 50000
 	probePathsMax   = 500000
 	// probeSamples is how many paths a finding shows.
@@ -269,7 +271,9 @@ func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Ti
 	if _, seen := c.paths[h]; !seen {
 		p.held++
 		if len(c.samples) < probeSamples {
-			c.samples[h] = r.Path
+			// A copy: the path as the line carried it keeps the whole line
+			// alive, User-Agent and all (nginxlog's ownLineMin).
+			c.samples[h] = strings.Clone(r.Path)
 		}
 	}
 	c.paths[h] = ts

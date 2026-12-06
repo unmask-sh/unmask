@@ -3,6 +3,7 @@ package nginxlog
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
@@ -305,6 +306,9 @@ func (r *Reader) newLetBucketLocked(key letKey) *letBucket {
 	if r.letHourKeys == nil {
 		r.letHourKeys = map[int64]int{}
 	}
+	// The key is kept: its strings get memory of their own, off the line
+	// (ownLineMin).
+	key.site, key.reason, key.detail = strings.Clone(key.site), strings.Clone(key.reason), strings.Clone(key.detail)
 	b := &letBucket{addrs: map[string]*letAddr{}}
 	r.letBuckets[key] = b
 	r.letHourKeys[key.hour]++
@@ -344,17 +348,20 @@ func (r *Reader) bumpLetAt(site, reason, detail string, p parsed, ts int64) {
 			a = &letAddr{first: ts}
 			r.letAddrCount++
 		}
-		b.addrs[p.ip] = a
+		b.addrs[strings.Clone(p.ip)] = a
 	}
 	a.seen++
 	a.pending++
 	a.last = ts
+	// What the address keeps owns its bytes: a few bytes of the line kept
+	// as they are would keep the whole line, User-Agent and all
+	// (ownLineMin).
 	if p.ja4 != "" {
-		a.ja4 = fitColumn(p.ja4, passJA4Width)
+		a.ja4 = keepOwn(a.ja4, fitColumn(p.ja4, passJA4Width))
 	}
-	a.ua = fitColumn(p.ua, cookieIPUAMax)
+	a.ua = keepOwn(a.ua, fitColumn(p.ua, cookieIPUAMax))
 	if p.lp != "" {
-		a.path = fitColumn(p.lp, letPathWidth)
+		a.path = keepOwn(a.path, fitColumn(p.lp, letPathWidth))
 	}
 }
 

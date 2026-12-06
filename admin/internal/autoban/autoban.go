@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/ban"
+	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -174,6 +175,10 @@ type Banner interface {
 // a restart forgets them (the bans themselves are in the ban list).
 const tripsKept = 300
 
+// tripUAMax is how much of a client's User-Agent a finding keeps, in
+// characters: as much as the ban list's and the events' columns take.
+const tripUAMax = 255
+
 type slot struct {
 	rule    Rule
 	running bool
@@ -286,7 +291,11 @@ func (e *Engine) running(s *slot, p Policy, now time.Time) bool {
 // to place when there is one (the caller writes it once the lock is free:
 // finish).  Called with the lock held.
 func (e *Engine) settle(s *slot, p Policy, c Client, f *Finding, now time.Time) (Trip, *placed) {
-	t := Trip{At: now, Rule: s.rule.ID(), IP: c.IP, JA4: c.JA4, Site: c.Site, UA: c.UA,
+	// The finding is kept (tripsKept of them): what it holds of the line
+	// gets memory of its own, the User-Agent cut first -- the line's
+	// strings would keep the whole line alive.
+	t := Trip{At: now, Rule: s.rule.ID(), IP: strings.Clone(c.IP), JA4: strings.Clone(c.JA4), Site: strings.Clone(c.Site),
+		UA:    strings.Clone(db.FitColumn(c.UA, tripUAMax)),
 		Count: f.Count, Window: f.Window, Samples: f.Samples, Action: p.Action, BanFor: p.BanFor}
 	var b *placed
 	switch refused := e.refused(c); {

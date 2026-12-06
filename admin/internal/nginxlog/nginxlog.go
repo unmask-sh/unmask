@@ -242,8 +242,9 @@ type Reader struct {
 	// unlocked.
 	siteKnown func(site string) bool
 	// sitesSeen is the set of distinct sites counted in the minute
-	// sitesMinute, for the cap in aggSite.  Under mu.
-	sitesSeen   map[string]struct{}
+	// sitesMinute, for the cap in aggSite, each mapped to the copy of it the
+	// buckets are keyed by.  Under mu.
+	sitesSeen   map[string]string
 	sitesMinute int64
 }
 
@@ -544,8 +545,11 @@ func (r *Reader) SetSiteCheck(f func(site string) bool) {
 // line with no Host) is always its own.  The honeypot callback is given
 // the Host as logged, not this: its per-site rule is the operator's.
 func (r *Reader) aggSite(site string) string {
-	if site == "" || site == "default" {
-		return site
+	if site == "" {
+		return ""
+	}
+	if site == "default" {
+		return "default" // the constant, not the line's bytes
 	}
 	if f := r.siteKnown; f != nil && !f(site) {
 		return OtherSite
@@ -555,16 +559,20 @@ func (r *Reader) aggSite(site string) string {
 	defer r.mu.Unlock()
 	if r.sitesMinute != minute || r.sitesSeen == nil {
 		r.sitesMinute = minute
-		r.sitesSeen = map[string]struct{}{} // a Reader a test made by hand has none
+		r.sitesSeen = map[string]string{} // a Reader a test made by hand has none
 	}
-	if _, ok := r.sitesSeen[site]; ok {
-		return site
+	// The site comes back as the map holds it, a copy of its own: every
+	// bucket keyed by it then keeps that copy, not the line it was read
+	// from (ownLineMin).
+	if own, ok := r.sitesSeen[site]; ok {
+		return own
 	}
 	if len(r.sitesSeen) >= siteCapPerMinute {
 		return OtherSite
 	}
-	r.sitesSeen[site] = struct{}{}
-	return site
+	own := strings.Clone(site)
+	r.sitesSeen[own] = own
+	return own
 }
 
 type bucketKey struct {
@@ -1160,6 +1168,7 @@ func (r *Reader) parse(line string) (parsed, bool) {
 	// The match is held to the end of the line (lineRE), and Go's $ does not
 	// match before a trailing newline the way a PCRE $ does.
 	line = strings.TrimRight(line, "\r\n")
+	long := len(line) > ownLineMin
 	// The User-Agent is the line's last field and the one field that holds
 	// a space, so the first " ua=" is where it starts.  The match is made
 	// over the line with the User-Agent cut to what the classifiers read
@@ -1198,7 +1207,7 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		// "any JA4").  Normalize so "-" never becomes a ban key or a stat bucket.
 		ja4 = ""
 	}
-	return parsed{
+	p := parsed{
 		msec: v, site: s,
 		kind:     m[3],
 		fc:       m[4] == "1",
@@ -1227,7 +1236,48 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		og:       m[27] == "1",
 		ua:       wholeOr(uaWhole, m[28]),
 		uaClass:  classUA(m[28]),
-	}, true
+	}
+	if long {
+		p.ownFields()
+	}
+	return p, true
+}
+
+// ownLineMin is the length past which parse gives a line's small fields
+// memory of their own (ownFields).
+//
+// Every field parse returns is a substring of the line, and Go keeps a
+// string's whole backing array alive for as long as any substring of it is.
+// The line is as long as the client's User-Agent makes it -- nginx logs the
+// header whole, a byte above 0x7e as four characters, up to its header
+// buffers -- so an address or a path of a few bytes, kept in one of the
+// reader's tables or by one of its observers, kept tens of kilobytes alive:
+// the tables' bounds, which count entries, did not bound their bytes.  An
+// ordinary line is a few hundred bytes and pays nothing here; past
+// ownLineMin the copies cost a few small allocations, on lines a browser
+// rarely sends.  So a kept field holds at most ownLineMin bytes of its line,
+// wherever it is kept.  The User-Agent, the one field that is long, is cut
+// to what is kept and copied where it is kept (keepOwn).
+const ownLineMin = 1024
+
+// ownFields copies the small fields of p into memory of their own, off the
+// line they were matched in (ownLineMin).  ua and uaClass stay as they are:
+// they are the long part, and what keeps them cuts them first.
+func (p *parsed) ownFields() {
+	for _, f := range []*string{&p.site, &p.ip, &p.ja4, &p.hpuri, &p.scheme, &p.cr, &p.rv,
+		&p.sfs, &p.sfd, &p.rh, &p.bv, &p.bvid, &p.mo, &p.mc, &p.why, &p.lp, &p.kind} {
+		*f = strings.Clone(*f)
+	}
+}
+
+// keepOwn is s as a table keeps it: old when the two are the same -- nearly
+// every line of a client repeats its last one -- else a copy of s, so the
+// table does not keep alive the line s was cut from (ownLineMin).
+func keepOwn(old, s string) string {
+	if s == old {
+		return old
+	}
+	return strings.Clone(s)
 }
 
 // status3 reads the three digits lineRE admits as a status; 0 for none.
@@ -1897,6 +1947,9 @@ func (r *Reader) bumpCookieIP(site, ip, ja4, ua, kind string, judged bool) {
 	r.mu.Lock()
 	b, ok := r.cookieIPBuckets[key]
 	if !ok {
+		// A new key is kept: its strings get memory of their own
+		// (ownLineMin).  A lookup needs none.
+		key.site, key.ip, key.kind = strings.Clone(site), strings.Clone(ip), strings.Clone(kind)
 		if len(r.cookieIPBuckets) >= cookieIPBucketsMax {
 			// Only while nothing drains them -- a schema update's hold, a
 			// database that refuses writes: a new address is not counted
@@ -1911,8 +1964,8 @@ func (r *Reader) bumpCookieIP(site, ip, ja4, ua, kind string, judged bool) {
 	if judged {
 		b.judged++
 	}
-	b.ja4 = ja4
-	b.ua = ua
+	b.ja4 = keepOwn(b.ja4, ja4)
+	b.ua = keepOwn(b.ua, ua)
 	b.lastSeen = now
 	r.mu.Unlock()
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"hash/fnv"
+	"strings"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
@@ -179,6 +180,9 @@ func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool
 			return false
 		}
 		b = &passBucket{ids: map[uint64]struct{}{}, ja4s: map[string]struct{}{}}
+		// A new key is kept: its strings get memory of their own, off the
+		// line (ownLineMin).
+		key.site, key.ip = strings.Clone(site), strings.Clone(ip)
 		r.passBuckets[key] = b
 	}
 	if _, seen := b.ids[id]; !seen && r.passIDs < passIDsMax {
@@ -188,9 +192,9 @@ func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool
 	}
 	if ja4 != "" {
 		if _, seen := b.ja4s[ja4]; !seen && len(b.ja4s) < passJA4Max {
-			b.ja4s[ja4] = struct{}{}
+			b.ja4s[strings.Clone(ja4)] = struct{}{}
 		}
-		b.ja4 = ja4
+		b.ja4 = keepOwn(b.ja4, ja4)
 	}
 	b.cnt++
 	if judged {
@@ -205,7 +209,7 @@ func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool
 			}
 		}
 	}
-	b.ua = ua
+	b.ua = keepOwn(b.ua, ua)
 	b.lastSeen = ts
 	b.dirty = true
 	return fresh
