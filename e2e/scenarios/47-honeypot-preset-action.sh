@@ -1,13 +1,14 @@
 #!/bin/bash
-# 47: honeypot per-rule action override (= the "captcha escape hatch").
+# 47: honeypot per-rule action override.
 #
 # A honeypot trip normally serves the section-wide chain (Honeypot.DefaultAction,
 # which inherits pow_then_captcha when unset).  The operator can override the
 # action PER honeypot rule (preset group OR custom URL) -- the case the user
-# asked for: dial a high-risk trap up to captcha_only so a PoW-passing bot still
-# has to clear a CAPTCHA, while a mis-routed human can recover, WITHOUT changing
-# the global default.  Until now the override was a stored-but-ignored field; this
-# pins it through the live decision.
+# asked for: set one trap to captcha_only so the client that trips it is shown a
+# CAPTCHA rather than the default chain, WITHOUT changing the global default.
+# (Whatever the action, the ban holds: solving the challenge lifts nothing.)
+# Until now the override was a stored-but-ignored field; this pins it through
+# the live decision.
 #
 # config.yml fixture: a custom honeypot URL "^/pp-captcha-trap/" with
 # action: captcha_only.  Its resolved action MUST differ from a default-chain

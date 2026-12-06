@@ -116,9 +116,10 @@
         </div>
       </div>
     </div>
-    {{/* What the ban does here (by default a challenge, not a refusal -- a
-         human still gets through; resolved from settings by the page) and
-         where it can be reviewed or lifted: the two closing notes. */}}
+    {{/* What the ban does here (by default a challenge page rather than a
+         refusal, shown again after every solve for as long as the ban lasts;
+         resolved from settings by the page) and where it can be reviewed or
+         lifted: the two closing notes. */}}
     {{ if .BanDialogEffectKey }}<p class="ban-dialog-effect">{{ t .Lang "hunt.ban.effect_label" }} <code>{{ .BanDialogAction }}</code> — {{ t .Lang .BanDialogEffectKey }} <span class="ban-dialog-effect-where">({{ t .Lang "hunt.ban.effect_where" }})</span></p>{{ end }}
     <p class="ban-dialog-after">{{ safeHTML (tf .Lang "hunt.ban.after_note" .BasePath) }}</p>
     <div class="ban-dialog-actions">

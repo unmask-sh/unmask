@@ -676,8 +676,10 @@ func wantsJSON(r *http.Request) bool {
 
 // banDialogEffect: what a ban added from bot hunt / the advisor does on this
 // install (source=manual, no per-row action) -- the dialog says so, because
-// by default it is a challenge, not a refusal, and a human still gets
-// through.  Returns the action code and the i18n key of its explanation
+// by default the target is shown a challenge rather than a refusal, on
+// every request for as long as the ban lasts: solving it lifts nothing (the
+// ban list is read ahead of the pass cookie).  Returns the action code and
+// the i18n key of its explanation
 // ("" for a value the dictionary does not know).
 func (h *Handler) banDialogEffect() (string, string) {
 	act := h.cfg().Nginx.Bans.ResolveAction("manual", "")
