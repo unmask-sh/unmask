@@ -824,10 +824,6 @@ func cmdServe(args []string) error {
 		// exists; the reader takes no line before nlog.Receive() below, so
 		// none goes without it.
 		if nlog != nil {
-			// Suppress the honeypot auto-ban for a plaintext request nginx
-			// answered with a 301 (= a JA4-less access-log line while
-			// https_redirect is on).  Live settings, so toggling the redirect
-			// applies without a restart.  See Reader.httpsRedirectOn.
 			nlog.SetLive(liveCounter)
 			nlog.SetRuleHit(func(id string) { ruleHits.Hit(id, time.Now()) })
 			nlog.SetRenderSeen(func(id string) { renderWatch.Saw(id, time.Now()) })
@@ -841,9 +837,6 @@ func cmdServe(args []string) error {
 				}
 				action, _, banned := banMgr.IsBannedActionSource(context.Background(), ip, ja4)
 				return banned && action == "deny"
-			})
-			nlog.SetHTTPSRedirectCheck(func() bool {
-				return h.SnapshotSettings().Nginx.HTTPSRedirect
 			})
 			// With the site list in "defined" mode, a Host off the list
 			// is filed under nginxlog.OtherSite rather than given minute

@@ -11,22 +11,20 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// A honeypot trip read from the access log must NOT create an auto-ban when the
-// line carries no JA4 while https_redirect is on.
+// A honeypot trip read from the access log over plain HTTP bans nobody,
+// whatever nginx.https_redirect says.
 //
-// No JA4 means the request carried no TLS -- a handshake always sends a
-// ClientHello, even a resumed session (PSK), so the module fingerprints every
-// TLS connection -- i.e. it arrived on the plaintext port.  With https_redirect
-// on nginx answers it with a 301 and never serves it, but access_log is still
-// evaluated at request completion and $serve_bot_challenge only tests the URI.
-// A scanner probing a honeypot path over :80 therefore produced an "hp=1 ja4=-"
-// line and earned a scope=ip_only ban on its WHOLE IP -- broader than, and a
-// duplicate of, the precise (ip, ja4) ban its HTTPS visit already earns.
-// Reproduced in production 2026-07-14: one plaintext curl to a honeypot path
-// returned 301 and still banned the caller.
+// A browser sends Sec-Fetch-* only to an HTTPS destination, and a page can
+// tell it to send no Referer, so over plain HTTP a link someone was sent, an
+// <img> on a third party's page and a scanner all arrive saying nothing of
+// where they came from.  With https_redirect off such a trip banned -- and a
+// plaintext line has no fingerprint, so the ban held the visitor's whole
+// address, HTTPS included.  (With it on, the request was bounced with a 301
+// and was spared already; that case is now one of many.)
 //
-// With https_redirect off the operator has deliberately kept the plaintext port
-// under inspection, so those bans must still fire.
+// The line says it came over plain HTTP by its scheme= field; a line from a
+// configuration before the field says so by carrying no JA4, since the
+// module fingerprints every TLS handshake.
 //
 // Driven through onLine (the exact dispatch the access-log socket feeds) rather
 // than a docker e2e scenario: the docker harness runs nginx and the daemon in
@@ -34,7 +32,7 @@ import (
 // cross-container, so nginx_log.enabled is off there (a harness limitation, not
 // a product issue -- production is single-host).  Same rationale as
 // TestOnLineNativeHoneypotPerPresetAction.
-func TestOnLineHoneypotPlaintextRedirectVeto(t *testing.T) {
+func TestOnLineHoneypotPlaintextBansNobody(t *testing.T) {
 	const (
 		ja4Real  = "t13d201100_2b729b4bf6f3_36bf25f296df"
 		hpURI    = "/wp-admin/css/"
@@ -43,23 +41,20 @@ func TestOnLineHoneypotPlaintextRedirectVeto(t *testing.T) {
 		hpReason = "hit " + hpURI
 	)
 	tests := []struct {
-		name          string
-		ja4           string // "" renders as the access log's ja4=- placeholder
-		scheme        string // "" = a line from a configuration before the field
-		httpsRedirect bool
-		wantBan       bool
+		name    string
+		ja4     string // "" renders as the access log's ja4=- placeholder
+		scheme  string // "" = a line from a configuration before the field
+		wantBan bool
 	}{
-		{"plaintext trip while redirecting -> vetoed", "", "", true, false},
-		{"TLS trip while redirecting -> banned", ja4Real, "", true, true},
-		{"plaintext trip, redirect off -> banned", "", "", false, true},
-		{"TLS trip, redirect off -> banned", ja4Real, "", false, true},
+		{"no JA4, no scheme field: plaintext -> no ban", "", "", false},
+		{"JA4, no scheme field: TLS -> banned", ja4Real, "", true},
 		// Once the configuration logs the scheme, the line says it itself and
-		// that is read over the JA4: a trip over https with no fingerprint was
-		// served, not bounced, and a plaintext one was bounced whatever the JA4
-		// field says.
-		{"scheme=https, no JA4, while redirecting -> banned", "", "https", true, true},
-		{"scheme=http, JA4, while redirecting -> vetoed", ja4Real, "http", true, false},
-		{"scheme=http, redirect off -> banned", "", "http", false, true},
+		// that is read over the JA4: behind a load balancer that terminates
+		// TLS no line carries a fingerprint.
+		{"scheme=https, no JA4 -> banned", "", "https", true},
+		{"scheme=https, JA4 -> banned", ja4Real, "https", true},
+		{"scheme=http, no JA4 -> no ban", "", "http", false},
+		{"scheme=http, JA4 -> no ban", ja4Real, "http", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,7 +73,6 @@ func TestOnLineHoneypotPlaintextRedirectVeto(t *testing.T) {
 			defer banMgr.Close()
 
 			r := &Reader{}
-			r.SetHTTPSRedirectCheck(func() bool { return tc.httpsRedirect })
 			var got []string
 			r.SetHoneypotCallback(func(ip, ja4, uri, site, scheme string) {
 				got = append(got, ip)
@@ -102,8 +96,8 @@ func TestOnLineHoneypotPlaintextRedirectVeto(t *testing.T) {
 
 			banned := len(got) > 0
 			if banned != tc.wantBan {
-				t.Fatalf("honeypot ban created = %v, want %v (ja4=%q https_redirect=%v)",
-					banned, tc.wantBan, tc.ja4, tc.httpsRedirect)
+				t.Fatalf("honeypot ban created = %v, want %v (ja4=%q scheme=%q)",
+					banned, tc.wantBan, tc.ja4, tc.scheme)
 			}
 			if !tc.wantBan {
 				return
@@ -115,12 +109,11 @@ func TestOnLineHoneypotPlaintextRedirectVeto(t *testing.T) {
 	}
 }
 
-// The search-bot veto must keep working now that it shares honeypotBanAllowed
-// with the plaintext one -- a rescued crawler is never banned, JA4 or not.
+// The search-bot veto keeps working beside the plaintext one -- a rescued
+// crawler is never banned, JA4 or not.
 func TestOnLineHoneypotSearchBotVetoStillApplies(t *testing.T) {
 	r := &Reader{}
 	r.SetSearchBotCheck(func(ua string) bool { return strings.Contains(ua, "Googlebot") })
-	r.SetHTTPSRedirectCheck(func() bool { return false })
 	var banned []string
 	r.SetHoneypotCallback(func(ip, ja4, uri, site, scheme string) { banned = append(banned, ip) })
 

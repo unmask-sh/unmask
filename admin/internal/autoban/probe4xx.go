@@ -63,11 +63,12 @@ const Probe4xxID = "probe_4xx"
 //     Referer, not a subresource.  That is the judgment the honeypot's ban
 //     makes of a trip (nginxlog.TripBannable), and a scanner's script sends
 //     none of these headers.
+//   - Nor a request over plain HTTP, where a browser sends no Sec-Fetch-*
+//     at all and so says nothing of where any request came from.
 //   - Of the requests that say nothing, not the files a page is made of
 //     (staticExt) nor the few every client asks any site for
-//     (everyonesPaths).  A browser that sends no Sec-Fetch-* -- an old one,
-//     or any on a site without HTTPS -- asks for a page's images that way,
-//     and a page can tell it to send no Referer.
+//     (everyonesPaths).  An old browser that sends no Sec-Fetch-* asks for
+//     a page's images that way, and a page can tell it to send no Referer.
 //
 // What it is not: a wall.  The rule catches the scanner that sends what its
 // library sends, which is nearly all of them.  One written against this rule
@@ -81,8 +82,7 @@ const Probe4xxID = "probe_4xx"
 // from one person, and an office is one address.
 //
 // Nor is it proof against a browser in one case, the one the honeypot's ban
-// has too: a browser that sends no Sec-Fetch-* headers (an old one, or any
-// on a site without HTTPS).  What it asks for from a page that tells it to
+// has too: an old browser that sends no Sec-Fetch-* headers.  What it asks for from a page that tells it to
 // send no Referer -- that page's links and frames -- and an address its user
 // opened from outside any page reach the site as a scanner's request does,
 // and are counted.
@@ -212,7 +212,7 @@ func probeAddr(ip string) string {
 func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding {
 	cfg := p.cfg()
 	if r.IP == "" || r.Monitor || !probeStatus(r.Status) || !probeReason(r.Why, cfg.CountNamedCrawlers) ||
-		!nginxlog.TripBannable(r.FetchSite, r.FetchDest, r.RefHost) || !probePath(r.Path) {
+		!nginxlog.TripBannable(r.FetchSite, r.FetchDest, r.RefHost, r.Plaintext) || !probePath(r.Path) {
 		return nil
 	}
 	need := cfg.ResolvedPaths()

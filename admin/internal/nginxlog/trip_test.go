@@ -6,30 +6,34 @@ import "testing"
 // came from: no page (a subresource, a navigation from one, a Referer), and
 // no browser saying its user started it (Sec-Fetch-Site: none -- a typed
 // address carries it, and so does a link opened from a mail or chat app, a
-// bookmark, a QR code, and whatever those redirect to).
+// bookmark, a QR code, and whatever those redirect to), and never over plain
+// HTTP, where a browser says nothing of either.
 func TestTripBannable(t *testing.T) {
 	cases := []struct {
 		sfs, sfd, rh string
+		plaintext    bool
 		want         bool
 		why          string
 	}{
-		{"", "", "", true, "a scanner sends none of the headers"},
-		{"", "document", "", true, "a client that says document and no more"},
-		{"", "empty", "", true, "a program that says empty and no more"},
-		{"bogus", "", "", true, "a value no browser sends counts as no header (forward-auth reads it raw; nginx's map lets only the four through)"},
-		{"none", "document", "", false, "an address its user opened: typed, a bookmark, a link from a mail or chat app, a redirect after any of those"},
-		{"none", "empty", "", false, "a fetch the browser says its user started"},
-		{"cross-site", "image", "", false, "an <img> on a third party's page"},
-		{"cross-site", "document", "", false, "a link clicked on another site"},
-		{"same-origin", "document", "", false, "a link in a post on this site"},
-		{"same-site", "iframe", "", false, "a frame on a sibling host"},
-		{"none", "image", "", false, "a subresource whatever its site"},
-		{"", "", "attacker.example", false, "a Referer, with no Sec-Fetch at all"},
-		{"", "script", "", false, "a <script src> from an old browser"},
+		{"", "", "", false, true, "a scanner sends none of the headers"},
+		{"", "document", "", false, true, "a client that says document and no more"},
+		{"", "empty", "", false, true, "a program that says empty and no more"},
+		{"bogus", "", "", false, true, "a value no browser sends counts as no header (forward-auth reads it raw; nginx's map lets only the four through)"},
+		{"none", "document", "", false, false, "an address its user opened: typed, a bookmark, a link from a mail or chat app, a redirect after any of those"},
+		{"none", "empty", "", false, false, "a fetch the browser says its user started"},
+		{"cross-site", "image", "", false, false, "an <img> on a third party's page"},
+		{"cross-site", "document", "", false, false, "a link clicked on another site"},
+		{"same-origin", "document", "", false, false, "a link in a post on this site"},
+		{"same-site", "iframe", "", false, false, "a frame on a sibling host"},
+		{"none", "image", "", false, false, "a subresource whatever its site"},
+		{"", "", "attacker.example", false, false, "a Referer, with no Sec-Fetch at all"},
+		{"", "script", "", false, false, "a <script src> from an old browser"},
+		{"", "", "", true, false, "over plain HTTP a browser sends no Sec-Fetch-*: a link opened there says no more than a scanner"},
+		{"", "document", "", true, false, "the same, whatever else it says"},
 	}
 	for _, c := range cases {
-		if got := TripBannable(c.sfs, c.sfd, c.rh); got != c.want {
-			t.Errorf("TripBannable(%q, %q, %q) = %v, want %v (%s)", c.sfs, c.sfd, c.rh, got, c.want, c.why)
+		if got := TripBannable(c.sfs, c.sfd, c.rh, c.plaintext); got != c.want {
+			t.Errorf("TripBannable(%q, %q, %q, %v) = %v, want %v (%s)", c.sfs, c.sfd, c.rh, c.plaintext, got, c.want, c.why)
 		}
 	}
 }

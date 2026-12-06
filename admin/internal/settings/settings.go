@@ -1221,15 +1221,17 @@ type Nginx struct {
 
 	// HTTPSRedirect, when on, emits an HTTP->HTTPS 301 at the very top of the
 	// rendered server.inc — before any ban / honeypot / challenge gate.  A
-	// plaintext request (no TLS, so no JA4) then leaves with a redirect instead
-	// of being challenged and, if it trips a honeypot, banned on a JA4-less
-	// row.  Behind an X-Forwarded-Proto-terminating LB the scheme is read from
-	// that header (via the $unmask_forwarded_proto map, which falls back to
-	// $scheme for a direct edge), so it is correct in both topologies.
+	// plaintext request then leaves with a redirect instead of being
+	// challenged or meeting a trap's answer.  (A plaintext trip bans nobody
+	// either way: a browser says nothing there of where a request came from,
+	// nginxlog.TripBannable.)  Behind an X-Forwarded-Proto-terminating LB the
+	// scheme is read from that header (via the $unmask_forwarded_proto map,
+	// which falls back to $scheme for a direct edge), so it is correct in both
+	// topologies.
 	//
 	// Off by default: turning it on means plaintext requests are no longer
-	// inspected at all (no honeypot capture on :80), which is the operator's
-	// call — some prefer to keep catching scanners on the plaintext port.
+	// inspected at all, which is the operator's call — a site may still serve
+	// pages over plain HTTP.
 	HTTPSRedirect bool `yaml:"https_redirect,omitempty"`
 
 	// HTTPSRedirectExempt lists requests that must NOT be 301'd even when

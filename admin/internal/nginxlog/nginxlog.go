@@ -183,22 +183,6 @@ type Reader struct {
 	// keeps no exemption.  nil-safe (every rescued name stays exempt).
 	nameOffAddress func(ua, ip string) bool
 
-	// httpsRedirectOn: live "is nginx.https_redirect on?" probe.  Wired by main
-	// to the settings snapshot.  A JA4-less line means the request carried no TLS
-	// -- a handshake always sends a ClientHello, even a resumed session (PSK), so
-	// the module fingerprints every TLS connection -- i.e. it arrived on the
-	// plaintext port.  With https_redirect on nginx answers those with a 301 and
-	// never serves them, yet access_log is still evaluated at request completion
-	// and $serve_bot_challenge only tests the URI: a scanner probing a honeypot
-	// path over :80 therefore produced an "hp=1 ja4=-" line and earned a
-	// scope=ip_only auto-ban covering its WHOLE IP -- broader than, and a
-	// duplicate of, the precise (ip, ja4) ban its HTTPS visit already earns.  The
-	// request was bounced, not served, so it must not feed the ban list.  With
-	// https_redirect off the operator has deliberately kept the plaintext port
-	// under inspection, so JA4-less honeypot bans still fire.  nil-safe (no
-	// exemption when unset).
-	httpsRedirectOn func() bool
-
 	// classifyCrawler: UA -> crawler tag (= one of classify.CrawlerTagOrder
 	// or "" when the UA is not a known crawler).  Wired by main via
 	// SetCrawlerClassifier(classify.LookupTag).  Set once at startup before
@@ -323,27 +307,15 @@ func (r *Reader) SetNameOffAddressCheck(f func(ua, ip string) bool) {
 	r.nameOffAddress = f
 }
 
-// SetHTTPSRedirectCheck: register the live nginx.https_redirect probe that
-// suppresses a honeypot auto-ban for a request nginx answered with a 301 (see
-// the httpsRedirectOn field).
-func (r *Reader) SetHTTPSRedirectCheck(f func() bool) {
-	if r == nil {
-		return
-	}
-	r.httpsRedirectOn = f
-}
-
 // honeypotBanAllowed reports whether an hp=1 line may create an auto-ban.
-// Both vetoes exist because the access-log path -- unlike forward-auth's
-// veto-pass -- sees only the URI match, never the decision that was taken.
+// The crawler veto exists because the access-log path -- unlike
+// forward-auth's veto-pass -- sees only the URI match, never the decision
+// that was taken.
 func (r *Reader) honeypotBanAllowed(p parsed) bool {
-	// The vetoes that read a field of the line first: the one that reads
-	// the User-Agent is the reader's dearest step, and a trip that bans
-	// nobody anyway does not have to pay for it.
-	if r.httpsRedirectOn != nil && r.httpsRedirectOn() && p.plaintext() {
-		return false // plaintext request we 301-ed: bounced, not served
-	}
-	if !TripBannable(p.sfs, p.sfd, p.rh) {
+	// The veto that reads fields of the line first: the one that reads the
+	// User-Agent is the reader's dearest step, and a trip that bans nobody
+	// anyway does not have to pay for it.
+	if !TripBannable(p.sfs, p.sfd, p.rh, p.plaintext()) {
 		return false
 	}
 	ua := p.uaClass
@@ -372,8 +344,8 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 }
 
 // TripBannable reports whether a honeypot trip may ban the client that made
-// it, from the request's Sec-Fetch-Site, Sec-Fetch-Dest and the host its
-// Referer names.  The trip itself is always answered as the trap says; the
+// it, from the request's Sec-Fetch-Site, Sec-Fetch-Dest, the host its
+// Referer names and whether it came over plain HTTP.  The trip itself is always answered as the trap says; the
 // question here is only whether the (address, fingerprint) behind it gets
 // the day-long ban.
 //
@@ -396,17 +368,32 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 // What is banned is a trip that says nothing of where it came from: no
 // Sec-Fetch-Site (anything but the four values a browser sends counts as no
 // header: forward-auth reads it raw, and nginx's map lets only those four
-// through), no Referer, and not a subresource -- a scanner's script.  A
-// browser that sends no Sec-Fetch-* headers -- an old one, or any on a site
-// without HTTPS, the only sites browsers send them to -- looks the same and
-// is banned as before.  A scanner that fakes a Referer or a browser's
-// headers, or drives a real browser, escapes the ban and still meets the
-// trap's answer on every trip; that trade is the right way round.
+// through), no Referer, and not a subresource -- a scanner's script.  An
+// old browser that sends no Sec-Fetch-* headers looks the same and is
+// banned as before.
+//
+// Nor is a request over plain HTTP (plaintext) ever banned.  Browsers send
+// Sec-Fetch-* only to an HTTPS destination, and a page can tell them to send
+// no Referer, so over plain HTTP a link someone was sent, an <img> on a
+// third party's page and a scanner all say nothing of where they came from:
+// the absence of the headers there is no evidence.  And a plaintext request
+// has no TLS fingerprint, so its ban held the whole address -- everyone
+// behind the visitor's NAT, for a day, HTTPS included.  A site with no HTTPS
+// at all therefore gets the trap's answer and no ban; a scanner that probes
+// both ports is banned by its HTTPS trip.
+//
+// A scanner that fakes a Referer or a browser's headers, sends
+// X-Forwarded-Proto: http to a site that trusts it, or drives a real
+// browser, escapes the ban and still meets the trap's answer on every trip;
+// that trade is the right way round.
 //
 // The automatic bans ask the same of every request they count
 // (autoban.Probe4xx): a dozen paths that are not there go on a page, or
 // behind a dozen links, as easily as one trap.
-func TripBannable(sfs, sfd, refHost string) bool {
+func TripBannable(sfs, sfd, refHost string, plaintext bool) bool {
+	if plaintext {
+		return false
+	}
 	switch sfs {
 	case "none", "same-origin", "same-site", "cross-site":
 		return false
@@ -1250,6 +1237,9 @@ type Request struct {
 	FetchSite string
 	FetchDest string
 	RefHost   string
+	// Plaintext: the request came over plain HTTP, where a browser says
+	// nothing of where a request came from (TripBannable).
+	Plaintext bool
 	// Monitor: the site is in monitor mode (nothing is enforced on it).
 	Monitor bool
 	// UA: the User-Agent, as logged.
@@ -1274,7 +1264,7 @@ func (p parsed) request() Request {
 		why = LetPreview
 	}
 	return Request{IP: p.ip, JA4: p.ja4, Site: p.site, Status: p.st, Path: p.lp, Why: why,
-		FetchSite: p.sfs, FetchDest: p.sfd, RefHost: p.rh, Monitor: p.observe, UA: p.ua}
+		FetchSite: p.sfs, FetchDest: p.sfd, RefHost: p.rh, Plaintext: p.plaintext(), Monitor: p.observe, UA: p.ua}
 }
 
 // onLine: called from the recv goroutine.  Just increments the
@@ -1291,8 +1281,8 @@ func (r *Reader) onLine(line string) {
 	if !ok {
 		return
 	}
-	// Honeypot ban -- subject to the vetoes in honeypotBanAllowed (rescued
-	// search/AI crawler; a plaintext request we answered with a 301).
+	// Honeypot ban -- subject to the vetoes in honeypotBanAllowed (a trip
+	// that may not ban: TripBannable; a rescued search/AI crawler).
 	if p.hp && r.onHoneypot != nil && p.ip != "" && r.honeypotBanAllowed(p) {
 		// The Host as logged: the trap's per-site rule is resolved by it.
 		r.onHoneypot(p.ip, p.ja4, p.hpuri, p.site, p.scheme)

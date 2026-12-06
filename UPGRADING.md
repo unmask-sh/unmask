@@ -109,6 +109,17 @@ render.
   `-out-dir` and `nginx.output_dir` names another, set `nginx.output_dir`
   to that directory: the render into it is the one that keeps the list up
   to date.
+- **A trap no longer bans a request over plain HTTP.**  A browser says
+  where a request came from (the Sec-Fetch-* headers) only to an HTTPS
+  site, so over plain HTTP a link somebody was sent, or an image on
+  somebody else's page, arrived saying as little as a scanner does -- and
+  the ban, with no TLS fingerprint to go by, held the visitor's whole
+  address.  Such a request now gets the trap's answer and no ban, whatever
+  "Redirect plaintext HTTP to HTTPS" says (`nginx.https_redirect`); the
+  automatic bans' rules do not count it either.  A scanner that also
+  probes over HTTPS is banned there as before.  A site with no HTTPS at
+  all gets the trap's answer and no ban.  There is no setting.  The daemon
+  alone makes this change: nginx needs no reload for it.
 
 ### 0.1.60
 

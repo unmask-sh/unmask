@@ -17,7 +17,8 @@ import (
 // (nginxlog.TripBannable, read off the request itself).  A trap URL behind a
 // link someone was sent -- opened from a mail or chat app, so the browser
 // says Sec-Fetch-Site: none -- is answered as the trap says and bans nobody,
-// as is a trip a page caused; a scanner's bare request is banned as before.
+// as is a trip a page caused and any over plain HTTP; a scanner's bare
+// request is banned as before.
 func TestForwardAuthTrapBansOnlyARequestThatSaysNothingOfWhereItCameFrom(t *testing.T) {
 	h := installedHandler(t)
 	h.BanMgr = ban.New(h.DB, filepath.Join(t.TempDir(), "ban.list"), time.Hour)
@@ -40,6 +41,10 @@ func TestForwardAuthTrapBansOnlyARequestThatSaysNothingOfWhereItCameFrom(t *test
 			"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}, false},
 		{"a Referer and no Sec-Fetch-*: an old browser on somebody's page", "203.0.113.14", map[string]string{
 			"Referer": "https://elsewhere.example/"}, false},
+		// Over plain HTTP a browser sends no Sec-Fetch-* at all, so a link
+		// opened there says as little as a scanner does.
+		{"a bare request over plain HTTP", "203.0.113.15", map[string]string{"X-Original-Scheme": "http"}, false},
+		{"a bare request over HTTPS", "203.0.113.16", map[string]string{"X-Original-Scheme": "https"}, true},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/unmask/api/check", nil)
 		r.Header.Set("X-Original-URI", "/trap-for-the-test")

@@ -176,7 +176,7 @@ func TestAHostOffTheDefinedListIsFiledUnderOther(t *testing.T) {
 	r.SetHoneypotCallback(func(ip, ja4, uri, site, scheme string) { trapSite = site })
 	r.onLine(lineWith("a.example", ""))
 	r.onLine(lineWith("b.example", ""))
-	r.onLine("<190>Oct  1 00:00:00 h nginx: 1759276800.000 site=b.example kind= fc=1 hp=1 ip=192.0.2.9 ja4=- hpuri=/wp-login.php ua=curl/8\n")
+	r.onLine("<190>Oct  1 00:00:00 h nginx: 1759276800.000 site=b.example kind= fc=1 hp=1 ip=192.0.2.9 ja4=t13d1516h2_8daaf6152771_02713d6af862 hpuri=/wp-login.php ua=curl/8\n")
 	sites := distinctSites(r)
 	if sites["a.example"] != 1 || sites[OtherSite] != 2 || sites["b.example"] != 0 {
 		t.Errorf("buckets %v, want a.example=1 and %s=2 with no b.example", sites, OtherSite)

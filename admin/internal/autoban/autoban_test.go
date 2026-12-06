@@ -231,6 +231,9 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 		{"a page's scripts", from("", "script", "", "/js/%d"), false, false},
 		{"a Referer and no Sec-Fetch-*: an old browser on somebody's page", from("", "", "elsewhere.example", "/q%d"), false, false},
 		{"a Referer and no Sec-Fetch-*, naming the site itself", from("", "", "shop.example.com", "/q%d"), false, false},
+		// Over plain HTTP a browser sends no Sec-Fetch-* at all: a link
+		// opened there, or a page's frames, say as little as a scanner.
+		{"a request over plain HTTP", func(q *nginxlog.Request, i int) { q.Plaintext = true; path("/q%d")(q, i) }, false, false},
 
 		// A browser that says nothing of what a request is for: the files a
 		// page is made of are still the page's.
