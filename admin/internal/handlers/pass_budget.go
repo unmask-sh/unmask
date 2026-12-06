@@ -478,7 +478,10 @@ func (h *Handler) countPass(ip, ja4, site, kind, id string) {
 // ObservePass is the access-log reader's report of a pass an address
 // presented for the first time in a day (nginxlog.Reader.SetPassObserver):
 // the budget's count from what the daemon saw rather than what the client
-// reported.  Runs on the reader's goroutine.
+// reported.  Once the reader's table of the day is full it reports a pass it
+// has no room to remember on every line that carries it; the budget's own
+// set counts a pass once however often it hears of it.  Runs on the
+// reader's goroutine.
 func (h *Handler) ObservePass(ip, ja4, site, kind, id string) {
 	h.countPass(ip, safeJA4(ja4), site, kind, id)
 }

@@ -300,3 +300,86 @@ func TestPassObserverHearsEachPassOnce(t *testing.T) {
 		}
 	}
 }
+
+// setPassBounds lowers the table's two bounds for one test.  No test of the
+// package runs in parallel, so the change is seen by this test alone.
+func setPassBounds(t *testing.T, buckets, ids int) {
+	t.Helper()
+	pb, pi := passBucketsMax, passIDsMax
+	passBucketsMax, passIDsMax = buckets, ids
+	t.Cleanup(func() { passBucketsMax, passIDsMax = pb, pi })
+}
+
+// TestPassObserverHearsAPassPastTheBucketBound: with the table at its bound
+// of addresses, a verified pass from an address without a bucket is still
+// reported -- on every line that carries it, since the table cannot remember
+// it -- and is not counted in the statistics.  Before, the table's bound was
+// also the pass budget's: once it was full the budget heard nothing of a new
+// address from the log for the rest of the day.
+func TestPassObserverHearsAPassPastTheBucketBound(t *testing.T) {
+	setPassBounds(t, 1, 100)
+	r, d := passReader(t)
+	var heard []string
+	r.SetPassObserver(func(ip, ja4, site, kind, id string) {
+		heard = append(heard, ip+" "+kind+" "+id)
+	})
+	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
+	r.bumpPassAt("s1", "s1.example", "203.0.113.9", "t13d_a", "ua", "", "0000000000000001", "pow", true, now)
+	// The table is full: the next address has no bucket and gets none.
+	r.bumpPassAt("s1", "s1.example", "203.0.113.10", "t13d_b", "ua", "", "0000000000000002", "pow", true, now)
+	r.bumpPassAt("s1", "s1.example", "203.0.113.10", "t13d_b", "ua", "", "0000000000000002", "pow", true, now)
+	// A value that verified for nobody is not reported, room or not.
+	r.bumpPassAt("s1", "s1.example", "203.0.113.10", "t13d_b", "ua", "junk", "", "pow", true, now)
+	want := []string{
+		"203.0.113.9 pow 0000000000000001",
+		"203.0.113.10 pow 0000000000000002",
+		"203.0.113.10 pow 0000000000000002",
+	}
+	if len(heard) != len(want) {
+		t.Fatalf("heard %q, want %q", heard, want)
+	}
+	for i := range want {
+		if heard[i] != want[i] {
+			t.Errorf("report %d = %q, want %q", i, heard[i], want[i])
+		}
+	}
+	r.flushOnce(true)
+	got, n := readPassRow(t, d, "s1")
+	if n != 1 || got.cookies != 1 || got.cnt != 1 {
+		t.Errorf("%d rows, cookies=%d cnt=%d; want only the first address's row, with its one pass and request", n, got.cookies, got.cnt)
+	}
+}
+
+// TestPassObserverHearsAPassPastThePassBound: with the table holding its
+// bound of passes, a new verified pass from an address that has a bucket is
+// still reported, and is not counted among the address's passes.
+func TestPassObserverHearsAPassPastThePassBound(t *testing.T) {
+	setPassBounds(t, 100, 1)
+	r, d := passReader(t)
+	var heard []string
+	r.SetPassObserver(func(ip, ja4, site, kind, id string) {
+		heard = append(heard, ip+" "+kind+" "+id)
+	})
+	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
+	r.bumpPassAt("s1", "s1.example", "203.0.113.9", "t13d_a", "ua", "", "0000000000000001", "pow", true, now)
+	// The pass the table holds is not news again.
+	r.bumpPassAt("s1", "s1.example", "203.0.113.9", "t13d_a", "ua", "", "0000000000000001", "pow", true, now)
+	r.bumpPassAt("s1", "s1.example", "203.0.113.9", "t13d_a", "ua", "", "0000000000000002", "captcha", true, now)
+	r.bumpPassAt("s1", "s1.example", "203.0.113.9", "t13d_a", "ua", "junk", "", "pow", true, now)
+	want := []string{
+		"203.0.113.9 pow 0000000000000001",
+		"203.0.113.9 captcha 0000000000000002",
+	}
+	if len(heard) != len(want) {
+		t.Fatalf("heard %q, want %q", heard, want)
+	}
+	for i := range want {
+		if heard[i] != want[i] {
+			t.Errorf("report %d = %q, want %q", i, heard[i], want[i])
+		}
+	}
+	r.flushOnce(true)
+	if got, _ := readPassRow(t, d, "s1"); got.cookies != 1 || got.cnt != 4 {
+		t.Errorf("cookies=%d cnt=%d; want the one pass the table held and all four requests", got.cookies, got.cnt)
+	}
+}

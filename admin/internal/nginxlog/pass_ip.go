@@ -72,15 +72,22 @@ type passEntry struct {
 	lastSeen                         int64
 }
 
-const (
-	// passBucketsMax bounds the (day, site, address) buckets, passIDsMax the
-	// passes held across them and passHoursMax the hourly counters.  Past a
-	// bound a new address, pass or hour is not counted rather than let the
-	// maps grow for as long as a flood lasts: the figures then fall short,
-	// never run past.
+// passBucketsMax bounds the (day, site, address) buckets, passIDsMax the
+// passes held across them and passHoursMax the hourly counters.  Past a bound
+// a new address, pass or hour is not counted rather than let the maps grow
+// for as long as a flood lasts: the figures then fall short, never run past.
+// The bounds are the statistics' and not the pass budget's: a verified pass
+// the table has no room for is still reported to the observer (on every line
+// that carries it, since the table cannot remember it), and the budget keeps
+// its own set and bounds.  The first two are variables so a test can reach
+// them without filling the maps.
+var (
 	passBucketsMax = 200000
 	passIDsMax     = 500000
-	passHoursMax   = 500000
+)
+
+const (
+	passHoursMax = 500000
 	// passJA4Max bounds the fingerprints kept per address and day: past it
 	// the count has said what it has to say (a shared address).
 	passJA4Max = 256
@@ -108,14 +115,16 @@ func (r *Reader) SetPassMatcher(f func(value, ip, host string) string) {
 }
 
 // SetPassObserver installs the function told of every pass the log shows an
-// address using for the first time in a day: the address, the line's
-// fingerprint, the bucket's site, the kind as logged ("pow" / "captcha" /
-// ...) and the pass's name from the matcher.  Only a pass the matcher
-// verified is reported -- a value that verified for nobody is counted in the
-// bucket (never fewer passes than there were) but is nobody's to answer for.
-// The pass budget reads these (handlers.Handler.ObservePass): the passes an
-// address presents are what the daemon sees of a client that never reports
-// its solves.  nil-safe.
+// address using for the first time in a day -- and, once the day's table is
+// at one of its bounds, of every line carrying a pass the table has no room
+// to remember, so the observer must count a pass once however often it is
+// told of it.  It is given the address, the line's fingerprint, the bucket's
+// site, the kind as logged ("pow" / "captcha" / ...) and the pass's name
+// from the matcher.  Only a pass the matcher verified is reported -- a value
+// that verified for nobody is counted in the bucket (never fewer passes than
+// there were) but is nobody's to answer for.  The pass budget reads these
+// (handlers.Handler.ObservePass): the passes an address presents are what
+// the daemon sees of a client that never reports its solves.  nil-safe.
 func (r *Reader) SetPassObserver(f func(ip, ja4, site, kind, id string)) {
 	if r == nil {
 		return
@@ -155,15 +164,23 @@ func (r *Reader) bumpPassAt(site, host, ip, ja4, ua, bv, bvid, kind string, judg
 	ua = fitColumn(ua, cookieIPUAMax)
 	ja4 = fitColumn(ja4, passJA4Width)
 	// The observer hears of a pass's first sight on its own, after the lock
-	// is dropped: it may place a ban, which is no work for the lock.
-	if r.bumpPassLocked(site, ip, ja4, ua, id, judged, now) && verified && observe != nil {
+	// is dropped: it may place a ban, which is no work for the lock.  It also
+	// hears of a pass the table had no room for: the table's bounds are the
+	// statistics', and the log is the budget's only sight of a client that
+	// mints its passes and never reports a solve -- a full table must not
+	// hide such a client from the budget for the rest of the day.
+	fresh, noRoom := r.bumpPassLocked(site, ip, ja4, ua, id, judged, now)
+	if (fresh || noRoom) && verified && observe != nil {
 		observe(ip, ja4, site, kind, name)
 	}
 }
 
-// bumpPassLocked is bumpPassAt's write into the bucket; true when id is a
-// pass the address had not presented yet today.
-func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool, now time.Time) (fresh bool) {
+// bumpPassLocked is bumpPassAt's write into the bucket.  fresh: id is a pass
+// the address had not presented yet today, now recorded.  noRoom: the table
+// could not remember id -- the address has no bucket and the table is at
+// passBucketsMax, or id is not in the bucket and the table holds passIDsMax
+// passes -- so whether it was seen before is unknown.
+func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool, now time.Time) (fresh, noRoom bool) {
 	ts := now.Unix()
 	key := passKey{day: ts / 86400, site: site, ip: ip}
 	r.mu.Lock()
@@ -177,7 +194,7 @@ func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool
 	b := r.passBuckets[key]
 	if b == nil {
 		if len(r.passBuckets) >= passBucketsMax {
-			return false
+			return false, true
 		}
 		b = &passBucket{ids: map[uint64]struct{}{}, ja4s: map[string]struct{}{}}
 		// A new key is kept: its strings get memory of their own, off the
@@ -185,10 +202,14 @@ func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool
 		key.site, key.ip = strings.Clone(site), strings.Clone(ip)
 		r.passBuckets[key] = b
 	}
-	if _, seen := b.ids[id]; !seen && r.passIDs < passIDsMax {
-		b.ids[id] = struct{}{}
-		r.passIDs++
-		fresh = true
+	if _, seen := b.ids[id]; !seen {
+		if r.passIDs < passIDsMax {
+			b.ids[id] = struct{}{}
+			r.passIDs++
+			fresh = true
+		} else {
+			noRoom = true
+		}
 	}
 	if ja4 != "" {
 		if _, seen := b.ja4s[ja4]; !seen && len(b.ja4s) < passJA4Max {
@@ -212,7 +233,7 @@ func (r *Reader) bumpPassLocked(site, ip, ja4, ua string, id uint64, judged bool
 	b.ua = keepOwn(b.ua, ua)
 	b.lastSeen = ts
 	b.dirty = true
-	return fresh
+	return fresh, noRoom
 }
 
 // collectPassLocked takes what the buckets have to write (the caller holds
