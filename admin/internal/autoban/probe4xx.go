@@ -194,6 +194,13 @@ func probeClientCounts(r nginxlog.Request, named bool) bool {
 // staticExt: the extensions of the files a page is made of.  A request with
 // no Sec-Fetch-Dest (an old browser, a plain-HTTP page) for one of these is
 // taken for the page's own.
+//
+// A streaming video is made of playlists (m3u8, mpd), segments (ts, m4s,
+// aac) and subtitles (vtt), and a player that meets an expired or removed
+// one asks for a dozen in a row: as many different 4xx paths as a scanner's.
+// The encryption key such a playlist names is left out on purpose: a key
+// file is what a scanner asks for (server.key and its kind), and a player
+// asks for one key, not a dozen.
 var staticExt = map[string]bool{
 	"css": true, "js": true, "mjs": true, "map": true,
 	"png": true, "jpg": true, "jpeg": true, "gif": true, "webp": true, "avif": true,
@@ -201,6 +208,7 @@ var staticExt = map[string]bool{
 	"woff": true, "woff2": true, "ttf": true, "otf": true, "eot": true,
 	"mp3": true, "mp4": true, "m4a": true, "m4v": true, "webm": true, "ogg": true,
 	"wav": true, "mov": true, "webmanifest": true,
+	"m3u8": true, "mpd": true, "ts": true, "m4s": true, "aac": true, "vtt": true,
 }
 
 // everyonesPaths: what clients ask any site for, whether it has them or not

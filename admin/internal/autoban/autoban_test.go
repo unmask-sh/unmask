@@ -270,6 +270,11 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 		{"missing images, no Sec-Fetch-Dest", path("/img/bg%d.PNG"), false, false},
 		{"missing styles, no Sec-Fetch-Dest", path("/css/t%d.css"), false, false},
 		{"missing fonts, no Sec-Fetch-Dest", path("/f/%d.woff2"), false, false},
+		// A player that meets an expired or removed stream asks for its
+		// playlists, segments and subtitles one after another.
+		{"a stream's playlists and segments, no Sec-Fetch-Dest", func(q *nginxlog.Request, i int) {
+			q.Path = fmt.Sprintf("/v/%d/%s", i, []string{"index.m3u8", "seg.ts", "chunk.m4s", "manifest.mpd", "en.vtt", "audio.AAC"}[i%6])
+		}, false, false},
 		{"what every client asks a site for", func(q *nginxlog.Request, i int) {
 			q.Path = []string{"/robots.txt", "/favicon.ico", "/sitemap.xml", "/ads.txt", "/app-ads.txt", "/humans.txt",
 				"/apple-app-site-association", "/browserconfig.xml", "/manifest.json", "/.well-known/security.txt",
@@ -279,6 +284,7 @@ func TestProbeCountsOnlyWhatAScannerSends(t *testing.T) {
 		{"dot files", path("/.env.%d"), true, false},
 		{"backups", path("/backup%d.sql"), true, false},
 		{"archives", path("/site%d.zip"), true, false},
+		{"key files", path("/ssl/server%d.key"), true, false},
 		{"a path that ends in a dot", path("/q%d."), true, false},
 	} {
 		r := newRig(t, settings.AutoBanObserve)
