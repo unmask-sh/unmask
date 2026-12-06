@@ -42,6 +42,22 @@
 # / $ja4_verdict / ...).  X-Unmask-Conn-Peer is the Apache forward-auth LB-gate
 # input; nginx gates the JA4 at the edge instead, so it is stripped here so a
 # client can never inject it.
+#
+# Module-only headers.  The daemon also reads headers that only the nginx
+# module's rendered server.inc sets, and takes them as nginx's word: the key
+# a pass is bound to (X-Unmask-Bind-Key), the custom rule that decided the
+# request and its chain (X-Unmask-Rule, -Rule-Action, -Rule-Rate-Action),
+# what the gate asks for (X-Unmask-Needs-Captcha, X-Unmask-Pow-Difficulty),
+# how the request got through (X-Unmask-Named-Rescue, X-Unmask-Local-Port,
+# X-UA-TLS-Mismatch), and a fingerprint under an older name
+# (X-Original-JA4).  Nothing on this path sets them, and nginx forwards
+# what a client sent unless a proxy_set_header says otherwise, so every
+# location that hands a visitor's request to the daemon blanks them: a
+# client that names its own bind key is given a pass for an address it
+# chose, one that names a rule's chain picks its own challenge, and one
+# that names a fingerprint is judged by it -- which lets through, on two
+# header lines, what the daemon lets through on a User-Agent and a TLS
+# fingerprint together.
 
 # /unmask/admin/  — admin UI / dashboard.  The allow list is rendered from
 #                   config.yml's admin_allow_from; here we default to
@@ -58,6 +74,9 @@ location ^~ /unmask/admin/ {
     proxy_pass        http://unmask_daemon;
     proxy_set_header  Host          $host;
     proxy_set_header  X-Real-IP     $remote_addr;
+    # admin_allowed_hosts is matched on X-Forwarded-Host when the daemon's
+    # peer is this nginx: it is nginx's $host, not what the client wrote.
+    proxy_set_header  X-Forwarded-Host $host;
     # Verdict-header strip: a visitor could otherwise send X-JA4-Verdict /
     # X-Unmask-Site etc. itself and have the daemon record a forged verdict /
     # honeypot hit / site identity (audit integrity).  These are blanked and
@@ -73,6 +92,17 @@ location ^~ /unmask/admin/ {
     proxy_set_header  X-Protected-Mode "";
     proxy_set_header  X-Banned         "";
     proxy_set_header  X-Unmask-Site    "";
+    # Module-only headers (see the file header): a visitor's own are dropped.
+    proxy_set_header  X-Unmask-Bind-Key "";
+    proxy_set_header  X-Unmask-Rule "";
+    proxy_set_header  X-Unmask-Rule-Action "";
+    proxy_set_header  X-Unmask-Rule-Rate-Action "";
+    proxy_set_header  X-Unmask-Needs-Captcha "";
+    proxy_set_header  X-Unmask-Named-Rescue "";
+    proxy_set_header  X-Unmask-Local-Port "";
+    proxy_set_header  X-Unmask-Pow-Difficulty "";
+    proxy_set_header  X-UA-TLS-Mismatch "";
+    proxy_set_header  X-Original-JA4 "";
     proxy_set_header  X-Original-Host  $host;
     proxy_set_header  X-Original-URI   $request_uri;
     proxy_set_header  X-Original-IP    $remote_addr;
@@ -107,6 +137,17 @@ location ^~ /unmask/challenge/ {
     proxy_set_header  X-Protected-Mode "";
     proxy_set_header  X-Banned         "";
     proxy_set_header  X-Unmask-Site    "";
+    # Module-only headers (see the file header): a visitor's own are dropped.
+    proxy_set_header  X-Unmask-Bind-Key "";
+    proxy_set_header  X-Unmask-Rule "";
+    proxy_set_header  X-Unmask-Rule-Action "";
+    proxy_set_header  X-Unmask-Rule-Rate-Action "";
+    proxy_set_header  X-Unmask-Needs-Captcha "";
+    proxy_set_header  X-Unmask-Named-Rescue "";
+    proxy_set_header  X-Unmask-Local-Port "";
+    proxy_set_header  X-Unmask-Pow-Difficulty "";
+    proxy_set_header  X-UA-TLS-Mismatch "";
+    proxy_set_header  X-Original-JA4 "";
     proxy_set_header  X-Original-Host  $host;
     proxy_set_header  X-Original-URI   $request_uri;
     proxy_set_header  X-Original-IP    $remote_addr;
@@ -144,6 +185,17 @@ location ^~ /unmask/api/ {
     proxy_set_header  X-Protected-Mode "";
     proxy_set_header  X-Banned         "";
     proxy_set_header  X-Unmask-Site    "";
+    # Module-only headers (see the file header): a visitor's own are dropped.
+    proxy_set_header  X-Unmask-Bind-Key "";
+    proxy_set_header  X-Unmask-Rule "";
+    proxy_set_header  X-Unmask-Rule-Action "";
+    proxy_set_header  X-Unmask-Rule-Rate-Action "";
+    proxy_set_header  X-Unmask-Needs-Captcha "";
+    proxy_set_header  X-Unmask-Named-Rescue "";
+    proxy_set_header  X-Unmask-Local-Port "";
+    proxy_set_header  X-Unmask-Pow-Difficulty "";
+    proxy_set_header  X-UA-TLS-Mismatch "";
+    proxy_set_header  X-Original-JA4 "";
     proxy_set_header  X-Original-Host  $host;
     proxy_set_header  X-Original-URI   $request_uri;
     proxy_set_header  X-Original-IP    $remote_addr;
@@ -174,6 +226,17 @@ location ^~ /unmask/_rl/ {
     proxy_set_header  X-Protected-Mode "";
     proxy_set_header  X-Banned         "";
     proxy_set_header  X-Unmask-Site    "";
+    # Module-only headers (see the file header): a visitor's own are dropped.
+    proxy_set_header  X-Unmask-Bind-Key "";
+    proxy_set_header  X-Unmask-Rule "";
+    proxy_set_header  X-Unmask-Rule-Action "";
+    proxy_set_header  X-Unmask-Rule-Rate-Action "";
+    proxy_set_header  X-Unmask-Needs-Captcha "";
+    proxy_set_header  X-Unmask-Named-Rescue "";
+    proxy_set_header  X-Unmask-Local-Port "";
+    proxy_set_header  X-Unmask-Pow-Difficulty "";
+    proxy_set_header  X-UA-TLS-Mismatch "";
+    proxy_set_header  X-Original-JA4 "";
     proxy_set_header  X-Original-Host  $host;
     proxy_set_header  X-Original-URI   $request_uri;
     proxy_set_header  X-Original-IP    $remote_addr;
@@ -236,6 +299,17 @@ location ^~ /unmask/test/ {
     proxy_set_header  X-Protected-Mode "";
     proxy_set_header  X-Banned         "";
     proxy_set_header  X-Unmask-Site    "";
+    # Module-only headers (see the file header): a visitor's own are dropped.
+    proxy_set_header  X-Unmask-Bind-Key "";
+    proxy_set_header  X-Unmask-Rule "";
+    proxy_set_header  X-Unmask-Rule-Action "";
+    proxy_set_header  X-Unmask-Rule-Rate-Action "";
+    proxy_set_header  X-Unmask-Needs-Captcha "";
+    proxy_set_header  X-Unmask-Named-Rescue "";
+    proxy_set_header  X-Unmask-Local-Port "";
+    proxy_set_header  X-Unmask-Pow-Difficulty "";
+    proxy_set_header  X-UA-TLS-Mismatch "";
+    proxy_set_header  X-Original-JA4 "";
     proxy_set_header  X-Original-Host  $host;
     proxy_set_header  X-Original-URI   $request_uri;
     proxy_set_header  X-Original-IP    $remote_addr;
@@ -271,6 +345,17 @@ location = /_unmask/check {
     proxy_set_header X-Protected-Mode "";
     proxy_set_header X-Banned         "";
     proxy_set_header X-Unmask-Site    "";
+    # Module-only headers (see the file header): a visitor's own are dropped.
+    proxy_set_header X-Unmask-Bind-Key "";
+    proxy_set_header X-Unmask-Rule "";
+    proxy_set_header X-Unmask-Rule-Action "";
+    proxy_set_header X-Unmask-Rule-Rate-Action "";
+    proxy_set_header X-Unmask-Needs-Captcha "";
+    proxy_set_header X-Unmask-Named-Rescue "";
+    proxy_set_header X-Unmask-Local-Port "";
+    proxy_set_header X-Unmask-Pow-Difficulty "";
+    proxy_set_header X-UA-TLS-Mismatch "";
+    proxy_set_header X-Original-JA4 "";
     proxy_connect_timeout 1s;
     proxy_read_timeout    2s;
     proxy_send_timeout    1s;
@@ -318,6 +403,17 @@ location @unmask_blocked {
     proxy_set_header  X-Header-Mismatch "";
     proxy_set_header  X-Protected-Mode "";
     proxy_set_header  X-Unmask-Site    "";
+    # Module-only headers (see the file header): a visitor's own are dropped.
+    proxy_set_header  X-Unmask-Bind-Key "";
+    proxy_set_header  X-Unmask-Rule "";
+    proxy_set_header  X-Unmask-Rule-Action "";
+    proxy_set_header  X-Unmask-Rule-Rate-Action "";
+    proxy_set_header  X-Unmask-Needs-Captcha "";
+    proxy_set_header  X-Unmask-Named-Rescue "";
+    proxy_set_header  X-Unmask-Local-Port "";
+    proxy_set_header  X-Unmask-Pow-Difficulty "";
+    proxy_set_header  X-UA-TLS-Mismatch "";
+    proxy_set_header  X-Original-JA4 "";
     proxy_intercept_errors on;
     error_page 502 503 504 = @unmask_blocked_down;
 }
