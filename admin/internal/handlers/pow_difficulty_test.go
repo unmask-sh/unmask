@@ -129,6 +129,7 @@ func TestANamedDifficultyLowersNoCheckOfTheDaemons(t *testing.T) {
 
 	// The credential a re-bind turns into a pass.
 	req = named(httptest.NewRequest(http.MethodPost, "https://example.com/unmask/api/bvj", nil))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Real-IP", key)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0")
 	req.Header.Set("X-Client-JA4", "t13d1717h2_5b57614c22b0_3cbfd9057e0d")
@@ -143,6 +144,7 @@ func TestANamedDifficultyLowersNoCheckOfTheDaemons(t *testing.T) {
 	// The same client with a proof the configured difficulty accepts is given one.
 	full := lowProof(t, h, key, host, issued, 16, 64)
 	req = httptest.NewRequest(http.MethodPost, "https://example.com/unmask/api/bvj", nil)
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Real-IP", key)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0")
 	req.Header.Set("X-Client-JA4", "t13d1717h2_5b57614c22b0_3cbfd9057e0d")

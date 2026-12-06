@@ -44,6 +44,7 @@ func TestOneSolveHasOneLineage(t *testing.T) {
 	post := func(bv, agent string) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "https://"+host+"/unmask/api/bvj", nil)
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Real-IP", home)
 		req.Header.Set("User-Agent", agent)
 		req.Header.Set("X-Client-JA4", ja4)
@@ -141,6 +142,7 @@ func TestVerifyAndBVJNameOneLineage(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/unmask/api/bvj", nil)
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Real-IP", ip)
 	req.RemoteAddr = ip + ":40000"
 	req.AddCookie(&http.Cookie{Name: "_bv", Value: bv})

@@ -88,6 +88,7 @@ func TestIssueBVJ_BindKey(t *testing.T) {
 	})
 	post := func(bv, key string) (*httptest.ResponseRecorder, string) {
 		req := httptest.NewRequest(http.MethodPost, "https://example.com/unmask/api/bvj", nil)
+		req.Header.Set("Content-Type", "application/json")
 		req.Host = host
 		req.Header.Set("X-Real-IP", addr)
 		req.Header.Set("User-Agent", ua)

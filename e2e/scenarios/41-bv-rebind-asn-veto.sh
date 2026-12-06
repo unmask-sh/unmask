@@ -46,7 +46,7 @@ solve_bv() {
 bvA=$(solve_bv "$IP_SOLVE")
 [ -n "$bvA" ] || { log_fail "PoW solve on IP_SOLVE produced no _bv"; exit 1; }
 hdrs=$(curl -sk -D - -o /dev/null -X POST -A "$UA_SOLVER" -H "X-Forwarded-For: $IP_SOLVE" \
-    -H "Cookie: _bv=$bvA" "${BASE_URL}/unmask/api/bvj")
+    -H "Cookie: _bv=$bvA" -H "Content-Type: application/json" "${BASE_URL}/unmask/api/bvj")
 bvj=$(printf '%s' "$hdrs" | sed -n 's/^[Ss]et-[Cc]ookie: _bvj=\([^;]*\).*/\1/p' | head -1)
 [ -n "$bvj" ] || { log_fail "/api/bvj returned no _bvj cookie"; exit 1; }
 log "solve_asn=64500 _bvj=$bvj"

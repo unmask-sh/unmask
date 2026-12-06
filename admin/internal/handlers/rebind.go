@@ -210,6 +210,9 @@ func strongerGrade(a, b string) string {
 // inside a relay failed here, and its holder had no _bvj to rebind with when
 // the relay moved it to another range or the visitor left the relay.
 func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
+	if !pagePOST(w, r) {
+		return
+	}
 	cfg := h.cfg()
 	if !cfg.Rebind.RebindEnabled() {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": 0, "skip": "disabled"})

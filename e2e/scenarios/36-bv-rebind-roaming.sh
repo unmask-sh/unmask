@@ -61,14 +61,14 @@ bvA=$(solve_bv "$IP_A")
 [ -n "$bvA" ] || { log_fail "PoW solve on IP-A produced no _bv"; exit 1; }
 
 hdrs=$(curl -sk -D - -o /dev/null -X POST -A "$UA_SOLVER" -H "X-Forwarded-For: $IP_A" \
-    -H "Cookie: _bv=$bvA" "${BASE_URL}/unmask/api/bvj")
+    -H "Cookie: _bv=$bvA" -H "Content-Type: application/json" "${BASE_URL}/unmask/api/bvj")
 bvj=$(printf '%s' "$hdrs" | sed -n 's/^[Ss]et-[Cc]ookie: _bvj=\([^;]*\).*/\1/p' | head -1)
 [ -n "$bvj" ] || { log_fail "/api/bvj returned no _bvj cookie"; exit 1; }
 log "IP-A _bvj=$bvj"
 
 # 1b. Without a valid _bv the endpoint must refuse.
 assert_eq 403 "$(curl -sk -o /dev/null -w '%{http_code}' -X POST -A "$UA_SOLVER" \
-    -H "X-Forwarded-For: $IP_A" "${BASE_URL}/unmask/api/bvj")" \
+    -H "X-Forwarded-For: $IP_A" -H "Content-Type: application/json" "${BASE_URL}/unmask/api/bvj")" \
     "/api/bvj without a valid _bv is refused (403)"
 
 # rebind_resp <ip> <ua> -> dumps headers of a forceReason=none challenged GET
@@ -116,7 +116,7 @@ printf '%s' "$resp" | grep -qi '^x-unmask-mode: rebind' \
 # 5. /api/bvj must refuse to mint a fresh lineage off the REBOUND entry
 #    (only a real solve buys a fresh rebind budget).
 body=$(curl -sk -X POST -A "$UA_SOLVER" -H "X-Forwarded-For: $IP_B" \
-    -H "Cookie: _bv=$entryB" "${BASE_URL}/unmask/api/bvj")
+    -H "Cookie: _bv=$entryB" -H "Content-Type: application/json" "${BASE_URL}/unmask/api/bvj")
 printf '%s' "$body" | grep -q 'rebound_entry' \
     && log_pass "/api/bvj refuses a fresh lineage off a rebound entry" \
     || log_fail "expected skip=rebound_entry, got: $body"

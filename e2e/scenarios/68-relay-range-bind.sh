@@ -138,7 +138,7 @@ fi
 # below is reached with the same fingerprint.
 bvj_for() {
     curl -sk -D - -o /dev/null -X POST -A "$UA_CURL" -H "X-Forwarded-For: $1" \
-        -H "Cookie: _bv=$2" "${BASE_URL}/unmask/api/bvj" \
+        -H "Cookie: _bv=$2" -H "Content-Type: application/json" "${BASE_URL}/unmask/api/bvj" \
         | sed -n 's/^[Ss]et-[Cc]ookie: _bvj=\([^;]*\).*/\1/p' | head -1
 }
 

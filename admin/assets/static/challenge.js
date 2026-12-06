@@ -1960,9 +1960,11 @@
   // gates it on the _bv we just set, so this must run after the cookie write.
   // keepalive lets the Set-Cookie land even if the redirect below wins the
   // race; failures are non-fatal (the next network change re-challenges as
-  // before, same as without the feature).
+  // before, same as without the feature).  The body is named JSON like every
+  // other post of this page: the daemon refuses any other type, the kind of
+  // POST another site's page can make a browser send.
   if (_bv_set_ok) {
-    try { fetch(API_BASE + '/bvj', { method:'POST', keepalive:true }).catch(function(){}); } catch (_) {}
+    try { fetch(API_BASE + '/bvj', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', keepalive:true }).catch(function(){}); } catch (_) {}
   }
 
   // If the cookie can't be written, reloading won't help, so show an error and give up.

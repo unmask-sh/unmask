@@ -136,6 +136,7 @@ func TestIssueBVJDatesTheCredentialFromTheSolve(t *testing.T) {
 	h := expiryHandler(t, settings.ChallengeValues{PowDifficulty: bvjTestDifficulty})
 	post := func(bv, bvj, ua string) string {
 		req := httptest.NewRequest(http.MethodPost, "https://example.com/unmask/api/bvj", nil)
+		req.Header.Set("Content-Type", "application/json")
 		req.Host = expiryHost
 		req.Header.Set("X-Real-IP", expiryAddr)
 		req.Header.Set("User-Agent", ua)

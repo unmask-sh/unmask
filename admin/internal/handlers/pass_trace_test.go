@@ -187,6 +187,7 @@ func TestBVJIssueRecordsAPassTheBeaconMissed(t *testing.T) {
 	const ip, host = "198.51.100.31", "example.com"
 	post := func(bv string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "https://"+host+"/unmask/api/bvj", nil)
+		r.Header.Set("Content-Type", "application/json")
 		r.Host = host
 		r.Header.Set("X-Real-IP", ip)
 		r.Header.Set("User-Agent", "Mozilla/5.0 test")

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -3124,12 +3125,39 @@ func (h *Handler) ServeFlag(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
+// pagePOST refuses, before anything is counted or written, a POST to one of
+// the challenge page's own endpoints (/api/verify, /api/debug, /api/bvj)
+// that the page did not send.  The page always names its body
+// application/json -- sendBeacon with a typed Blob, fetch with the header --
+// and a body of that type is one another site's page cannot have a browser
+// send without a CORS preflight, which the daemon never answers.  A form-safe
+// type (text/plain, a form, none at all) is what another site's page sends,
+// in the visitor's name: the answer's per-address budget spent for the
+// visitor, beacon rows written under the visitor's address.  A browser that
+// says the request is cross-site is refused outright; same-site is left in,
+// for a challenge served on one name of a site and answered on another.
+// The answer is false when the request was refused.
+func pagePOST(w http.ResponseWriter, r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "cross_site"})
+		return false
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]any{"ok": 0, "error": "content_type"})
+		return false
+	}
+	return true
+}
+
 // VerifyJSON: POST {base}/api/verify
 //
 // Received payload:
 //   - New scheme (behavioral):  { token, sig: { mouseTrail, ... } }
 //   - Old scheme (math sum):    { token, answer }
 func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
+	if !pagePOST(w, r) {
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64*1024))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "read"})
@@ -3171,11 +3199,22 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// A per-address budget, the question's (CaptchaNew): an address answers
 	// this many times in five minutes, whichever path.  Every other endpoint
 	// the page talks to had one; this one, where a fabricated signal is
-	// scored, took as many tries as a script cared to send.
+	// scored, took as many tries as a script cared to send.  What it bounds
+	// is answers tried against a page the client really loaded -- a ct that
+	// checks out is not spent by a wrong answer, so without the budget one
+	// page load took any number of tries -- and the provider's siteverify
+	// calls.  So it is taken once the ct has checked out (or, on the
+	// provider path, which carries no ct, just before the call): taken
+	// first, a request with no page behind it spent the address's budget,
+	// and a few such requests kept everyone behind that address from
+	// answering at all.
 	now := time.Now()
-	if limit := h.cfg().Challenge.Resolve(site).DebugRateLimitPer5Min; !h.passTrace.takeQuiet("verify|"+limitAddr(ip), limit, now) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
-		return
+	takeBudget := func() bool {
+		if limit := h.cfg().Challenge.Resolve(site).DebugRateLimitPer5Min; !h.passTrace.takeQuiet("verify|"+limitAddr(ip), limit, now) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
+			return false
+		}
+		return true
 	}
 	// Same authorized preview override as ServeChallenge: a site-scoped page
 	// (/test/site/{site}/) routes its verify to /api/{site}/verify, which must
@@ -3203,6 +3242,9 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	if cc := ch.CaptchaProvider; captchaInjectJSON(cc) != "null" {
 		if payload.ProviderToken == "" {
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "provider_required", "provider": cc.Provider})
+			return
+		}
+		if !takeBudget() {
 			return
 		}
 		secret := captchaSecretFor(cc)
@@ -3251,6 +3293,9 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		claims, ok := captcha.VerifyToken(payload.Ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds, bindKey, host, reqJA4)
 		if !ok {
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
+			return
+		}
+		if !takeBudget() {
 			return
 		}
 		// What the page's chain owed before this CAPTCHA, and what clearing
@@ -3332,6 +3377,9 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	claims, ok := captcha.VerifyToken(payload.Ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds, bindKey, host, reqJA4)
 	if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
+		return
+	}
+	if !takeBudget() {
 		return
 	}
 	// The chain's terms, as on the behavioral path: the arithmetic is the
@@ -3429,6 +3477,9 @@ func (h *Handler) CaptchaNew(w http.ResponseWriter, r *http.Request) {
 
 // DebugBeacon: POST {base}/api/debug — JS inside the challenge HTML sends phase beacons here.
 func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
+	if !pagePOST(w, r) {
+		return
+	}
 	site := siteFromRequest(r, h.snapshotSettings())
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16*1024))
 	if err != nil {

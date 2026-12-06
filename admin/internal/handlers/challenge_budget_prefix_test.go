@@ -64,9 +64,13 @@ func TestBeaconBudgetCountsTheIPv6Prefix(t *testing.T) {
 // same kind of per-address budget, and fold the same way.
 func TestVerifyBudgetCountsTheIPv6Prefix(t *testing.T) {
 	h := passTraceHandler(t)
+	// Each answer carries a page's token bound to its own address: the
+	// budget is taken only once the token checks out, so a wrong sum under
+	// it is what spends one.
 	verify := func(ip string) int {
+		ct := agedCTFor(h.cfg().Secret.CaptchaSecretBase, ip, "example.com", settings.RateChallengeCaptchaOnly)
 		r := httptest.NewRequest(http.MethodPost, "https://example.com/unmask/api/verify",
-			strings.NewReader(`{"ct":"x","answer":"1"}`))
+			strings.NewReader(`{"ct":"`+ct+`","token":"t","answer":"1"}`))
 		r.Host = "example.com"
 		r.Header.Set("X-Real-IP", ip)
 		r.Header.Set("Content-Type", "application/json")
