@@ -33,6 +33,19 @@ body{margin:0}
       if (u.origin === location.origin) to = u.origin + u.pathname + u.search;
     } catch (e) {}
   }
+  var str = function (v) { return typeof v === 'string' && v.length < 300 && !/url\(/i.test(v) ? v : ''; };
+  var px = function (v) { return (isFinite(v) ? Math.round(v) : 0) + 'px'; };
+  // The type properties a line may carry: the list challenge.js reads.
+  var TEXT = ['color', 'fontSize', 'lineHeight', 'fontWeight', 'fontStyle', 'fontFamily',
+              'letterSpacing', 'textAlign', 'textTransform', 'whiteSpace', 'wordBreak',
+              'overflowWrap', 'lineBreak', 'textWrap', 'direction'];
+  var type = function (s, st) {
+    if (!st || typeof st !== 'object') return;
+    for (var j = 0; j < TEXT.length; j++) {
+      if (typeof st[TEXT[j]] === 'string') s[TEXT[j]] = str(st[TEXT[j]]);
+    }
+  };
+  var drawn = []; // what paint put on the page: { el, p }
   try { paint(mark && mark.look); } catch (e) {}
   var back = !!mark && Date.now() - mark.t < 60000;
   // The Navigation API lists the same-origin entries around this one, so the
@@ -47,7 +60,147 @@ body{margin:0}
       back = !!pu && pu.origin === location.origin && pu.origin + pu.pathname + pu.search === to;
     }
   } catch (e) {}
-  if (back) history.back(); else location.replace(to);
+
+  // The page behind the step back can be a file.  The browser hands it to
+  // its downloads and this page stays, with the look of a page that is
+  // loading, and nothing tells it so (challenge.js showStayed has the whole
+  // account).  Still here after five seconds, it puts the challenge page's
+  // notice for that case under the loading line, and offers the page before
+  // the check and the same address once more.  The spinner and the loading
+  // line stay: a slow page is still on its way then, and takes this one's
+  // place when it comes.
+  //
+  // Once it has said so, it does not leave on its own again: a reload, or a
+  // return to this entry through history, would step back to the file's
+  // entry and fetch the file each time.  mark.stayed keeps that, and with it
+  // how far back the page before the check is (2 after a step back: the
+  // arrival entry is in between).  Nothing is loading then (sure): the
+  // spinner stops and the notice takes the loading line's place.
+  var stay = mark && mark.stay && typeof mark.stay === 'object' ? mark.stay : null;
+  var timer = 0, shown = false;
+  var watch = function (n) {
+    if (timer) clearTimeout(timer);
+    if (stay) timer = setTimeout(function () { timer = 0; try { stayed(n, false); } catch (e) {} }, 5000);
+  };
+  var how = '';
+  try { how = performance.getEntriesByType('navigation')[0].type; } catch (e) {}
+  var held = stay ? (mark.stayed === 1 || mark.stayed === 2 ? mark.stayed : (how === 'reload' ? (back ? 2 : 1) : 0)) : 0;
+  if (held) {
+    try { stayed(held, true); } catch (e) { location.replace(to); }
+  } else {
+    if (back) history.back(); else location.replace(to);
+    watch(back ? 2 : 1);
+  }
+  addEventListener('pagehide', function () { if (timer) { clearTimeout(timer); timer = 0; } });
+  // Brought back from the back/forward cache by the Forward button: step back
+  // again, to the page.
+  addEventListener('pageshow', function (e) {
+    if (e.persisted && !shown) { history.back(); watch(2); }
+  });
+
+  function stayed(n, sure) {
+    shown = true;
+    try { mark.stayed = n; sessionStorage.setItem('unmask_back', JSON.stringify(mark)); } catch (e) {}
+    var say = function (v, d) { return typeof v === 'string' && v ? v.slice(0, 300) : d; };
+    var line = null, i;
+    for (i = 0; i < drawn.length; i++) {
+      var k = drawn[i].p.k;
+      // Hidden, not removed: the lines stay where they are.
+      if (k === 'spin' || k === 'bar') { if (sure) drawn[i].el.style.visibility = 'hidden'; }
+      else if (k === 'text' && drawn[i].p.s === 1) line = drawn[i];
+    }
+    if (!line) {
+      // An invisible-style pass handed over the bare background: a line of
+      // its own, in the type the challenge page's line has -- below whatever
+      // a page without that line did hand over.
+      var el = document.createElement('div'), s = el.style, low = 0;
+      for (i = 0; i < drawn.length; i++) {
+        if (isFinite(drawn[i].p.y + drawn[i].p.h)) low = Math.max(low, drawn[i].p.y + drawn[i].p.h);
+      }
+      s.position = 'absolute';
+      s.boxSizing = 'border-box';
+      s.left = '0';
+      s.top = low > 0 ? px(low + 16) : '40vh';
+      s.width = '100%';
+      s.padding = '0 1.5em';
+      s.textAlign = 'center';
+      type(s, stay.st);
+      el.setAttribute('role', 'status');
+      document.body.appendChild(el);
+      line = { el: el, p: { k: 'text', x: 0, y: el.offsetTop, w: 0, h: 0 } };
+      drawn.push(line);
+      sure = true; // no loading line to keep
+    }
+    // A line on the card was as wide as its own words: give it the card's
+    // width, less the room the card keeps at its sides, and keep it centred.
+    for (i = 0; i < drawn.length; i++) {
+      var c = drawn[i].p;
+      if (c.k !== 'box' || !(c.y <= line.p.y && c.y + c.h >= line.p.y + line.p.h && c.x <= line.p.x && c.x + c.w >= line.p.x + line.p.w)) continue;
+      var side = function (v) { return isFinite(v) && v >= 0 && v < c.w / 3 ? +v : Math.min(24, c.w / 12); };
+      line.el.style.left = px(c.x + side(c.pl));
+      line.el.style.width = px(c.w - side(c.pl) - side(c.pr));
+      line.el.style.textAlign = 'center';
+      break;
+    }
+    var h0 = line.el.offsetHeight;
+    var notice = say(stay.msg, 'If this was a file, your download has started.');
+    if (sure) {
+      line.el.textContent = notice;
+    } else {
+      // Under the loading line, in its type.
+      var note = document.createElement('span');
+      note.id = 'stayNote';
+      note.textContent = notice;
+      line.el.appendChild(document.createElement('br'));
+      line.el.appendChild(note);
+    }
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:center;gap:.3em 1.5em;margin:.8em 0 0';
+    // The links in the type they have on the challenge page: its line's
+    // parent's, at nine tenths of the size.
+    var rt = stay.rt && typeof stay.rt === 'object' ? stay.rt : {};
+    type(row.style, { color: rt.color, fontFamily: rt.fontFamily, fontWeight: rt.fontWeight, fontStyle: rt.fontStyle,
+                      letterSpacing: rt.letterSpacing });
+    var size = parseFloat(rt.fontSize);
+    if (isFinite(size) && size > 0) row.style.fontSize = Math.round(size * 9) / 10 + 'px';
+    var link = function (id, text, href, go) {
+      var a = document.createElement('a');
+      a.id = id;
+      a.href = href;
+      a.textContent = text;
+      a.style.cssText = 'color:inherit;text-decoration:underline;padding:.35em 0';
+      a.addEventListener('click', function (e) { e.preventDefault(); go(); });
+      row.appendChild(a);
+    };
+    // Only with a page to go back to: a link that opened a tab of its own
+    // has nothing before the check.
+    if (history.length > n) {
+      link('stayBack', say(stay.back, 'Back to the previous page'), '#', function () { history.go(-n); });
+    }
+    // The same address once more, the way it was asked for the first time
+    // -- the step back is what keeps the referrer the visit came with, for a
+    // page that was only slow: the loading look again, and the same wait.
+    link('stayAgain', say(stay.again, 'Open it again'), to, function () {
+      for (var j = 0; j < drawn.length; j++) {
+        if (drawn[j].el.parentNode) drawn[j].el.parentNode.removeChild(drawn[j].el);
+      }
+      drawn = [];
+      shown = false;
+      try { paint(mark.look); } catch (e) {}
+      if (n === 2) history.back(); else location.replace(to);
+      watch(n);
+    });
+    line.el.appendChild(row);
+    // The line is taller now: what stood below it moves down by as much, and
+    // a card around it grows by as much.
+    var grow = line.el.offsetHeight - h0, y = line.p.y, end = y + line.p.h;
+    for (i = 0; grow > 0 && i < drawn.length; i++) {
+      var d = drawn[i];
+      if (d === line) continue;
+      if (d.p.k === 'box' && d.p.y <= y && d.p.y + d.p.h >= end) d.el.style.height = px(d.p.h + grow);
+      else if (d.p.y >= end - 1) d.el.style.top = px(d.p.y + grow);
+    }
+  }
 
   // This page stays on screen until the site answers, so it shows what the
   // challenge page was showing (challenge.js lookNow), in the same places:
@@ -57,12 +210,6 @@ body{margin:0}
   // left out.
   function paint(look) {
     if (!look || typeof look !== 'object') return;
-    var str = function (v) { return typeof v === 'string' && v.length < 300 && !/url\(/i.test(v) ? v : ''; };
-    // The type properties a line may carry: the list challenge.js reads.
-    var TEXT = ['color', 'fontSize', 'lineHeight', 'fontWeight', 'fontStyle', 'fontFamily',
-                'letterSpacing', 'textAlign', 'textTransform', 'whiteSpace', 'wordBreak',
-                'overflowWrap', 'lineBreak', 'textWrap', 'direction'];
-    var px = function (v) { return (isFinite(v) ? Math.round(v) : 0) + 'px'; };
     var bs = document.body.style;
     bs.backgroundColor = str(look.bg);
     bs.backgroundImage = str(look.bgi);
@@ -122,20 +269,18 @@ body{margin:0}
         s.borderColor = str(p.bc);
       } else if (p.k === 'text' && typeof p.t === 'string') {
         el.textContent = p.t.slice(0, 500);
-        var st = p.st && typeof p.st === 'object' ? p.st : {};
-        for (var j = 0; j < TEXT.length; j++) {
-          if (typeof st[TEXT[j]] === 'string') s[TEXT[j]] = str(st[TEXT[j]]);
-        }
+        type(s, p.st);
+        // The line stayed() rewrites: a status line from the start, so the
+        // change is read out.
+        if (p.s === 1) el.setAttribute('role', 'status');
       } else {
         continue;
       }
       document.body.appendChild(el);
+      drawn.push({ el: el, p: p });
     }
   }
 })();
-// Brought back from the back/forward cache by the Forward button: step back
-// again, to the page.
-addEventListener('pageshow', function (e) { if (e.persisted) history.back(); });
 </script>
 </body>
 </html>

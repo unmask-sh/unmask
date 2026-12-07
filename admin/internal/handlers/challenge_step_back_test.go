@@ -76,3 +76,38 @@ func TestStepBackKeySharedWithTheRelay(t *testing.T) {
 		t.Error("challenge.js must step through the relay the daemon serves")
 	}
 }
+
+// The address behind a pass can be a file: the browser hands it to its
+// downloads and keeps on screen the page that asked for it, which went on
+// saying the site was loading (challenge.js showStayed has the account).  The
+// relay says what the challenge page hands it under "stay" in the mark, and
+// keeps under "stayed" that it has said so: one name on each side, or the
+// relay is a spinner again, and a reload of it fetches the file again.
+func TestStayedNoticeSharedWithTheRelay(t *testing.T) {
+	jsb, err := assets.Static.ReadFile("static/challenge.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayb, err := assets.Static.ReadFile("static/back.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, relay := string(jsb), string(relayb)
+	for _, want := range []string{
+		"stay: stayNow()", // the mark carries the strings
+		"msg: t.stayed, back: t.stayBack, again: t.stayAgain",
+		"function showStayed(",
+		// A file's address does not step back: its entry would sit behind
+		// the relay, for the Back button to fetch again.
+		"if (fileLike(location.pathname)) return false;",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("challenge.js no longer has %q", want)
+		}
+	}
+	for _, want := range []string{"mark.stay ", "mark.stayed", "stay.msg", "stay.back", "stay.again"} {
+		if !strings.Contains(relay, want) {
+			t.Errorf("back.html no longer reads %q", want)
+		}
+	}
+}
