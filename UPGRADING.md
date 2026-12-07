@@ -263,17 +263,64 @@ render.
   passed the check for answers with a file, the browser keeps the page
   that asked for it on screen -- the challenge page, or the relay page
   that follows it -- and that page went on saying "Loading this site".
-  After two seconds for an address that ends as a file's does (`.zip`,
-  `.pdf` and the like), and five for any other, it now says that a file's
-  download has started, and links to the page before and to the same
-  address once more.  An address that ends as a file's does also leaves
-  without the relay page, so its request carries the challenge page's own
-  address as `Referer`, where 0.1.53 to 0.1.60 kept the referring site's:
-  a rule of your own that reads the `Referer` of a download (hotlink
-  protection, a report from the log) sees the site's own address for a
-  visitor who passed a check there.  If you let a download path through
-  without a check because of the page that stayed, that entry can go.
-  There is no setting, and nginx needs no reload for it.
+  It now says that the download has started, and links to the page before
+  and to the same address once more.  There is no setting.
+  - **nginx tells the page, once it has reloaded.**  The rendered
+    `http.inc` adds one `Set-Cookie` to an answer that is a file -- sent
+    with `Content-Disposition: attachment`, or of a type no browser shows
+    (an archive, an installer, `application/octet-stream`) -- when the
+    request is the one a challenge page left with: that request carries a
+    cookie of the page's, `_bvd`, and the answer returns it.  No other
+    answer gets a header, and neither cookie lasts longer than twenty
+    seconds.  The page then says "Your download has started." at once.
+  - **Some visitors are also taken back.**  On a desktop Chromium (Chrome,
+    Edge) with a mouse, on an HTTPS site, a visitor who followed a link or
+    opened the address themselves is taken back a moment later to the
+    page they were on -- where the browser leaves a visitor who follows a
+    link to a file with no check in between; the download runs on.
+    Everyone else is shown the line and the link back: other browsers,
+    touch screens, a tab opened for the file, and a visit the page before
+    started by a refresh of its own.  Where the page before was the
+    result of a form sent with POST and the browser has not kept it,
+    Chrome shows its "Confirm Form Resubmission" page in its place, and
+    sends nothing by itself.  A challenge page of your own
+    (`challenge_html_path`) copied from an earlier release takes nobody
+    back until you copy the new `challenge.html` again.
+  - **Where that header does not reach.**  It is one `add_header` at the
+    `http` level, and nginx inherits an `add_header` only into a block
+    that declares none of its own.  A `location` that has an `add_header`
+    (a cache policy, a frame policy), or whose `server` has one (HSTS),
+    answers without the cookie, and the page goes by the clock as below.
+    To have nginx's word there too, put the same line into the block that
+    answers with the file, below its own `add_header` lines:
+    `add_header Set-Cookie $unmask_dl_cookie;`.  Below, because the line
+    reads the answer's headers as nginx comes to it: a
+    `Content-Disposition` the block adds itself has to stand above it.
+    For a file an application hands over with `X-Accel-Redirect`, the
+    block is the one that serves the file.  From nginx 1.29.3,
+    `add_header_inherit merge;` in the `server` block brings the line into
+    every block below it as well -- together with the other headers of the
+    levels above, which those blocks then send besides their own.  In a
+    `location` alone it is not enough when the `server` has an
+    `add_header`: the `server` has lost the line already.  unmask
+    does not write the line into `server.inc` or `protect.inc`: there it
+    would be the first `add_header` of a block that inherits yours, and
+    would end that.  The gateway container needs nothing.  A forward-auth
+    install does not read `http.inc` and goes by the clock.
+  - **Without nginx's word the page goes by the clock**, with or without
+    the reload.  Still on screen two seconds after it left for an address
+    that ends as a file's does (`.zip`, `.pdf` and the like), or five
+    seconds for any other, it says "If this was a file, your download has
+    started." above the same two links.
+  - **The `Referer` of a file's request.**  An address that ends as a
+    file's does leaves without the relay page, so its request carries the
+    challenge page's own address as `Referer`, where 0.1.53 to 0.1.60
+    kept the referring site's: a rule of your own that reads the `Referer`
+    of a download (hotlink protection, a report from the log) sees the
+    site's own address for a visitor who passed a check there.
+
+  If you let a download path through without a check because of the page
+  that stayed, that entry can go.
 - **The pass budget bans the /64 that spent it, and keeps its counts when
   its table fills.**  For an IPv6 client the budget counts a /48, and the
   ban used to land on the /64 that happened to show the pass over the
