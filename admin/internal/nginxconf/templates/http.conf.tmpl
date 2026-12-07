@@ -2696,6 +2696,72 @@ access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_lo
 {{- end }}
 
 # -----------------------------------------------------------------------------
+# A pass that ends as a download.  When the address behind a passed challenge
+# answers with a file, the browser hands the answer to its downloads and
+# keeps on screen the page that left for it -- the challenge page, or its
+# relay -- and no event tells that page (challenge.js, "leave").  nginx sees
+# the answer, so it says so, in a cookie the page reads while the download
+# runs:
+#
+#   the page, as it leaves    _bvd=<8 characters of its own choosing>
+#   the answer, when a file   _bvd=a.<the same 8>   Content-Disposition: attachment
+#                             _bvd=f.<the same 8>   a type no browser shows
+#
+# The eight characters are what lets a page tell its own answer from that of
+# another tab which passed a challenge in the same second.  The page takes
+# its mark back within seconds, and the answer's cookie as soon as it has
+# read it; each is gone on its own after ten and twenty seconds.
+#
+# Nothing is added to any other answer.  A page, a PDF, an image, text or an
+# office document is shown by one browser or another, and for those the page
+# goes by the clock, as it did before; so it does for a request that is not a
+# navigation of the tab itself, for a method other than GET, and for a status
+# other than 200 and 206.  A request without the mark costs the first map
+# alone: nginx works out a map's value only when the map is read.
+#
+# Reach: nginx inherits an add_header from the level above only into a level
+# that declares none of its own.  This one, at the http level, takes nothing
+# away from the site, and reaches a location when neither the location nor
+# its server has an add_header.  Where one has, the answer goes out without
+# the cookie and the page goes by the clock; the same line there brings it
+# back (UPGRADING.md, 0.1.61) -- below the block's own add_header lines: the
+# maps read the answer's headers as nginx comes to this line, and a
+# Content-Disposition the block adds itself is not among them before that.
+# unmask does not repeat the line in server.inc or protect.inc: an add_header
+# there would end the inheritance of the site's own headers into that block.
+# A file handed over with X-Accel-Redirect is answered by the location that
+# serves it, with the Content-Disposition the application sent.
+#
+# The cookie's text is put together in a map's source string and read back
+# whole through a capture, the way the log fields below are: a map's value
+# takes text beside a variable only from nginx 1.11.0 on.
+# -----------------------------------------------------------------------------
+map $sent_http_content_disposition $unmask_dl_disposition {
+    default          "-";
+    "~*^attachment"  a;
+}
+map $sent_http_content_type $unmask_dl_type {
+    default "-";
+    "~*^(?:application/(?:zip|x-zip|x-zip-compressed|x-7z-compressed|x-rar|x-rar-compressed|vnd\.rar|x-lzh|x-lzh-compressed|x-lha|x-tar|x-gtar|gzip|x-gzip|x-bzip|x-bzip2|x-xz|x-lzma|zstd|x-zstd|x-compress|vnd\.ms-cab-compressed|octet-stream|x-msdownload|x-msi|vnd\.microsoft\.portable-executable|x-apple-diskimage|vnd\.android\.package-archive|x-iso9660-image|java-archive|x-rpm|x-redhat-package-manager|vnd\.debian\.binary-package|x-debian-package|force-download|x-force-download|download|x-download)|binary/octet-stream)(?:$|[; ])" f;
+}
+# The client's own header comes last and the pattern ends on it, so nothing a
+# client writes there can stand in for a field before it.
+map "$request_method:$status:$unmask_dl_disposition$unmask_dl_type:$http_sec_fetch_dest" $unmask_dl_kind {
+    default "";
+    "~^GET:20[06]:a.:(?:document)?$"  a;
+    "~^GET:20[06]:-f:(?:document)?$"  f;
+}
+map "_bvd=$unmask_dl_kind.$cookie__bvd; Path=/; Max-Age=20; SameSite=Lax" $unmask_dl_answer {
+    default "";
+    "~^(?<dl_answer_v>_bvd=[af]\.[0-9a-z]{8}; Path=/; Max-Age=20; SameSite=Lax)$"  $dl_answer_v;
+}
+map $cookie__bvd $unmask_dl_cookie {
+    default           "";
+    "~^[0-9a-z]{8}$"  $unmask_dl_answer;
+}
+add_header Set-Cookie $unmask_dl_cookie;
+
+# -----------------------------------------------------------------------------
 # The daemon upstream (`upstream unmask_daemon`) is NOT defined here: both
 # deploy modes share the single definition in upstream.conf (rendered next to
 # this file; the unmask-web-nginx package symlinks it into conf.d/).  Native

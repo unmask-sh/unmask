@@ -69,6 +69,17 @@ RUN mkdir -p /srv/e2e/fo-dir /srv/e2e/fo-app /srv/e2e/pub \
     && printf '[unmask e2e encoded]\n' > "/srv/e2e/fo-dir/$(printf '\343\201\202').html" \
     && printf '[unmask e2e fallback]\n' > /srv/e2e/fo-app/fallback.html
 
+# Static content for the /dl*/ locations (scenario 82): a file of a type no
+# browser shows, a page, and a text file -- the same three under each
+# location's own directory, and the copy nginx serves for the application.
+RUN for d in dl dl-own dl-line dl-forced dl-held; do \
+        mkdir -p "/srv/e2e/$d" \
+        && printf '[unmask e2e dl zip]\n' > "/srv/e2e/$d/a.zip" \
+        && printf '[unmask e2e dl page]\n' > "/srv/e2e/$d/page.html" \
+        && printf '[unmask e2e dl note]\n' > "/srv/e2e/$d/note.txt" \
+        || exit 1; \
+    done
+
 # The password the /ac-* locations ask for (scenario 75): user e2e, password
 # e2e-pass, in nginx's plain-text form (no htpasswd tool in this image).
 RUN printf 'e2e:{PLAIN}e2e-pass\n' > /etc/nginx/e2e.htpasswd

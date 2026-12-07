@@ -63,44 +63,134 @@ body{margin:0}
 
   // The page behind the step back can be a file.  The browser hands it to
   // its downloads and this page stays, with the look of a page that is
-  // loading, and nothing tells it so (challenge.js showStayed has the whole
-  // account).  Still here after five seconds, it puts the challenge page's
-  // notice for that case under the loading line, and offers the page before
-  // the check and the same address once more.  The spinner and the loading
-  // line stay: a slow page is still on its way then, and takes this one's
-  // place when it comes.
+  // loading, and nothing in the browser tells it so (challenge.js "leave"
+  // has the whole account).
   //
-  // Once it has said so, it does not leave on its own again: a reload, or a
-  // return to this entry through history, would step back to the file's
+  // nginx can tell it (challenge.js dlMark): this page writes the same mark
+  // as it steps back, and an answer that is a download comes with the mark
+  // rewritten.  Then it says that the download started (how: 'started'), and
+  // where that is known to leave the download alone it goes on by itself to
+  // the page before the check, a moment later.
+  //
+  // Without that word it goes by the clock.  Still here after five seconds,
+  // it puts the challenge page's notice for that case under the loading line
+  // ('slow'), and offers the page before the check and the same address once
+  // more.  The spinner and the loading line stay: a slow page is still on
+  // its way then, and takes this one's place when it comes.
+  //
+  // Once it has said either, it does not leave on its own again: a reload,
+  // or a return to this entry through history, would step back to the file's
   // entry and fetch the file each time.  mark.stayed keeps that, and with it
   // how far back the page before the check is (2 after a step back: the
-  // arrival entry is in between).  Nothing is loading then (sure): the
-  // spinner stops and the notice takes the loading line's place.
+  // arrival entry is in between); mark.went, that nginx had said so.
+  // Nothing is loading then ('sure'): the spinner stops and the notice takes
+  // the loading line's place.
   var stay = mark && mark.stay && typeof mark.stay === 'object' ? mark.stay : null;
-  var timer = 0, shown = false;
+  var timer = 0, shown = false, dl = null;
+  var jar = function () {
+    var m = document.cookie.match(/(?:^|;\s*)_bvd=([^;]*)/);
+    return m ? m[1] : '';
+  };
+  var put = function (v, age) {
+    document.cookie = '_bvd=' + v + ';path=/;max-age=' + age + ';SameSite=Lax';
+  };
+  // Stop listening, and take back what is this page's: its mark, or the
+  // answer to it.
+  var unwatch = function () {
+    if (timer) { clearTimeout(timer); timer = 0; }
+    if (!dl) return;
+    clearInterval(dl.poll); clearTimeout(dl.drop); clearTimeout(dl.back);
+    try {
+      var v = jar();
+      if (v === dl.n || v === 'a.' + dl.n || v === 'f.' + dl.n) put('', 0);
+    } catch (e) {}
+    dl = null;
+  };
+  // A desktop Chromium with a mouse, a visit the visitor started themselves
+  // (stay.by, from the challenge page), and the page before the check to go
+  // to (see challenge.js dlMayReturn).
+  var mayReturn = function (n) {
+    try {
+      var ua = navigator.userAgentData;
+      return !!ua && ua.mobile === false && /^(?:Windows|macOS|Linux|Chrome OS|Chromium OS)$/.test(ua.platform || '') &&
+        window.matchMedia('(hover: hover) and (pointer: fine)').matches &&
+        !!stay && stay.by === 1 &&
+        window.top === window && history.length > n;
+    } catch (e) {
+      return false;
+    }
+  };
+  // Called before the step it watches: the request that follows carries the
+  // mark.
   var watch = function (n) {
-    if (timer) clearTimeout(timer);
-    if (stay) timer = setTimeout(function () { timer = 0; try { stayed(n, false); } catch (e) {} }, 5000);
+    unwatch();
+    if (!stay) return;
+    timer = setTimeout(function () { timer = 0; try { stayed(n, 'slow'); } catch (e) {} }, 5000);
+    try {
+      var id = '';
+      while (id.length < 8) id += Math.random().toString(36).slice(2);
+      id = id.slice(0, 8);
+      var me = dl = { n: id, alone: !jar(), poll: 0, drop: 0, back: 0 };
+      put(id, 10);
+      me.drop = setTimeout(function () {
+        try { if (dl === me && jar() === id) put('', 0); } catch (e) {}
+      }, 3000);
+      var t0 = Date.now();
+      me.poll = setInterval(function () {
+        if (dl !== me) return;
+        var v = '';
+        try { v = jar(); } catch (e) {}
+        if (v === 'a.' + id || v === 'f.' + id) {
+          clearInterval(me.poll); clearTimeout(me.drop);
+          if (timer) { clearTimeout(timer); timer = 0; }
+          try { put('', 0); } catch (e) {}
+          try { stayed(n, 'started'); } catch (e) {}
+          if (me.alone && mayReturn(n)) {
+            me.back = setTimeout(function () {
+              if (dl !== me) return;
+              me.stepped = true; // the step is taken: the back link takes no second one
+              history.go(-n);
+            }, 1200);
+          }
+        } else if (Date.now() - t0 > 60000) {
+          clearInterval(me.poll);
+        }
+      }, 100);
+    } catch (e) {}
   };
   var how = '';
   try { how = performance.getEntriesByType('navigation')[0].type; } catch (e) {}
   var held = stay ? (mark.stayed === 1 || mark.stayed === 2 ? mark.stayed : (how === 'reload' ? (back ? 2 : 1) : 0)) : 0;
   if (held) {
-    try { stayed(held, true); } catch (e) { location.replace(to); }
+    try { stayed(held, mark.went === 1 ? 'started' : 'sure'); } catch (e) { location.replace(to); }
   } else {
-    if (back) history.back(); else location.replace(to);
     watch(back ? 2 : 1);
+    if (back) history.back(); else location.replace(to);
   }
-  addEventListener('pagehide', function () { if (timer) { clearTimeout(timer); timer = 0; } });
+  addEventListener('pagehide', unwatch);
   // Brought back from the back/forward cache by the Forward button: step back
   // again, to the page.
   addEventListener('pageshow', function (e) {
-    if (e.persisted && !shown) { history.back(); watch(2); }
+    if (e.persisted && !shown) { watch(2); history.back(); }
   });
 
-  function stayed(n, sure) {
+  function stayed(n, how) {
+    var sure = how !== 'slow';
+    if (shown) {
+      // The clock's notice is up and nginx's word came after it: the look
+      // again as it was handed over, for the line that takes its place.
+      for (var z = 0; z < drawn.length; z++) {
+        if (drawn[z].el.parentNode) drawn[z].el.parentNode.removeChild(drawn[z].el);
+      }
+      drawn = [];
+      try { paint(mark.look); } catch (e) {}
+    }
     shown = true;
-    try { mark.stayed = n; sessionStorage.setItem('unmask_back', JSON.stringify(mark)); } catch (e) {}
+    try {
+      mark.stayed = n;
+      if (how === 'started') mark.went = 1;
+      sessionStorage.setItem('unmask_back', JSON.stringify(mark));
+    } catch (e) {}
     var say = function (v, d) { return typeof v === 'string' && v ? v.slice(0, 300) : d; };
     var line = null, i;
     for (i = 0; i < drawn.length; i++) {
@@ -143,7 +233,11 @@ body{margin:0}
       break;
     }
     var h0 = line.el.offsetHeight;
-    var notice = say(stay.msg, 'If this was a file, your download has started.');
+    // An older challenge page hands over no line for nginx's word: the
+    // clock's, which is in the visitor's language.
+    var notice = how === 'started'
+      ? say(stay.go, say(stay.msg, 'Your download has started.'))
+      : say(stay.msg, 'If this was a file, your download has started.');
     if (sure) {
       line.el.textContent = notice;
     } else {
@@ -175,20 +269,27 @@ body{margin:0}
     // Only with a page to go back to: a link that opened a tab of its own
     // has nothing before the check.
     if (history.length > n) {
-      link('stayBack', say(stay.back, 'Back to the previous page'), '#', function () { history.go(-n); });
+      link('stayBack', say(stay.back, 'Back to the previous page'), '#', function () {
+        // Not a second step when the page has just taken one: the browser
+        // counts from the entry it is already going to.  The same holds
+        // for the other link, whose way to the file is a step as well.
+        if (dl && dl.stepped) return;
+        unwatch(); history.go(-n);
+      });
     }
     // The same address once more, the way it was asked for the first time
     // -- the step back is what keeps the referrer the visit came with, for a
     // page that was only slow: the loading look again, and the same wait.
     link('stayAgain', say(stay.again, 'Open it again'), to, function () {
+      if (dl && dl.stepped) return;
       for (var j = 0; j < drawn.length; j++) {
         if (drawn[j].el.parentNode) drawn[j].el.parentNode.removeChild(drawn[j].el);
       }
       drawn = [];
       shown = false;
       try { paint(mark.look); } catch (e) {}
-      if (n === 2) history.back(); else location.replace(to);
       watch(n);
+      if (n === 2) history.back(); else location.replace(to);
     });
     line.el.appendChild(row);
     // The line is taller now: what stood below it moves down by as much, and

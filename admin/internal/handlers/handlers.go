@@ -113,6 +113,11 @@ const (
 	// returnToArrival), which keeps their original referrer.  The HTML's own 0
 	// leaves the old way.
 	stepBackPlaceholder = `/*__STEP_BACK__*/0`
+	// byUserPlaceholder: 1 when the browser counted the request the page
+	// answers to the visitor (Sec-Fetch-User: ?1).  A page left on screen by a
+	// download steps back by itself only then (challenge.js dlMayReturn).
+	// The HTML's own 0 leaves the step to the visitor.
+	byUserPlaceholder = `/*__BY_USER__*/0`
 	// refPlaceholder marks where challenge.html's footer prints the support
 	// correlation id.  Unlike the JS-literal placeholders above this sits in the
 	// HTML body as a comment, so an un-substituted build (or a stripped footer)
@@ -2118,6 +2123,21 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// the visitor to /unmask/challenge/, which never steps back.
 	if r.Method == http.MethodGet && origPath != "" {
 		body = bytes.ReplaceAll(body, []byte(stepBackPlaceholder), []byte(`/*__STEP_BACK__*/1`))
+	}
+
+	// A navigation the visitor started -- a link they followed, a form they
+	// sent, an address they opened -- says so (Sec-Fetch-User: ?1), through
+	// its redirects.  One the page before started for them does not: a
+	// refresh in its markup, or a script that waited longer than the few
+	// seconds a browser still counts to the visitor's last action.  When the
+	// address turns out to be a file, the page steps back by itself only
+	// after the first kind: a page that sends its visitor on by itself
+	// would do so again when the step back loads it once more, and fetch the
+	// file a second time.  (A script quicker than those seconds is not told
+	// apart; the second fetch passes without a check, and nothing steps back
+	// from it.)
+	if r.Header.Get("Sec-Fetch-User") == "?1" {
+		body = bytes.ReplaceAll(body, []byte(byUserPlaceholder), []byte(`/*__BY_USER__*/1`))
 	}
 
 	// beacon token: a short-lived signed token that challenge.js echoes back

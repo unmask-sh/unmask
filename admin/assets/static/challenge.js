@@ -182,24 +182,24 @@
   // compromised.  Title / desc / note / wrong / error were also softened
   // to avoid an accusatory tone.
   var L={
-    en:{verify:'Loading {site_name}, just a moment...',title:'Quick check',desc:'Please confirm to continue.',note:'This check protects the site from malicious automated access.',notRobot:"I'm not a robot",wrong:"That didn't go through — please try once more.",error:'Something went wrong. Please try again in a moment.',solveMath:'Please solve this to continue.',enterNum:'Please enter a number.',expired:'This check has expired. Please reload the page to continue.',reload:'Reload',checking:'Verifying...',verified:'Verified',connecting:'Connecting to {site_name}…',subject:'this site',privacy:'Privacy notice',stayed:'If this was a file, your download has started.',stayBack:'Back to the previous page',stayAgain:'Open it again'},
-    ja:{verify:'{site_name} を読み込んでいます。もう少々お待ちください…',title:'アクセス確認',desc:'続行するには\u200bチェックを\u200b入れてください。',note:'ボットによる\u200b不正アクセスから\u200bサイトを\u200b守るための\u200b確認です。',notRobot:'私は\u200bロボットでは\u200bありません',wrong:'もう一度\u200b確認させてください。',error:'うまく\u200bいきませんでした。少し時間を\u200bおいてから\u200bお試しください。',solveMath:'続行するには\u200b足し算の\u200b答えを\u200b入れてください。',enterNum:'数字を\u200b入れてください。',expired:'この確認の\u200b有効期限が\u200b切れました。ページを\u200b読み込み直すと\u200b続けられます。',reload:'読み込み直す',checking:'確認中…',verified:'確認できました',connecting:'{site_name} に接続しています…',subject:'サイト',privacy:'プライバシーについて',stayed:'ファイルの\u200b場合は、ダウンロードが\u200b始まっています。',stayBack:'前の\u200bページへ\u200b戻る',stayAgain:'もう一度\u200b開く'},
-    zh:{verify:'正在加载 {site_name}，请稍候...',title:'快速验证',desc:'请勾选以继续。',note:'此验证用于保护网站免受恶意自动化访问。',notRobot:'我不是机器人',wrong:'请再试一次。',error:'出了点问题，请稍后再试。',solveMath:'请计算下面的算式以继续。',enterNum:'请输入数字。',expired:'此次验证已过期，请重新加载页面以继续。',reload:'重新加载',checking:'正在验证…',verified:'验证通过',connecting:'正在连接到 {site_name}…',subject:'本站',privacy:'隐私声明',stayed:'如果这是文件，下载已经开始。',stayBack:'返回上一页',stayAgain:'重新打开'},
-    zht:{verify:'正在載入 {site_name}，請稍候...',title:'快速驗證',desc:'請勾選以繼續。',note:'此驗證用於保護網站免受惡意自動化存取。',notRobot:'我不是機器人',wrong:'請再試一次。',error:'發生問題，請稍候再試。',solveMath:'請計算下面的算式以繼續。',enterNum:'請輸入數字。',expired:'此次驗證已過期，請重新載入頁面以繼續。',reload:'重新載入',checking:'正在驗證…',verified:'驗證通過',connecting:'正在連線至 {site_name}…',subject:'本站',privacy:'隱私聲明',stayed:'如果這是檔案，下載已經開始。',stayBack:'返回上一頁',stayAgain:'重新開啟'},
-    ko:{verify:'{site_name} 로딩 중... 잠시만 기다려 주세요',title:'확인',desc:'계속하려면 체크해 주세요.',note:'봇의 악의적인 접근으로부터 사이트를 보호하기 위한 확인입니다.',notRobot:'저는 로봇이 아닙니다',wrong:'다시 한 번 시도해 주세요.',error:'문제가 발생했습니다. 잠시 후 다시 시도해 주세요.',solveMath:'계속하려면 아래 덧셈의 답을 입력해 주세요.',enterNum:'숫자를 입력해 주세요.',expired:'이 확인의 유효 시간이 지났습니다. 페이지를 새로 고치면 계속할 수 있습니다.',reload:'새로 고침',checking:'확인 중…',verified:'확인되었습니다',connecting:'{site_name}에 연결하는 중…',subject:'이 사이트',privacy:'개인정보 처리방침',stayed:'파일인 경우 다운로드가 시작되었습니다.',stayBack:'이전 페이지로 돌아가기',stayAgain:'다시 열기'},
-    es:{verify:'Cargando {site_name}, un momento...',title:'Verificación rápida',desc:'Confirme para continuar.',notRobot:'No soy un robot',note:'Esta verificación protege el sitio contra accesos automatizados maliciosos.',wrong:'Inténtelo una vez más, por favor.',enterNum:'Introduzca un número.',error:'Algo no funcionó. Inténtelo de nuevo en un momento.',solveMath:'Resuelva esta suma para continuar.',expired:'Esta verificación ha caducado. Recargue la página para continuar.',reload:'Recargar',checking:'Verificando…',verified:'Verificado',connecting:'Conectando con {site_name}…',subject:'este sitio',privacy:'Aviso de privacidad',stayed:'Si era un archivo, la descarga ya ha comenzado.',stayBack:'Volver a la página anterior',stayAgain:'Abrir de nuevo'},
-    pt:{verify:'Carregando {site_name}, um momento...',title:'Verificação rápida',desc:'Confirme para continuar.',notRobot:'Não sou um robô',note:'Esta verificação protege o site contra acessos automatizados mal-intencionados.',wrong:'Tente novamente, por favor.',enterNum:'Digite um número.',error:'Algo deu errado. Tente novamente em um instante.',solveMath:'Resolva esta soma para continuar.',expired:'Esta verificação expirou. Recarregue a página para continuar.',reload:'Recarregar',checking:'Verificando…',verified:'Verificado',connecting:'Conectando a {site_name}…',subject:'este site',privacy:'Aviso de privacidade',stayed:'Se era um arquivo, o download já começou.',stayBack:'Voltar à página anterior',stayAgain:'Abrir novamente'},
-    fr:{verify:'Chargement de {site_name}, un instant...',title:'Vérification rapide',desc:'Confirmez pour continuer.',notRobot:'Je ne suis pas un robot',note:'Cette vérification protège le site contre les accès automatisés malveillants.',wrong:'Veuillez réessayer.',enterNum:'Veuillez entrer un nombre.',error:'Une erreur est survenue. Réessayez dans un instant.',solveMath:'Résolvez cette addition pour continuer.',expired:'Cette vérification a expiré. Rechargez la page pour continuer.',reload:'Recharger',checking:'Vérification…',verified:'Vérifié',connecting:'Connexion à {site_name}…',subject:'ce site',privacy:'Informations sur la confidentialité',stayed:'Si c’était un fichier, le téléchargement a commencé.',stayBack:'Retour à la page précédente',stayAgain:'Ouvrir à nouveau'},
-    de:{verify:'{site_name} wird geladen, einen Moment...',title:'Kurze Prüfung',desc:'Bestätigen Sie, um fortzufahren.',notRobot:'Ich bin kein Roboter',note:'Diese Prüfung schützt die Website vor böswilligen automatisierten Zugriffen.',wrong:'Bitte versuchen Sie es erneut.',enterNum:'Bitte geben Sie eine Zahl ein.',error:'Etwas ist schiefgelaufen. Bitte versuchen Sie es gleich noch einmal.',solveMath:'Lösen Sie diese Aufgabe, um fortzufahren.',expired:'Diese Prüfung ist abgelaufen. Laden Sie die Seite neu, um fortzufahren.',reload:'Neu laden',checking:'Wird überprüft…',verified:'Bestätigt',connecting:'{site_name} wird aufgerufen…',subject:'diese Website',privacy:'Datenschutzhinweis',stayed:'Falls es eine Datei war, hat der Download begonnen.',stayBack:'Zurück zur vorherigen Seite',stayAgain:'Erneut öffnen'},
-    ru:{verify:'Переходим к {site_name}, подождите немного...',title:'Быстрая проверка',desc:'Подтвердите, чтобы продолжить.',notRobot:'Я не робот',note:'Эта проверка защищает сайт от вредоносных автоматических обращений.',wrong:'Попробуйте ещё раз.',enterNum:'Введите число.',error:'Что-то пошло не так. Попробуйте снова через мгновение.',solveMath:'Решите этот пример, чтобы продолжить.',expired:'Срок этой проверки истёк. Перезагрузите страницу, чтобы продолжить.',reload:'Перезагрузить',checking:'Проверка…',verified:'Проверено',connecting:'Подключение к {site_name}…',subject:'сайту',privacy:'Конфиденциальность',stayed:'Если это был файл, загрузка уже началась.',stayBack:'Вернуться на предыдущую страницу',stayAgain:'Открыть ещё раз'},
-    it:{verify:'Caricamento di {site_name}, un attimo...',title:'Verifica rapida',desc:'Conferma per continuare.',notRobot:'Non sono un robot',note:'Questa verifica protegge il sito dagli accessi automatici dannosi.',wrong:'Riprova, per favore.',enterNum:'Inserisci un numero.',error:'Qualcosa è andato storto. Riprova tra poco.',solveMath:'Risolvi questa somma per continuare.',expired:'Questa verifica è scaduta. Ricarica la pagina per continuare.',reload:'Ricarica',checking:'Verifica in corso…',verified:'Verificato',connecting:'Connessione a {site_name}…',subject:'questo sito',privacy:'Informativa sulla privacy',stayed:'Se era un file, il download è iniziato.',stayBack:'Torna alla pagina precedente',stayAgain:'Apri di nuovo'},
-    tr:{verify:'{site_name} yükleniyor, bir saniye...',title:'Hızlı doğrulama',desc:'Devam etmek için onaylayın.',notRobot:'Robot değilim',note:'Bu doğrulama, siteyi kötü amaçlı otomatik erişime karşı korur.',wrong:'Lütfen tekrar deneyin.',enterNum:'Lütfen bir sayı girin.',error:'Bir şeyler ters gitti. Birazdan tekrar deneyin.',solveMath:'Devam etmek için bu toplamı çözün.',expired:'Bu doğrulamanın süresi doldu. Devam etmek için sayfayı yenileyin.',reload:'Yenile',checking:'Doğrulanıyor…',verified:'Doğrulandı',connecting:'{site_name} ile bağlantı kuruluyor…',subject:'bu site',privacy:'Gizlilik bildirimi',stayed:'Bu bir dosyaysa indirme başladı.',stayBack:'Önceki sayfaya dön',stayAgain:'Yeniden aç'},
-    pl:{verify:'Wczytujemy {site_name}, chwila...',title:'Szybka weryfikacja',desc:'Potwierdź, aby kontynuować.',notRobot:'Nie jestem robotem',note:'Ta weryfikacja chroni witrynę przed złośliwym zautomatyzowanym dostępem.',wrong:'Spróbuj jeszcze raz.',enterNum:'Proszę wpisać liczbę.',error:'Coś poszło nie tak. Spróbuj ponownie za chwilę.',solveMath:'Rozwiąż to działanie, aby kontynuować.',expired:'Ta weryfikacja wygasła. Odśwież stronę, aby kontynuować.',reload:'Odśwież',checking:'Weryfikacja…',verified:'Zweryfikowano',connecting:'Przechodzimy do {site_name}…',subject:'strony',privacy:'Informacja o prywatności',stayed:'Jeśli to był plik, pobieranie już się rozpoczęło.',stayBack:'Wróć do poprzedniej strony',stayAgain:'Otwórz ponownie'},
-    vi:{verify:'Đang tải {site_name}, một lát...',title:'Kiểm tra nhanh',desc:'Xác nhận để tiếp tục.',notRobot:'Tôi không phải là robot',note:'Bước kiểm tra này bảo vệ trang web khỏi truy cập tự động độc hại.',wrong:'Vui lòng thử lại.',enterNum:'Vui lòng nhập một số.',error:'Đã xảy ra lỗi. Vui lòng thử lại sau giây lát.',solveMath:'Hãy giải phép cộng này để tiếp tục.',expired:'Bước kiểm tra này đã hết hạn. Hãy tải lại trang để tiếp tục.',reload:'Tải lại',checking:'Đang xác minh…',verified:'Đã xác minh',connecting:'Đang kết nối đến {site_name}…',subject:'trang này',privacy:'Thông báo về quyền riêng tư',stayed:'Nếu đây là một tệp, quá trình tải xuống đã bắt đầu.',stayBack:'Quay lại trang trước',stayAgain:'Mở lại'},
-    th:{verify:'กำลังโหลด {site_name} สักครู่...',title:'การยืนยันด่วน',desc:'กดยืนยันเพื่อดำเนินการต่อ',notRobot:'ฉันไม่ใช่หุ่นยนต์',note:'การตรวจสอบนี้ช่วยปกป้องเว็บไซต์จากการเข้าถึงอัตโนมัติที่เป็นอันตราย',wrong:'กรุณาลองอีกครั้ง',enterNum:'กรุณาใส่ตัวเลข',error:'เกิดบางอย่างผิดพลาด กรุณาลองใหม่อีกครั้ง',solveMath:'กรุณาตอบผลบวกนี้เพื่อดำเนินการต่อ',expired:'การยืนยันนี้หมดอายุแล้ว กรุณาโหลดหน้านี้ใหม่เพื่อดำเนินการต่อ',reload:'โหลดใหม่',checking:'กำลังตรวจสอบ…',verified:'ยืนยันแล้ว',connecting:'กำลังเชื่อมต่อกับ {site_name}…',subject:'เว็บไซต์นี้',privacy:'ประกาศความเป็นส่วนตัว',stayed:'หากเป็นไฟล์ การดาวน์โหลดได้เริ่มขึ้นแล้ว',stayBack:'กลับไปหน้าก่อนหน้า',stayAgain:'เปิดอีกครั้ง'},
-    id:{verify:'Memuat {site_name}, sebentar...',title:'Pemeriksaan cepat',desc:'Konfirmasi untuk melanjutkan.',notRobot:'Saya bukan robot',note:'Pemeriksaan ini melindungi situs dari akses otomatis berbahaya.',wrong:'Silakan coba lagi.',enterNum:'Masukkan angka.',error:'Terjadi kesalahan. Silakan coba lagi sebentar lagi.',solveMath:'Selesaikan penjumlahan ini untuk melanjutkan.',expired:'Pemeriksaan ini telah kedaluwarsa. Muat ulang halaman untuk melanjutkan.',reload:'Muat ulang',checking:'Memverifikasi…',verified:'Terverifikasi',connecting:'Menghubungkan ke {site_name}…',subject:'situs ini',privacy:'Pemberitahuan privasi',stayed:'Jika ini file, unduhan sudah dimulai.',stayBack:'Kembali ke halaman sebelumnya',stayAgain:'Buka lagi'},
-    ar:{verify:'جارٍ تحميل {site_name}، لحظة...',title:'تحقق سريع',desc:'يرجى التأكيد للمتابعة.',notRobot:'أنا لست روبوتًا',note:'هذا التحقق يحمي الموقع من الوصول الآلي الضار.',wrong:'يرجى المحاولة مرة أخرى.',enterNum:'الرجاء إدخال رقم.',error:'حدث خطأ ما. يرجى المحاولة بعد لحظات.',solveMath:'يرجى حل عملية الجمع هذه للمتابعة.',expired:'انتهت صلاحية هذا التحقق. يرجى إعادة تحميل الصفحة للمتابعة.',reload:'إعادة التحميل',checking:'جارٍ التحقق…',verified:'تم التحقق',connecting:'جارٍ الاتصال بـ {site_name}…',subject:'هذا الموقع',privacy:'إشعار الخصوصية',stayed:'إذا كان هذا ملفًا، فقد بدأ التنزيل.',stayBack:'العودة إلى الصفحة السابقة',stayAgain:'فتح مرة أخرى'},
-    hi:{verify:'{site_name} लोड हो रहा है, एक क्षण...',title:'त्वरित जाँच',desc:'जारी रखने के लिए पुष्टि करें।',notRobot:'मैं रोबोट नहीं हूँ',note:'यह जाँच साइट को दुर्भावनापूर्ण स्वचालित पहुँच से बचाती है।',wrong:'कृपया फिर से प्रयास करें।',enterNum:'कृपया एक संख्या दर्ज करें।',error:'कुछ गलत हो गया। कृपया कुछ देर बाद पुनः प्रयास करें।',solveMath:'जारी रखने के लिए इस जोड़ का उत्तर दें।',expired:'यह जाँच समाप्त हो गई है। जारी रखने के लिए पेज फिर से लोड करें।',reload:'फिर से लोड करें',checking:'सत्यापित किया जा रहा है…',verified:'सत्यापित',connecting:'{site_name} से कनेक्ट हो रहा है…',subject:'साइट',privacy:'गोपनीयता सूचना',stayed:'अगर यह कोई फ़ाइल थी, तो डाउनलोड शुरू हो गया है।',stayBack:'पिछले पेज पर वापस जाएँ',stayAgain:'फिर से खोलें'}
+    en:{verify:'Loading {site_name}, just a moment...',title:'Quick check',desc:'Please confirm to continue.',note:'This check protects the site from malicious automated access.',notRobot:"I'm not a robot",wrong:"That didn't go through — please try once more.",error:'Something went wrong. Please try again in a moment.',solveMath:'Please solve this to continue.',enterNum:'Please enter a number.',expired:'This check has expired. Please reload the page to continue.',reload:'Reload',checking:'Verifying...',verified:'Verified',connecting:'Connecting to {site_name}…',subject:'this site',privacy:'Privacy notice',stayed:'If this was a file, your download has started.',started:'Your download has started.',stayBack:'Back to the previous page',stayAgain:'Open it again'},
+    ja:{verify:'{site_name} を読み込んでいます。もう少々お待ちください…',title:'アクセス確認',desc:'続行するには\u200bチェックを\u200b入れてください。',note:'ボットによる\u200b不正アクセスから\u200bサイトを\u200b守るための\u200b確認です。',notRobot:'私は\u200bロボットでは\u200bありません',wrong:'もう一度\u200b確認させてください。',error:'うまく\u200bいきませんでした。少し時間を\u200bおいてから\u200bお試しください。',solveMath:'続行するには\u200b足し算の\u200b答えを\u200b入れてください。',enterNum:'数字を\u200b入れてください。',expired:'この確認の\u200b有効期限が\u200b切れました。ページを\u200b読み込み直すと\u200b続けられます。',reload:'読み込み直す',checking:'確認中…',verified:'確認できました',connecting:'{site_name} に接続しています…',subject:'サイト',privacy:'プライバシーについて',stayed:'ファイルの\u200b場合は、ダウンロードが\u200b始まっています。',started:'ダウンロードが\u200b始まりました。',stayBack:'前の\u200bページへ\u200b戻る',stayAgain:'もう一度\u200b開く'},
+    zh:{verify:'正在加载 {site_name}，请稍候...',title:'快速验证',desc:'请勾选以继续。',note:'此验证用于保护网站免受恶意自动化访问。',notRobot:'我不是机器人',wrong:'请再试一次。',error:'出了点问题，请稍后再试。',solveMath:'请计算下面的算式以继续。',enterNum:'请输入数字。',expired:'此次验证已过期，请重新加载页面以继续。',reload:'重新加载',checking:'正在验证…',verified:'验证通过',connecting:'正在连接到 {site_name}…',subject:'本站',privacy:'隐私声明',stayed:'如果这是文件，下载已经开始。',started:'下载已开始。',stayBack:'返回上一页',stayAgain:'重新打开'},
+    zht:{verify:'正在載入 {site_name}，請稍候...',title:'快速驗證',desc:'請勾選以繼續。',note:'此驗證用於保護網站免受惡意自動化存取。',notRobot:'我不是機器人',wrong:'請再試一次。',error:'發生問題，請稍候再試。',solveMath:'請計算下面的算式以繼續。',enterNum:'請輸入數字。',expired:'此次驗證已過期，請重新載入頁面以繼續。',reload:'重新載入',checking:'正在驗證…',verified:'驗證通過',connecting:'正在連線至 {site_name}…',subject:'本站',privacy:'隱私聲明',stayed:'如果這是檔案，下載已經開始。',started:'下載已開始。',stayBack:'返回上一頁',stayAgain:'重新開啟'},
+    ko:{verify:'{site_name} 로딩 중... 잠시만 기다려 주세요',title:'확인',desc:'계속하려면 체크해 주세요.',note:'봇의 악의적인 접근으로부터 사이트를 보호하기 위한 확인입니다.',notRobot:'저는 로봇이 아닙니다',wrong:'다시 한 번 시도해 주세요.',error:'문제가 발생했습니다. 잠시 후 다시 시도해 주세요.',solveMath:'계속하려면 아래 덧셈의 답을 입력해 주세요.',enterNum:'숫자를 입력해 주세요.',expired:'이 확인의 유효 시간이 지났습니다. 페이지를 새로 고치면 계속할 수 있습니다.',reload:'새로 고침',checking:'확인 중…',verified:'확인되었습니다',connecting:'{site_name}에 연결하는 중…',subject:'이 사이트',privacy:'개인정보 처리방침',stayed:'파일인 경우 다운로드가 시작되었습니다.',started:'다운로드가 시작되었습니다.',stayBack:'이전 페이지로 돌아가기',stayAgain:'다시 열기'},
+    es:{verify:'Cargando {site_name}, un momento...',title:'Verificación rápida',desc:'Confirme para continuar.',notRobot:'No soy un robot',note:'Esta verificación protege el sitio contra accesos automatizados maliciosos.',wrong:'Inténtelo una vez más, por favor.',enterNum:'Introduzca un número.',error:'Algo no funcionó. Inténtelo de nuevo en un momento.',solveMath:'Resuelva esta suma para continuar.',expired:'Esta verificación ha caducado. Recargue la página para continuar.',reload:'Recargar',checking:'Verificando…',verified:'Verificado',connecting:'Conectando con {site_name}…',subject:'este sitio',privacy:'Aviso de privacidad',stayed:'Si era un archivo, la descarga ya ha comenzado.',started:'La descarga ha comenzado.',stayBack:'Volver a la página anterior',stayAgain:'Abrir de nuevo'},
+    pt:{verify:'Carregando {site_name}, um momento...',title:'Verificação rápida',desc:'Confirme para continuar.',notRobot:'Não sou um robô',note:'Esta verificação protege o site contra acessos automatizados mal-intencionados.',wrong:'Tente novamente, por favor.',enterNum:'Digite um número.',error:'Algo deu errado. Tente novamente em um instante.',solveMath:'Resolva esta soma para continuar.',expired:'Esta verificação expirou. Recarregue a página para continuar.',reload:'Recarregar',checking:'Verificando…',verified:'Verificado',connecting:'Conectando a {site_name}…',subject:'este site',privacy:'Aviso de privacidade',stayed:'Se era um arquivo, o download já começou.',started:'O download começou.',stayBack:'Voltar à página anterior',stayAgain:'Abrir novamente'},
+    fr:{verify:'Chargement de {site_name}, un instant...',title:'Vérification rapide',desc:'Confirmez pour continuer.',notRobot:'Je ne suis pas un robot',note:'Cette vérification protège le site contre les accès automatisés malveillants.',wrong:'Veuillez réessayer.',enterNum:'Veuillez entrer un nombre.',error:'Une erreur est survenue. Réessayez dans un instant.',solveMath:'Résolvez cette addition pour continuer.',expired:'Cette vérification a expiré. Rechargez la page pour continuer.',reload:'Recharger',checking:'Vérification…',verified:'Vérifié',connecting:'Connexion à {site_name}…',subject:'ce site',privacy:'Informations sur la confidentialité',stayed:'Si c’était un fichier, le téléchargement a commencé.',started:'Le téléchargement a commencé.',stayBack:'Retour à la page précédente',stayAgain:'Ouvrir à nouveau'},
+    de:{verify:'{site_name} wird geladen, einen Moment...',title:'Kurze Prüfung',desc:'Bestätigen Sie, um fortzufahren.',notRobot:'Ich bin kein Roboter',note:'Diese Prüfung schützt die Website vor böswilligen automatisierten Zugriffen.',wrong:'Bitte versuchen Sie es erneut.',enterNum:'Bitte geben Sie eine Zahl ein.',error:'Etwas ist schiefgelaufen. Bitte versuchen Sie es gleich noch einmal.',solveMath:'Lösen Sie diese Aufgabe, um fortzufahren.',expired:'Diese Prüfung ist abgelaufen. Laden Sie die Seite neu, um fortzufahren.',reload:'Neu laden',checking:'Wird überprüft…',verified:'Bestätigt',connecting:'{site_name} wird aufgerufen…',subject:'diese Website',privacy:'Datenschutzhinweis',stayed:'Falls es eine Datei war, hat der Download begonnen.',started:'Der Download hat begonnen.',stayBack:'Zurück zur vorherigen Seite',stayAgain:'Erneut öffnen'},
+    ru:{verify:'Переходим к {site_name}, подождите немного...',title:'Быстрая проверка',desc:'Подтвердите, чтобы продолжить.',notRobot:'Я не робот',note:'Эта проверка защищает сайт от вредоносных автоматических обращений.',wrong:'Попробуйте ещё раз.',enterNum:'Введите число.',error:'Что-то пошло не так. Попробуйте снова через мгновение.',solveMath:'Решите этот пример, чтобы продолжить.',expired:'Срок этой проверки истёк. Перезагрузите страницу, чтобы продолжить.',reload:'Перезагрузить',checking:'Проверка…',verified:'Проверено',connecting:'Подключение к {site_name}…',subject:'сайту',privacy:'Конфиденциальность',stayed:'Если это был файл, загрузка уже началась.',started:'Загрузка началась.',stayBack:'Вернуться на предыдущую страницу',stayAgain:'Открыть ещё раз'},
+    it:{verify:'Caricamento di {site_name}, un attimo...',title:'Verifica rapida',desc:'Conferma per continuare.',notRobot:'Non sono un robot',note:'Questa verifica protegge il sito dagli accessi automatici dannosi.',wrong:'Riprova, per favore.',enterNum:'Inserisci un numero.',error:'Qualcosa è andato storto. Riprova tra poco.',solveMath:'Risolvi questa somma per continuare.',expired:'Questa verifica è scaduta. Ricarica la pagina per continuare.',reload:'Ricarica',checking:'Verifica in corso…',verified:'Verificato',connecting:'Connessione a {site_name}…',subject:'questo sito',privacy:'Informativa sulla privacy',stayed:'Se era un file, il download è iniziato.',started:'Il download è iniziato.',stayBack:'Torna alla pagina precedente',stayAgain:'Apri di nuovo'},
+    tr:{verify:'{site_name} yükleniyor, bir saniye...',title:'Hızlı doğrulama',desc:'Devam etmek için onaylayın.',notRobot:'Robot değilim',note:'Bu doğrulama, siteyi kötü amaçlı otomatik erişime karşı korur.',wrong:'Lütfen tekrar deneyin.',enterNum:'Lütfen bir sayı girin.',error:'Bir şeyler ters gitti. Birazdan tekrar deneyin.',solveMath:'Devam etmek için bu toplamı çözün.',expired:'Bu doğrulamanın süresi doldu. Devam etmek için sayfayı yenileyin.',reload:'Yenile',checking:'Doğrulanıyor…',verified:'Doğrulandı',connecting:'{site_name} ile bağlantı kuruluyor…',subject:'bu site',privacy:'Gizlilik bildirimi',stayed:'Bu bir dosyaysa indirme başladı.',started:'İndirme başladı.',stayBack:'Önceki sayfaya dön',stayAgain:'Yeniden aç'},
+    pl:{verify:'Wczytujemy {site_name}, chwila...',title:'Szybka weryfikacja',desc:'Potwierdź, aby kontynuować.',notRobot:'Nie jestem robotem',note:'Ta weryfikacja chroni witrynę przed złośliwym zautomatyzowanym dostępem.',wrong:'Spróbuj jeszcze raz.',enterNum:'Proszę wpisać liczbę.',error:'Coś poszło nie tak. Spróbuj ponownie za chwilę.',solveMath:'Rozwiąż to działanie, aby kontynuować.',expired:'Ta weryfikacja wygasła. Odśwież stronę, aby kontynuować.',reload:'Odśwież',checking:'Weryfikacja…',verified:'Zweryfikowano',connecting:'Przechodzimy do {site_name}…',subject:'strony',privacy:'Informacja o prywatności',stayed:'Jeśli to był plik, pobieranie już się rozpoczęło.',started:'Pobieranie się rozpoczęło.',stayBack:'Wróć do poprzedniej strony',stayAgain:'Otwórz ponownie'},
+    vi:{verify:'Đang tải {site_name}, một lát...',title:'Kiểm tra nhanh',desc:'Xác nhận để tiếp tục.',notRobot:'Tôi không phải là robot',note:'Bước kiểm tra này bảo vệ trang web khỏi truy cập tự động độc hại.',wrong:'Vui lòng thử lại.',enterNum:'Vui lòng nhập một số.',error:'Đã xảy ra lỗi. Vui lòng thử lại sau giây lát.',solveMath:'Hãy giải phép cộng này để tiếp tục.',expired:'Bước kiểm tra này đã hết hạn. Hãy tải lại trang để tiếp tục.',reload:'Tải lại',checking:'Đang xác minh…',verified:'Đã xác minh',connecting:'Đang kết nối đến {site_name}…',subject:'trang này',privacy:'Thông báo về quyền riêng tư',stayed:'Nếu đây là một tệp, quá trình tải xuống đã bắt đầu.',started:'Quá trình tải xuống đã bắt đầu.',stayBack:'Quay lại trang trước',stayAgain:'Mở lại'},
+    th:{verify:'กำลังโหลด {site_name} สักครู่...',title:'การยืนยันด่วน',desc:'กดยืนยันเพื่อดำเนินการต่อ',notRobot:'ฉันไม่ใช่หุ่นยนต์',note:'การตรวจสอบนี้ช่วยปกป้องเว็บไซต์จากการเข้าถึงอัตโนมัติที่เป็นอันตราย',wrong:'กรุณาลองอีกครั้ง',enterNum:'กรุณาใส่ตัวเลข',error:'เกิดบางอย่างผิดพลาด กรุณาลองใหม่อีกครั้ง',solveMath:'กรุณาตอบผลบวกนี้เพื่อดำเนินการต่อ',expired:'การยืนยันนี้หมดอายุแล้ว กรุณาโหลดหน้านี้ใหม่เพื่อดำเนินการต่อ',reload:'โหลดใหม่',checking:'กำลังตรวจสอบ…',verified:'ยืนยันแล้ว',connecting:'กำลังเชื่อมต่อกับ {site_name}…',subject:'เว็บไซต์นี้',privacy:'ประกาศความเป็นส่วนตัว',stayed:'หากเป็นไฟล์ การดาวน์โหลดได้เริ่มขึ้นแล้ว',started:'การดาวน์โหลดเริ่มขึ้นแล้ว',stayBack:'กลับไปหน้าก่อนหน้า',stayAgain:'เปิดอีกครั้ง'},
+    id:{verify:'Memuat {site_name}, sebentar...',title:'Pemeriksaan cepat',desc:'Konfirmasi untuk melanjutkan.',notRobot:'Saya bukan robot',note:'Pemeriksaan ini melindungi situs dari akses otomatis berbahaya.',wrong:'Silakan coba lagi.',enterNum:'Masukkan angka.',error:'Terjadi kesalahan. Silakan coba lagi sebentar lagi.',solveMath:'Selesaikan penjumlahan ini untuk melanjutkan.',expired:'Pemeriksaan ini telah kedaluwarsa. Muat ulang halaman untuk melanjutkan.',reload:'Muat ulang',checking:'Memverifikasi…',verified:'Terverifikasi',connecting:'Menghubungkan ke {site_name}…',subject:'situs ini',privacy:'Pemberitahuan privasi',stayed:'Jika ini file, unduhan sudah dimulai.',started:'Unduhan sudah dimulai.',stayBack:'Kembali ke halaman sebelumnya',stayAgain:'Buka lagi'},
+    ar:{verify:'جارٍ تحميل {site_name}، لحظة...',title:'تحقق سريع',desc:'يرجى التأكيد للمتابعة.',notRobot:'أنا لست روبوتًا',note:'هذا التحقق يحمي الموقع من الوصول الآلي الضار.',wrong:'يرجى المحاولة مرة أخرى.',enterNum:'الرجاء إدخال رقم.',error:'حدث خطأ ما. يرجى المحاولة بعد لحظات.',solveMath:'يرجى حل عملية الجمع هذه للمتابعة.',expired:'انتهت صلاحية هذا التحقق. يرجى إعادة تحميل الصفحة للمتابعة.',reload:'إعادة التحميل',checking:'جارٍ التحقق…',verified:'تم التحقق',connecting:'جارٍ الاتصال بـ {site_name}…',subject:'هذا الموقع',privacy:'إشعار الخصوصية',stayed:'إذا كان هذا ملفًا، فقد بدأ التنزيل.',started:'بدأ التنزيل.',stayBack:'العودة إلى الصفحة السابقة',stayAgain:'فتح مرة أخرى'},
+    hi:{verify:'{site_name} लोड हो रहा है, एक क्षण...',title:'त्वरित जाँच',desc:'जारी रखने के लिए पुष्टि करें।',notRobot:'मैं रोबोट नहीं हूँ',note:'यह जाँच साइट को दुर्भावनापूर्ण स्वचालित पहुँच से बचाती है।',wrong:'कृपया फिर से प्रयास करें।',enterNum:'कृपया एक संख्या दर्ज करें।',error:'कुछ गलत हो गया। कृपया कुछ देर बाद पुनः प्रयास करें।',solveMath:'जारी रखने के लिए इस जोड़ का उत्तर दें।',expired:'यह जाँच समाप्त हो गई है। जारी रखने के लिए पेज फिर से लोड करें।',reload:'फिर से लोड करें',checking:'सत्यापित किया जा रहा है…',verified:'सत्यापित',connecting:'{site_name} से कनेक्ट हो रहा है…',subject:'साइट',privacy:'गोपनीयता सूचना',stayed:'अगर यह कोई फ़ाइल थी, तो डाउनलोड शुरू हो गया है।',started:'डाउनलोड शुरू हो गया है।',stayBack:'पिछले पेज पर वापस जाएँ',stayAgain:'फिर से खोलें'}
   };
 
   // language detection: preview override -> URL path -> Accept-Language -> English
@@ -956,12 +956,17 @@
   // The address behind a pass can be a file.  The browser hands the answer to
   // its downloads and keeps on screen the page that asked for it -- this one,
   // or the relay after a step back -- still saying that the site is loading,
-  // for as long as the tab stays open.  Nothing tells the page: no event fires
-  // for a navigation that ends as a download (or as a 204), and the Navigation
-  // API's promises for one neither settle nor reject (Chromium 158).  So the
-  // page goes by the clock.  Still here some seconds after it left, it says
-  // what a file would have done, and offers the two moves there are: the page
-  // before this one, and the same address once more.
+  // for as long as the tab stays open.  Nothing in the browser tells the
+  // page: no event fires for a navigation that ends as a download (or as a
+  // 204), and the Navigation API's promises for one neither settle nor reject
+  // (Chromium 158).
+  //
+  // nginx can tell it, where the site's configuration lets unmask's header
+  // through (dlMark, below): then the page says that the download started,
+  // at once.  Without that word the page goes by the clock.  Still here some
+  // seconds after it left, it says what a file would have done, and offers
+  // the two moves there are: the page before this one, and the same address
+  // once more.
   //
   // A page that is only slow is still on its way at that point, and nothing
   // here stops it: the notice says "if", and the page takes this one's place
@@ -984,36 +989,162 @@
   }
   var stayTimer = 0;
   function leave(to){
+    // The mark first: the request that follows carries it.
+    dlMark(function(){
+      if (stayTimer) { clearTimeout(stayTimer); stayTimer = 0; }
+      showStayed(to, 'started');
+    });
     location.replace(to);
     if (stayTimer) clearTimeout(stayTimer);
     var path = '';
     try { path = new URL(to, location.href).pathname; } catch (_) {}
     var file = fileLike(path);
-    stayTimer = setTimeout(function(){ stayTimer = 0; showStayed(to, file); }, file ? STAY_FILE_MS : STAY_MS);
+    stayTimer = setTimeout(function(){ stayTimer = 0; showStayed(to, file ? 'file' : 'slow'); }, file ? STAY_FILE_MS : STAY_MS);
   }
   // A page the back/forward cache keeps is not on screen: no clock runs on
-  // it, to change it behind the visitor's back.
+  // it, to change it behind the visitor's back.  And the page it left for
+  // has come: nothing is waited for any more.
   window.addEventListener('pagehide', function(){
     if (stayTimer) { clearTimeout(stayTimer); stayTimer = 0; }
+    dlStop();
   });
+
+  // The word from nginx that the answer is a download (http.inc, "A pass
+  // that ends as a download").  As the page leaves it writes a mark, a cookie
+  // of eight characters of its own choosing, and the request it leaves with
+  // carries the mark.  An answer that is a file -- sent as an attachment, or
+  // of a type no browser shows -- goes out with the same cookie rewritten:
+  // "a." or "f." and the eight characters.  The page, still on screen, reads
+  // it within a tenth of a second of the answer's headers, while the download
+  // runs.
+  //
+  // The eight characters are what makes the answer this page's own: the
+  // cookie jar is one for every tab of the site, and two tabs can pass a
+  // challenge in the same second.  The request needs the mark only as it
+  // goes out, so the page takes it back after three seconds -- time for a
+  // redirect or two on the way to the file -- and keeps listening: a later
+  // download in another tab then carries no mark of this page's.  A mark or
+  // an answer already in the jar as this page leaves is another tab waiting
+  // (alone = false): the two requests can then go out with either mark.
+  //
+  // Where nginx does not send the word -- a location or a server of the site
+  // with an add_header of its own, an answer the proxy in front rewrites --
+  // nothing arrives and the clock above decides, as before.
+  var DL_MARK_MS = 3000, DL_WATCH_MS = 60000, DL_BACK_MS = 1200;
+  var dl = null;
+  function dlJar(){
+    var m = document.cookie.match(/(?:^|;\s*)_bvd=([^;]*)/);
+    return m ? m[1] : '';
+  }
+  function dlPut(v, age){
+    document.cookie = '_bvd=' + v + ';path=/;max-age=' + age + ';SameSite=Lax';
+  }
+  // Stop listening, and take back what is this page's: its mark, or the
+  // answer to it.  Another tab's is left alone.
+  function dlStop(){
+    if (!dl) return;
+    clearInterval(dl.poll); clearTimeout(dl.drop); clearTimeout(dl.back);
+    try {
+      var v = dlJar();
+      if (v === dl.n || v === 'a.' + dl.n || v === 'f.' + dl.n) dlPut('', 0);
+    } catch (_) {}
+    dl = null;
+  }
+  function dlMark(onStarted){
+    dlStop();
+    try {
+      var n = '';
+      while (n.length < 8) n += Math.random().toString(36).slice(2);
+      n = n.slice(0, 8);
+      var me = dl = { n: n, alone: !dlJar(), poll: 0, drop: 0, back: 0 };
+      dlPut(n, 10);
+      me.drop = setTimeout(function(){
+        try { if (dl === me && dlJar() === n) dlPut('', 0); } catch (_) {}
+      }, DL_MARK_MS);
+      var t0 = Date.now();
+      me.poll = setInterval(function(){
+        if (dl !== me) return;
+        var v = '';
+        try { v = dlJar(); } catch (_) {}
+        if (v === 'a.' + n || v === 'f.' + n) {
+          clearInterval(me.poll); clearTimeout(me.drop);
+          try { dlPut('', 0); } catch (_) {}
+          onStarted();
+          // Step back to the page the visitor was on, as the browser leaves
+          // them there when a link to a file is followed with no challenge
+          // in between.  A moment later, not at once: the line is read, and
+          // the browser has taken the answer for its downloads by then -- a
+          // step back before it has ends the request, and the download with
+          // it.  After that the download runs on whatever the page does.
+          if (me.alone && dlMayReturn()) {
+            me.back = setTimeout(function(){
+              if (dl !== me) return;
+              me.stepped = true; // the step is taken: the back link takes no second one
+              history.back();
+            }, DL_BACK_MS);
+          }
+        } else if (Date.now() - t0 > DL_WATCH_MS) {
+          dlStop();
+        }
+      }, 100);
+    } catch (_) {
+      dlStop();
+    }
+  }
+  // Stepping back by itself only where that is known to leave the download
+  // alone, and to leave the visitor where they were:
+  //   - a desktop Chromium.  userAgentData is a Chromium's, and there on
+  //     https only.  A tablet's says "not mobile" too, so the platform is
+  //     asked; and one showing the desktop site names a desktop's platform,
+  //     so the pointer is asked as well: a mouse or a trackpad.
+  //   - a visit the browser counted to the visitor (UNMASK.by_user, from
+  //     the request's Sec-Fetch-User).  A page that sends its visitor on by
+  //     itself -- "your download starts in a moment" -- would do so again
+  //     when the step back loads it once more, and fetch the file a second
+  //     time.  A refresh in its markup is told apart that way, and a script
+  //     that waited longer than a few seconds; a quicker script is not.
+  //   - at the top level, with an entry before this one.
+  // Anything else gets the line and the link, and the visitor takes the
+  // step.
+  function dlMayReturn(){
+    try {
+      var ua = navigator.userAgentData;
+      return !!ua && ua.mobile === false && /^(?:Windows|macOS|Linux|Chrome OS|Chromium OS)$/.test(ua.platform || '') &&
+             window.matchMedia('(hover: hover) and (pointer: fine)').matches &&
+             !!window.UNMASK && window.UNMASK.by_user === 1 &&
+             window.top === window && history.length > 1;
+    } catch (_) {
+      return false;
+    }
+  }
+  // The step back was taken by the page itself, and is on its way.
+  function dlStepped(){
+    return !!(dl && dl.stepped);
+  }
   // The line that says the site is loading: under "Verified" on the card,
   // or the page's own line when no card is up.
   function stayLine(){
     var sub = document.getElementById('captchaBusySub');
     return (sub && sub.getClientRects().length) ? sub : document.getElementById('msg');
   }
-  // sure: the address is a file's by its name, so nothing is taken to be
-  // loading any more.
-  function showStayed(to, sure){
+  // how: 'slow' -- still here after the wait, and the address may be a page
+  // on its way: the notice goes under the loading line; 'file' -- the address
+  // is a file's by its name, so nothing is taken to be loading any more;
+  // 'started' -- nginx said the answer is a download.  The last can come
+  // after one of the first two, and takes its place.
+  var stayUndo = null;
+  function showStayed(to, how){
     revealNow(); // a line nobody can see says nothing
+    if (stayUndo) stayUndo();
     var line = stayLine();
     if (!line || !line.parentNode) return;
     // An operator's older copy of the page, whose card has no busy lines:
     // the line above the card, which the card had put away.
     if (!line.getClientRects().length) line.style.display = 'block';
     var was = line.textContent, off = [], added = [];
-    var notice = t.stayed || 'If this was a file, your download has started.';
-    if (sure) {
+    var notice = how === 'started' ? (t.started || 'Your download has started.')
+                                   : (t.stayed || 'If this was a file, your download has started.');
+    if (how !== 'slow') {
       // Hidden, not removed: the lines stay where they are.
       var stop = document.querySelectorAll('.spinner, #powProgress');
       for (var i = 0; i < stop.length; i++) {
@@ -1046,22 +1177,37 @@
     // has nothing before this page.  And not in a frame, where a step back
     // can be the page around it leaving.
     if (window.top === window && history.length > 1) {
-      link('stayBack', t.stayBack || 'Back to the previous page', '#', function(){ history.back(); });
+      // Not a second step when the page has just taken one: the browser
+      // counts from the entry it is already going to.  Neither link does
+      // anything then: the page is on its way out.
+      link('stayBack', t.stayBack || 'Back to the previous page', '#', function(){
+        if (dlStepped()) return;
+        dlStop(); history.back();
+      });
     }
-    // The same address once more: the loading look again, and the same wait.
-    link('stayAgain', t.stayAgain || 'Open it again', to, function(){
-      if (sure) line.textContent = was;
+    // The page as it was before the notice: the loading look again.
+    stayUndo = function(){
+      stayUndo = null;
+      if (how !== 'slow') line.textContent = was;
       for (var j = 0; j < off.length; j++) off[j].style.visibility = '';
       for (var k = 0; k < added.length; k++) if (added[k].parentNode) added[k].parentNode.removeChild(added[k]);
       if (row.parentNode) row.parentNode.removeChild(row);
+    };
+    // The same address once more: the loading look again, and the same wait.
+    link('stayAgain', t.stayAgain || 'Open it again', to, function(){
+      if (dlStepped()) return;
+      if (stayUndo) stayUndo();
       leave(to);
     });
     line.parentNode.insertBefore(row, line.nextSibling);
   }
   // What the relay says and offers when its step back leaves it on screen
-  // (back.html): the strings in the visitor's language; the type of this
-  // page's line (st), for a pass that showed nothing to take it from; and the
-  // type the two links have here (rt), which is that of the line's parent.
+  // (back.html): the strings in the visitor's language -- msg by the clock,
+  // go when nginx said the answer is a download; whether the visitor
+  // started the visit themselves (by: see dlMayReturn); the type of this
+  // page's line (st), for a pass that showed nothing to take it from; and
+  // the type the two links have here (rt), which is that of the line's
+  // parent.
   function stayNow(){
     var pick = function(el){
       var o = {};
@@ -1074,7 +1220,8 @@
       return o;
     };
     var line = stayLine();
-    return { msg: t.stayed, back: t.stayBack, again: t.stayAgain,
+    return { msg: t.stayed, go: t.started, back: t.stayBack, again: t.stayAgain,
+             by: (window.UNMASK && window.UNMASK.by_user === 1) ? 1 : 0,
              st: pick(document.getElementById('msg')), rt: pick(line && line.parentNode) };
   }
 

@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Added
+
+- (2026-12-08) **nginx tells the challenge page when a pass ends as a download.**  The page a download leaves on screen had to wait, then say "if this was a file".  The rendered `http.inc` now answers a file with a short-lived cookie for that page: it says so at once, and a desktop Chromium returns to the previous page by itself.  A location with its own `add_header` needs one line (see UPGRADING).
+
 ## [0.1.61-rc3] - 2026-12-07 (testing build)
 
 ### Fixed

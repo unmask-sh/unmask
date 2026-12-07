@@ -34,6 +34,42 @@ func TestChallengeStepBackOnlyForAKnownGET(t *testing.T) {
 	}
 }
 
+// A page left on screen by a download steps back by itself only when the
+// browser counted the visit to the visitor: it says so on the request
+// (Sec-Fetch-User: ?1), and the page is told in window.UNMASK.by_user.  A
+// request without the header -- the refresh of the page before, a browser
+// that sends none -- leaves the step to the visitor.
+func TestChallengeSaysWhetherTheVisitorStartedTheVisit(t *testing.T) {
+	h := newTestHandler(t)
+	page, err := assets.Static.ReadFile("static/challenge.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), "by_user: /*__BY_USER__*/0,") {
+		t.Fatal("challenge.html no longer carries by_user: /*__BY_USER__*/0")
+	}
+	for _, c := range []struct {
+		name, user string
+		want       string
+	}{
+		{"a link the visitor followed", "?1", "by_user: /*__BY_USER__*/1,"},
+		{"no word from the browser", "", "by_user: /*__BY_USER__*/0,"},
+		{"a header that says no", "?0", "by_user: /*__BY_USER__*/0,"},
+		{"a header that says something else", "1", "by_user: /*__BY_USER__*/0,"},
+	} {
+		req := httptest.NewRequest("GET", "/unmask/challenge/?_orig=%2Fdown%2Fa.zip", nil)
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		if c.user != "" {
+			req.Header.Set("Sec-Fetch-User", c.user)
+		}
+		w := httptest.NewRecorder()
+		h.ServeChallenge(w, req)
+		if body := w.Body.String(); !strings.Contains(body, c.want) {
+			t.Errorf("%s: the page does not carry %s", c.name, c.want)
+		}
+	}
+}
+
 func TestBackRelayPage(t *testing.T) {
 	h := newTestHandler(t)
 	w := httptest.NewRecorder()
@@ -79,10 +115,15 @@ func TestStepBackKeySharedWithTheRelay(t *testing.T) {
 
 // The address behind a pass can be a file: the browser hands it to its
 // downloads and keeps on screen the page that asked for it, which went on
-// saying the site was loading (challenge.js showStayed has the account).  The
+// saying the site was loading (challenge.js "leave" has the account).  The
 // relay says what the challenge page hands it under "stay" in the mark, and
 // keeps under "stayed" that it has said so: one name on each side, or the
 // relay is a spinner again, and a reload of it fetches the file again.
+//
+// nginx says when the answer is a download, in a cookie both pages write and
+// read under one name and in one form, which is the form http.inc answers
+// (TestTheDownloadAnswerIsForThePagesOwnMark in nginxconf holds that side):
+// the mark is eight characters, the answer "a." or "f." before them.
 func TestStayedNoticeSharedWithTheRelay(t *testing.T) {
 	jsb, err := assets.Static.ReadFile("static/challenge.js")
 	if err != nil {
@@ -95,8 +136,12 @@ func TestStayedNoticeSharedWithTheRelay(t *testing.T) {
 	js, relay := string(jsb), string(relayb)
 	for _, want := range []string{
 		"stay: stayNow()", // the mark carries the strings
-		"msg: t.stayed, back: t.stayBack, again: t.stayAgain",
+		"msg: t.stayed, go: t.started, back: t.stayBack, again: t.stayAgain",
 		"function showStayed(",
+		// The mark and its answer.
+		"document.cookie = '_bvd=' + v + ';path=/;max-age=' + age + ';SameSite=Lax';",
+		"n = n.slice(0, 8);",
+		"if (v === 'a.' + n || v === 'f.' + n) {",
 		// A file's address does not step back: its entry would sit behind
 		// the relay, for the Back button to fetch again.
 		"if (fileLike(location.pathname)) return false;",
@@ -105,9 +150,53 @@ func TestStayedNoticeSharedWithTheRelay(t *testing.T) {
 			t.Errorf("challenge.js no longer has %q", want)
 		}
 	}
-	for _, want := range []string{"mark.stay ", "mark.stayed", "stay.msg", "stay.back", "stay.again"} {
+	for _, want := range []string{
+		"mark.stay ", "mark.stayed", "mark.went", "stay.msg", "stay.go", "stay.back", "stay.again",
+		"document.cookie = '_bvd=' + v + ';path=/;max-age=' + age + ';SameSite=Lax';",
+		"id = id.slice(0, 8);",
+		"if (v === 'a.' + id || v === 'f.' + id) {",
+	} {
 		if !strings.Contains(relay, want) {
 			t.Errorf("back.html no longer reads %q", want)
 		}
+	}
+	// Both pages step back by themselves on the same browsers, and no
+	// others: a desktop Chromium, by the platform it names and the pointer
+	// it has; and only for a visit the visitor started, which the challenge
+	// page hands the relay as stay.by.
+	for _, desktop := range []string{
+		`ua.mobile === false && /^(?:Windows|macOS|Linux|Chrome OS|Chromium OS)$/.test(ua.platform || '') &&`,
+		`window.matchMedia('(hover: hover) and (pointer: fine)').matches &&`,
+	} {
+		if !strings.Contains(js, desktop) || !strings.Contains(relay, desktop) {
+			t.Errorf("challenge.js and back.html no longer hold the step back to %q", desktop)
+		}
+	}
+	for _, want := range []string{
+		"!!window.UNMASK && window.UNMASK.by_user === 1 &&",
+		"by: (window.UNMASK && window.UNMASK.by_user === 1) ? 1 : 0,",
+		"me.stepped = true;",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("challenge.js no longer has %q", want)
+		}
+	}
+	for _, want := range []string{"!!stay && stay.by === 1 &&", "me.stepped = true;"} {
+		if !strings.Contains(relay, want) {
+			t.Errorf("back.html no longer has %q", want)
+		}
+	}
+	// The page's own step taken, neither link takes another: the back link
+	// and "Open it again" both stand behind the same check.
+	if n := strings.Count(js, "if (dlStepped()) return;"); n != 2 {
+		t.Errorf("challenge.js holds %d of its 2 links back once it has stepped", n)
+	}
+	if n := strings.Count(relay, "if (dl && dl.stepped) return;"); n != 2 {
+		t.Errorf("back.html holds %d of its 2 links back once it has stepped", n)
+	}
+	// Every language says both lines: the one the clock gives, and the one
+	// nginx's word gives.
+	if a, b := strings.Count(js, ",stayed:'"), strings.Count(js, ",started:'"); a == 0 || a != b {
+		t.Errorf("challenge.js has %d languages with the clock's line and %d with nginx's", a, b)
 	}
 }
