@@ -259,6 +259,21 @@ render.
   upgrade completes as before, except that a proof of work solved on it
   gets no roaming credential (`_bvj`) until the page is loaded again.  The
   daemon alone makes this change.
+- **A pass that ends as a download says so.**  When the address a visitor
+  passed the check for answers with a file, the browser keeps the page
+  that asked for it on screen -- the challenge page, or the relay page
+  that follows it -- and that page went on saying "Loading this site".
+  After two seconds for an address that ends as a file's does (`.zip`,
+  `.pdf` and the like), and five for any other, it now says that a file's
+  download has started, and links to the page before and to the same
+  address once more.  An address that ends as a file's does also leaves
+  without the relay page, so its request carries the challenge page's own
+  address as `Referer`, where 0.1.53 to 0.1.60 kept the referring site's:
+  a rule of your own that reads the `Referer` of a download (hotlink
+  protection, a report from the log) sees the site's own address for a
+  visitor who passed a check there.  If you let a download path through
+  without a check because of the page that stayed, that entry can go.
+  There is no setting, and nginx needs no reload for it.
 - **The pass budget bans the /64 that spent it, and keeps its counts when
   its table fills.**  For an IPv6 client the budget counts a /48, and the
   ban used to land on the /64 that happened to show the pass over the
