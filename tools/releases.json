@@ -1,6 +1,11 @@
 {
-  "latest": "0.1.60",
+  "latest": "0.1.61",
   "releases": [
+    {
+      "version": "0.1.61",
+      "date": "2026-12-08",
+      "notes": "0.1.61 tells a visitor when the check ended in a download. When the address a visitor passed the check for answers with a file, the browser keeps the challenge page on screen, and that page went on saying it was loading the site. It now says the download has started and links back to the page before. Once nginx has reloaded, nginx itself tells the page -- one short-lived cookie on the answer that is a file -- and on a desktop Chrome or Edge a visitor who followed a link there is also taken back to the page they were on, while the download runs on. The honeypot no longer bans three requests it took for a scanner's: one that carries an Origin header (a browser's WebSocket handshake), one over plain HTTP, and one to a bypass path; each gets the trap's answer and no ban. An automatic ban no longer replaces a ban an operator placed, and the list of automatic bans is bounded. The pass budget bans the IPv6 /64 that spent it and keeps its counts when its table fills. The live page and the over-block breaker count only what the daemon itself saw, the challenge page's endpoints refuse a POST another site's page sent, a feed's range is checked as nginx reads it, and four shipped patterns bound what they repeat. The name DatadogSynthetics passes only from Datadog's published addresses, OpenAI's OAI-AdsBot is a named crawler with a preset of its own, and a preview render no longer rewrites the bypass list the running nginx uses. A new gateway container binds the daemon to the loopback. forward-auth mode is deprecated: this is the last release that carries it, and UPGRADING.md says how to move to the module or the gateway container. The module did not change: reload nginx after upgrading; UPGRADING.md lists the rest."
+    },
     {
       "version": "0.1.60",
       "date": "2026-12-03",

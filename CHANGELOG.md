@@ -12,39 +12,31 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [0.1.61-rc4] - 2026-12-08 (testing build)
+## [0.1.61] - 2026-12-08
 
 ### Added
-
 - (2026-12-08) **nginx tells the challenge page when a pass ends as a download.**  The page a download leaves on screen had to wait, then say "if this was a file".  The rendered `http.inc` now answers a file with a short-lived cookie for that page: it says so at once, and a desktop Chromium returns to the previous page by itself.  A location with its own `add_header` needs one line (see UPGRADING).
-
-## [0.1.61-rc3] - 2026-12-07 (testing build)
-
-### Fixed
-
-- (2026-12-07) **A download behind the check no longer looks like a page that never loads.**  When a visitor passed the check for a file's address, the browser kept the challenge page (or its relay) on screen, spinner turning, and reloading the relay fetched the file again.  After a few seconds the page says that a file's download has started, with links to the previous page and to the same address.
-
-### Security
-
-- (2026-12-06) **Several nodes: `admin_secret` goes with the accounts.**  A session names its account by the account's number, so nodes that hold the same `admin_secret` and each keep their own SQLite can accept each other's sessions, as whichever account has that number there.  Give each such node its own value; nodes on one MariaDB may share it.  A configuration rule, now in UPGRADING.md and the FAQ; the code is unchanged.
-
-## [0.1.61-rc2] - 2026-12-06 (testing build)
-
-### Added
 
 - (2026-12-06) **`/metrics`: how full the pass budget's table is.**  Two gauges, `unmask_pass_budget_clients` and `unmask_pass_budget_passes`, say how many clients the pass budget's table holds and how many passes it holds for them, next to the count of clients dropped from a full table.
 
-### Deprecated
+- (2026-12-03) **OpenAI's OAI-AdsBot is a named crawler, passed from OpenAI's addresses.**  The crawler that reads the landing page of an ad submitted to ChatGPT was on no list: the header-integrity check stopped it, and the ad's review failed.  It now has a bypass-IP preset, `openai-adsbot`, fed from OpenAI's `adsbot.json`, and its name from any other address is no pass.  Existing installs get the preset through the auto-from-UA rule.
 
+### Deprecated
 - (2026-12-06) **forward-auth mode is deprecated: 0.1.61 is the last release that carries it.**  The next release removes the decision endpoint as nginx's `auth_request` and Apache's `mod_lua` use it, the packaged `/etc/unmask/forward-auth/` files, the snippets and `unmask-web-apache`.  Move to the nginx module, or put the gateway container in front of a server that cannot load one.  The installer no longer offers forward-auth, and `unmask doctor` warns where it finds it wired.
 
 ### Fixed
+- (2026-12-07) **A download behind the check no longer looks like a page that never loads.**  When a visitor passed the check for a file's address, the browser kept the challenge page (or its relay) on screen, spinner turning, and reloading the relay fetched the file again.  After a few seconds the page says that a file's download has started, with links to the previous page and to the same address.
 
 - (2026-12-06) **Automatic bans: a broken video stream is not a scan.**  The 4xx rule (off by default) left out a page's own files when a request named no Sec-Fetch-Dest, but not a streaming video's playlists, segments and subtitles.  A player that met an expired stream asked for a dozen of them, and its viewer could be banned.  Those six extensions are left out now.
 
 - (2026-12-06) **The ban dialog and the bans page say what a challenge-action ban does.**  A ban whose action is a CAPTCHA or a proof of work shows that page on every request, and solving it lifts nothing while the ban lasts; the help read as if a mistaken ban could be solved through.  The texts say so now, and name `pow_then_captcha` as the default for a manual ban.
 
+- (2026-12-03) **The config-watch log asks for an nginx reload only when one is needed.**  When config.yml changed on disk, the daemon's log ended "reload nginx to apply" whatever had changed, also for bypass addresses alone, which nginx's module reads as it runs.  It now says that nothing nginx has to load changed and no reload is needed.
+
+- (2026-12-03) **A preview render no longer rewrites the bypass list the running nginx uses.**  `render-nginx -out-dir` into another directory, `render-nginx -dry-run` and `unmask doctor` also wrote the module's run-time bypass list beside the ban file, so a copy of config.yml rendered to see the difference changed what nginx bypassed at once.  Only a render into the configuration's own output directory writes it now.
+
 ### Security
+- (2026-12-06) **Several nodes: `admin_secret` goes with the accounts.**  A session names its account by the account's number, so nodes that hold the same `admin_secret` and each keep their own SQLite can accept each other's sessions, as whichever account has that number there.  Give each such node its own value; nodes on one MariaDB may share it.  A configuration rule, now in UPGRADING.md and the FAQ; the code is unchanged.
 
 - (2026-12-06) **Pass budget: a full table of the day's passes no longer hides a client.**  The log reader told the pass budget of a pass only while its own table of the day had room.  With that table full (200,000 addresses or 500,000 passes), a client that makes its own passes and reports no solve went uncounted until the day ended.  Such a pass is reported now; statistics are unchanged.
 
@@ -81,20 +73,6 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2026-12-06) **A feed's range is checked as nginx reads it.**  The floor on how wide a published crawler range may be did not see a range whose prefix length is written with a leading zero, and nginx read it at the width the number said: one such row in a vendor's list would have passed every client in it unchallenged.  Ranges are read one way and written in the canonical spelling.
 
 - (2026-12-06) **Crawler verification compares addresses, not spellings.**  With `crawler_verify` on (off by default) and a listener that takes both address families, nginx names an IPv4 client `::ffff:a.b.c.d` while the forward lookup answers `a.b.c.d`; the two strings differed, so a genuine search crawler outside the published ranges was taken for a forged one and banned.  The verifier now parses both and compares the addresses.
-
-## [0.1.61-rc1] - 2026-12-04 (testing build)
-
-### Added
-
-- (2026-12-03) **OpenAI's OAI-AdsBot is a named crawler, passed from OpenAI's addresses.**  The crawler that reads the landing page of an ad submitted to ChatGPT was on no list: the header-integrity check stopped it, and the ad's review failed.  It now has a bypass-IP preset, `openai-adsbot`, fed from OpenAI's `adsbot.json`, and its name from any other address is no pass.  Existing installs get the preset through the auto-from-UA rule.
-
-### Fixed
-
-- (2026-12-03) **The config-watch log asks for an nginx reload only when one is needed.**  When config.yml changed on disk, the daemon's log ended "reload nginx to apply" whatever had changed, also for bypass addresses alone, which nginx's module reads as it runs.  It now says that nothing nginx has to load changed and no reload is needed.
-
-- (2026-12-03) **A preview render no longer rewrites the bypass list the running nginx uses.**  `render-nginx -out-dir` into another directory, `render-nginx -dry-run` and `unmask doctor` also wrote the module's run-time bypass list beside the ban file, so a copy of config.yml rendered to see the difference changed what nginx bypassed at once.  Only a render into the configuration's own output directory writes it now.
-
-### Security
 
 - (2026-12-03) **The name `DatadogSynthetics` passes only from Datadog's published addresses.**  A browser's User-Agent ending in that word passed as a monitor's, unchallenged, from any address, and a bot sent it.  The name now counts only on a request from the addresses Datadog publishes for its test locations; those addresses are not bypassed.  Tests from a private location need their addresses in Bypass IPs.  In effect once nginx reloads.
 
