@@ -47,6 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
+| **0.1.62** | -- | Signed out once | -- | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
 | **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
 | **0.1.59** | Restart | -- | 2 new, optional | 0052, 0053 |
@@ -61,6 +62,26 @@ render.
 | **0.1.50** | Reload | -- | -- | -- |
 
 ## Details
+
+### 0.1.62
+
+- **Sign-in.**  Every operator signs in again once after the upgrade.
+  Each account now has a random session stamp (schema update 0056), which
+  the admin session carries where it carried the account's session
+  generation: a session is good while its account holds the stamp, and a
+  sign-out, a password change or a suspension draws a new one.  Nodes that
+  hold the same `admin_secret` and keep their own SQLite therefore no
+  longer take each other's sessions.  The rule from 0.1.61 stands all the
+  same, each such node its own `admin_secret`: the setup wizard of a node
+  with no account yet, or of a daemon waiting for its database, still goes
+  by the session's signature alone.  Nodes on one MariaDB: upgrade them
+  together.  Until they all run this release, a sign-out, a password
+  change or a suspension made on a node still on 0.1.61 does not end the
+  sessions an upgraded node issued.
+- **Schema.**  0056, the session stamp per account.  An account that
+  exists at the upgrade gets its stamp at its first sign-in; while a schema
+  update or a compaction holds the database's writes, that sign-in is asked
+  to come back when it has finished.
 
 ### 0.1.61
 

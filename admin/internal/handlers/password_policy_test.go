@@ -21,7 +21,7 @@ import (
 const shortPassword = "seven77" // one under user.MinPasswordLen
 
 func TestProfilePasswordChangeRefusesAShortPassword(t *testing.T) {
-	h := sessionGenHandler(t)
+	h := sessionStampHandler(t)
 	ctx := context.Background()
 	eve, err := h.UserRepo.CreateWithProfile(ctx, "eve", "test-password-eve1", "admin", "", false)
 	if err != nil {
@@ -36,7 +36,7 @@ func TestProfilePasswordChangeRefusesAShortPassword(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/unmask/admin/profile/save", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req = req.WithContext(context.WithValue(req.Context(), sessionCtxKey{},
-		&SessionPayload{UserID: eve.ID, Role: eve.Role, Gen: eve.SessionGen}))
+		&SessionPayload{UserID: eve.ID, Role: eve.Role, Stamp: eve.SessionStamp}))
 	rr := httptest.NewRecorder()
 	h.AdminProfileSave(rr, req)
 	if rr.Code != http.StatusFound || strings.Contains(rr.Header().Get("Location"), "saved=1") {
@@ -46,7 +46,7 @@ func TestProfilePasswordChangeRefusesAShortPassword(t *testing.T) {
 	if err := user.CheckPassword(after.PasswordHash, "test-password-eve1"); err != nil {
 		t.Fatalf("the old password no longer signs in after a refused change: %v", err)
 	}
-	if after.SessionGen != eve.SessionGen {
+	if after.SessionStamp != eve.SessionStamp {
 		t.Fatal("a refused change ended the account's sessions")
 	}
 }

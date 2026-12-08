@@ -214,8 +214,8 @@ func (h *Handler) AdminProfileSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// SetPassword ended the account's sessions; keep this one, which is
-		// the operator making the change, on a cookie under the new
-		// generation.  Every other device of theirs is signed out.
+		// the operator making the change, on a cookie under the new stamp.
+		// Every other device of theirs is signed out.
 		h.reissueSessionAfterPasswordChange(w, r, me.ID)
 		h.UserRepo.Record(r.Context(), pay.UserID, me.Username, "user_change_own_password", me.Username, "")
 		log.Printf("user changed own password: %d %s", me.ID, me.Username)

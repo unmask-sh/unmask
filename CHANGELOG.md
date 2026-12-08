@@ -12,6 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Security
+- (2026-12-09) **An admin session holds only with the database that issued it.**  Sessions named their account by number, so daemons sharing `admin_secret` but not a database took each other's sessions for their own account of that number, and a sign-out reached one database only.  Sessions now carry a random stamp that must match the account's, renewed by a sign-out, a password change or a suspension.  Everyone signs in again once.
+
 ## [0.1.61] - 2026-12-08
 
 ### Added

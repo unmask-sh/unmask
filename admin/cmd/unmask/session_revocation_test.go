@@ -34,7 +34,7 @@ func TestRevokedSessionRefusedWhenClientHangsUp(t *testing.T) {
 		revoke func(t *testing.T, h *handlers.Handler, id int64)
 	}{
 		{"signed out everywhere", func(t *testing.T, h *handlers.Handler, id int64) {
-			if err := h.UserRepo.BumpSessionGen(context.Background(), id); err != nil {
+			if err := h.UserRepo.EndSessions(context.Background(), id); err != nil {
 				t.Fatal(err)
 			}
 		}},

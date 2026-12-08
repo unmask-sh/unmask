@@ -54,8 +54,11 @@ func reconfHandler(t *testing.T, withAdmin bool) (*Handler, int64) {
 	return h, uid
 }
 
-func superadminCookie(uid int64) *http.Cookie {
-	return issueSessionCookie(reconfAdminSecret, "/", uid, user.RoleSuperadmin, false, false, 0)
+// superadminCookie is a superadmin session for account uid of h, under
+// the account's stamp (stampOf), signed with reconfAdminSecret.
+func superadminCookie(t testing.TB, h *Handler, uid int64) *http.Cookie {
+	t.Helper()
+	return issueSessionCookie(reconfAdminSecret, "/", uid, user.RoleSuperadmin, false, false, stampOf(t, h, uid))
 }
 
 // --- setupSuperadmin auth matrix ---
@@ -78,7 +81,7 @@ func TestSetupSuperadmin_RejectsNonSuperadmin(t *testing.T) {
 		t.Fatalf("create viewer: %v", err)
 	}
 	req := httptest.NewRequest("GET", "/admin/setup/", nil)
-	req.AddCookie(issueSessionCookie(reconfAdminSecret, "/", v.ID, user.RoleViewer, false, false, 0))
+	req.AddCookie(issueSessionCookie(reconfAdminSecret, "/", v.ID, user.RoleViewer, false, false, v.SessionStamp))
 	if h.setupSuperadmin(req) != nil {
 		t.Error("a viewer must not pass the superadmin gate")
 	}
@@ -87,7 +90,7 @@ func TestSetupSuperadmin_RejectsNonSuperadmin(t *testing.T) {
 func TestSetupSuperadmin_AcceptsSuperadmin(t *testing.T) {
 	h, uid := reconfHandler(t, true)
 	req := httptest.NewRequest("GET", "/admin/setup/", nil)
-	req.AddCookie(superadminCookie(uid))
+	req.AddCookie(superadminCookie(t, h, uid))
 	if h.setupSuperadmin(req) == nil {
 		t.Error("a valid superadmin session should pass the gate")
 	}
@@ -106,7 +109,7 @@ func TestWizardKey_SuperadminOnEmptyDB(t *testing.T) {
 		t.Fatal("precondition: the DB must have no admin")
 	}
 	req := httptest.NewRequest("GET", "/admin/setup/", nil)
-	req.AddCookie(superadminCookie(1)) // a cookie that predates the DB switch
+	req.AddCookie(superadminCookie(t, h, 1)) // a cookie that predates the DB switch
 	// The user row is absent in the empty DB, so setupSuperadmin falls back to
 	// the (HMAC-signed) cookie role and still recognizes the superadmin.
 	if h.setupSuperadmin(req) == nil {
@@ -164,7 +167,7 @@ func TestSetupGate_ConfiguredAllowsSuperadmin(t *testing.T) {
 	called := false
 	gate := h.SetupGate(func(w http.ResponseWriter, _ *http.Request) { called = true; w.WriteHeader(200) })
 	req := httptest.NewRequest("GET", "/admin/setup/", nil)
-	req.AddCookie(superadminCookie(uid))
+	req.AddCookie(superadminCookie(t, h, uid))
 	rr := httptest.NewRecorder()
 	gate(rr, req)
 	if !called {

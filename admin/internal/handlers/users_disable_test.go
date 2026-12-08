@@ -105,7 +105,7 @@ func TestDisabledAccountLosesSessionImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cookie := issueSessionCookie(h.adminSecret(), "/unmask", eve.ID, eve.Role, false, false, 0)
+	cookie := issueSessionCookie(h.adminSecret(), "/unmask", eve.ID, eve.Role, false, false, stampOf(t, h, eve.ID))
 
 	serve := func() (*httptest.ResponseRecorder, bool) {
 		called := false

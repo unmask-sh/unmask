@@ -746,7 +746,7 @@ func changesWaitWhileWritesAreHeld(t *testing.T, basePath string) {
 	do := func(method, path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, nil)
 		r.RemoteAddr = "127.0.0.1:5555"
-		session := issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, 0)
+		session := issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, stampOf(t, h, 1))
 		r.AddCookie(session)
 		r.Header.Set("X-CSRF-Token", csrfTokenFor(h.adminSecret(), session.Value))
 		r.AddCookie(&http.Cookie{Name: i18n.CookieName, Value: "en"})

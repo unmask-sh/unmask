@@ -262,10 +262,11 @@ func (h *Handler) setupSuperadmin(r *http.Request) *SessionPayload {
 		return nil
 	}
 	// The account check AuthMiddleware makes (sessionAccount): anything but
-	// a live account on the cookie's session generation -- suspended, signed
-	// out, a password changed, or a database that did not answer -- is no
-	// superadmin, and the payload takes the CURRENT role, so a demoted
-	// account cannot reconfigure on a frozen cookie.
+	// a live account holding the cookie's session stamp -- suspended, signed
+	// out, a password changed, an account of another database with the same
+	// id, or a database that did not answer -- is no superadmin, and the
+	// payload takes the CURRENT role, so a demoted account cannot
+	// reconfigure on a frozen cookie.
 	//
 	// One exception, for an account with no row at all: a live database
 	// that has no account at all is the fresh one the wizard switched to

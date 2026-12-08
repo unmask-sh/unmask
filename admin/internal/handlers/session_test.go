@@ -46,7 +46,7 @@ func TestSessionKeyIsDerivedFromTheSecret(t *testing.T) {
 // gate stayed at 16, rejecting every cookie and breaking admin login.
 func TestSessionCookieRoundtrip(t *testing.T) {
 	const secret = "roundtrip-secret"
-	c := issueSessionCookie(secret, "/unmask", 42, user.RoleSuperadmin, false, false, 0)
+	c := issueSessionCookie(secret, "/unmask", 42, user.RoleSuperadmin, false, false, testSessionStamp)
 	pay := verifySessionCookie(secret, c.Value)
 	if pay == nil {
 		t.Fatal("a freshly issued session cookie must verify")

@@ -244,8 +244,8 @@ func TestDBWaitingLeavesTheWizardToASuperadmin(t *testing.T) {
 		r.AddCookie(c)
 		return r
 	}
-	super := superadminCookie(1)
-	viewer := issueSessionCookie(reconfAdminSecret, "/", 2, user.RoleViewer, false, false, 0)
+	super := superadminCookie(t, h, 1)
+	viewer := issueSessionCookie(reconfAdminSecret, "/", 2, user.RoleViewer, false, false, testSessionStamp)
 
 	rr := httptest.NewRecorder()
 	gate(rr, req("/unmask/admin/setup/", super))
@@ -320,7 +320,7 @@ func TestDBWaitingSuperadminRepointsTheDatabase(t *testing.T) {
 	scheduleReexecFn = func() { reexecs++ }
 	t.Cleanup(func() { scheduleReexecFn = prev })
 
-	session := superadminCookie(1)
+	session := superadminCookie(t, h, 1)
 	t.Cleanup(func() { dropWizardState("sess:1") })
 	csrf := csrfTokenFor(reconfAdminSecret, session.Value)
 	do := func(fn http.HandlerFunc, method string, form url.Values) *httptest.ResponseRecorder {

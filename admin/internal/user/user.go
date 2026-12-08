@@ -77,12 +77,23 @@ type User struct {
 	// users page (and the CLI) still set the password, and a setup link an
 	// administrator sends still works.
 	PasswordLocked bool
-	// SessionGen: the account's session generation.  A session cookie
-	// carries the value it was issued under and is refused once the two
-	// differ, which is how a stateless cookie gets revoked: SetPassword, a
-	// suspension and signing out advance it, so each of them ends every
-	// session the account has, on every device.
+	// SessionGen: the account's session generation (migration 0046), the
+	// number a session cookie carried until SessionStamp took its place.
+	// Nothing compares it now, and it is still advanced wherever the
+	// account's sessions end (endSessionsColumns): a release from before the
+	// stamp (0.1.61 and earlier) checks its cookies against it, so after a
+	// downgrade a session ended while this release ran stays ended.
 	SessionGen int64
+	// SessionStamp: a random value (sessionStampBytes, as hex) every session
+	// cookie of the account carries and is refused without (migration 0056).
+	// SetPassword, a suspension and signing out draw a new one, so each of
+	// them ends every session the account has, on every device.  Random
+	// where the generation was a count: an account with the same id in
+	// another database has a stamp of its own, so a daemon whose
+	// admin_secret signs another database's sessions too does not take them
+	// as its own account's.  "" for an account from before the migration
+	// until a session is issued for it (EnsureSessionStamp).
+	SessionStamp string
 	// ResetToken / ResetTokenExpiresAt: for the password reset link.  Expires is unix-sec.
 	ResetToken          sql.NullString
 	ResetTokenExpiresAt sql.NullInt64
@@ -108,6 +119,52 @@ var ErrEmailTaken = errors.New("email address already in use by another account"
 // superadmin while they are the only one.  Prevents "delete yourself
 // and end up with zero users."
 var ErrLastSuperadmin = errors.New("cannot remove the last superadmin")
+
+// ErrSessionsEnded: EnsureSessionStamp found the account changed since the
+// caller read it -- another password, or suspended.  No session is issued
+// on what the caller read; signing in again reads the account anew.
+var ErrSessionsEnded = errors.New("the account changed while its session was being issued")
+
+// sessionStampBytes: a session stamp is 128 random bits, written as 32
+// lowercase hex digits.
+const sessionStampBytes = 16
+
+// newSessionStamp draws a session stamp (User.SessionStamp).
+func newSessionStamp() (string, error) {
+	b := make([]byte, sessionStampBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// IsSessionStamp reports whether s has the form newSessionStamp gives a
+// stamp: 32 lowercase hex digits.  "" is not one.
+func IsSessionStamp(s string) bool {
+	if len(s) != 2*sessionStampBytes {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// endSessionsColumns adds to values, an update of one account's row, what
+// ends every session the account holds: a new stamp, which a cookie of this
+// release must carry, and the next generation, which is what a release from
+// before the stamp checks (see User.SessionGen).
+func endSessionsColumns(values map[string]any) (map[string]any, error) {
+	stamp, err := newSessionStamp()
+	if err != nil {
+		return nil, err
+	}
+	values["session_stamp"] = stamp
+	values["session_gen"] = gorm.Expr("session_gen + 1")
+	return values, nil
+}
 
 // argon2id parameters (= OWASP 2024 baseline).  Memory is the dominant cost
 // factor for an attacker with a GPU farm, so push memory before iterations.
@@ -353,8 +410,14 @@ func (r *Repository) createRow(ctx context.Context, username, passwordHash, role
 	if passwordHash == "" {
 		return nil, errors.New("password hash is empty")
 	}
-	row := db.User{Username: username, PasswordHash: passwordHash, Role: role, CreatedAt: time.Now()}
-	cols := []string{"Username", "PasswordHash", "Role"}
+	// A new account has its stamp from the start; only the rows from before
+	// migration 0056 wait for their first session to get one.
+	stamp, err := newSessionStamp()
+	if err != nil {
+		return nil, err
+	}
+	row := db.User{Username: username, PasswordHash: passwordHash, Role: role, SessionStamp: stamp, CreatedAt: time.Now()}
+	cols := []string{"Username", "PasswordHash", "Role", "SessionStamp"}
 	if email = strings.TrimSpace(email); email != "" {
 		row.Email = &email
 		cols = append(cols, "Email")
@@ -382,7 +445,7 @@ func (r *Repository) createRow(ctx context.Context, username, passwordHash, role
 // GetByUsername: primary lookup used during authentication.
 func (r *Repository) GetByUsername(ctx context.Context, username string) (*User, error) {
 	row := r.DB.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen
+		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen, session_stamp
 		 FROM unmask_user WHERE username = ?`, username)
 	return scanUser(row)
 }
@@ -390,7 +453,7 @@ func (r *Repository) GetByUsername(ctx context.Context, username string) (*User,
 // GetByID: load the user from the session cookie payload (= user_id).
 func (r *Repository) GetByID(ctx context.Context, id int64) (*User, error) {
 	row := r.DB.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen
+		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen, session_stamp
 		 FROM unmask_user WHERE id = ?`, id)
 	return scanUser(row)
 }
@@ -398,7 +461,7 @@ func (r *Repository) GetByID(ctx context.Context, id int64) (*User, error) {
 // List: for the superadmin user-management UI.  Ascending by username.
 func (r *Repository) List(ctx context.Context) ([]*User, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen
+		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen, session_stamp
 		 FROM unmask_user ORDER BY username`)
 	if err != nil {
 		return nil, err
@@ -415,19 +478,23 @@ func (r *Repository) List(ctx context.Context) ([]*User, error) {
 	return out, rows.Err()
 }
 
-// SetPassword: password reset.  Shared by CLI / admin UI.  Advances the
-// session generation in the same statement, so every session the account
-// holds -- on every device, however long its cookie had left -- ends with the
-// old password; the one that made the change gets a fresh cookie from its
-// handler.  Done here rather than at the callers so no path that sets a
-// password (profile page, users page, reset link, CLI) can forget to.
+// SetPassword: password reset.  Shared by CLI / admin UI.  Ends the
+// account's sessions in the same statement (a new session stamp), so every
+// session the account holds -- on every device, however long its cookie had
+// left -- ends with the old password; the one that made the change gets a
+// fresh cookie from its handler.  Done here rather than at the callers so no
+// path that sets a password (profile page, users page, reset link, CLI) can
+// forget to.
 func (r *Repository) SetPassword(ctx context.Context, userID int64, plainPassword string) error {
 	hash, err := HashPassword(plainPassword)
 	if err != nil {
 		return err
 	}
-	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).
-		Updates(map[string]any{"password_hash": hash, "session_gen": gorm.Expr("session_gen + 1")})
+	values, err := endSessionsColumns(map[string]any{"password_hash": hash})
+	if err != nil {
+		return err
+	}
+	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).Updates(values)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -437,14 +504,18 @@ func (r *Repository) SetPassword(ctx context.Context, userID int64, plainPasswor
 	return nil
 }
 
-// BumpSessionGen advances the account's session generation and nothing
-// else: every session cookie the account holds stops verifying
-// (AuthMiddleware compares the generation), on every device.  What a logout
-// does -- the cookie the browser drops could have been copied, and the
-// account's other devices end with it, which is the intent of "log out".
-func (r *Repository) BumpSessionGen(ctx context.Context, userID int64) error {
-	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).
-		Update("session_gen", gorm.Expr("session_gen + 1"))
+// EndSessions ends every session the account holds, on every device, and
+// changes nothing else: it draws the account a new session stamp, which
+// every cookie issued before it does not carry (AuthMiddleware compares the
+// two).  What a logout does -- the cookie the browser drops could have been
+// copied, and the account's other devices end with it, which is the intent
+// of "log out".
+func (r *Repository) EndSessions(ctx context.Context, userID int64) error {
+	values, err := endSessionsColumns(map[string]any{})
+	if err != nil {
+		return err
+	}
+	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).Updates(values)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -452,14 +523,52 @@ func (r *Repository) BumpSessionGen(ctx context.Context, userID int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// EnsureSessionStamp returns the stamp a session of u is issued under: u's
+// own, or for an account from before migration 0056, which has none, one
+// drawn and stored now.  u is the account as the caller read it, the row
+// whose password hash the sign-in has just checked.
+//
+// The drawn stamp is stored only where the row still has none, and the row
+// is then read back for the stamp it holds: of two sessions issued at once,
+// the stamp stored first is the one both carry, and the other draw is
+// dropped.  A stamp the row was given since the caller read it can also be
+// the one that ended its sessions (a password change, a suspension), and a
+// session issued under it would outlive that end; so the row read back must
+// still have the password hash the caller checked and be enabled, or the
+// answer is ErrSessionsEnded and no session is issued.  Call it before
+// anything rewrites the hash on the caller's behalf (RehashPassword).
+func (r *Repository) EnsureSessionStamp(ctx context.Context, u *User) (string, error) {
+	if u.SessionStamp != "" {
+		return u.SessionStamp, nil
+	}
+	stamp, err := newSessionStamp()
+	if err != nil {
+		return "", err
+	}
+	if err := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).
+		Where("id = ? AND session_stamp = ?", u.ID, "").
+		Update("session_stamp", stamp).Error; err != nil {
+		return "", err
+	}
+	cur, err := r.GetByID(ctx, u.ID)
+	if err != nil {
+		return "", err
+	}
+	if cur.SessionStamp == "" || cur.PasswordHash != u.PasswordHash || cur.Disabled {
+		return "", ErrSessionsEnded
+	}
+	u.SessionStamp = cur.SessionStamp
+	return cur.SessionStamp, nil
 }
 
 // RehashPassword stores the SAME password under the current cost parameters
 // (the transparent upgrade a successful login does, NeedsRehash).  Unlike
-// SetPassword it leaves the session generation alone: the password did not
+// SetPassword it leaves the session stamp alone: the password did not
 // change, so the account's sessions elsewhere have no reason to end -- and
-// the login that triggered it is about to issue a cookie under the
-// generation it just read.
+// the login that triggered it is about to issue a cookie under the stamp it
+// just read.
 func (r *Repository) RehashPassword(ctx context.Context, userID int64, plainPassword string) error {
 	hash, err := HashPassword(plainPassword)
 	if err != nil {
@@ -548,11 +657,14 @@ func (r *Repository) SetDisabled(ctx context.Context, userID int64, disabled boo
 		func(tx *gorm.DB) error {
 			values := map[string]any{"disabled": 0}
 			if disabled {
-				// Suspension also advances the session generation: the middleware
+				// Suspension also ends the account's sessions: the middleware
 				// already turns a suspended account away on its next request, and
 				// this keeps the cookies it held from coming back to life when the
 				// account is re-enabled -- re-enabling means signing in again.
-				values = map[string]any{"disabled": 1, "session_gen": gorm.Expr("session_gen + 1")}
+				var err error
+				if values, err = endSessionsColumns(map[string]any{"disabled": 1}); err != nil {
+					return err
+				}
 			}
 			return tx.Model(&db.User{}).Where("id = ?", userID).Updates(values).Error
 		})
@@ -587,7 +699,7 @@ func scanUser(r interface {
 }) (*User, error) {
 	var u User
 	var optOut, disabled, locked int64
-	err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Email, &optOut, &disabled, &locked, &u.ResetToken, &u.ResetTokenExpiresAt, &u.CreatedAt, &u.LastLogin, &u.UILang, &u.SessionGen)
+	err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Email, &optOut, &disabled, &locked, &u.ResetToken, &u.ResetTokenExpiresAt, &u.CreatedAt, &u.LastLogin, &u.UILang, &u.SessionGen, &u.SessionStamp)
 	if err == sql.ErrNoRows {
 		return nil, ErrNotFound
 	}
@@ -703,7 +815,7 @@ func (r *Repository) ConsumeResetToken(ctx context.Context, token string) (*User
 	}
 	hash := resetTokenHash(token)
 	row := r.DB.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen
+		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen, session_stamp
 		 FROM unmask_user WHERE reset_token = ?`, hash)
 	u, err := scanUser(row)
 	if err != nil {
@@ -744,7 +856,7 @@ func (r *Repository) GetByEmail(ctx context.Context, email string) (*User, error
 		return nil, ErrNotFound
 	}
 	row := r.DB.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen
+		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen, session_stamp
 		 FROM unmask_user WHERE email = ? ORDER BY id LIMIT 1`, email)
 	return scanUser(row)
 }

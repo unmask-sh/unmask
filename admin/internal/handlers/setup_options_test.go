@@ -265,7 +265,7 @@ func TestSetupWizardReconfigureHasNoOptionsStep(t *testing.T) {
 
 	get := func(query string) string {
 		r := httptest.NewRequest(http.MethodGet, "/unmask/admin/setup/"+query, nil)
-		r.AddCookie(superadminCookie(uid))
+		r.AddCookie(superadminCookie(t, h, uid))
 		r.AddCookie(&http.Cookie{Name: i18n.CookieName, Value: "en"})
 		w := httptest.NewRecorder()
 		h.AdminSetupIndex(w, r)
@@ -283,7 +283,7 @@ func TestSetupWizardReconfigureHasNoOptionsStep(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodPost, "/unmask/admin/setup/options", strings.NewReader("observe_only=1"))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.AddCookie(superadminCookie(uid))
+	r.AddCookie(superadminCookie(t, h, uid))
 	w := httptest.NewRecorder()
 	h.AdminSetupSaveOptions(w, r)
 	if w.Code != http.StatusFound || wizardStateForKey(key).OptionsSet {

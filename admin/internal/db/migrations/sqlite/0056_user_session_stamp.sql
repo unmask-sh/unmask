@@ -1,0 +1,30 @@
+-- 0056 user session stamp: a random value a session cookie is issued under
+-- and refused without, in place of the session generation (0046).
+--
+-- The cookie is signed with a key derived from admin_secret and named its
+-- account by the account's id and generation: two small numbers that another
+-- database's accounts have as well.  A daemon whose admin_secret also signs
+-- another database's sessions -- nodes that were given the same key and keep
+-- their own SQLite -- took such a cookie as its own account with that id,
+-- and a sign-out or a password change on one database did not end the
+-- session on the other.  The stamp is 128 random bits (32 hex digits) per
+-- account: a cookie carries it, the daemon compares it with the account's
+-- row, and the account in another database has a stamp of its own.  A
+-- password change, a suspension and a sign-out draw a new one, which ends
+-- every session the account holds, as advancing the generation did.  A
+-- cookie of the earlier shape is refused, so every operator signs in once
+-- after the upgrade.
+--
+-- '' on the rows that exist now: the stamp is drawn in Go when the account's
+-- first session is issued (user.Repository.EnsureSessionStamp), since
+-- MariaDB has no random-bytes function in every version we support.  A new
+-- account gets one when it is created.
+--
+-- session_gen stays and is still advanced at the same points: a release from
+-- before this one checks its cookies against it, and after a downgrade a
+-- session ended under this release must stay ended.
+--
+-- Not in migrate.go's base schema, which runs before the numbered
+-- migrations: SQLite has no ADD COLUMN IF NOT EXISTS, so a column declared
+-- in both places fails here on every fresh install (see 0035).
+ALTER TABLE unmask_user ADD COLUMN session_stamp VARCHAR(32) NOT NULL DEFAULT ''; -- session stamp: 32 random hex digits a session cookie is refused without; drawn anew by a password change, a suspension and a sign-out; empty until the first session of the account after migration 0056

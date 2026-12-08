@@ -42,13 +42,13 @@ func TestEventsStreamEndsWithItsSession(t *testing.T) {
 	streamSessionEvery = 100 * time.Millisecond
 	t.Cleanup(func() { streamSessionEvery = orig })
 
-	h := sessionGenHandler(t)
+	h := sessionStampHandler(t)
 	bg := context.Background()
 	eve, err := h.UserRepo.CreateWithProfile(bg, "eve", "test-password-eve1", "viewer", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := issueSessionCookie(h.adminSecret(), "/unmask", eve.ID, eve.Role, false, false, eve.SessionGen)
+	c := issueSessionCookie(h.adminSecret(), "/unmask", eve.ID, eve.Role, false, false, eve.SessionStamp)
 
 	done, ctx, rr, reached := streamThroughMiddleware(t, h, c, 10*time.Second)
 	// Several checks pass while the session stands.
@@ -59,7 +59,7 @@ func TestEventsStreamEndsWithItsSession(t *testing.T) {
 	}
 
 	// What signing out does to the account (AdminLogout).
-	if err := h.UserRepo.BumpSessionGen(bg, eve.ID); err != nil {
+	if err := h.UserRepo.EndSessions(bg, eve.ID); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -82,13 +82,13 @@ func TestEventsStreamSessionChecks(t *testing.T) {
 	streamSessionEvery = 100 * time.Millisecond
 	t.Cleanup(func() { streamSessionEvery = orig })
 
-	h := sessionGenHandler(t)
+	h := sessionStampHandler(t)
 	bg := context.Background()
 	bob, err := h.UserRepo.CreateWithProfile(bg, "bob", "test-password-bob1", "admin", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := issueSessionCookie(h.adminSecret(), "/unmask", bob.ID, bob.Role, false, false, bob.SessionGen)
+	c := issueSessionCookie(h.adminSecret(), "/unmask", bob.ID, bob.Role, false, false, bob.SessionStamp)
 
 	// Standing: open for the whole of its page's life.
 	done, ctx, _, reached := streamThroughMiddleware(t, h, c, 800*time.Millisecond)
@@ -117,13 +117,13 @@ func TestEventsStreamSessionChecks(t *testing.T) {
 // not to change: sessionAccount writes the current role into what it is
 // given, so the check works on a copy.
 func TestStreamSessionStandsLeavesTheRequestsPayload(t *testing.T) {
-	h := sessionGenHandler(t)
+	h := sessionStampHandler(t)
 	bg := context.Background()
 	carol, err := h.UserRepo.CreateWithProfile(bg, "carol", "test-password-carol", "admin", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pay := &SessionPayload{UserID: carol.ID, Role: "stale-role", Exp: time.Now().Add(time.Hour).Unix(), Gen: carol.SessionGen}
+	pay := &SessionPayload{UserID: carol.ID, Role: "stale-role", Exp: time.Now().Add(time.Hour).Unix(), Stamp: carol.SessionStamp}
 	r := httptest.NewRequest(http.MethodGet, "/unmask/admin/api/events/stream", nil)
 	r = r.WithContext(context.WithValue(r.Context(), sessionCtxKey{}, pay))
 	if !h.streamSessionStands(r) {

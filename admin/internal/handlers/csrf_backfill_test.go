@@ -27,7 +27,7 @@ func backfillRequest(t *testing.T, method, path string) (*httptest.ResponseRecor
 		w.WriteHeader(http.StatusOK)
 	}
 	req := httptest.NewRequest(method, path, nil)
-	req.AddCookie(superadminCookie(uid))
+	req.AddCookie(superadminCookie(t, h, uid))
 	rec := httptest.NewRecorder()
 	h.AuthMiddleware(inner)(rec, req)
 	return rec, seenToken
@@ -82,7 +82,7 @@ func TestCSRFCookieSameSiteLax(t *testing.T) {
 	if c := clearCSRFCookie("/unmask", true); c.SameSite != http.SameSiteLaxMode {
 		t.Errorf("clearCSRFCookie SameSite = %v; want Lax", c.SameSite)
 	}
-	if s := issueSessionCookie("sec", "/unmask", 1, "admin", true, true, 0); s.SameSite != http.SameSiteLaxMode {
+	if s := issueSessionCookie("sec", "/unmask", 1, "admin", true, true, testSessionStamp); s.SameSite != http.SameSiteLaxMode {
 		t.Errorf("session cookie SameSite = %v; the CSRF cookie is documented to match it", s.SameSite)
 	}
 }
@@ -119,7 +119,7 @@ func TestCSRFBackfillLoopTermination(t *testing.T) {
 	inner := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }
 	for i := 0; i < 3; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/admin/", nil)
-		req.AddCookie(superadminCookie(uid)) // session only; CSRF cookie dropped every time
+		req.AddCookie(superadminCookie(t, h, uid)) // session only; CSRF cookie dropped every time
 		rec := httptest.NewRecorder()
 		h.AuthMiddleware(inner)(rec, req)
 		if rec.Code != http.StatusOK {

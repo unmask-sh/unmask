@@ -37,7 +37,7 @@ func postCSPReport(h *Handler, body string) *httptest.ResponseRecorder {
 func postCSPReportSignedIn(h *Handler, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/unmask/admin/csp-report", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/csp-report")
-	req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, 0))
+	req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, testSessionStamp))
 	rr := httptest.NewRecorder()
 	h.AdminIPAllowMiddleware(h.AdminCSPReport)(rr, req)
 	return rr
@@ -88,7 +88,7 @@ func TestAdminCSPReportIsOneLogLine(t *testing.T) {
 	logged.Reset()
 	req := httptest.NewRequest(http.MethodPost, "/unmask/admin/csp-report",
 		strings.NewReader(chromeReport("https://admin.example/unmask/admin/hunt/", "script-src-elem", "https://cdn.example/x.js?v=1", strings.Repeat("é", 400), 1)))
-	req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, 0))
+	req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, testSessionStamp))
 	rr = httptest.NewRecorder()
 	h.AdminIPAllowMiddleware(h.AdminCSPReport)(rr, req)
 	lines = cspLogLines(&logged)

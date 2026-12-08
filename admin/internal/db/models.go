@@ -185,9 +185,18 @@ type User struct {
 	AlertOptOut    int     `gorm:"column:alert_opt_out;not null;default:0"`
 	Disabled       int     `gorm:"column:disabled;not null;default:0"`
 	PasswordLocked int     `gorm:"column:password_locked;not null;default:0"`
-	// SessionGen: a session cookie is refused unless it carries this value;
-	// a password change and a suspension advance it (migration 0046).
-	SessionGen          int64      `gorm:"column:session_gen;not null;default:0"`
+	// SessionGen: what a session cookie carried until SessionStamp
+	// (migration 0046).  Nothing compares it now, and it is still advanced
+	// wherever the account's sessions end, beside the new stamp: a release
+	// from before the stamp (0.1.61 and earlier) checks its cookies against
+	// it, so after a downgrade a session ended under a later release stays
+	// ended.
+	SessionGen int64 `gorm:"column:session_gen;not null;default:0"`
+	// SessionStamp: a session cookie is refused unless it carries this value,
+	// 32 hex digits drawn at random; a password change, a suspension and a
+	// sign-out draw a new one (migration 0056).  "" on a row from before the
+	// migration until a session is issued for it.
+	SessionStamp        string     `gorm:"column:session_stamp;not null;default:''"`
 	ResetToken          *string    `gorm:"column:reset_token"`
 	ResetTokenExpiresAt *int64     `gorm:"column:reset_token_expires_at"`
 	CreatedAt           time.Time  `gorm:"column:created_at;not null;autoCreateTime:false"`

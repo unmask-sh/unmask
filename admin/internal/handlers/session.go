@@ -1,18 +1,24 @@
 // Session cookie for the admin dashboard.
 //
-// Format: "<user_id>.<role>.<exp_unix>.<remember>.<gen>.<sig>"
+// Format: "<user_id>.<role>.<exp_unix>.<remember>.<stamp>.<sig>"
 //
 //	user_id  = unmask_user.id (= int64)
 //	role     = "superadmin" | "admin" | "viewer"
 //	exp_unix = expiry, unix seconds
 //	remember = "1" (= auto-login) / "0".  Decides refresh extension width.
-//	gen      = unmask_user.session_gen at issue.  AuthMiddleware refuses the
-//	           cookie once the account's value differs: a password change and
-//	           a suspension advance it, which is how a cookie with no server-
-//	           side row gets revoked.  Added 2026-10 -- a cookie issued before
-//	           then has one field fewer and fails verification, so the upgrade
+//	stamp    = unmask_user.session_stamp at issue: 32 hex digits, random per
+//	           account (user.User.SessionStamp).  AuthMiddleware refuses the
+//	           cookie unless the account's row holds the same value: a
+//	           password change, a suspension and a sign-out draw a new one,
+//	           which is how a cookie with no server-side row gets revoked.
+//	           Being random, it also tells this database's account from
+//	           another database's account with the same id, which a daemon
+//	           holding the same admin_secret would otherwise take the
+//	           cookie for.  Until migration 0056 the field was the account's
+//	           session generation, a count (unmask_user.session_gen); such a
+//	           cookie fails verification (sessionKeyInfo), so the upgrade
 //	           signs every operator out once.
-//	sig      = HMAC-SHA256(sessionKey(admin_secret), "<user_id>.<role>.<exp>.<remember>.<gen>") hex[:32]
+//	sig      = HMAC-SHA256(sessionKey(admin_secret), "<user_id>.<role>.<exp>.<remember>.<stamp>") hex[:32]
 //
 // The key is derived from settings.Secret.AdminSecret (sessionKey), the
 // daemon's own key, so rotating admin_secret invalidates all sessions;
@@ -32,6 +38,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
 const sessionCookieName = "unmask_admin_session"
@@ -48,9 +56,9 @@ type SessionPayload struct {
 	Role     string
 	Exp      int64
 	Remember bool
-	// Gen: the account's session generation the cookie was issued under
-	// (user.User.SessionGen).
-	Gen int64
+	// Stamp: the account's session stamp the cookie was issued under
+	// (user.User.SessionStamp).
+	Stamp string
 }
 
 // sessionNeedsRefresh: true when less than half the TTL remains.
@@ -92,9 +100,10 @@ func adminCookiePath(basePath string) string {
 // issueSessionCookie returns a Cookie carrying a fresh signed session for the user,
 // on path (adminCookiePath).
 // remember=true (= "remember me" on the login form) extends TTL to 30 days.
-// gen is the account's current session generation; the cookie is good only
-// while the account keeps it.
-func issueSessionCookie(secret, path string, userID int64, role string, secure, remember bool, gen int64) *http.Cookie {
+// stamp is the account's current session stamp (user.Repository's
+// EnsureSessionStamp gives one to an account that has none); the cookie is
+// good only while the account keeps it.
+func issueSessionCookie(secret, path string, userID int64, role string, secure, remember bool, stamp string) *http.Cookie {
 	ttl := sessionTTL
 	rememberFlag := "0"
 	if remember {
@@ -102,7 +111,7 @@ func issueSessionCookie(secret, path string, userID int64, role string, secure, 
 		rememberFlag = "1"
 	}
 	exp := time.Now().Add(ttl)
-	body := strconv.FormatInt(userID, 10) + "." + role + "." + strconv.FormatInt(exp.Unix(), 10) + "." + rememberFlag + "." + strconv.FormatInt(gen, 10)
+	body := strconv.FormatInt(userID, 10) + "." + role + "." + strconv.FormatInt(exp.Unix(), 10) + "." + rememberFlag + "." + stamp
 	value := body + "." + sessionSign(secret, body)
 	return &http.Cookie{
 		Name:     sessionCookieName,
@@ -131,13 +140,15 @@ func clearSessionCookie(path string, secure bool) *http.Cookie {
 }
 
 // verifySessionCookie: verify signature + check expiry.
-// Returns the payload on success, nil on failure.  The generation is NOT
-// checked here -- that takes the account's row, which AuthMiddleware reads.
+// Returns the payload on success, nil on failure.  The stamp is NOT
+// compared here -- that takes the account's row, which AuthMiddleware reads
+// (sessionAccount); a cookie without one, or with anything but the form of
+// one, is refused here.
 func verifySessionCookie(secret, value string) *SessionPayload {
 	if secret == "" || value == "" {
 		return nil
 	}
-	// rsplit "<userID>.<role>.<exp>.<remember>.<gen>.<sig>" (= each field is assumed to contain no ".")
+	// rsplit "<userID>.<role>.<exp>.<remember>.<stamp>.<sig>" (= each field is assumed to contain no ".")
 	idx := strings.LastIndexByte(value, '.')
 	if idx <= 0 || idx >= len(value)-1 {
 		return nil
@@ -173,16 +184,24 @@ func verifySessionCookie(secret, value string) *SessionPayload {
 	if time.Now().Unix() > exp {
 		return nil
 	}
-	gen, err := strconv.ParseInt(parts[4], 10, 64)
-	if err != nil || gen < 0 {
+	// The stamp, in the form a drawn one has (user.IsSessionStamp).  Never
+	// empty: an account from before migration 0056 holds "" until its
+	// first session, and a cookie carrying "" must not pass for a session
+	// of that account.
+	stamp := parts[4]
+	if !user.IsSessionStamp(stamp) {
 		return nil
 	}
-	return &SessionPayload{UserID: uid, Role: role, Exp: exp, Remember: parts[3] == "1", Gen: gen}
+	return &SessionPayload{UserID: uid, Role: role, Exp: exp, Remember: parts[3] == "1", Stamp: stamp}
 }
 
 // sessionKeyInfo labels the admin-session key among the keys derived from
-// admin_secret; a key for another use takes another label.
-const sessionKeyInfo = "unmask admin session v1"
+// admin_secret; a key for another use takes another label.  v2 since the
+// fifth field of the cookie became the session stamp: under v1 it was the
+// session generation, so a cookie of that shape now fails at its signature,
+// before anything reads a count where a stamp should be -- the same way on
+// the paths that check no account.
+const sessionKeyInfo = "unmask admin session v2"
 
 // adminSecret is the key the admin's own signatures derive from: the
 // session cookie (sessionKey), the CSRF tokens and the sign-in form's token
@@ -205,7 +224,7 @@ func (h *Handler) adminSecret() string { return h.cfg().Secret.AdminSecret }
 // (three hashes) rather than cached, so a rotated admin_secret takes effect
 // on the next request; a cookie signed under the key of a release before
 // 0.1.54 (derived from bv_secret) fails verification once, like one from
-// before the generation field, and the operator signs in again.
+// before the session stamp, and the operator signs in again.
 func sessionKey(secret string) []byte {
 	key, err := hkdf.Key(sha256.New, []byte(secret), nil, sessionKeyInfo, sha256.Size)
 	if err != nil {
@@ -227,13 +246,13 @@ func sessionSign(secret, body string) string {
 }
 
 // reissueSessionAfterPasswordChange hands the session that just changed
-// userID's password a cookie under the account's new generation.  SetPassword
-// advanced the generation, which ends every session the account holds -- the
-// point of it -- but the one that made the change would otherwise be sent to
-// the login page by its own save.  Only that session gets a new cookie
-// (the request's session must be the account's); the others end.  The CSRF
-// token follows the session it is derived from (csrf.go), so its cookie is
-// reissued with it, or the next save would be refused once.
+// userID's password a cookie under the account's new stamp.  SetPassword
+// drew the account a new stamp, which ends every session the account holds
+// -- the point of it -- but the one that made the change would otherwise be
+// sent to the login page by its own save.  Only that session gets a new
+// cookie (the request's session must be the account's); the others end.
+// The CSRF token follows the session it is derived from (csrf.go), so its
+// cookie is reissued with it, or the next save would be refused once.
 func (h *Handler) reissueSessionAfterPasswordChange(w http.ResponseWriter, r *http.Request, userID int64) {
 	pay := SessionFromContext(r)
 	if pay == nil || pay.UserID != userID || h.UserRepo == nil {
@@ -243,10 +262,14 @@ func (h *Handler) reissueSessionAfterPasswordChange(w http.ResponseWriter, r *ht
 	if err != nil {
 		return
 	}
+	stamp, err := h.UserRepo.EnsureSessionStamp(r.Context(), u)
+	if err != nil {
+		return
+	}
 	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 	secret := h.adminSecret()
 	path := adminCookiePath(h.cfg().Server.BasePath)
-	sc := issueSessionCookie(secret, path, u.ID, u.Role, secure, pay.Remember, u.SessionGen)
+	sc := issueSessionCookie(secret, path, u.ID, u.Role, secure, pay.Remember, stamp)
 	http.SetCookie(w, sc)
 	http.SetCookie(w, issueCSRFCookie(csrfTokenFor(secret, sc.Value), path, secure, pay.Remember))
 }

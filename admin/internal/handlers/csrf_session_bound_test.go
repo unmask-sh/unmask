@@ -15,8 +15,8 @@ import (
 // value with no signature part has none.
 func TestCSRFTokenDerivedFromSession(t *testing.T) {
 	const secret = "test-secret"
-	a := issueSessionCookie(secret, "/unmask", 1, user.RoleAdmin, false, false, 0)
-	b := issueSessionCookie(secret, "/unmask", 2, user.RoleAdmin, false, false, 0)
+	a := issueSessionCookie(secret, "/unmask", 1, user.RoleAdmin, false, false, testSessionStamp)
+	b := issueSessionCookie(secret, "/unmask", 2, user.RoleAdmin, false, false, testSessionStamp)
 	ta, tb := csrfTokenFor(secret, a.Value), csrfTokenFor(secret, b.Value)
 	if len(ta) != 64 || ta == tb {
 		t.Fatalf("tokens: %q / %q", ta, tb)
@@ -54,8 +54,8 @@ func csrfPost(path string, cookies []*http.Cookie, tok string) *http.Request {
 // the same value in the field -- since the cookie is not read.
 func TestVerifyCSRFTakesOnlyTheSessionsToken(t *testing.T) {
 	const secret = "test-secret"
-	victim := issueSessionCookie(secret, "/unmask", 1, user.RoleAdmin, false, false, 0)
-	other := issueSessionCookie(secret, "/unmask", 2, user.RoleAdmin, false, false, 0)
+	victim := issueSessionCookie(secret, "/unmask", 1, user.RoleAdmin, false, false, testSessionStamp)
+	other := issueSessionCookie(secret, "/unmask", 2, user.RoleAdmin, false, false, testSessionStamp)
 	tok := csrfTokenFor(secret, victim.Value)
 	cookie := func(v string) *http.Cookie { return &http.Cookie{Name: csrfCookieName, Value: v} }
 
@@ -105,7 +105,7 @@ func cookieNamed(rec *httptest.ResponseRecorder, name string) *http.Cookie {
 func TestAuthMiddlewareIssuesTheSessionsToken(t *testing.T) {
 	h, uid := reconfHandler(t, true)
 	withBasePath(h, "/unmask")
-	session := superadminCookie(uid)
+	session := superadminCookie(t, h, uid)
 	tok := csrfTokenFor(reconfAdminSecret, session.Value)
 
 	var seen string
@@ -149,7 +149,7 @@ func TestAuthMiddlewareIssuesTheSessionsToken(t *testing.T) {
 	}
 	called = false
 	rec = httptest.NewRecorder()
-	otherTok := csrfTokenFor(reconfAdminSecret, issueSessionCookie(reconfAdminSecret, "/unmask", uid+1, user.RoleAdmin, false, false, 0).Value)
+	otherTok := csrfTokenFor(reconfAdminSecret, issueSessionCookie(reconfAdminSecret, "/unmask", uid+1, user.RoleAdmin, false, false, testSessionStamp).Value)
 	h.AuthMiddleware(inner)(rec, csrfPost("/admin/settings/save", []*http.Cookie{session, {Name: csrfCookieName, Value: otherTok}}, otherTok))
 	if rec.Code != http.StatusForbidden || called {
 		t.Errorf("a POST with another session's token (and a matching cookie): code=%d called=%v", rec.Code, called)
@@ -177,7 +177,7 @@ func TestAdminCookiesScopedToBasePath(t *testing.T) {
 		t.Fatalf("adminCookiePath(\"\") = %q", got)
 	}
 	for _, c := range []*http.Cookie{
-		issueSessionCookie("s", "/unmask", 1, user.RoleAdmin, true, false, 0),
+		issueSessionCookie("s", "/unmask", 1, user.RoleAdmin, true, false, testSessionStamp),
 		clearSessionCookie("/unmask", true),
 		issueCSRFCookie("tok", "/unmask", true, false),
 		clearCSRFCookie("/unmask", true),
@@ -205,7 +205,7 @@ func TestAdminCookiesScopedToBasePath(t *testing.T) {
 	}
 
 	// A session the middleware refuses is cleared on the same path.
-	gone := issueSessionCookie(reconfAdminSecret, "/unmask", 999, user.RoleAdmin, false, false, 0)
+	gone := issueSessionCookie(reconfAdminSecret, "/unmask", 999, user.RoleAdmin, false, false, testSessionStamp)
 	req = httptest.NewRequest(http.MethodGet, "/unmask/admin/", nil)
 	req.AddCookie(gone)
 	rec = httptest.NewRecorder()
@@ -215,13 +215,15 @@ func TestAdminCookiesScopedToBasePath(t *testing.T) {
 	}
 }
 
-// Logout ends every session of the account: the generation moves on, so the
-// cookie the browser was told to drop -- and any copy of it, on any device
-// -- is refused from then on.  The clear reaches the admin path and /.
+// Logout ends every session of the account: the account is drawn a new
+// session stamp, so the cookie the browser was told to drop -- and any copy
+// of it, on any device -- is refused from then on.  The session generation
+// still moves on, for a release from before the stamp that is downgraded
+// to.  The clear reaches the admin path and /.
 func TestLogoutEndsTheAccountsSessions(t *testing.T) {
 	h, uid := reconfHandler(t, true)
 	withBasePath(h, "/unmask")
-	session := superadminCookie(uid)
+	session := superadminCookie(t, h, uid)
 	tok := csrfTokenFor(reconfAdminSecret, session.Value)
 	logout := h.AdminIPAllowMiddleware(h.RequireCSRFFunc(h.AdminLogout))
 
@@ -269,8 +271,14 @@ func TestLogoutEndsTheAccountsSessions(t *testing.T) {
 		t.Errorf("the session is still good after the logout: called=%v code=%d", called, rec.Code)
 	}
 	u, err := h.UserRepo.GetByID(req.Context(), uid)
-	if err != nil || u.SessionGen != 1 {
-		t.Errorf("session_gen after the logout: %d (%v)", u.SessionGen, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pay := verifySessionCookie(reconfAdminSecret, session.Value); pay == nil || u.SessionStamp == pay.Stamp || !user.IsSessionStamp(u.SessionStamp) {
+		t.Errorf("session_stamp after the logout: %q, cookie %+v", u.SessionStamp, pay)
+	}
+	if u.SessionGen != 1 {
+		t.Errorf("session_gen after the logout: %d, want 1", u.SessionGen)
 	}
 }
 
@@ -284,7 +292,7 @@ func TestAuthMiddlewareChecksAllowedHosts(t *testing.T) {
 	for host, want := range map[string]int{"other.example.com": http.StatusForbidden, "admin.example.com": http.StatusOK} {
 		req := httptest.NewRequest(http.MethodGet, "/admin/", nil)
 		req.Host = host
-		req.AddCookie(superadminCookie(uid))
+		req.AddCookie(superadminCookie(t, h, uid))
 		rec := httptest.NewRecorder()
 		h.AuthMiddleware(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })(rec, req)
 		if rec.Code != want {

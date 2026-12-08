@@ -634,8 +634,10 @@ func (h *Handler) AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 				// The session cookie the client holds after this response:
 				// the one it sent, or the refreshed one.
 				sessionValue := c.Value
+				// The refreshed cookie keeps the stamp: sessionAccount has just
+				// found it in the account's row.
 				if sessionNeedsRefresh(pay) {
-					fresh := issueSessionCookie(secret, cookiePath, pay.UserID, pay.Role, secure, pay.Remember, pay.Gen)
+					fresh := issueSessionCookie(secret, cookiePath, pay.UserID, pay.Role, secure, pay.Remember, pay.Stamp)
 					http.SetCookie(w, fresh)
 					sessionValue = fresh.Value
 				}
@@ -1392,6 +1394,30 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 		rejectInvalid()
 		return
 	}
+	// The stamp the session is issued under (session.go): the one u was read
+	// with, beside the hash just checked.  An account from before migration
+	// 0056 has none and is given one here -- ahead of the rehash below, whose
+	// new hash EnsureSessionStamp would take for a password change.
+	stamp, err := h.UserRepo.EnsureSessionStamp(r.Context(), u)
+	switch {
+	case err == nil:
+	case errors.Is(err, db.ErrWritesHeld):
+		// Giving one is a write, which a schema update or a compaction that
+		// holds the write lock refuses at once.  Said the way a save is told.
+		h.respondWritesHeld(w, r)
+		return
+	case errors.Is(err, user.ErrSessionsEnded), errors.Is(err, user.ErrNotFound):
+		// The account changed while its password was being checked: another
+		// password, a suspension, a removal.  The form again; the next try
+		// reads the account as it is now.
+		http.Redirect(w, r, base+"/admin/login?err=expired&return="+loginReturnParam(ret), http.StatusFound)
+		return
+	default:
+		log.Printf("login: the session stamp of user %d: %v", u.ID, err)
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "the database did not answer; try again in a moment", http.StatusServiceUnavailable)
+		return
+	}
 	// Transparently upgrade the stored hash if the argon2 cost parameters have
 	// been raised since it was written (AUTH-6).  Best-effort: a failure here
 	// must not block an otherwise-valid login.
@@ -1399,7 +1425,7 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 	// the busy timeout on the way in, and the next sign-in does it anyway.
 	// RehashPassword, not SetPassword: the password is the same, so the
 	// account's sessions elsewhere stay, and the cookie issued below is good
-	// under the generation u was read with.
+	// under the stamp u was read with.
 	if user.NeedsRehash(u.PasswordHash) && !h.DB.WritesHeld() {
 		if err := h.UserRepo.RehashPassword(r.Context(), u.ID, password); err != nil {
 			log.Printf("password rehash on login (user %d): %v", u.ID, err)
@@ -1414,7 +1440,7 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 	remember := r.FormValue("remember") != ""
 	secret := h.adminSecret()
 	cookiePath := adminCookiePath(base)
-	sc := issueSessionCookie(secret, cookiePath, u.ID, u.Role, secure, remember, u.SessionGen)
+	sc := issueSessionCookie(secret, cookiePath, u.ID, u.Role, secure, remember, stamp)
 	http.SetCookie(w, sc)
 	// The CSRF token is derived from the session (csrf.go); its cookie
 	// carries the value to the page's shim.
@@ -1424,29 +1450,33 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 
 // AdminLogout: POST {base}/admin/logout -- end the session.  The route sits
 // outside AuthMiddleware (RequireCSRF checks the token against the session
-// cookie), so the session is read off the cookie here.  The account's
-// session generation is advanced (BumpSessionGen), which ends every session
-// the account holds, on every device: a stateless cookie cannot be revoked
-// any other way, and until 0.1.53 a logout only asked the browser to drop
-// its copy -- a cookie copied out of it stayed good for the rest of its
-// life.  The cookies are cleared on their path and on "/", where they lived
-// until 0.1.53, so an upgrade's leftover stops riding to the site.
+// cookie), so the session is read off the cookie here.  The account is drawn
+// a new session stamp (EndSessions), which ends every session the account
+// holds, on every device: a stateless cookie cannot be revoked any other
+// way, and until 0.1.53 a logout only asked the browser to drop its copy --
+// a cookie copied out of it stayed good for the rest of its life.  The
+// cookies are cleared on their path and on "/", where they lived until
+// 0.1.53, so an upgrade's leftover stops riding to the site.
 func (h *Handler) AdminLogout(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if c, err := r.Cookie(sessionCookieName); err == nil && h.UserRepo != nil {
 		if pay := verifySessionCookie(h.adminSecret(), c.Value); pay != nil {
-			username := ""
-			if u, err := h.UserRepo.GetByID(ctx, pay.UserID); err == nil {
-				username = u.Username
-			}
-			// Not while a schema update holds the writes: the cookie is
-			// cleared either way, and the next sign-out does the rest.
-			if h.DB == nil || !h.DB.WritesHeld() {
-				if err := h.UserRepo.BumpSessionGen(ctx, pay.UserID); err != nil {
-					log.Printf("logout: end the sessions of user %d: %v", pay.UserID, err)
+			// Only a session the account still holds ends its sessions --
+			// the account check of every admin page (sessionAccount).  A
+			// cookie whose stamp the row does not hold (its sessions ended
+			// already, or it was issued for an account of another database
+			// with the same id) ends nothing and leaves no audit row in the
+			// account's name; its cookies are cleared all the same.
+			if verdict, u := h.sessionAccount(r, pay); verdict == sessionValid && u != nil {
+				// Not while a schema update holds the writes: the cookie is
+				// cleared either way, and the next sign-out does the rest.
+				if h.DB == nil || !h.DB.WritesHeld() {
+					if err := h.UserRepo.EndSessions(ctx, pay.UserID); err != nil {
+						log.Printf("logout: end the sessions of user %d: %v", pay.UserID, err)
+					}
 				}
+				h.UserRepo.Record(ctx, pay.UserID, u.Username, "logout", "", "")
 			}
-			h.UserRepo.Record(ctx, pay.UserID, username, "logout", "", "")
 		}
 	}
 	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
@@ -2653,9 +2683,9 @@ var streamSessionEvery = 30 * time.Second
 
 // streamSessionStands: does the session the stream r was opened under still
 // let it in?  The cookie within its lifetime, and the account as the
-// middleware finds it (sessionAccount): there, enabled, at the session
-// generation the cookie was issued under -- a sign-out and a password change
-// move it.  A database that does not answer keeps the stream open: its rows
+// middleware finds it (sessionAccount): there, enabled, holding the session
+// stamp the cookie was issued under -- a sign-out and a password change draw
+// a new one.  A database that does not answer keeps the stream open: its rows
 // come from the same database, and the next check asks again.
 func (h *Handler) streamSessionStands(r *http.Request) bool {
 	pay := SessionFromContext(r)

@@ -17,10 +17,11 @@ import (
 // on every response; these tests pin what each of them ends up with.
 
 // asSignedIn runs fn behind AuthMiddleware with a superadmin's session.
-func asSignedIn(h *Handler, fn http.HandlerFunc, path string) *httptest.ResponseRecorder {
+func asSignedIn(t *testing.T, h *Handler, fn http.HandlerFunc, path string) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36")
-	req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, 0))
+	req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, stampOf(t, h, 1)))
 	rr := httptest.NewRecorder()
 	h.AuthMiddleware(fn)(rr, req)
 	return rr
@@ -40,7 +41,7 @@ func TestChallengeOnAdminTestRouteKeepsItsOwnPolicy(t *testing.T) {
 		"/unmask/admin/test/force-captcha":          h.ForceCaptcha,
 		"/unmask/admin/test/force-pow-then-captcha": h.ForcePoWThenCaptcha,
 	} {
-		rr := asSignedIn(h, fn, path)
+		rr := asSignedIn(t, h, fn, path)
 		csp := rr.Header().Get("Content-Security-Policy")
 		m := nonceInHeaderRE.FindStringSubmatch(csp)
 		if m == nil || !strings.HasPrefix(csp, "default-src 'self'; script-src 'self' 'nonce-") || !strings.Contains(csp, "worker-src blob:") {
@@ -75,7 +76,7 @@ func TestOldChallengePageOnAdminTestRouteRunsItsScripts(t *testing.T) {
 		s.Secret.CaptchaSecretBase = "test-base"
 		s.Challenge.Default.ChallengeHTMLPath = filepath.Join(dir, "challenge.html")
 	})
-	rr := asSignedIn(h, h.ForcePoW, "/unmask/admin/test/force-pow")
+	rr := asSignedIn(t, h, h.ForcePoW, "/unmask/admin/test/force-pow")
 	if !strings.Contains(rr.Body.String(), "<script>") {
 		t.Fatal("the operator's page was not served; the test checks nothing")
 	}
@@ -96,7 +97,7 @@ func TestOldChallengePageOnAdminTestRouteRunsItsScripts(t *testing.T) {
 func TestTestIndexScriptCarriesTheAdminNonce(t *testing.T) {
 	h := installedHandler(t)
 	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
-	rr := asSignedIn(h, h.TestIndex, "/unmask/admin/test/")
+	rr := asSignedIn(t, h, h.TestIndex, "/unmask/admin/test/")
 	csp := rr.Header().Get("Content-Security-Policy")
 	m := nonceInHeaderRE.FindStringSubmatch(csp)
 	if m == nil || cspDirective(csp, "script-src") == "" {
@@ -124,7 +125,7 @@ func TestRateDenyPreviewKeepsItsRelaxedPolicy(t *testing.T) {
 	h := installedHandler(t)
 	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
 	for _, path := range []string{"/unmask/admin/test/rate-deny", "/unmask/admin/test/rate-deny?kind=ban"} {
-		rr := asSignedIn(h, h.PreviewRateDeny, path)
+		rr := asSignedIn(t, h, h.PreviewRateDeny, path)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("%s: %d", path, rr.Code)
 		}

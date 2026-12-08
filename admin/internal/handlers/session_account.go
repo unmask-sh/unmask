@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log"
 	"net/http"
@@ -22,12 +23,13 @@ const sessionAccountTimeout = 5 * time.Second
 type sessionVerdict int
 
 const (
-	// sessionValid: the account exists, is enabled and is still on the
-	// cookie's session generation.  The payload now carries its current role.
+	// sessionValid: the account exists, is enabled and still holds the
+	// cookie's session stamp.  The payload now carries its current role.
 	sessionValid sessionVerdict = iota
-	// sessionRevoked: the account was deleted or suspended, or its session
-	// generation moved on (a password change or reset, a sign-out).  The
-	// cookie is dead and is cleared.
+	// sessionRevoked: the account was deleted or suspended, or holds another
+	// session stamp -- its sessions were ended (a password change or reset,
+	// a sign-out), or the cookie was issued for an account of another
+	// database that has the same id.  The cookie is dead and is cleared.
 	sessionRevoked
 	// sessionUnchecked: the database did not answer.  The cookie is neither
 	// honoured nor cleared: this request is refused, and the next one asks
@@ -61,11 +63,23 @@ func (h *Handler) sessionAccount(r *http.Request, pay *SessionPayload) (sessionV
 	case err != nil || u == nil:
 		noteSessionUnchecked(pay.UserID, err)
 		return sessionUnchecked, nil
-	case u.Disabled || u.SessionGen != pay.Gen:
+	case u.Disabled || !sessionStampMatches(u.SessionStamp, pay.Stamp):
 		return sessionRevoked, u
 	}
 	pay.Role = u.Role
 	return sessionValid, u
+}
+
+// sessionStampMatches: whether the stamp an account's row holds is the one
+// a session cookie carries, compared in constant time.  An empty stamp
+// matches nothing: the row of an account that has had no session since
+// migration 0056 holds "", and verifySessionCookie refuses a cookie with
+// none.
+func sessionStampMatches(row, cookie string) bool {
+	if row == "" || cookie == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(row), []byte(cookie)) == 1
 }
 
 // sessionUncheckedLogged holds the unix second of the last "cannot check the
