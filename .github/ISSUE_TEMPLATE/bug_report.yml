@@ -55,8 +55,7 @@ body:
       options:
         - nginx native module
         - gateway container (Docker)
-        - forward-auth (nginx)
-        - forward-auth (Apache)
+        - forward-auth (removed in 0.1.62)
         - not applicable (= packaging issue)
     validations:
       required: true

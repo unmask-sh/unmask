@@ -34,6 +34,6 @@ of the system, etc. -->
 - [ ] One logical change (= split unrelated edits into separate PRs).
 - [ ] gofmt clean (= `gofmt -l admin/` is empty).
 - [ ] `go test -timeout 20m ./...` passes in admin/.
-- [ ] `make e2e-docker` passes locally (= for nginx / forward-auth / Apache scenarios).
+- [ ] `make e2e-docker` passes locally (= nginx + the module + the daemon).
 - [ ] CHANGELOG.md updated under the active release.
 - [ ] Docs / install page updated if the change affects the install flow.

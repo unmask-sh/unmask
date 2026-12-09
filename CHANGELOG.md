@@ -14,6 +14,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+- (2026-12-09) **forward-auth is removed: what it checked now passes.**  The daemon no longer decides anything for nginx's `auth_request` or Apache's `mod_lua` hook: it lets every such request through, with no challenge, ban or rate limit, while the dashboard shows a notice and `unmask doctor` reports an error.  The packaged include files and `unmask-web-apache` stay until a later release.  Move to the nginx module or the gateway container (see UPGRADING).
+
 ### Security
 - (2026-12-09) **An admin session holds only with the database that issued it.**  Sessions named their account by number, so daemons sharing `admin_secret` but not a database took each other's sessions for their own account of that number, and a sign-out reached one database only.  Sessions now carry a random stamp that must match the account's, renewed by a sign-out, a password change or a suspension.  Everyone signs in again once.
 

@@ -62,7 +62,7 @@ make test-plugin-parser test-plugin-parser-san fuzz-plugin
 for t in rpm/scripts/*_test.sh; do bash "$t"; done
 # Production figures and node names must not reach public text.
 ./tools/check-public-text.sh
-# The docker e2e stack: nginx + the module + the daemon, 70-odd scenarios.
+# The docker e2e stack: nginx + the module + the daemon, about 70 scenarios.
 make e2e-docker
 # The packages, through install, upgrade and removal on Ubuntu, AlmaLinux and
 # Alpine containers, each with its package manager and nginx (docker, nfpm).
@@ -86,12 +86,11 @@ workflow in CI (every nginx version the plugin ships).
 - Run `go test -timeout 20m ./...` from `admin/` before submitting (the
   handlers package can take longer than go test's default ten minutes on a
   slow machine).
-- forward-auth mode is deprecated: 0.1.61 is the last release that carries it,
-  and its decision path (`admin/internal/handlers/auth_check.go`, reached
-  through `auth_request` or Apache `mod_lua`) is being removed.  Do not add to
-  it; wire a feature into the nginx module path (the `nginxconf` templates and
-  the module).  The Web Bot Auth and Privacy Pass verification in the same
-  handler stays: the module's detour calls it.
+- forward-auth mode was removed in 0.1.62: `/unmask/api/check` keeps only the
+  Web Bot Auth and Privacy Pass verification the module's detour calls, and
+  lets every forward-auth request (nginx `auth_request`, Apache `mod_lua`)
+  through unchecked.  Wire a feature into the nginx module path (the
+  `nginxconf` templates and the module).
 
 ## Release gate
 

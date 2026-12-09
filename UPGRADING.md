@@ -47,7 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.62** | -- | Signed out once | -- | 0056 |
+| **0.1.62** | -- | Signed out once | 2 removed | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
 | **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
 | **0.1.59** | Restart | -- | 2 new, optional | 0052, 0053 |
@@ -65,6 +65,29 @@ render.
 
 ### 0.1.62
 
+- **forward-auth was removed: a site still on it is no longer protected.**
+  The daemon no longer decides anything for forward-auth -- nginx's
+  `auth_request`, through the packaged `/etc/unmask/forward-auth/server.inc`
+  and `protect.inc` or a snippet, or Apache's `mod_lua` hook.  It lets every
+  such request through: no challenge, no ban, no rate limit.  The site keeps
+  serving, the dashboard shows a notice while those requests arrive, and
+  `unmask doctor` reports an error.  `/unmask/api/check` stays only for the
+  module's Web Bot Auth and Privacy Pass checks.  Nothing the packages
+  install changes in this release: `unmask-web-nginx` keeps the two include
+  files as they were, and its output names the files of nginx's
+  configuration that still use forward-auth; `unmask-web-apache` is built
+  once more, with the same files, as a transitional package, so that the
+  packages still upgrade as one set.  A later release removes both, and an
+  nginx that still includes those files will then not load its
+  configuration.  Move off forward-auth, before the upgrade where you can:
+  - nginx: install `unmask-plugin-nginx` and put the module's two includes
+    where the forward-auth lines stand, as in the install guide
+    (<https://unmask.sh/install/>), then `nginx -t` and restart nginx (a
+    reload does not load a new module).
+  - Apache, or an nginx that cannot load a module: put the gateway
+    container in front of the server
+    (<https://unmask.sh/install/#gateway>), then remove the
+    `LuaHookAccessChecker` lines and reload Apache.
 - **Sign-in.**  Every operator signs in again once after the upgrade.
   Each account now has a random session stamp (schema update 0056), which
   the admin session carries where it carried the account's session
@@ -78,6 +101,11 @@ render.
   together.  Until they all run this release, a sign-out, a password
   change or a suspension made on a node still on 0.1.61 does not end the
   sessions an upgraded node issued.
+- **Settings keys.**  `nginx.trust_forwarded_site` and `window_sec` (in
+  `rate_limit.default`, the `rate_limit.zones` rows and
+  `rate_limit.ip_limit` / `ja4_limit` / `ipja4_limit`) were read by
+  forward-auth alone.  Both are ignored and named at startup; delete them
+  from config.yml to silence the warning.
 - **Schema.**  0056, the session stamp per account.  An account that
   exists at the upgrade gets its stamp at its first sign-in; while a schema
   update or a compaction holds the database's writes, that sign-in is asked

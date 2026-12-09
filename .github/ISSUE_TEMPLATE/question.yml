@@ -30,7 +30,7 @@ body:
       description: |
         The output of `unmask doctor` answers most of this; paste it, with
         secrets removed.  Otherwise: distro, nginx version, how unmask is
-        deployed (native module / gateway container / forward-auth), and
+        deployed (native module / gateway container), and
         the unmask version (`unmask --version`).
       render: shell
     validations:

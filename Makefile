@@ -529,8 +529,7 @@ build:
 	mkdir -p build
 
 ## package       - main unmask rpm/deb/apk (admin only, no nginx module).
-# Works with auth_request mode by default.  If you need nginx native (JA4),
-# build the plugin separately with package-plugin-nginx and use it alongside.
+# The nginx module it works with is built separately: package-plugin-nginx.
 package: package-rpm package-deb package-apk
 
 ## package-release - generate unmask-release rpm/deb/apk.
