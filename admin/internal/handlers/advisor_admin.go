@@ -662,10 +662,17 @@ func keys(m map[string]bool) []string {
 	return out
 }
 
-// advisorWindow parses the window (hours) the page and its endpoints share.
+// advisorWindow parses the window (hours) the page and its endpoints share:
+// one of the page's choices, else the default.  Each window is a list the
+// daemon computes behind the page and keeps (advisor.CachedCandidates), so
+// a request -- a GET, which another site can make a signed-in browser send
+// -- does not get to name windows of its own, each a pass over the events.
 func advisorWindow(v string) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 && n <= 24*14 {
-		return n
+	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+		switch n {
+		case 6, 24, 72, 168:
+			return n
+		}
 	}
 	return 24
 }

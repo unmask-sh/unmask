@@ -22,6 +22,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-09) **Ban notifications: an hour's bans past the first five go out as one summary.**  Each ban sent its own webhook post and mail, without bound, and a client with many addresses can cause one ban per address.  An hour's first five still go one by one; the rest go out at the hour's end as one alert counting them by source (`ban_summary`).  Chat shows reasons as code, not links.
 
+- (2026-12-09) **Ban candidates: the page no longer keeps every path and user agent a client sent.**  To list a candidate's top paths and user agents, the page read every distinct one into memory and kept them with the list; a client asking for a new URL each time has one per request.  Only the top few are kept now, and the page computes only its four windows, one at a time.
+
 ## [0.1.61] - 2026-12-08
 
 ### Added

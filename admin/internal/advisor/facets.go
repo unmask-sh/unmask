@@ -3,6 +3,7 @@ package advisor
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -162,23 +163,46 @@ type facets struct {
 // serve rows, by force_reason, in one query per key column; the JSON path
 // is read on the serve rows only.  "none" and a missing reason are the
 // ordinary path (""); a missing user agent is not a user agent.
+//
+// A key's user agents are never all held: a client that sends a different
+// one on every request has as many as it made requests, and the page that
+// held them all to sort and cut could run the daemon out of memory.  The
+// rows of one user agent come together (ORDER BY), so its count is summed
+// over the reasons as they pass and offered once to a topN.  The user agent
+// is grouped and ordered as bytes, the way SQLite and Go compare it; MariaDB's
+// default collation would fold case and let one agent's rows come apart.
 func keyFacets(ctx context.Context, conn *db.DB, col string, keys []any, windowMinutes int) (map[string]facets, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
 	ph := strings.TrimRight(strings.Repeat("?,", len(keys)), ",")
 	reason := "CASE WHEN phase='serve' THEN COALESCE(" + conn.JSONExtract("payload_json", "$.force_reason") + ", '') ELSE '-' END"
-	q := `SELECT ` + col + `, COALESCE(user_agent, ''), ` + reason + `, COUNT(*) FROM unmask_event` + keyIndexHint(conn, col) + `
+	q := `SELECT ` + col + `, ` + asBytes(conn, "COALESCE(user_agent, '')") + `, ` + reason + `, COUNT(*) FROM unmask_event` + keyIndexHint(conn, col) + `
 	      WHERE date_created > ` + conn.NowMinusMinutes(windowMinutes) + `
 	        AND ` + col + ` IN (` + ph + `)
-	      GROUP BY 1, 2, 3`
+	      GROUP BY 1, 2, 3
+	      ORDER BY 1, 2`
 	rows, err := conn.QueryContext(ctx, q, keys...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	reasons := map[string]map[string]int{}
-	uas := map[string]map[string]int{}
+	uas := map[string]*topN[UACount]{}
+	// The user agent whose rows are passing, and its count so far.
+	var curKey, curUA string
+	curN := 0
+	offer := func() {
+		if curUA == "" || curN == 0 {
+			return
+		}
+		t := uas[curKey]
+		if t == nil {
+			t = newTopN(topUAs, uaBefore)
+			uas[curKey] = t
+		}
+		t.offer(UACount{UA: curUA, Requests: curN})
+	}
 	for rows.Next() {
 		var key []byte
 		var ua, r string
@@ -199,16 +223,16 @@ func keyFacets(ctx context.Context, conn *db.DB, col string, keys []any, windowM
 			}
 			reasons[k][r] += n
 		}
-		if ua != "" {
-			if uas[k] == nil {
-				uas[k] = map[string]int{}
-			}
-			uas[k][ua] += n
+		if k != curKey || ua != curUA {
+			offer()
+			curKey, curUA, curN = k, ua, 0
 		}
+		curN += n
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	offer()
 	out := map[string]facets{}
 	for k, rs := range reasons {
 		f := out[k]
@@ -218,25 +242,66 @@ func keyFacets(ctx context.Context, conn *db.DB, col string, keys []any, windowM
 		sortReasons(f.Reasons)
 		out[k] = f
 	}
-	for k, us := range uas {
+	for k, t := range uas {
 		f := out[k]
-		for ua, n := range us {
-			f.TopUAs = append(f.TopUAs, UACount{UA: ua, Requests: n})
-		}
-		sort.SliceStable(f.TopUAs, func(i, j int) bool {
-			if f.TopUAs[i].Requests != f.TopUAs[j].Requests {
-				return f.TopUAs[i].Requests > f.TopUAs[j].Requests
-			}
-			return f.TopUAs[i].UA < f.TopUAs[j].UA
-		})
-		f.DistinctUAs = len(f.TopUAs)
-		if len(f.TopUAs) > topUAs {
-			f.TopUAs = f.TopUAs[:topUAs]
-		}
+		f.TopUAs, f.DistinctUAs = t.result(), t.offered
 		out[k] = f
 	}
 	return out, nil
 }
+
+// uaBefore: the more frequent user agent first, then by name.
+func uaBefore(a, b UACount) bool {
+	if a.Requests != b.Requests {
+		return a.Requests > b.Requests
+	}
+	return a.UA < b.UA
+}
+
+// asBytes is expr compared as bytes: MariaDB's default collation folds case
+// (and accents), SQLite's already compares bytes.
+func asBytes(conn *db.DB, expr string) string {
+	if conn.Driver == db.DriverMariaDB {
+		return "CAST(" + expr + " AS BINARY)"
+	}
+	return expr
+}
+
+// topN keeps the n items of a stream that rank first (before), in order,
+// and counts every item offered -- what a row shows of a key's user agents
+// or paths, without holding the rest.
+type topN[T any] struct {
+	n       int
+	before  func(a, b T) bool
+	items   []T
+	offered int
+}
+
+func newTopN[T any](n int, before func(a, b T) bool) *topN[T] {
+	return &topN[T]{n: n, before: before, items: make([]T, 0, n)}
+}
+
+// offer counts v and keeps it when it ranks among the first n so far.
+func (t *topN[T]) offer(v T) {
+	t.offered++
+	i := len(t.items)
+	for i > 0 && t.before(v, t.items[i-1]) {
+		i--
+	}
+	if i >= t.n {
+		return
+	}
+	if len(t.items) < t.n {
+		var zero T
+		t.items = append(t.items, zero)
+	}
+	copy(t.items[i+1:], t.items[i:len(t.items)-1])
+	t.items[i] = v
+}
+
+// result is the items kept, in rank order, with no spare capacity behind
+// them.
+func (t *topN[T]) result() []T { return slices.Clip(t.items) }
 
 // keyIndexHint: the address index for an address IN list (a few seeks), the
 // date index for fingerprints (no index of their own).
@@ -273,7 +338,10 @@ type pathFacet struct {
 // keyPaths tallies the serve events of the given keys by the path served
 // (the module's orig_path; path is the older / test shape), keeping each
 // key's most requested topPaths with the origin of the latest-sorting serve
-// and how many different paths there were.
+// and how many different paths there were.  Each row is one path of one
+// key, offered to the key's topN as it passes: a client that asks for a new
+// URL on every request has as many paths as requests, and none but the
+// first few are held.
 func keyPaths(ctx context.Context, conn *db.DB, col string, keys []any, windowMinutes int) (map[string]pathFacet, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -290,7 +358,7 @@ func keyPaths(ctx context.Context, conn *db.DB, col string, keys []any, windowMi
 		return nil, err
 	}
 	defer rows.Close()
-	all := map[string][]PathCount{}
+	tops := map[string]*topN[PathCount]{}
 	for rows.Next() {
 		var key []byte
 		var p PathCount
@@ -304,26 +372,29 @@ func keyPaths(ctx context.Context, conn *db.DB, col string, keys []any, windowMi
 		if col == "ip_address" {
 			k = unpackIP(key)
 		}
-		all[k] = append(all[k], p)
+		t := tops[k]
+		if t == nil {
+			t = newTopN(topPaths, pathBefore)
+			tops[k] = t
+		}
+		t.offer(p)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := map[string]pathFacet{}
-	for k, ps := range all {
-		sort.SliceStable(ps, func(i, j int) bool {
-			if ps[i].Hits != ps[j].Hits {
-				return ps[i].Hits > ps[j].Hits
-			}
-			return ps[i].Path < ps[j].Path
-		})
-		f := pathFacet{Distinct: len(ps), Top: ps}
-		if len(f.Top) > topPaths {
-			f.Top = f.Top[:topPaths]
-		}
-		out[k] = f
+	for k, t := range tops {
+		out[k] = pathFacet{Top: t.result(), Distinct: t.offered}
 	}
 	return out, nil
+}
+
+// pathBefore: the more requested path first, then by path.
+func pathBefore(a, b PathCount) bool {
+	if a.Hits != b.Hits {
+		return a.Hits > b.Hits
+	}
+	return a.Path < b.Path
 }
 
 // FillPaths puts the most requested paths on the candidates that have none

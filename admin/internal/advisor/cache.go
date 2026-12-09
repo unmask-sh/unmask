@@ -32,6 +32,12 @@ const (
 	computeBudget = 10 * time.Minute
 )
 
+// computeSlots lets one computation run at a time.  Each is a pass over the
+// window's events, and the page's windows opened one after another would
+// otherwise run side by side on the same database.  The page shows "being
+// computed" while one waits its turn.
+var computeSlots = make(chan struct{}, 1)
+
 // computeWait is how long a request that had to start the computation waits
 // for it before answering "being computed".  A var so a test can make the
 // asynchronous path happen on a database that would answer at once.
@@ -118,6 +124,8 @@ func startCompute(e *cacheEntry, conn *db.DB, gip *ipgeo.Reader, opt Options) {
 	done := make(chan struct{})
 	e.done = done
 	go func() {
+		computeSlots <- struct{}{}
+		defer func() { <-computeSlots }()
 		ctx, cancel := context.WithTimeout(context.Background(), computeBudget)
 		defer cancel()
 		raw, err := Candidates(ctx, conn, gip, Exclusions{}, rawOptions(opt))
