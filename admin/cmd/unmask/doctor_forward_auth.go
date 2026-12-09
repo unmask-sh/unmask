@@ -1,23 +1,35 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	iofs "io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// forwardAuthLastRelease is the last release that carries forward-auth: the
-// one after it removes the decision endpoint, the packaged
-// /etc/unmask/forward-auth/ files and the Apache integration.
-const forwardAuthLastRelease = "0.1.61"
+// forwardAuthRemovedIn is the release that removed forward-auth.  Its
+// endpoint stays only for the module's credential detours and answers pass
+// to everything else, and the packaged files stay a while so that a
+// configuration including them still loads: a web server still wired the old
+// way keeps running and lets every request through.
+const forwardAuthRemovedIn = "0.1.62"
 
-// forwardAuthFiles lists the files of an `nginx -T` dump that hand the
-// decision to the daemon the forward-auth way: an `auth_request
-// /_unmask/check;` outside a comment, the line the packaged protect.inc and
-// the snippet in the source tree both wire.  The module's own detours for Web
-// Bot Auth and Privacy Pass are auth_requests too, to /_unmask/_signed_verify
+// forwardAuthFiles lists the files of an `nginx -T` dump that wire
+// forward-auth: an `auth_request /_unmask/check;`, or an include of the
+// packaged forward-auth files (/etc/unmask/forward-auth/) or of a
+// forward-auth snippet the main package shipped under
+// /usr/share/unmask/snippets/, outside a comment.  The include counts on its
+// own because the file it names may be gone with the package, and the line
+// is then all that is left to find.  The module's own detours for Web Bot
+// Auth and Privacy Pass are auth_requests too, to /_unmask/_signed_verify
 // and /_unmask/_pat_verify: they are not forward-auth, and do not match.
 func forwardAuthFiles(dump string) []string {
 	names, bodies := dumpFiles(dump)
@@ -37,7 +49,14 @@ func fileCallsForwardAuth(body string) bool {
 			if strings.HasPrefix(w, "#") {
 				break // the rest of the line is a comment
 			}
-			if w == "auth_request" && i+1 < len(f) && strings.TrimSuffix(f[i+1], ";") == "/_unmask/check" {
+			if i+1 >= len(f) {
+				break
+			}
+			arg := strings.Trim(strings.TrimSuffix(f[i+1], ";"), `"'`)
+			switch {
+			case w == "auth_request" && arg == "/_unmask/check":
+				return true
+			case w == "include" && isForwardAuthInclude(arg):
 				return true
 			}
 		}
@@ -45,29 +64,144 @@ func fileCallsForwardAuth(body string) bool {
 	return false
 }
 
-// checkForwardAuthDeprecated tells an install that still decides through
-// forward-auth that this is the last release to carry it.  It speaks only
-// where forward-auth is wired -- nginx, by what forwardAuthFiles finds in the
-// configuration; Apache, by the LuaHookAccessChecker checkApacheConnPeer
-// found -- and says nothing on an install of the module, which is every
-// other one.  An operator who never reads the upgrade notes meets the
-// removal here first, a release ahead of it.
-func checkForwardAuthDeprecated(s settings.Settings, apache bool, addWarn func(t, m string)) {
-	var where []string
-	if files := forwardAuthFiles(nginxDumpRealIP(s)); len(files) > 0 {
-		where = append(where, "nginx: auth_request /_unmask/check in "+strings.Join(files, ", "))
+// isForwardAuthInclude: an include of what the packages installed for
+// forward-auth.
+func isForwardAuthInclude(p string) bool {
+	if strings.HasPrefix(p, "/etc/unmask/forward-auth/") {
+		return true
 	}
-	if apache {
-		where = append(where, "Apache: LuaHookAccessChecker")
+	dir, file := path.Split(p)
+	return dir == "/usr/share/unmask/snippets/" && strings.Contains(file, "forward-auth")
+}
+
+// apacheConfRoots are the httpd configuration trees doctor reads for the
+// Apache hook: RHEL-family, then Debian-family and Alpine.
+var apacheConfRoots = []string{"/etc/httpd", "/etc/apache2"}
+
+// apacheWebConfs are where unmask-web-apache put its snippet: RHEL, Debian
+// (conf-available, enabled through conf-enabled) and Alpine.
+var apacheWebConfs = []string{
+	"/etc/httpd/conf.d/unmask-web.conf",
+	"/etc/apache2/conf-available/unmask-web.conf",
+	"/etc/apache2/conf-enabled/unmask-web.conf",
+	"/etc/apache2/conf.d/unmask-web.conf",
+}
+
+// apacheHookFiles lists the httpd configuration files with an active
+// LuaHookAccessChecker that names unmask: the line that hands each request
+// to the daemon the forward-auth way.  A best-effort line scan of the .conf
+// files (doctor cannot parse vhost blocks); comment lines are skipped, so the
+// snippet's commented example does not count.
+func apacheHookFiles() []string {
+	var out []string
+	for _, root := range apacheConfRoots {
+		if st, err := os.Stat(root); err != nil || !st.IsDir() {
+			continue
+		}
+		_ = filepath.WalkDir(root, func(p string, d iofs.DirEntry, err error) error {
+			if err != nil {
+				return nil // best-effort: skip what cannot be read
+			}
+			if d.IsDir() {
+				// Debian loads only what *-enabled links to: a hook in a
+				// file nothing enables is not wired, and an enabled one is
+				// found, once, through its link.
+				if p != root && strings.HasSuffix(d.Name(), "-available") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.ToLower(filepath.Ext(p)) != ".conf" {
+				return nil
+			}
+			b, rerr := os.ReadFile(p)
+			if rerr != nil {
+				return nil
+			}
+			for _, line := range strings.Split(string(b), "\n") {
+				t := strings.TrimSpace(line)
+				if strings.HasPrefix(t, "#") {
+					continue
+				}
+				if strings.Contains(t, "LuaHookAccessChecker") && strings.Contains(t, "unmask") {
+					out = append(out, p)
+					break
+				}
+			}
+			return nil
+		})
 	}
-	if len(where) == 0 {
+	return out
+}
+
+// apachePackageInstalled names the package manager that reports
+// unmask-web-apache installed, "" when none does (or none can be asked).
+var apachePackageInstalled = func() string {
+	const pkg = "unmask-web-apache"
+	run := func(name string, args ...string) (string, bool) {
+		bin, err := exec.LookPath(name)
+		if err != nil {
+			return "", false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, bin, args...).Output()
+		return string(out), err == nil
+	}
+	if _, ok := run("rpm", "-q", pkg); ok {
+		return "rpm"
+	}
+	// dpkg -s also answers for a package removed with its configuration
+	// kept; only "install ok installed" is installed.
+	if out, ok := run("dpkg", "-s", pkg); ok && strings.Contains(out, "Status: install ok installed") {
+		return "dpkg"
+	}
+	if _, ok := run("apk", "info", "-e", pkg); ok {
+		return "apk"
+	}
+	return ""
+}
+
+// checkForwardAuthRemoved tells an install whose web server still hands
+// requests to the daemon the forward-auth way that it is not protected: an
+// error naming the file that does it, nginx by what forwardAuthFiles finds in
+// the configuration, Apache by its LuaHookAccessChecker.  What is left of the
+// Apache package without the hook protects nothing either, and is a warning.
+// An install of the module hears nothing.
+func checkForwardAuthRemoved(s settings.Settings, addWarn, addErr func(t, m string)) {
+	nginxFiles := forwardAuthFiles(nginxDumpRealIP(s))
+	apacheFiles := apacheHookFiles()
+	if len(nginxFiles)+len(apacheFiles) > 0 {
+		var where, fix []string
+		if len(nginxFiles) > 0 {
+			dir := strings.TrimSpace(s.Nginx.OutputDir)
+			if dir == "" {
+				dir = nginxconf.DefaultOutputDir
+			}
+			where = append(where, "nginx: "+strings.Join(nginxFiles, ", "))
+			fix = append(fix, fmt.Sprintf("Move nginx to the module -- install unmask-plugin-nginx, then include %s/server.inc and %s/protect.inc in place of the forward-auth ones -- or put the gateway container in front of it (https://unmask.sh/install/#gateway).", dir, dir))
+		}
+		if len(apacheFiles) > 0 {
+			where = append(where, "Apache: LuaHookAccessChecker in "+strings.Join(apacheFiles, ", "))
+			fix = append(fix, "Put the gateway container in front of Apache (https://unmask.sh/install/#gateway), or serve the site from an nginx with the unmask module, then remove the LuaHookAccessChecker lines.")
+		}
+		addErr("forward-auth", fmt.Sprintf(
+			"forward-auth was removed in unmask %s, and this host still sends requests to it (%s): the daemon now answers pass to every one, so nothing that configuration guards is checked. %s UPGRADING.md has the steps.",
+			forwardAuthRemovedIn, strings.Join(where, "; "), strings.Join(fix, " ")))
 		return
 	}
-	dir := strings.TrimSpace(s.Nginx.OutputDir)
-	if dir == "" {
-		dir = nginxconf.DefaultOutputDir
+	var left []string
+	if by := apachePackageInstalled(); by != "" {
+		left = append(left, "the unmask-web-apache package ("+by+")")
 	}
-	addWarn("forward-auth", fmt.Sprintf(
-		"this install decides through forward-auth (%s), which is deprecated: unmask %s is the last release that carries it, and the release after it removes the decision endpoint, the packaged /etc/unmask/forward-auth/ files and the Apache integration. Move to the nginx module -- install unmask-plugin-nginx, then include %s/server.inc and %s/protect.inc in place of the forward-auth ones -- or put the gateway container in front of this server (https://unmask.sh/install/#gateway). UPGRADING.md has the steps.",
-		strings.Join(where, "; "), forwardAuthLastRelease, dir, dir))
+	for _, p := range apacheWebConfs {
+		if _, err := os.Lstat(p); err == nil {
+			left = append(left, p)
+		}
+	}
+	if len(left) > 0 {
+		addWarn("forward-auth", fmt.Sprintf(
+			"left over from forward-auth for Apache, which unmask %s removed: %s. None of it protects anything now. Once nothing reaches /unmask/ through Apache (the snippet proxies the admin and the challenge pages too), remove it; to protect a site Apache serves, put the gateway container in front of it (https://unmask.sh/install/#gateway). UPGRADING.md has the steps.",
+			forwardAuthRemovedIn, strings.Join(left, ", ")))
+	}
 }

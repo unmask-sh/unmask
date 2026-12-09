@@ -417,6 +417,27 @@ func TestCredentialCheckAnswersAForwardAuthCallAndRaisesTheNotice(t *testing.T) 
 	}
 }
 
+// The host on the bar is whatever the call names (X-Original-Host), and
+// anyone who reaches the daemon's port can name one: it goes on the page as
+// text.
+func TestForwardAuthNoticeEscapesTheHost(t *testing.T) {
+	h := installedHandler(t)
+	s := *h.cfg()
+	s.Server.BasePath = "/unmask"
+	h.SetSettings(s)
+	r := forwardAuthRequest("/")
+	r.Header.Set("X-Original-Host", `<img src=x onerror=alert(1)>`)
+	res, body := runCredentialCheck(h, r)
+	wantPass(t, res, body, forwardAuthRemoved)
+	page := renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, "en")
+	if strings.Contains(page, "<img src=x") {
+		t.Error("the host went onto the page as markup")
+	}
+	if !strings.Contains(page, "&lt;img src=x onerror=alert(1)&gt;") {
+		t.Error("the host is not on the page as text")
+	}
+}
+
 // Nothing the forward-auth decision used to do on a call is left: no event,
 // no ban -- for a trap, for an address, by the rate -- and no rate-limit
 // answer, however often the same client is asked about.

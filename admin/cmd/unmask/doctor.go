@@ -289,9 +289,7 @@ func cmdDoctor(args []string) error {
 	// 2f. names held to their vendor's addresses (uagate.go): the same two
 	// things.  A gate that stands down returns its name to passing from any
 	// address, which is the state it exists to end.  The gate is in the
-	// configuration rendered for the nginx module, and the line says so:
-	// doctor cannot tell which path an install serves, and forward-auth
-	// does not read the table.
+	// configuration rendered for the nginx module, and the line says so.
 	if gates, dataAt, suspended := nginxconf.RangeGateSuspended(s.Nginx); suspended {
 		addWarn("address-checked names", fmt.Sprintf(
 			"suspended: address data is %d days old (ceiling %d) — %s pass(es) from any address again, as any named bot does. Run `unmask update-iprange` (or -file with an out-of-band copy) and re-render.",
@@ -606,7 +604,7 @@ func cmdDoctor(args []string) error {
 	checkAdminBind(s, addOK, addWarn)
 	checkRealIP(conn, s, addOK, addWarn, addErr)
 	checkRealIPFrom(s, addOK, addWarn)
-	checkForwardAuthDeprecated(s, checkApacheConnPeer(addWarn), addWarn)
+	checkForwardAuthRemoved(s, addWarn, addErr)
 	checkNativeFailsafe(s.Nginx.OutputDir, addErr)
 	checkNginxConfTest(addOK, addWarn, addErr)
 	checkSelfBuiltNginx(addOK, addWarn)
@@ -1263,79 +1261,13 @@ func checkRealIP(conn *db.DB, s settings.Settings, addOK, addWarn, addErr func(t
 	}
 }
 
-// checkApacheConnPeer warns when Apache forward-auth is wired but the per-vhost
-// conn-peer RewriteRule is missing.  In forward-auth mode the daemon honors a
-// forwarded X-Client-JA4 only when it can confirm the request entered through a
-// trusted LB.  nginx edge-gates that in the web server (forward-auth-lbtrust.conf)
-// and strips the header; Apache has no geo/map, so apache-unmask.lua reports the
-// real TCP peer in X-Unmask-Conn-Peer, populated by a per-vhost
-//
-//	RewriteRule .* - [E=UNMASK_CONN_PEER:%{CONN_REMOTE_ADDR}]
-//
-// (mod_remoteip does NOT rewrite CONN_REMOTE_ADDR, and the rule does not inherit
-// into vhosts, so it must be repeated per protected vhost).  Without it the
-// header is empty, the daemon's conn-peer gate is skipped, and the JA4 falls
-// back to the proxy-peer check alone (= loopback Apache) -- so a client reaching
-// Apache directly could forge X-Client-JA4.  doctor can't parse vhost blocks, so
-// this is a best-effort line scan of the httpd config tree (comment lines
-// ignored, to skip the shipped snippet's commented example): an active
-// LuaHookAccessChecker for unmask + no UNMASK_CONN_PEER => WARN.
-//
-// It reports whether Apache forward-auth is wired at all, for
-// checkForwardAuthDeprecated.
-func checkApacheConnPeer(addWarn func(t, m string)) (wired bool) {
-	roots := []string{
-		"/etc/httpd",   // RHEL / Rocky / Alma
-		"/etc/apache2", // Debian / Ubuntu / Alpine
-	}
-	var hasLuaHook, hasConnPeer, scanned bool
-	for _, root := range roots {
-		if st, err := os.Stat(root); err != nil || !st.IsDir() {
-			continue
-		}
-		_ = filepath.WalkDir(root, func(path string, d iofs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil // best-effort: skip unreadable subtrees
-			}
-			if strings.ToLower(filepath.Ext(path)) != ".conf" {
-				return nil // config files only (skip logs / binaries)
-			}
-			b, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return nil
-			}
-			scanned = true
-			for _, line := range strings.Split(string(b), "\n") {
-				t := strings.TrimSpace(line)
-				if t == "" || strings.HasPrefix(t, "#") {
-					continue // ignore comments (the shipped snippet ships a commented example)
-				}
-				if strings.Contains(t, "LuaHookAccessChecker") && strings.Contains(t, "unmask") {
-					hasLuaHook = true
-				}
-				if strings.Contains(t, "UNMASK_CONN_PEER") {
-					hasConnPeer = true
-				}
-			}
-			return nil
-		})
-	}
-	if !scanned || !hasLuaHook {
-		return false // no Apache forward-auth detected (or no read access) -> silent
-	}
-	if !hasConnPeer {
-		addWarn("apache JA4 gate", "Apache forward-auth is active (LuaHookAccessChecker) but no conn-peer RewriteRule (E=UNMASK_CONN_PEER:%{CONN_REMOTE_ADDR}) was found in the httpd config; without it X-Unmask-Conn-Peer is empty and the daemon can't confirm a forwarded X-Client-JA4 arrived via a trusted LB, so a client reaching Apache directly could forge one. Add `RewriteEngine On` + the RewriteRule to each protected <VirtualHost> (see snippets/apache-forward-auth.conf).")
-	}
-	return true
-}
-
 // checkNginxConfTest runs `nginx -t` against the LIVE host config (not the
 // isolated dry-run render above) and surfaces the result -- the highest-signal
 // install-time check that the actually-wired config loads.  A failing nginx -t
 // means the operator's nginx cannot reload AND, when the error references unmask,
 // the plugin's place-module fail-safe may have stripped the native wiring (silent
 // unprotect -- the 2026-06-28 map_hash class).  Skipped when nginx is not on PATH
-// (admin-only box / central forward-auth).  nginx -t needs root (reads 0640
+// (admin-only box).  nginx -t needs root (reads 0640
 // http.inc, bind-tests), so a non-root permission failure is a WARN nudging sudo,
 // not a hard ERR.
 // nginxTestPermissionAdvice builds the warning for an nginx -t that could not
@@ -1558,7 +1490,7 @@ func checkNativeFailsafe(outputDir string, addErr func(t, m string)) {
 	}
 	active, reason, since := nginxconf.FailsafeState(dir)
 	if !active {
-		return // no marker: the module is wired (or this is a forward-auth install)
+		return // no marker: the module is wired
 	}
 	// Is the configuration on disk the degraded one?  A render that failed
 	// under the fail-safe leaves the full files, which nginx cannot load
@@ -1784,8 +1716,8 @@ func checkNginxStaleLibs(addWarn func(t, m string)) {
 // and never re-rendered (or the render failed), so plaintext HTTP requests are
 // still being challenged instead of redirected.  The same stale-render class as
 // the bv_secret desync below, for the redirect option.  Silent when the option
-// is off or nothing is rendered yet (forward-auth mode / fresh install — the
-// render checks above already cover those).
+// is off or nothing is rendered yet (fresh install — the render checks above
+// already cover that).
 func checkHTTPSRedirectApplied(s settings.Settings, addOK, addWarn func(t, m string)) {
 	if !s.Nginx.HTTPSRedirect {
 		return
@@ -1870,7 +1802,7 @@ func checkBVSecretSync(s settings.Settings, addOK, addWarn func(t, m string)) {
 	}
 	rendered := nginxconf.RenderedBVSecret(s.Nginx.OutputDir)
 	if rendered == "" {
-		return // not rendered (forward-auth mode / fresh install) or directive absent
+		return // not rendered (fresh install) or directive absent
 	}
 	if rendered == s.Secret.BVSecret {
 		addOK("bv_secret sync", "rendered http.inc matches the daemon config")

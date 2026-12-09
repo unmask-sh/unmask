@@ -30,11 +30,12 @@ auth_request_set $unmask_chmode $upstream_http_x_unmask_chmode;
 `
 
 // moduleDump is an `nginx -T` of a module install with the Web Bot Auth and
-// Privacy Pass detours rendered, and a forward-auth line left in a comment.
+// Privacy Pass detours rendered, and forward-auth lines left in comments.
 const moduleDump = `# configuration file /etc/nginx/conf.d/site.conf:
 server {
     include /var/lib/unmask/nginx/server.inc;
     #     auth_request /_unmask/check;
+    # include /etc/unmask/forward-auth/server.inc;
     location / { include /var/lib/unmask/nginx/protect.inc; }   # was: auth_request /_unmask/check;
 }
 
@@ -47,70 +48,226 @@ location = /_unmask/_pat_route {
 }
 `
 
-func forwardAuthWarnings(t *testing.T, dump string, s settings.Settings, apache bool) []string {
+// noApache points the Apache probes at nothing: no configuration tree, no
+// package, no snippet.
+func noApache(t *testing.T) {
+	t.Helper()
+	withApache(t, nil, "", nil)
+}
+
+// withApache stands in for the host's Apache: the configuration trees to
+// scan, the package manager that reports unmask-web-apache ("" for none),
+// and the snippet paths to look for.
+func withApache(t *testing.T, roots []string, pkg string, confs []string) {
+	t.Helper()
+	prevRoots, prevPkg, prevConfs := apacheConfRoots, apachePackageInstalled, apacheWebConfs
+	apacheConfRoots = roots
+	apachePackageInstalled = func() string { return pkg }
+	apacheWebConfs = confs
+	t.Cleanup(func() {
+		apacheConfRoots, apachePackageInstalled, apacheWebConfs = prevRoots, prevPkg, prevConfs
+	})
+}
+
+// apacheTree writes an httpd configuration tree holding one file.
+func apacheTree(t *testing.T, name, body string) (root, file string) {
+	t.Helper()
+	root = t.TempDir()
+	file = filepath.Join(root, "conf.d", name)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root, file
+}
+
+type doctorLines struct{ warn, err []string }
+
+func forwardAuthFindings(t *testing.T, dump string, s settings.Settings) doctorLines {
 	t.Helper()
 	withRealIPDump(t, dump)
-	var got []string
-	checkForwardAuthDeprecated(s, apache, func(title, msg string) { got = append(got, title+": "+msg) })
+	var got doctorLines
+	checkForwardAuthRemoved(s,
+		func(title, msg string) { got.warn = append(got.warn, title+": "+msg) },
+		func(title, msg string) { got.err = append(got.err, title+": "+msg) })
 	return got
 }
 
-// An install that decides through forward-auth is told, by name of the file
-// that wires it, that this is the last release with it and where to move.
-func TestDoctorTellsAForwardAuthInstallItIsDeprecated(t *testing.T) {
-	got := forwardAuthWarnings(t, forwardAuthDump, settings.Settings{}, false)
-	if len(got) != 1 {
-		t.Fatalf("forward-auth through nginx: want one warning, got %d: %q", len(got), got)
+// A web server still wired for forward-auth is an error: every request it
+// guards now passes.  The error names the file that does it and where to go.
+func TestDoctorErrsOnAForwardAuthNginx(t *testing.T) {
+	noApache(t)
+	got := forwardAuthFindings(t, forwardAuthDump, settings.Settings{})
+	if len(got.err) != 1 || len(got.warn) != 0 {
+		t.Fatalf("forward-auth through nginx: want one error and no warning, got %+v", got)
 	}
 	for _, want := range []string{
 		"forward-auth: ",
-		"/etc/unmask/forward-auth/protect.inc",
-		"deprecated",
-		forwardAuthLastRelease + " is the last release",
+		"nginx: /etc/nginx/conf.d/site.conf, /etc/unmask/forward-auth/protect.inc",
+		"removed in unmask " + forwardAuthRemovedIn,
+		"answers pass to every one",
 		"/var/lib/unmask/nginx/server.inc",
 		"unmask-plugin-nginx",
 		"https://unmask.sh/install/#gateway",
+		"UPGRADING.md",
 	} {
-		if !strings.Contains(got[0], want) {
-			t.Errorf("the warning does not say %q:\n%s", want, got[0])
+		if !strings.Contains(got.err[0], want) {
+			t.Errorf("the error does not say %q:\n%s", want, got.err[0])
 		}
 	}
-	if strings.Contains(got[0], "Apache: LuaHookAccessChecker") {
-		t.Errorf("no Apache forward-auth on this host, yet the warning says it is wired:\n%s", got[0])
+	if strings.Contains(got.err[0], "Apache") {
+		t.Errorf("no Apache on this host, yet the error names it:\n%s", got.err[0])
 	}
 
 	// The rendered directory named is the install's own.
-	got = forwardAuthWarnings(t, forwardAuthDump, settings.Settings{Nginx: settings.Nginx{OutputDir: "/srv/unmask/nginx"}}, false)
-	if len(got) != 1 || !strings.Contains(got[0], "/srv/unmask/nginx/protect.inc") {
-		t.Errorf("a custom output_dir: the warning should name its files, got %q", got)
+	got = forwardAuthFindings(t, forwardAuthDump, settings.Settings{Nginx: settings.Nginx{OutputDir: "/srv/unmask/nginx"}})
+	if len(got.err) != 1 || !strings.Contains(got.err[0], "/srv/unmask/nginx/protect.inc") {
+		t.Errorf("a custom output_dir: the error should name its files, got %+v", got)
+	}
+}
+
+// The include alone is enough: with the packaged files gone the file it names
+// is not in the dump, and the line in the site's own file is what is left.
+func TestDoctorFindsTheForwardAuthIncludeAlone(t *testing.T) {
+	noApache(t)
+	for _, inc := range []string{
+		"include /etc/unmask/forward-auth/protect.inc;",
+		`include "/etc/unmask/forward-auth/server.inc";`,
+		"include /usr/share/unmask/snippets/nginx-forward-auth.conf;",
+	} {
+		dump := "# configuration file /etc/nginx/conf.d/site.conf:\nserver {\n    " + inc + "\n}\n"
+		got := forwardAuthFindings(t, dump, settings.Settings{})
+		if len(got.err) != 1 || !strings.Contains(got.err[0], "nginx: /etc/nginx/conf.d/site.conf") {
+			t.Errorf("%s: want the error naming site.conf, got %+v", inc, got)
+		}
+	}
+	// Other files under the same directories are not forward-auth.
+	for _, inc := range []string{
+		"include /etc/unmask/nginx/server.inc;",
+		"include /usr/share/unmask/snippets/something-else.conf;",
+	} {
+		dump := "# configuration file /etc/nginx/conf.d/site.conf:\nserver {\n    " + inc + "\n}\n"
+		if got := forwardAuthFindings(t, dump, settings.Settings{}); len(got.err)+len(got.warn) != 0 {
+			t.Errorf("%s: taken for forward-auth: %+v", inc, got)
+		}
+	}
+}
+
+// Apache's hook is the same error, named by the file that holds it; one line
+// names both servers when both are wired.  A commented hook (the snippet's
+// example) is not loaded and does not count.
+func TestDoctorErrsOnAForwardAuthApache(t *testing.T) {
+	root, file := apacheTree(t, "site.conf",
+		"<VirtualHost *:443>\n    LuaHookAccessChecker /etc/httpd/unmask.lua handle_request\n</VirtualHost>\n")
+	withApache(t, []string{root}, "", nil)
+	got := forwardAuthFindings(t, moduleDump, settings.Settings{})
+	if len(got.err) != 1 || len(got.warn) != 0 {
+		t.Fatalf("forward-auth through Apache: want one error and no warning, got %+v", got)
+	}
+	for _, want := range []string{
+		"Apache: LuaHookAccessChecker in " + file,
+		"removed in unmask " + forwardAuthRemovedIn,
+		"answers pass to every one",
+		"gateway container in front of Apache (https://unmask.sh/install/#gateway)",
+		"remove the LuaHookAccessChecker lines",
+		"UPGRADING.md",
+	} {
+		if !strings.Contains(got.err[0], want) {
+			t.Errorf("the error does not say %q:\n%s", want, got.err[0])
+		}
+	}
+	// Apache cannot include the module's files: the nginx steps are not its.
+	for _, not := range []string{"nginx: ", "in place of the forward-auth ones"} {
+		if strings.Contains(got.err[0], not) {
+			t.Errorf("forward-auth through Apache alone, yet the error says %q:\n%s", not, got.err[0])
+		}
+	}
+	got = forwardAuthFindings(t, forwardAuthDump, settings.Settings{})
+	if len(got.err) != 1 {
+		t.Fatalf("forward-auth through both: want one error, got %+v", got)
+	}
+	for _, want := range []string{"nginx: ", "Apache: ", "in place of the forward-auth ones", "in front of Apache"} {
+		if !strings.Contains(got.err[0], want) {
+			t.Errorf("forward-auth through both: the error does not say %q:\n%s", want, got.err[0])
+		}
 	}
 
-	// Apache alone, and both at once.
-	got = forwardAuthWarnings(t, moduleDump, settings.Settings{}, true)
-	if len(got) != 1 || !strings.Contains(got[0], "Apache: LuaHookAccessChecker") || strings.Contains(got[0], "nginx: auth_request") {
-		t.Errorf("forward-auth through Apache alone: got %q", got)
+	commented, _ := apacheTree(t, "site.conf", "#   LuaHookAccessChecker /etc/httpd/unmask.lua handle_request\n")
+	withApache(t, []string{commented}, "", nil)
+	if got := forwardAuthFindings(t, moduleDump, settings.Settings{}); len(got.err)+len(got.warn) != 0 {
+		t.Errorf("a commented hook taken for a wired one: %+v", got)
 	}
-	got = forwardAuthWarnings(t, forwardAuthDump, settings.Settings{}, true)
-	if len(got) != 1 || !strings.Contains(got[0], "nginx: auth_request") || !strings.Contains(got[0], "Apache: LuaHookAccessChecker") {
-		t.Errorf("forward-auth through both: one warning that names both, got %q", got)
+
+	// Debian's layout: a site in sites-available is loaded only once
+	// sites-enabled links to it.
+	debian := t.TempDir()
+	for _, dir := range []string{"sites-available", "sites-enabled"} {
+		if err := os.MkdirAll(filepath.Join(debian, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(debian, "sites-available", "shop.conf"),
+		[]byte("<VirtualHost *:443>\n    LuaHookAccessChecker /etc/apache2/unmask.lua handle_request\n</VirtualHost>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withApache(t, []string{debian}, "", nil)
+	if got := forwardAuthFindings(t, moduleDump, settings.Settings{}); len(got.err)+len(got.warn) != 0 {
+		t.Errorf("a site nothing enables taken for a wired one: %+v", got)
+	}
+	enabled := filepath.Join(debian, "sites-enabled", "shop.conf")
+	if err := os.Symlink(filepath.Join("..", "sites-available", "shop.conf"), enabled); err != nil {
+		t.Fatal(err)
+	}
+	got = forwardAuthFindings(t, moduleDump, settings.Settings{})
+	if len(got.err) != 1 || !strings.Contains(got.err[0], "Apache: LuaHookAccessChecker in "+enabled+")") || strings.Contains(got.err[0], "sites-available") {
+		t.Errorf("an enabled site: want the error naming its link alone, got %+v", got)
+	}
+}
+
+// What the Apache package left without the hook protects nothing: a warning
+// that names it.  With the hook wired the error says it all.
+func TestDoctorWarnsOfTheApachePackageLeftBehind(t *testing.T) {
+	_, snippet := apacheTree(t, "unmask-web.conf", "# the snippet, hook commented out\n")
+	withApache(t, nil, "rpm", []string{snippet, filepath.Join(t.TempDir(), "absent.conf")})
+	got := forwardAuthFindings(t, moduleDump, settings.Settings{})
+	if len(got.err) != 0 || len(got.warn) != 1 {
+		t.Fatalf("want one warning and no error, got %+v", got)
+	}
+	for _, want := range []string{"the unmask-web-apache package (rpm), " + snippet + ".", "unmask " + forwardAuthRemovedIn + " removed", "protects anything now", "https://unmask.sh/install/#gateway"} {
+		if !strings.Contains(got.warn[0], want) {
+			t.Errorf("the warning does not say %q:\n%s", want, got.warn[0])
+		}
+	}
+	if strings.Contains(got.warn[0], "absent.conf") {
+		t.Errorf("the warning names a file that is not there:\n%s", got.warn[0])
+	}
+
+	root, _ := apacheTree(t, "site.conf", "LuaHookAccessChecker /etc/apache2/unmask.lua handle_request\n")
+	withApache(t, []string{root}, "dpkg", []string{snippet})
+	if got := forwardAuthFindings(t, moduleDump, settings.Settings{}); len(got.err) != 1 || len(got.warn) != 0 {
+		t.Errorf("hook and package: want the error alone, got %+v", got)
 	}
 }
 
 // An install of the module hears nothing: its Web Bot Auth and Privacy Pass
-// detours are auth_requests too, and a forward-auth line in a comment is not
+// detours are auth_requests too, and forward-auth lines in comments are not
 // loaded.  Nor does a host whose configuration could not be read.
 func TestDoctorSaysNothingOfForwardAuthToAModuleInstall(t *testing.T) {
-	if got := forwardAuthWarnings(t, moduleDump, settings.Settings{}, false); len(got) != 0 {
-		t.Errorf("a module install: want no warning, got %q", got)
+	noApache(t)
+	if got := forwardAuthFindings(t, moduleDump, settings.Settings{}); len(got.err)+len(got.warn) != 0 {
+		t.Errorf("a module install: want nothing, got %+v", got)
 	}
-	if got := forwardAuthWarnings(t, "", settings.Settings{}, false); len(got) != 0 {
-		t.Errorf("no configuration to read: want no warning, got %q", got)
+	if got := forwardAuthFindings(t, "", settings.Settings{}); len(got.err)+len(got.warn) != 0 {
+		t.Errorf("no configuration to read: want nothing, got %+v", got)
 	}
 }
 
-// The detection reads the files as they ship: the packaged protect.inc and
-// the snippet's own example wire the line it looks for, and the module's
-// template -- the detours included -- does not.
+// The detection reads the files as they shipped: the packaged protect.inc and
+// server.inc (still on disk while an nginx includes them) and the snippet's
+// own example wire the line it looks for, and the module's templates -- the
+// detours included -- do not.
 func TestForwardAuthFilesAgainstTheShippedFiles(t *testing.T) {
 	read := func(parts ...string) string {
 		t.Helper()
@@ -122,11 +279,10 @@ func TestForwardAuthFilesAgainstTheShippedFiles(t *testing.T) {
 	}
 	as := func(name, body string) string { return "# configuration file " + name + ":\n" + body }
 
-	if got := forwardAuthFiles(as("/etc/unmask/forward-auth/protect.inc", read("rpm", "conf", "forward-auth", "protect.inc"))); len(got) != 1 {
-		t.Errorf("the packaged protect.inc is not recognised as forward-auth: %q", got)
-	}
-	if got := forwardAuthFiles(as("/etc/unmask/forward-auth/server.inc", read("rpm", "conf", "forward-auth", "server.inc"))); len(got) != 1 {
-		t.Errorf("the packaged server.inc is not recognised as forward-auth: %q", got)
+	for _, f := range []string{"protect.inc", "server.inc"} {
+		if got := forwardAuthFiles(as("/etc/unmask/forward-auth/"+f, read("rpm", "conf", "forward-auth", f))); len(got) != 1 {
+			t.Errorf("the packaged %s is not recognised as forward-auth: %q", f, got)
+		}
 	}
 	// The snippet ships its auth_request lines as a commented example: the
 	// operator's own location, with the comment marks taken off, is what
@@ -149,8 +305,7 @@ func TestForwardAuthFilesAgainstTheShippedFiles(t *testing.T) {
 		t.Errorf("the snippet's example line %q is not recognised as forward-auth", example)
 	}
 	for _, tmpl := range []string{"server.inc.tmpl", "http.conf.tmpl", "protect.inc.tmpl"} {
-		body := read("admin", "internal", "nginxconf", "templates", tmpl)
-		if got := forwardAuthFiles(as(tmpl, body)); len(got) != 0 {
+		if got := forwardAuthFiles(as(tmpl, read("admin", "internal", "nginxconf", "templates", tmpl))); len(got) != 0 {
 			t.Errorf("the module's %s is taken for forward-auth", tmpl)
 		}
 	}
