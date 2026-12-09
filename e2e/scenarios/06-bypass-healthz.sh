@@ -2,8 +2,7 @@
 # 06: /unmask/healthz never challenges (= admin internal endpoint must always pass).
 #
 # Any UA, with or without a _bv cookie, must reach 200.  This guards against
-# accidental challenge wiring on admin paths (= regression seen when the
-# location block was missing `auth_request off;`).
+# accidental challenge wiring on admin paths.
 
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1221,18 +1221,17 @@ e2e-docker-down:
 
 ## e2e-docker-socket - same as e2e-docker but admin listens on a UNIX SOCKET
 # (0666 so the separate nginx container's worker can connect); nginx reaches it
-# via the rendered `server unix:...;` upstream.  Skips the 9 scenarios that need
-# admin TCP-direct (05/10/12/13/16) or the Apache forward-auth path (14/20/22/29).
+# via the rendered `server unix:...;` upstream.  Every scenario runs.
 e2e-docker-socket:
 	docker compose -f e2e/docker/docker-compose.yml -f e2e/docker/docker-compose.socket.yml up -d --build --wait
 	@trap 'docker compose -f e2e/docker/docker-compose.yml -f e2e/docker/docker-compose.socket.yml down -v' EXIT; \
-	    UNMASK_E2E_SOCKET=1 BASE_URL=https://localhost:8443 ./e2e/run.sh
+	    BASE_URL=https://localhost:8443 ./e2e/run.sh
 
 ## e2e-docker-mariadb - same as e2e-docker but the admin daemon is backed by
 # MariaDB instead of SQLite, so the full suite runs end-to-end against the
 # MariaDB driver (migrations / UTC pin / dialect aggregates / the whole
 # request->event->aggregate path).  All scenarios run; the backend is
-# transparent to nginx / Apache / the challenge flow.
+# transparent to nginx and the challenge flow.
 e2e-docker-mariadb:
 	docker compose -f e2e/docker/docker-compose.yml -f e2e/docker/docker-compose.mariadb.yml up -d --build --wait
 	@trap 'docker compose -f e2e/docker/docker-compose.yml -f e2e/docker/docker-compose.mariadb.yml down -v' EXIT; \

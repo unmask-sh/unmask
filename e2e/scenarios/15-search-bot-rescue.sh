@@ -14,7 +14,7 @@
 #     Googlebot botnet did exactly that.)
 #
 # The genuine-crawler side of the inversion (vendor-range source IP → pass)
-# is scenario 51, which injects a range override; here we pin the spoof side
+# is scenario 84, which lists a range of its own; here we pin the spoof side
 # and the range-less control.
 
 set -u

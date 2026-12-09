@@ -260,8 +260,8 @@ c.execute("""CREATE TABLE IF NOT EXISTS unmask_event (
     reload_count INTEGER NOT NULL DEFAULT 0, cookie_bv TEXT, cookie_br TEXT,
     payload_json TEXT, date_created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
 # (the rate-limit zone and the LB warning are surfaced on phase=check only --
-#  they are what the forward-auth check reports -- so the session starts there,
-#  which is also the real shape: check -> serve -> load -> abandon.)
+#  rows the forward-auth check wrote, which a database from before 0.1.62 still
+#  holds -- so the session starts there: check -> serve -> load -> abandon.)
 # Distinct timestamps: the collapse orders the chain by time, and rows sharing
 # one second leave the representative pick ambiguous.
 for phase, payload, reloads, ago in [

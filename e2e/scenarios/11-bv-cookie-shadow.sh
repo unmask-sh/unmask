@@ -7,9 +7,8 @@
 # stale value would reject the user and loop them through challenge forever
 # even after they solved PoW correctly.
 #
-# Both the nginx C plugin and the Go admin's auth_request path now iterate
-# every `_bv` value; this scenario sends ordered duplicates and verifies the
-# user is still let through.
+# The nginx C plugin now iterates every `_bv` value; this scenario sends
+# ordered duplicates and verifies the user is still let through.
 #
 # IP isolation: the `stale only` baseline (= step 2) hits the honeypot path,
 # which lands the source IP in the ban list (= per BansConfig).  If steps

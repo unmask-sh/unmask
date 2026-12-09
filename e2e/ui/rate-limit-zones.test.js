@@ -1,8 +1,9 @@
-// Browser-level check of the rate-limit tab since forward-auth was frozen.
+// Browser-level check of the rate-limit tab without forward-auth.
 // Against a real running admin (real templates + the zone-row JS), verifies:
-//   - the window column is gone from both tables (only forward-auth counted
-//     with it; the nginx module counts per minute), and the header, a new
-//     row and its warning row agree on the zones table's column count,
+//   - the window column is gone from both tables (only the forward-auth mode,
+//     removed in 0.1.62, counted with it; the nginx module counts per minute),
+//     and the header, a new row and its warning row agree on the zones
+//     table's column count,
 //   - a zone added from the template and confirmed renders its values in view
 //     mode (the row JS runs without a page error),
 //   - saving keeps the zone, and the saved banner speaks of the nginx reload

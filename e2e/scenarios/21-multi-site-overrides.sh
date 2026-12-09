@@ -1,14 +1,14 @@
 #!/bin/bash
 # 21: multi-site overrides — bypass_paths + honeypot URLs branch on $host.
 #
-# Scenario 16 verified the site value is recorded; 19 verified protected_paths
+# Scenario 86 verifies the site value is recorded; 19 verified protected_paths
 # branches per-site.  This scenario closes the remaining axes:
 #
 #   * bypass_paths.paths[].site  — bypass fires only on the named host
 #   * honeypot.urls[].site       — honeypot trap fires only on the named host
 #
 # The render-time host dispatcher in admin/internal/nginxconf/templates/http.conf.tmpl
-# stitches per-site path maps onto $host; this test drives /api/check via the
+# stitches per-site path maps onto $host; this test drives requests through the
 # native nginx path with distinct Host headers (resolved through curl --resolve)
 # and confirms the chained $is_bypass_path / $serve_bot_challenge variables
 # only react on the configured site.

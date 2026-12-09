@@ -260,34 +260,6 @@ code=$(echo "$hdrs" | head -1 | grep -oE '[0-9]{3}' | head -1)
 assert_eq 503 "$code" "daemon down: direct /unmask/admin/ answers 503 (not a raw 502)"
 assert_in "Retry-After" "$hdrs" "daemon down: the 503 carries Retry-After"
 
-# 5b. forward-auth fronts must ALSO fail open while the daemon is down -- this is
-#     higher-stakes than native because forward-auth calls the daemon on EVERY
-#     request, so a broken fail-open is a full-site outage.  fa-nginx: the
-#     auth_request /_unmask/check 502 -> @unmask_fail_open (return 204) -> the
-#     request proceeds to the backend.  apache: apache-unmask.lua's daemon call
-#     fails -> DECLINED -> apache serves its DocumentRoot.  The fronts themselves
-#     are still up (only the unmask container was stopped); skip a front cleanly
-#     if it is not part of this stack (curl -> 000).
-fa_code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 6 \
-    -A "$UA_CURL" -H "X-Forwarded-For: 203.0.113.74" "${FA_NGINX_URL}/")
-if [ "$fa_code" != "000" ]; then
-    fa_body=$(curl -sk --max-time 6 -A "$UA_CURL" -H "X-Forwarded-For: 203.0.113.74" "${FA_NGINX_URL}/")
-    assert_eq 200 "$fa_code" "daemon down: forward-auth nginx fails open -> backend (200, not 502/blocked)"
-    assert_in "[fa-nginx backend]" "$fa_body" "daemon down: fa-nginx serves the real backend"
-else
-    log "fa-nginx not reachable -- skipping its fail-open check"
-fi
-
-ap_code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 6 \
-    -A "$UA_CURL" -H "X-Forwarded-For: 203.0.113.75" "${APACHE_URL}/")
-if [ "$ap_code" != "000" ]; then
-    ap_body=$(curl -sk --max-time 6 -A "$UA_CURL" -H "X-Forwarded-For: 203.0.113.75" "${APACHE_URL}/")
-    assert_eq 200 "$ap_code" "daemon down: forward-auth apache fails open -> backend (200, not 502/blocked)"
-    assert_in "unmask e2e apache backend" "$ap_body" "daemon down: apache serves the real backend"
-else
-    log "apache not reachable -- skipping its fail-open check"
-fi
-
 # 6. bring the admin back.
 stack_start "$COMPOSE"
 if ! wait_healthz_eq 200 30; then

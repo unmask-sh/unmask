@@ -5,15 +5,6 @@
 
 : "${BASE_URL:=https://localhost:8443}"
 
-# Apache forward-auth container (= scenario 14).  Plain HTTP: the Apache mode
-# cannot read TLS handshakes, so there is no JA4 and no need for TLS here.
-: "${APACHE_URL:=http://localhost:8081}"
-
-# Stock-nginx forward-auth container (= scenario 42).  Plain HTTP: the JA4
-# arrives as the X-Client-JA4 request header (simulating a front LB), no TLS
-# needed.
-: "${FA_NGINX_URL:=http://localhost:8082}"
-
 # Server-scope protect.inc vhost (= scenario 48).  Same admin daemon, but
 # protect.inc is included at server scope (the "whole site" placement) to guard
 # the machinery-bypass fix.
@@ -29,7 +20,7 @@ UA_GPTBOT='Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBo
 UA_CLAUDEBOT='Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)'
 # Matches the upstream `PetalBot` pattern: a crawler with NO published IP
 # range, so it must keep the UA-string rescue after the range-verified
-# inversion (scenarios 15 / 05 use it as the control).  Claude-Web held this
+# inversion (scenario 15 uses it as the control).  Claude-Web held this
 # role until Anthropic published bots.json and every Claude pattern became
 # range-backed — the transition the inversion exists for.
 UA_PETALBOT='Mozilla/5.0 (Linux; Android 7.0;) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; PetalBot;+https://webmaster.petalsearch.com/site/petalbot)'

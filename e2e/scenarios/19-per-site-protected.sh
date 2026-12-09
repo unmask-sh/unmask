@@ -1,6 +1,6 @@
 #!/bin/bash
 # 19: per-site protected paths — the same /admin-shop/ path triggers different
-# behaviour on shop.example.com vs blog.example.com.  Scenario 16 verifies
+# behaviour on shop.example.com vs blog.example.com.  Scenario 86 verifies
 # the site value is *recorded* in unmask_event; 19 verifies the *nginx
 # render* (= the http.conf.tmpl host dispatcher) actually branches on it.
 #

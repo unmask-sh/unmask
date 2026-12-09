@@ -6,8 +6,8 @@
 #   make e2e-docker-mariadb
 #
 # The DB-layer already has focused MariaDB unit tests (make test-mariadb); this
-# variant adds the missing full-stack coverage.  All 41 scenarios run unchanged
-# -- the backend is transparent to nginx / Apache / the challenge flow.
+# variant adds the missing full-stack coverage.  Every scenario runs unchanged
+# -- the backend is transparent to nginx and the challenge flow.
 name: unmask-e2e
 
 services:

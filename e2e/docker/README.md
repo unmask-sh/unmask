@@ -8,7 +8,7 @@ Lets GitHub Actions or any other host run the full check with a single
 
 ```
 e2e/docker/
-├── docker-compose.yml      # unmask + nginx + apache + tmpfs socket volume
+├── docker-compose.yml      # unmask + nginx + tmpfs socket volume
 ├── unmask/
 │   ├── Dockerfile          # golang build → alpine
 │   └── config.yml           # fixed e2e secret
@@ -16,14 +16,8 @@ e2e/docker/
 │   ├── Dockerfile          # nginx 1.26 + unmask.so build
 │   ├── nginx.conf          # minimal config (demo-equivalent)
 │   └── secret.conf         # bv_secret synced with the unmask config
-├── apache/
-│   └── Dockerfile          # httpd + mod_lua running the forward-auth snippet
 └── README.md               # this file
 ```
-
-The `apache` service runs the real shipped snippet (`snippets/apache-forward-auth.conf`
-+ `apache-unmask.lua`) and is exercised by scenario 14. It talks HTTP to the
-unmask container, so it needs no shared volume. Published on `localhost:8081`.
 
 ## Running
 
@@ -42,9 +36,14 @@ What happens internally:
 ## tmpfs socket volume
 
 unmask binds a Unix datagram socket at `/run/unmask/log.sock`, and the
-nginx worker writes via `access_log syslog:server=unix:/run/unmask/log.sock`.
-Both containers share a named volume called `unmask-run`. The socket file lives
-on tmpfs, so no stale file is left behind across restarts.
+rendered conf points nginx's `access_log syslog:server=unix:/run/unmask/log.sock`
+at it. Both containers share a named volume called `unmask-run`. The socket file
+lives on tmpfs, so no stale file is left behind across restarts.
+
+The socket is open to the daemon's group only, which the nginx container's
+worker is not in, so nginx's lines are refused and the access-log reader sees
+nothing; scenario 49 opens the socket for its own run (see the `nginx_log`
+comment in `unmask/config.yml`).
 
 ## CI integration
 

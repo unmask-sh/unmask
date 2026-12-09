@@ -32,8 +32,8 @@ cleanup() { local rc=$?; rm -f "$HDR"; [ "$rc" -eq 0 ] && [ "${_E2E_FAILS:-0}" -
 trap cleanup EXIT
 
 # probe <method> <path>: the status, with the answer's headers in $HDR.  The
-# forged headers name another address and a trap, as a request that meant to
-# pass itself off as nginx's would.
+# forged headers name the configured bypass address (config.yml bypass_ips)
+# and a trap, as a request that meant to pass itself off as nginx's would.
 probe() {
     curl -sk -X "$1" -o /dev/null -D "$HDR" -w '%{http_code}' --max-time 10 \
         -A "$UA_BROWSER" -H "X-Forwarded-For: $IP" \

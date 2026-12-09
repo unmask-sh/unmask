@@ -1,26 +1,21 @@
 #!/bin/bash
-# 58: the community feed enforces on BOTH wires, at the action the operator picked.
+# 58: the community feed is enforced from the map files on disk, through a
+# daemon restart with the hub unreachable.
 #
-# The feed used to be enforced by nginx map lookups alone, which meant a
-# forward-auth deployment (Apache, or nginx without the module) pulled the
-# feed, listed it in the admin, and enforced none of it -- decorative on
-# exactly the deploy mode that cannot read the maps.  The daemon now builds a
-# matcher by reading back those same map files, so this drives both paths
-# against one set of entries and asserts they agree.
+# nginx enforces the feed with map lookups ($community_bans_hit via the
+# rendered maps).  The daemon builds a matcher by reading back those same map
+# files, and the challenge page it serves for a feed hit names what matched
+# (__FORCE_RULE__: ip_only / ja4_only / ip_ja4).
 #
-# It also covers the cold-start path: config.yml points every hub URL at a dead
-# port, so the pull always fails and the ONLY way the daemon can know about an
-# entry is by seeding its matcher from the files on disk at startup.  That is
-# the state a real install is in whenever it restarts while unmask.sh is
-# unreachable -- previously an hour-long hole on the forward-auth wire.
+# The cold-start path: config.yml points every hub URL at a dead port, so the
+# pull always fails.  The failed pull must leave the files nginx reads alone,
+# and the ONLY way the daemon can know about an entry is by seeding its
+# matcher from them at startup.  That is the state a real install is in
+# whenever it restarts while unmask.sh is unreachable.
 #
-# Wires:
-#   native      -> nginx container, $community_bans_hit via the rendered maps
-#   forward-auth-> fa-nginx container, auth_request -> daemon matcher
-#
-# A ja4_only entry is what both wires can be driven with: config.yml trusts
-# X-Client-JA4 from anywhere (trusted_lb_extra 0.0.0.0/0), so the header sets
-# $effective_ja4 on native and reaches the daemon on forward-auth.
+# A ja4_only entry is what the scenario can drive: the docker stack plays a
+# TLS-terminating load balancer (config.yml trusted_lb_extra, the docker
+# networks), so the X-Client-JA4 header sets $effective_ja4.
 #
 # Two things this scenario has to arrange, both of which are real properties of
 # the product rather than test scaffolding:
@@ -29,7 +24,7 @@
 #     install wizard is done, so a box that never finished setup does not
 #     register with the hub.  The stack has no user, so the scenario creates
 #     one, restarts, and deletes it again.
-#   * nginx parses `include`d map files at config load, so the native wire only
+#   * nginx parses `include`d map files at config load, so it only
 #     sees new entries after a RELOAD.  The daemon deliberately never reloads
 #     nginx by itself, so the scenario does it -- the same thing an operator's
 #     cron or the admin's "run nginx -s reload" banner does.
@@ -83,25 +78,17 @@ wait_healthz_200() {
     return 1
 }
 
-# Pre-flight: both wires reachable, and the feed is actually enforcing (the
-# rendered conf carries the maps).  Without the render the native half would
-# pass by doing nothing.
-if ! curl -fsS -o /dev/null --max-time 5 "${FA_NGINX_URL}/unmask/healthz"; then
-    log_fail "pre-flight: ${FA_NGINX_URL}/unmask/healthz unreachable -- is the fa-nginx container up?"
-    exit 1
-fi
+# Pre-flight: the feed is actually enforcing (the rendered conf carries the
+# maps).  Without the render the checks below would pass by doing nothing.
 if ! adm "grep -q 'community-bans-ja4.map' $MAP_DIR/http.inc"; then
     log_fail "pre-flight: http.inc has no community-bans include -- subscribe_mode is not fetch_apply"
     exit 1
 fi
 
-# 1) Baseline BEFORE the entry exists: neither wire challenges this JA4.
+# 1) Baseline BEFORE the entry exists: this JA4 is not challenged.
 body=$(curl -sk -A "$UA_BROWSER" -H "$XFF" -H "X-Client-JA4: $JA4_LISTED" "${BASE_URL}/")
 assert_in "[unmask e2e]" "$body" \
     "community feed: native passes a JA4 that is not on the list yet" || fails=$((fails+1))
-body=$(curl -s -A "$UA_BROWSER" -H "$XFF" -H "X-Client-JA4: $JA4_LISTED" "${FA_NGINX_URL}/")
-assert_in "[fa-nginx backend]" "$body" \
-    "community feed: forward-auth passes a JA4 that is not on the list yet" || fails=$((fails+1))
 
 # 2) Publish the entry the way a pull would, then restart: the daemon must pick
 #    it up from disk even though the hub is unreachable.
@@ -121,7 +108,7 @@ if ! adm "unmask user list -config /etc/unmask/config.yml" | grep -q "$E2E_USER"
     log_fail "could not finish setup (no user) -- the feed loop would never start"
     exit 1
 fi
-# nginx parses included map files at config load, so the native wire needs a
+# nginx parses included map files at config load, so it needs a
 # reload before it can see the entry.  Nothing in unmask does this for the
 # operator, by design.
 # SIGHUP the master directly: `nginx -s reload` would look for the compiled-in
@@ -142,17 +129,15 @@ assert_in "cb_challenge=0" "$dbg" \
 body=$(curl -sk -A "$UA_BROWSER" -H "$XFF" -H "X-Client-JA4: $JA4_LISTED" "${BASE_URL}/")
 assert_in "Security check" "$body" \
     "community feed: native challenges a listed JA4" || fails=$((fails+1))
+# 4) The page is the daemon's: it names the feed as the reason, and what
+#    matched from its own matcher -- which only the files on disk can have
+#    seeded, the hub being unreachable.
+assert_in '/*__CAPTCHA_FORCE__*/"community_bans"' "$body" \
+    "community feed: the challenge names the feed as its reason" || fails=$((fails+1))
+assert_in '/*__FORCE_RULE__*/"ja4_only"' "$body" \
+    "community feed: the daemon's matcher, seeded from the files across the restart, names the JA4 entry" || fails=$((fails+1))
 body=$(curl -sk -A "$UA_BROWSER" -H "$XFF" -H "X-Client-JA4: $JA4_CLEAN" "${BASE_URL}/")
 assert_in "[unmask e2e]" "$body" \
     "community feed: native leaves an unlisted JA4 alone" || fails=$((fails+1))
-
-# 4) Forward-auth: the wire that used to enforce nothing.  Same entry, same
-#    answer -- this is the regression that matters.
-body=$(curl -s -A "$UA_BROWSER" -H "$XFF" -H "X-Client-JA4: $JA4_LISTED" "${FA_NGINX_URL}/")
-assert_in "Security check" "$body" \
-    "community feed: forward-auth challenges a listed JA4 (was: enforced nothing)" || fails=$((fails+1))
-body=$(curl -s -A "$UA_BROWSER" -H "$XFF" -H "X-Client-JA4: $JA4_CLEAN" "${FA_NGINX_URL}/")
-assert_in "[fa-nginx backend]" "$body" \
-    "community feed: forward-auth leaves an unlisted JA4 alone" || fails=$((fails+1))
 
 exit $((fails > 0 ? 1 : 0))

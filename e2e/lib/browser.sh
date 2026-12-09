@@ -21,7 +21,7 @@ run_playwright_test() {
     local pv="${PLAYWRIGHT_VERSION:-1.49.0}"
     local out rc
     out=$(docker run --rm --network host \
-        -e BASE_URL="$BASE_URL" -e APACHE_URL="${APACHE_URL:-}" -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+        -e BASE_URL="$BASE_URL" -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
         -v "$DIR/lib/$script:/t/$script:ro" \
         "$img" sh -c "pip install -q playwright==$pv >/dev/null 2>&1 && python3 /t/$script" 2>&1)
     rc=$?

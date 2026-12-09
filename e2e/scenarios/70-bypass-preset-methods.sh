@@ -21,10 +21,6 @@
 #      site and is no bypass on another
 #   6. native: the sitemaps a sitemap index names and llms.txt pass a GET and
 #      judge a POST, like the rest of the preset
-#   7. forward-auth nginx (the shipped server.inc sends X-Original-Method):
-#      GET on /robots.txt passes, a POST is challenged; the same for the
-#      operator's fetched-only row
-#   8. forward-auth Apache (the shipped lua): the same
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 . "$DIR/lib/env.sh"
@@ -32,8 +28,6 @@ DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 IP=203.0.113.170
 IP_PASS=203.0.113.171
-IP_FA=203.0.113.172
-IP_AP=203.0.113.173
 # The steps added after the first four judge more requests than one address's
 # rate budget covers on top of them, so each has an address of its own.
 IP_ROW=203.0.113.174
@@ -133,37 +127,3 @@ assert_eq 403 "$(curl -sk -o /dev/null -w '%{http_code}' -A "$UA_CURL" -H "X-For
 long=$(printf 'a%.0s' $(seq 1 65))
 assert_eq 403 "$(curl -sk -o /dev/null -w '%{http_code}' -A "$UA_CURL" -H "X-Forwarded-For: $IP_MAP" "${BASE_URL}/${long}sitemap.xml")" \
     "native: a name longer than the preset's bound is not in the preset (403)"
-
-# 7-8. Forward-auth: the method rides X-Original-Method from the shipped
-#      server.inc and lua.  Neither container runs in socket mode.
-if [ "${UNMASK_E2E_SOCKET:-}" = "1" ]; then
-    log_skip "forward-auth checks: the forward-auth containers are not part of socket mode"
-    exit 0
-fi
-
-# fa-nginx: a passed GET reaches the static root, which has no robots.txt (404);
-# a judged POST is rewritten to the challenge route (403, the JSON).
-assert_eq 404 "$(curl -s -o /dev/null -w '%{http_code}' -A "$UA_CURL" -H "X-Forwarded-For: $IP_FA" "${FA_NGINX_URL}/robots.txt")" \
-    "forward-auth nginx: GET /robots.txt passes the gate (404 from the static root)"
-assert_eq 403 "$(post "$FA_NGINX_URL" "$IP_FA" "PHPSESSID=e2e70" /robots.txt)" \
-    "forward-auth nginx: a multipart POST to /robots.txt is judged (403)"
-assert_in '"challenge_required"' "$(cat "$body")" "forward-auth nginx: ... the challenge's JSON"
-assert_eq 404 "$(curl -s -o /dev/null -w '%{http_code}' -A "$UA_CURL" -H "X-Forwarded-For: $IP_FA" "${FA_NGINX_URL}/e2e-fetch-only/feed")" \
-    "forward-auth nginx: GET on the operator's fetched-only path passes the gate (404 from the static root)"
-assert_eq 403 "$(post "$FA_NGINX_URL" "$IP_FA" "PHPSESSID=e2e70" /e2e-fetch-only/feed)" \
-    "forward-auth nginx: a multipart POST to the operator's fetched-only path is judged (403)"
-
-# Apache: a judged request is redirected to the challenge page (302).
-hdr=$(curl -s -o /dev/null -D - -A "$UA_CURL" -H "X-Forwarded-For: $IP_AP" "${APACHE_URL}/robots.txt" | tr -d '\r')
-if printf '%s' "$hdr" | grep -qi '^location: .*/unmask/challenge/'; then
-    log_fail "forward-auth Apache: GET /robots.txt was challenged; the preset must pass it"
-else
-    log_pass "forward-auth Apache: GET /robots.txt passes the gate"
-fi
-hdr=$(curl -s -o /dev/null -D - -A "$UA_CURL" -H "X-Forwarded-For: $IP_AP" -H "Cookie: PHPSESSID=e2e70" \
-    -F 'PHP_SESSION_UPLOAD_PROGRESS=e2e' -F "file=@$up;filename=a.txt" "${APACHE_URL}/robots.txt" | tr -d '\r')
-if printf '%s' "$hdr" | grep -qi '^location: .*/unmask/challenge/'; then
-    log_pass "forward-auth Apache: a multipart POST to /robots.txt is judged (redirected to the challenge)"
-else
-    log_fail "forward-auth Apache: a multipart POST to /robots.txt was not judged: $(printf '%s' "$hdr" | head -1)"
-fi

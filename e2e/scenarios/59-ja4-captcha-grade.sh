@@ -7,24 +7,22 @@
 # the CAPTCHA the fingerprint rule asked for stopped it cold -- it never
 # cleared one.  The cookie was valid; it was
 # simply not the credential the rule demanded.  Before the fix, the JA4 axis
-# was the one grade source missing from $unmask_needs_captcha_grade (native)
-# and the pass-cookie veto (forward-auth): a bot-verdict fingerprint was
-# CAPTCHA-gated only while arriving bare.
+# was the one grade source missing from $unmask_needs_captcha_grade: a
+# bot-verdict fingerprint was CAPTCHA-gated only while arriving bare.
 #
 # What must NOT break: the same cookie under a fingerprint with no verdict
-# still passes -- and both wires must agree (the fixture rule has no explicit
-# action, so the chain inherits the operating default -- pow_then_captcha --
-# on each; that chain ends in a CAPTCHA, so the grade demand follows).
+# still passes (the fixture rule has no explicit action, so the chain inherits
+# the operating default -- pow_then_captcha; that chain ends in a CAPTCHA, so
+# the grade demand follows).
 #
-# UA choice, native leg: a challenge-target UA (curl), NOT a browser one.  The
+# UA choice: a challenge-target UA (curl), NOT a browser one.  The
 # gate decides whether a cookie EXEMPTS a request, not whether the request is
 # challenged in the first place -- and native's $final_challenge_base has no
 # row that challenges on a bot JA4 alone, so with this install's
 # known_browser_action=pass a browser UA is passed by the Global axis before
 # the refusal can show.  curl is a challenge target on a pow_only chain here,
 # so its cookie is the only thing standing between it and a challenge: exactly
-# the isolation this scenario needs.  (Forward-auth's ja4Decide challenges a
-# bot verdict on its own, so its leg reads the same either way.)
+# the isolation this scenario needs.
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 . "$DIR/lib/env.sh"
@@ -55,37 +53,15 @@ if [ -z "$bv" ]; then
     exit 1
 fi
 
-# 1. Native wire: the bot fingerprint demands a CAPTCHA grade; pow is refused.
+# 1. The bot fingerprint demands a CAPTCHA grade; pow is refused.
 code=$(curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $IP_A" -H "X-Client-JA4: $JA4_BOT" \
     -H "Cookie: _bv=$bv" -o /dev/null -w '%{http_code}' "${BASE_URL}/")
 assert_eq 403 "$code" "native: a PoW cookie does not satisfy a bot-verdict fingerprint"
 
-# 2. Native wire: the same cookie under a clean fingerprint still passes -- the
-#    refusal is the fingerprint's doing, not the cookie being weak.
+# 2. The same cookie under a clean fingerprint still passes -- the refusal is
+#    the fingerprint's doing, not the cookie being weak.
 code=$(curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $IP_A" -H "X-Client-JA4: $JA4_OK" \
     -H "Cookie: _bv=$bv" -o /dev/null -w '%{http_code}' "${BASE_URL}/")
 assert_eq 200 "$code" "native: the same cookie passes where no verdict asks for a CAPTCHA"
 
-# 3. Forward-auth wire: same pair of truths through auth_request's nginx.
-#    Body-shape assertions like scenario 42 -- the backend marker either
-#    survives (pass) or the challenge page replaces it.
-fails=0
-body=$(curl -s -A "$UA_BROWSER" -H "X-Forwarded-For: $IP_A" -H "X-Client-JA4: $JA4_BOT" \
-    -H "Cookie: _bv=$bv" "${FA_NGINX_URL}/")
-if printf '%s' "$body" | grep -qF "[fa-nginx backend]"; then
-    log_fail "forward-auth: a PoW cookie satisfied a bot-verdict fingerprint"
-    fails=$((fails+1))
-else
-    log_pass "forward-auth: a PoW cookie does not satisfy a bot-verdict fingerprint"
-fi
-
-body=$(curl -s -A "$UA_BROWSER" -H "X-Forwarded-For: $IP_A" -H "X-Client-JA4: $JA4_OK" \
-    -H "Cookie: _bv=$bv" "${FA_NGINX_URL}/")
-if printf '%s' "$body" | grep -qF "[fa-nginx backend]"; then
-    log_pass "forward-auth: the same cookie passes under a clean fingerprint"
-else
-    log_fail "forward-auth: the cookie was refused where no verdict asks for a CAPTCHA"
-    fails=$((fails+1))
-fi
-
-exit "$fails"
+exit 0

@@ -37,24 +37,9 @@ echo
 # If args are passed, treat them as a scenario filter (= '02' selects 02-*.sh only).
 filter="${*:-}"
 
-# Scenarios that can't run when admin listens on a unix socket -- skipped (not
-# failed) in socket mode (UNMASK_E2E_SOCKET=1):
-#   - 05/10/12/13/16/43/51/52-asn-deny talk to the admin TCP port directly
-#     (an exact source IP, a header, /api/check with the original address)
-#   - 14/20/22/29 exercise the Apache forward-auth path, and Apache talks plain
-#     TCP to admin (no shared socket volume), so it is parked in socket mode.
-#   - 42/44/45/58/59 go through fa-nginx, which cannot reach a socket in
-#     another container and is parked in socket mode too.
-# The list had not kept up with the scenarios after 29, and fa-nginx kept the
-# socket stack from coming up at all.  An entry is a number, or a whole name
-# where two scenarios share the number.
-SOCKET_INCOMPAT="05 10 12 13 14 16 20 22 29 42 43 44 45 51 52-asn-deny 58 59"
-
 passed=0
 failed=0
-skipped=0
 failed_names=()
-skipped_names=()
 
 # Clear the ban file + DB ban table before each scenario.
 # Scenario 02 bans 127.0.0.1, so 03/04 would flake on the leftover ban.
@@ -127,13 +112,6 @@ for s in "$DIR"/scenarios/[0-9]*.sh; do
     if [ -n "$filter" ] && ! echo " $filter " | grep -q " $num "; then
         continue
     fi
-    if [ "${UNMASK_E2E_SOCKET:-}" = "1" ] && echo " $SOCKET_INCOMPAT " | grep -qE " ($num|$name) "; then
-        echo "[$name] SKIP (not applicable in socket mode)"
-        echo
-        skipped=$((skipped + 1))
-        skipped_names+=("$name")
-        continue
-    fi
     echo "[$name]"
     # Clear ban state before each scenario (= flake prevention).
     clear_ban_state
@@ -182,12 +160,9 @@ if [ -s "$E2E_NOTES" ]; then
     sed 's/^/    /' "$E2E_NOTES"
     echo "----------------------------------------"
 fi
-echo "  total: passed=$passed  failed=$failed  skipped=$skipped"
+echo "  total: passed=$passed  failed=$failed"
 if [ "$failed" -gt 0 ]; then
     echo "  failed: ${failed_names[*]}"
-fi
-if [ "$skipped" -gt 0 ]; then
-    echo "  skipped: ${skipped_names[*]}"
 fi
 
 exit "$failed"
