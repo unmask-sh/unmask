@@ -827,7 +827,7 @@ func changesWaitWhileWritesAreHeld(t *testing.T, basePath string) {
 // TestChallengeServesWhileTheWriteLockIsHeld: the promise the notice makes.
 // A schema update holds SQLite's write lock for as long as the index build
 // takes; the visitor's side of the daemon -- the challenge page, its beacons,
-// the verification that issues the cookie, the forward-auth check -- has to
+// the verification that issues the cookie, the credential check -- has to
 // go on answering at its usual speed.  One write on any of those paths would
 // wait out the busy timeout, five seconds a request, and then fail.
 //
@@ -873,9 +873,8 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 	// request, on top of the path's own time.  A path without one answers in
 	// milliseconds -- except that a handler compresses the page's script once,
 	// on its first page, and under the race detector on a loaded machine that
-	// alone took over two seconds, and the first forward-auth check over
-	// one.  The limit sits between the two, so the test says "waited for the
-	// lock" and not "the machine was busy".
+	// alone took over two seconds.  The limit sits above that, so the test
+	// says "waited for the lock" and not "the machine was busy".
 	const limit = 4 * time.Second
 	within := func(name string, fn func() int) int {
 		t.Helper()
@@ -944,21 +943,18 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 		t.Error("no _bv cookie: a visitor who passes during the update would be challenged again")
 	}
 
-	// The forward-auth check, without and with the cookie just issued.
-	for _, c := range []struct{ name, cookie string }{{"the forward-auth check", ""}, {"the forward-auth check with a cookie", cookie}} {
-		within(c.name, func() int {
-			r := req(http.MethodGet, "/unmask/api/check", "")
-			r.RemoteAddr = "127.0.0.1:5555"
-			r.Header.Set("X-Original-URI", "/")
-			r.Header.Set("X-Forwarded-Host", "example.com")
-			if c.cookie != "" {
-				r.AddCookie(&http.Cookie{Name: "_bv", Value: c.cookie})
-			}
-			rr := httptest.NewRecorder()
-			h.AuthCheck(rr, r)
-			return rr.Code
-		})
-	}
+	// The credential check, as the module's detour asks it.
+	within("the credential check", func() int {
+		r := req(http.MethodGet, "/unmask/api/check", "")
+		r.RemoteAddr = "127.0.0.1:5555"
+		r.Header.Set("X-Original-URI", "/")
+		r.Header.Set("X-Original-Host", "example.com")
+		r.Header.Set("X-Banned", "0")
+		r.Header.Set("Signature-Input", `sig1=("@authority");tag="web-bot-auth"`)
+		rr := httptest.NewRecorder()
+		h.CredentialCheck(rr, r)
+		return rr.Code
+	})
 
 	// An automatic ban (a honeypot hit) is kept, not thrown at the lock.
 	within("an automatic ban", func() int {

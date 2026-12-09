@@ -1,0 +1,39 @@
+{{- /*
+  forward_auth_notice: a web server still sends forward-auth checks
+  (handlers/forward_auth_notice.go).  Forward-auth was removed in 0.1.62, and
+  the endpoint it calls answers every check with a pass, so the site behind
+  that configuration runs unprotected while nothing on the site shows it.
+
+  Part of header_tools after the ban list notice, so it is on every
+  signed-in page, and moved under the page's <header> (below the other
+  notices that are there) by its script.  .ForwardAuthNotice is nil --
+  nothing is rendered -- when no such check came in the last day.
+
+  One line: which site, the consequence, and when the last check came.
+  What to do sits behind the pages' shared help tip, like the reload
+  notice's.
+*/ -}}
+{{ define "forward_auth_notice" }}{{ with .ForwardAuthNotice }}
+<style>
+.fanote{display:flex;align-items:center;gap:.5rem;padding:.35rem 1.5rem;font-size:.85rem;line-height:1.45;border-bottom:1px solid #fca5a5;background:#fef2f2;color:#7f1d1d}
+.fanote[hidden]{display:none}
+.fanote-msg{min-width:0}
+.fanote .info-tip{margin-left:0;background:#d98b8b}
+.fanote .info-tip:hover,.fanote .info-tip:focus{background:#7f1d1d}
+.fanote .info-tip.pinned{background:#3b82f6}
+</style>
+<div id="fanote" class="fanote" role="alert" hidden>
+  <span class="fanote-msg">{{ safeHTML (tf $.Lang "forward_auth_notice.msg" .Host .SeenHTML) }}</span>
+  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang "forward_auth_notice.title" }}">?<span class="info-popup">{{ safeHTML (t $.Lang "forward_auth_notice.help") }}</span></span>
+</div>
+<script{{ nonceAttr $ }}>
+(function(){
+  var el = document.getElementById('fanote');
+  if (!el) return;
+  // Under the header, below the reload and ban list notices when they are there.
+  var anchor = document.getElementById('bfnote') || document.getElementById('rlnote') || document.querySelector('header.unmask-header') || document.querySelector('header');
+  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(el, anchor.nextSibling);
+  el.hidden = false;
+})();
+</script>
+{{ end }}{{ end }}

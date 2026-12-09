@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/unmask-sh/unmask/admin/internal/ratelimit"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -27,45 +26,6 @@ func loginDenyZone() settings.Settings {
 				RequestsPerMin: 2,
 			}},
 		},
-	}
-}
-
-func TestAuthCheck_ZoneCountsAPathWrittenWithAnEscape(t *testing.T) {
-	const ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-	blockedWithin := func(uri string, n int) bool {
-		h := &Handler{RateLimiter: ratelimit.New()}
-		h.SetSettings(loginDenyZone())
-		for i := 0; i < n; i++ {
-			r := httptest.NewRequest(http.MethodGet, "/unmask/api/check", nil)
-			r.Header.Set("X-Original-URI", uri)
-			r.Header.Set("X-Original-IP", "203.0.113.51")
-			r.Header.Set("X-Original-Host", "shop.example.com")
-			r.Header.Set("User-Agent", ua)
-			w := httptest.NewRecorder()
-			h.AuthCheck(w, r)
-			if res := w.Result(); res.StatusCode == http.StatusForbidden && res.Header.Get("X-Unmask-Action") == "block" {
-				return true
-			}
-		}
-		return false
-	}
-	for _, uri := range []string{
-		"/wp-login.php",
-		"/wp-login%2Ephp",
-		"/%77p-login.php?redirect_to=%2F",
-		"/x/../wp-login.php",
-		"//wp-login.php",
-		"/?s=shoes",
-		"/%73earch?page=2&s=shoes",
-	} {
-		if !blockedWithin(uri, 12) {
-			t.Errorf("%s: twelve requests in a row were never held to the zone's cap of 2 a minute", uri)
-		}
-	}
-	// A path the zone does not name is not held to its cap (the default
-	// limit is far above twelve).
-	if blockedWithin("/blog/", 12) {
-		t.Error("/blog/ was held to the cap of a zone that does not name it")
 	}
 }
 

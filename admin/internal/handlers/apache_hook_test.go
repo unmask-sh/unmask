@@ -4,9 +4,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// repoSnippetsDir resolves the shipped snippets/ directory from this test's own
+// source path (admin/internal/handlers -> repo root is three levels up), so it
+// works regardless of the test working directory.
+func repoSnippetsDir(t *testing.T) string {
+	t.Helper()
+	_, self, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	dir := filepath.Join(filepath.Dir(self), "..", "..", "..", "snippets")
+	if _, err := os.Stat(dir); err != nil {
+		t.Skipf("snippets dir not found at %s (%v) — packaged-snippet lint skipped", dir, err)
+	}
+	return dir
+}
 
 // The Apache hook is Lua, so nothing in the Go build ever executes it.  These
 // tests do: they load the shipped snippet into a real interpreter with the

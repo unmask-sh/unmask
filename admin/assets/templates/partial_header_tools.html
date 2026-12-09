@@ -25,7 +25,10 @@
   button that sent a form (partial_busy.html) comes after it; it listens on
   window, so its place among these does not decide its turn.  The notice that
   nginx has not reloaded into the configuration last written
-  (partial_reload_notice.html) comes last, under the schema one.  The bell
+  (partial_reload_notice.html) comes under the schema one, and after it the
+  ones that nginx enforces no ban (partial_ban_file_notice.html) and that a
+  forward-auth configuration still sends its checks
+  (partial_forward_auth_notice.html).  The bell
   (partial_notice_bell.html), the admin's notification list, stands left of
   the user menu: it is the account's, like the menu.
 */ -}}
@@ -53,7 +56,7 @@
   .unmask-header .host-picker,.unmask-header .nbell,.unmask-header .user-menu{position:static}
   .unmask-header .host-picker .hp-list,.unmask-header .nbell-pop,.unmask-header .user-menu-pop{left:.9rem;right:.9rem;top:100%;width:auto;min-width:0;max-width:none}
 }
-</style>{{ template "vacuum_notice" . }}<a href="{{ .BasePath }}/admin/ask/" class="hdr-ask" style="display:inline-flex;align-items:center;gap:.3rem;padding:.25rem .55rem;border:1px solid #334155;border-radius:.25rem;font-size:.8rem;color:#cbd5e1;text-decoration:none">✦ {{ t .Lang "nav.ask" }}</a>  {{ template "host_picker" . }}  {{ template "site_picker" . }}  {{ template "notice_bell" . }}  {{ template "user_menu" . }}{{ template "init_tz_cookie" . }}{{ template "init_csrf" . }}{{ template "init_dialog" . }}{{ template "init_maxchars" . }}{{ template "init_busy" . }}{{ template "schema_update_notice" . }}{{ template "reload_notice" . }}{{ template "ban_file_notice" . }}{{ end }}
+</style>{{ template "vacuum_notice" . }}<a href="{{ .BasePath }}/admin/ask/" class="hdr-ask" style="display:inline-flex;align-items:center;gap:.3rem;padding:.25rem .55rem;border:1px solid #334155;border-radius:.25rem;font-size:.8rem;color:#cbd5e1;text-decoration:none">✦ {{ t .Lang "nav.ask" }}</a>  {{ template "host_picker" . }}  {{ template "site_picker" . }}  {{ template "notice_bell" . }}  {{ template "user_menu" . }}{{ template "init_tz_cookie" . }}{{ template "init_csrf" . }}{{ template "init_dialog" . }}{{ template "init_maxchars" . }}{{ template "init_busy" . }}{{ template "schema_update_notice" . }}{{ template "reload_notice" . }}{{ template "ban_file_notice" . }}{{ template "forward_auth_notice" . }}{{ end }}
 
 {{/*
   init_csrf: double-submit CSRF shim, global so no individual form or fetch

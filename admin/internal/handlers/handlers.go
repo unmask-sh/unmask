@@ -209,6 +209,9 @@ type Handler struct {
 	banFileMu    sync.Mutex
 	banFileAt    time.Time
 	banFileLast  *BanFileNotice
+	// forwardAuth: the last call a forward-auth configuration left behind
+	// sent, for the notice bar (forward_auth_notice.go).
+	forwardAuth forwardAuthCalls
 	// failsafe: the last look at the plugin's fail-safe marker, for the
 	// notice written when it comes and when it goes (failsafe_watch.go).
 	failsafe failsafeSeen

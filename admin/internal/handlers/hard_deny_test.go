@@ -180,120 +180,30 @@ func TestHardDenyDispatchesAheadOfTheCookie(t *testing.T) {
 	}
 }
 
-// Native and forward-auth must agree on WHERE the deny sits, not just that it
-// exists.  server.inc dispatches $unmask_deny_now before the Web Bot Auth and
-// Privacy Pass gates; the forward-auth switch originally had the same case
-// BELOW both, so a signed agent whose UA was denied got blocked in one mode and
-// passed in the other.  Nothing functional catches that -- each mode is
-// self-consistent -- so the orders are compared directly.
-func TestHardDenyHasTheSamePlaceOnBothWires(t *testing.T) {
+// The credential check verifies a credential and nothing else -- it knows no
+// deny rule and no ban beyond the module's X-Banned -- so a client with a
+// valid signature or token whose UA is denied, or who is banned, is stopped
+// only because server.inc dispatches the ban and $unmask_deny_now before the
+// Web Bot Auth and Privacy Pass gates.  Below them, the credential would win.
+func TestBanAndDenyComeBeforeTheCredentialDetours(t *testing.T) {
 	sv, err := os.ReadFile("../nginxconf/templates/server.inc.tmpl")
 	if err != nil {
 		t.Fatal(err)
 	}
 	native := string(sv)
-	nDeny := strings.Index(native, "$unmask_deny_now = ")
-	nWBA := strings.Index(native, "$unmask_signed_gate = ")
-	nPAT := strings.Index(native, "$unmask_pat_gate = ")
-	if nDeny < 0 || nWBA < 0 || nPAT < 0 {
-		t.Fatal("server.inc no longer dispatches all three gates")
+	wba := strings.Index(native, "$unmask_signed_gate = ")
+	pat := strings.Index(native, "$unmask_pat_gate = ")
+	if wba < 0 || pat < 0 {
+		t.Fatal("server.inc no longer dispatches the credential detours")
 	}
-	if !(nDeny < nWBA && nDeny < nPAT) {
-		t.Fatal("native no longer denies before the WBA / PAT gates; update this test and the switch together")
-	}
-
-	fa, err := os.ReadFile("auth_check.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(fa)
-	fDeny := strings.Index(src, "case hardDenyUA(ua, cfg.Nginx) &&")
-	fWBA := strings.Index(src, "case wbaResult.OK &&")
-	fPAT := strings.Index(src, "case patResult.OK:")
-	// Anchored on the indented case statement, not the bare words: the case
-	// carries a guard now (the CAPTCHA-grade requirement) so the trailing
-	// colon is gone, and the prose above it says "case bvOK below" -- which a
-	// looser match finds first, inside a comment, and reports the cases in the
-	// wrong order.
-	fBV := strings.Index(src, "\n\t\tcase bvOK")
-	if fDeny < 0 || fWBA < 0 || fPAT < 0 || fBV < 0 {
-		t.Fatal("the forward-auth decision switch lost one of its cases")
-	}
-	if fDeny > fWBA || fDeny > fPAT {
-		t.Error("forward-auth verifies a signed agent / token BEFORE the deny, but native denies first: " +
-			"the same request is blocked in native mode and passed in forward-auth")
-	}
-	if fDeny > fBV {
-		t.Error("forward-auth lets a pass cookie outrank the deny; that is the bug this axis exists to fix")
-	}
-	// The rescues must be re-checked in the case itself.  Every case that grants
-	// them sits BELOW the cookie, so a deny placed above the cookie skips them
-	// unless it asks again.
-	// (bypassPath is the bypass-path match, both the operator's rows and the
-	// presets for fetched files on a fetch.)
-	caseSrc := src[fDeny:fWBA]
-	if !strings.Contains(src, "bypassPath := matchPath(uri, matchers.bypass)") {
-		t.Error("forward-auth's bypassPath no longer reads matchers.bypass")
-	}
-	for _, want := range []string{"isSearchBotUA(", "matchers.ipBypass.Match(", "bypassPath"} {
-		if !strings.Contains(caseSrc, want) {
-			t.Errorf("the forward-auth deny does not re-check %s; an exemption the operator "+
-				"set on purpose would be overridden", want)
+	for _, gate := range []string{"$unmask_ban_action_effective = ", "$unmask_banned_effective = ", "$unmask_deny_now = "} {
+		at := strings.Index(native, gate)
+		if at < 0 {
+			t.Errorf("server.inc no longer dispatches %q", gate)
+			continue
 		}
-	}
-}
-
-// The two wires must record the SAME buckets, not just reach the same verdict.
-// forward-auth had no crawler_pass arm at all: a rescued crawler was passed
-// correctly and then counted as nothing, so on a node answering /api/check the
-// composition card's benign share sat at zero all day while the residue tracked
-// the crawler table request for request (227 of 1,094 in an hour).  Every
-// functional test passed -- the DECISION was right, only the bookkeeping was
-// missing, and native's own tests cannot see a gap on the other wire.
-func TestBothWiresRecordTheSameBuckets(t *testing.T) {
-	fa, err := os.ReadFile("auth_check.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	nat, err := os.ReadFile("../nginxlog/nginxlog.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Every kind onLine can write, forward-auth must be able to write too.
-	// Checked through the exported bump method rather than the kind string,
-	// because that is the only route the other wire has -- and both halves are
-	// asserted, so renaming the method without wiring it still fails.  The
-	// native half is onLine's own switch arm (it counts under the site the
-	// buckets hold, aggSite's, not the Host as logged).
-	for kind, w := range map[string]struct{ method, arm string }{
-		"crawler_pass": {"BumpCrawlerPass", "case isCrawler:\n\t\tr.bumpKind(site, \"crawler_pass\")"},
-		"bypass_pass":  {"BumpBypass", "case p.bypassed:\n\t\tr.bumpKind(site, \"bypass_pass\")"},
-	} {
-		method := w.method
-		if !strings.Contains(string(nat), `bumpKind(site, "`+kind+`")`) {
-			t.Errorf("%s does not write %s; the two wires cannot agree through it", method, kind)
+		if at > wba || at > pat {
+			t.Errorf("%q is dispatched after a credential detour: a banned or denied client with a valid credential would pass", gate)
 		}
-		if !strings.Contains(string(nat), w.arm) {
-			t.Errorf("onLine no longer writes %s natively; update this test with it", kind)
-		}
-		if !strings.Contains(string(fa), "h.NginxLog."+method+"(") {
-			t.Errorf("forward-auth never calls %s, so it never records %s: the same traffic lands "+
-				"in different buckets depending on the deploy mode", method, kind)
-		}
-	}
-	// ...and in the same order, as one decision rather than independent ifs.
-	sw := strings.Index(string(fa), "switch {\n\t\tcase bvKind != \"\" || fc:")
-	if sw < 0 {
-		t.Fatal("the forward-auth classification is not a single switch; independent ifs are how the native side counted a cookie holder twice")
-	}
-	seg := string(fa)[sw:]
-	if end := strings.Index(seg, "\n\t\t}"); end > 0 {
-		seg = seg[:end]
-	}
-	crawler := strings.Index(seg, "BumpCrawlerPass")
-	bypass := strings.Index(seg, "BumpBypass")
-	if crawler < 0 || bypass < 0 || crawler > bypass {
-		t.Error("forward-auth does not classify crawler before bypass; native does, so a listed " +
-			"crawler on a bypassed path would be counted differently on each wire")
 	}
 }

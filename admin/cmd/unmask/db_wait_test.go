@@ -290,8 +290,8 @@ func TestDBWaitingEveryAdminRouteIs503(t *testing.T) {
 }
 
 // What needs no database goes on being served meanwhile: the challenge
-// page, its script, the verification endpoints' own answers, the forward-auth
-// decision, liveness.  Readiness and the metrics say the database is away.
+// page, its script, the verification endpoints' own answers, the credential
+// check, liveness.  Readiness and the metrics say the database is away.
 func TestDBWaitingStillServesTheChallenge(t *testing.T) {
 	s, mux := waitingRouter(t)
 	base := s.Server.BasePath
@@ -316,7 +316,7 @@ func TestDBWaitingStillServesTheChallenge(t *testing.T) {
 		base + "/healthz":             http.StatusOK,
 		base + "/readyz":              http.StatusServiceUnavailable,
 		base + "/metrics":             http.StatusOK,
-		base + "/api/check":           http.StatusUnauthorized, // the decision: challenge
+		base + "/api/check":           http.StatusOK, // the credential check: pass
 	} {
 		if rec := get(http.MethodGet, path, ""); rec.Code != want {
 			t.Errorf("GET %s: %d, want %d", path, rec.Code, want)
