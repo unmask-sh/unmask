@@ -101,6 +101,12 @@ render.
   together.  Until they all run this release, a sign-out, a password
   change or a suspension made on a node still on 0.1.61 does not end the
   sessions an upgraded node issued.
+- **Ban notifications.**  With ban notifications on, each clock hour's
+  first five bans are still sent one by one; the rest of the hour's bans
+  go out when the hour ends, as one alert with their count by source and
+  the first few addresses -- in the generic webhook payload, the event
+  `ban_summary`.  A consumer of the generic payload that counts
+  `ban_created` events should add the `count` of `ban_summary`.
 - **Settings keys.**  `nginx.trust_forwarded_site` and `window_sec` (in
   `rate_limit.default`, the `rate_limit.zones` rows and
   `rate_limit.ip_limit` / `ja4_limit` / `ipja4_limit`) were read by

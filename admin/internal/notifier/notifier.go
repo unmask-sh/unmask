@@ -12,6 +12,7 @@
 //     person now.
 //   - Notification event kinds:
 //     ban_created     : auto-BAN from a honeypot trip, or admin manual BAN
+//     ban_summary     : the bans of a clock hour past its first few, as one alert (banfold.go)
 //     challenge_burst : five minutes of challenges far above the hour before (burst.go)
 //     preview_challenged : an hour's link-preview fetches stopped by a country or ASN rule (preview.go)
 //     over_block      : the over-block breaker tripped or cleared (overblock.go)
@@ -116,8 +117,14 @@ type Notifier struct {
 	// preview_challenged: the hour's link-preview fetches a country or ASN
 	// rule stopped (preview.go).
 	preview previewState
+	// bans: the clock hour's bans, for the summary past its first few
+	// (banfold.go).
+	bans banFold
 	// now is the clock the burst count reads; nil is time.Now (a test sets it).
 	now func() time.Time
+	// schedule runs a function later and returns what cancels it; nil is
+	// time.AfterFunc (a test sets it).
+	schedule func(d time.Duration, f func()) func() bool
 
 	// For config hot-swap.
 	dynamic atomic.Pointer[Config]
@@ -229,8 +236,10 @@ func (n *Notifier) currentCfg() Config {
 // BanCreated: called from places like the ban manager.  ip / ja4 / source / reason / bannedBy.
 // Sends webhook + mail in parallel (= no-op when both are disabled).
 // The BanEvents flag is a shared switch for webhook / mail.  Mail is still
-// sent even if the webhook URL is empty.  The admin's list gets the ban
-// whatever the switches say (it folds an hour's bans into one line).
+// sent even if the webhook URL is empty.  A clock hour's first few bans go
+// out one by one and the rest as one summary when the hour ends (banfold.go).
+// The admin's list gets the ban whatever the switches say (it folds an
+// hour's bans into one line).
 func (n *Notifier) BanCreated(ip, ja4, source, reason, bannedBy string) {
 	if n == nil {
 		return
@@ -254,6 +263,9 @@ func (n *Notifier) BanCreated(ip, ja4, source, reason, bannedBy string) {
 	fields["severity"] = Severity(EventBanCreated, fields)
 	n.toInbox(EventBanCreated, fields)
 	if cfg.Disabled || !cfg.BanEvents {
+		return
+	}
+	if !n.banOneByOne(ip, source) {
 		return
 	}
 	text := formatBanText(ip, ja4, source, reason, bannedBy, cfg.Sites)
@@ -474,8 +486,14 @@ func formatBanText(ip, ja4, source, reason, bannedBy, site string) string {
 	b.WriteString("\n• source: ")
 	b.WriteString(source)
 	if reason != "" {
-		b.WriteString("\n• reason: ")
-		b.WriteString(reason)
+		// In code, the way the address is: the reason of a trap's ban is the
+		// URL the visitor asked for, host included, and on a catch-all server
+		// the visitor picks the host -- written plain, the chat services
+		// would show it as a link to wherever the visitor chose.  A backtick
+		// in it would end the code early.
+		b.WriteString("\n• reason: `")
+		b.WriteString(strings.ReplaceAll(reason, "`", "'"))
+		b.WriteString("`")
 	}
 	if bannedBy != "" {
 		b.WriteString("\n• by: ")

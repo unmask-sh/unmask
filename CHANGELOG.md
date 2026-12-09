@@ -20,6 +20,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Security
 - (2026-12-09) **An admin session holds only with the database that issued it.**  Sessions named their account by number, so daemons sharing `admin_secret` but not a database took each other's sessions for their own account of that number, and a sign-out reached one database only.  Sessions now carry a random stamp that must match the account's, renewed by a sign-out, a password change or a suspension.  Everyone signs in again once.
 
+- (2026-12-09) **Ban notifications: an hour's bans past the first five go out as one summary.**  Each ban sent its own webhook post and mail, without bound, and a client with many addresses can cause one ban per address.  An hour's first five still go one by one; the rest go out at the hour's end as one alert counting them by source (`ban_summary`).  Chat shows reasons as code, not links.
+
 ## [0.1.61] - 2026-12-08
 
 ### Added
