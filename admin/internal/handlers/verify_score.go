@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/evict"
 )
 
 // scoreStash keeps the CAPTCHA score each /verify computed, by the page's
@@ -21,7 +23,9 @@ import (
 // than the verify did, and that beacon records no score -- the same bound the
 // single-use proof-of-load token already lives with.  Entries live as long as
 // a beacon token does and are swept as the stash is used; past scoreStashMax
-// the stash starts over rather than grow.
+// the oldest tenth goes rather than the stash grow.  (It used to start over,
+// and whoever filled it took the refusal marks of everyone else's verifies
+// with it.)
 //
 // verifyRefusals is the same stash for the other outcome the daemon knows
 // first-hand: that its verify refused the page's answer, and from which
@@ -58,14 +62,19 @@ func (s *btStash[V]) put(bt string, v V, now time.Time) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.m == nil || len(s.m) >= scoreStashMax {
+	if s.m == nil {
 		s.m = map[string]btEntry[V]{}
 	}
-	if _, held := s.m[bt]; !held && len(s.m)%256 == 0 {
+	if _, held := s.m[bt]; !held && (len(s.m)%256 == 0 || len(s.m) >= scoreStashMax) {
 		for k, e := range s.m {
 			if now.Sub(e.at) > beaconTokenTTL {
 				delete(s.m, k)
 			}
+		}
+		if len(s.m) >= scoreStashMax {
+			target := evict.Target(scoreStashMax)
+			evict.Until(s.m, func(a, b btEntry[V]) bool { return a.at.Before(b.at) },
+				func() bool { return len(s.m) <= target }, nil)
 		}
 	}
 	s.m[bt] = btEntry[V]{v: v, at: now}

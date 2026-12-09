@@ -33,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/evict"
 )
 
 type Signal struct {
@@ -537,17 +539,20 @@ func tokenNonce() string {
 // bound a blind POST flood never had.  Entries expire with the token (the
 // caller passes the same window VerifyToken enforces) and are swept as the
 // set is used; a flood of distinct tokens cannot grow it without limit
-// because past maxUsedTokens the sweep drops everything, trading a short
-// replay window for bounded memory.  The zero value is ready to use.
+// because past maxUsedTokens the sweep lets a tenth go, the tokens closest to
+// expiring first: a token let go could earn a second pass in what is left of
+// its life, so the shortest such windows are the ones given up.  (The sweep
+// used to drop everything, and every token spent within the window could be
+// spent again.)  The zero value is ready to use.
 type UsedSet struct {
 	mu  sync.Mutex
 	m   map[string]int64 // token -> expiry (unix seconds)
 	ops int
 }
 
-// maxUsedTokens: the set is dropped wholesale when it still holds more than
-// this after expired entries are swept (= a flood of distinct, unexpired
-// tokens).  At ~100 bytes a token that is on the order of 15 MB.
+// maxUsedTokens: when the set still holds more than this after expired
+// entries are swept (= a flood of distinct, unexpired tokens), a tenth goes.
+// At ~100 bytes a token that is on the order of 15 MB.
 const maxUsedTokens = 1 << 17
 
 // Consume records token as used.  It returns true the first time it sees a
@@ -577,7 +582,10 @@ func (u *UsedSet) consumeAt(token string, ttl time.Duration, now time.Time) bool
 			}
 		}
 		if len(u.m) > maxUsedTokens {
-			u.m = map[string]int64{token: exp}
+			target := evict.Target(maxUsedTokens)
+			evict.Until(u.m, func(a, b int64) bool { return a < b },
+				func() bool { return len(u.m) <= target }, nil)
+			u.m[token] = exp // this one has just been spent
 		}
 	}
 	return true

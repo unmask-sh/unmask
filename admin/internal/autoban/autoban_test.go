@@ -644,9 +644,10 @@ func TestProbeKeepsCountOfThePathsItHolds(t *testing.T) {
 }
 
 // Past either bound -- the clients counted, the paths held over all of them
-// -- the counts start over: nobody is named for what was counted before, and
-// counting goes on.
-func TestProbeStartsOverPastItsBounds(t *testing.T) {
+// -- a tenth of the table is let go, not all of it: the clients furthest
+// from the number first, and a client named within its ban's time last.
+// What the others counted stands, and counting goes on.
+func TestProbeLetsGoOfAShareWhenFull(t *testing.T) {
 	r := newRig(t, settings.AutoBanObserve)
 	r.rule.maxClients, r.rule.maxPaths = 1000, 40
 	// Five clients, eight paths each: forty held, none named (ten names).
@@ -656,35 +657,49 @@ func TestProbeStartsOverPastItsBounds(t *testing.T) {
 	if r.rule.held != 40 || len(r.rule.clients) != 5 {
 		t.Fatalf("held %d paths of %d clients, want 40 of 5", r.rule.held, len(r.rule.clients))
 	}
-	// The next path counted is over the bound: the count starts with it.
+	// The next path is over the paths' bound.  Down to 36, the client that
+	// asked last longest ago goes -- the first, whose new path starts its
+	// count again -- and the other four keep theirs.
 	r.e.Request(miss("203.0.113.1", "/p8.php"))
-	if r.rule.held != 1 || len(r.rule.clients) != 1 {
-		t.Fatalf("past the bound: held %d paths of %d clients, want 1 of 1", r.rule.held, len(r.rule.clients))
+	if r.rule.held != 33 || len(r.rule.clients) != 5 {
+		t.Fatalf("past the paths' bound: held %d paths of %d clients, want 33 of 5", r.rule.held, len(r.rule.clients))
 	}
-	// The client that had eight is not named by two more...
-	r.e.Request(miss("203.0.113.1", "/p9.php"))
-	if n := len(r.e.Trips("", 0)); n != 0 {
-		t.Fatalf("named on what was counted before the count started over (%d findings)", n)
+	if n := len(r.rule.clients["203.0.113.1|"+miss("", "").JA4].paths); n != 1 {
+		t.Errorf("the client let go counts %d paths, want 1", n)
 	}
-	// ...and is by ten of its own.
-	r.walk("203.0.113.1", settings.AutoBanProbeSeedPaths, "/q")
+	// The second client is named by two more of its own: its eight stood.
+	r.walk("203.0.113.2", 2, "/q")
 	if n := len(r.e.Trips("", 0)); n != 1 {
-		t.Errorf("%d findings after ten fresh paths, want 1", n)
+		t.Fatalf("%d findings after two more paths of a client that had eight, want 1", n)
 	}
 
-	// The clients' bound, the same way: three are counted, and the request
-	// after that starts the count over.
+	// The clients' bound: a client named, and so quiet for its ban's time,
+	// holds no paths, yet it is the last to go.
 	r = newRig(t, settings.AutoBanObserve)
 	r.rule.maxClients = 3
-	for c := 0; c < 3; c++ {
-		r.walk(fmt.Sprintf("203.0.113.%d", c+1), 1, "/p")
+	r.walk("203.0.113.1", settings.AutoBanProbeSeedPaths, "/p")
+	if n := len(r.e.Trips("", 0)); n != 1 {
+		t.Fatalf("the first client: %d findings, want 1", n)
 	}
-	if len(r.rule.clients) != 3 || r.rule.held != 3 {
-		t.Fatalf("at the clients' bound: %d clients, %d paths, want 3 and 3", len(r.rule.clients), r.rule.held)
-	}
+	r.walk("203.0.113.2", 1, "/p")
+	r.walk("203.0.113.3", 1, "/p")
 	r.e.Request(miss("203.0.113.9", "/p.php"))
-	if len(r.rule.clients) != 1 || r.rule.held != 1 {
-		t.Errorf("past the clients' bound: %d clients, %d paths, want 1 and 1", len(r.rule.clients), r.rule.held)
+	key := func(ip string) string { return ip + "|" + miss("", "").JA4 }
+	if len(r.rule.clients) != 3 {
+		t.Fatalf("past the clients' bound: %d clients, want 3", len(r.rule.clients))
+	}
+	if _, ok := r.rule.clients[key("203.0.113.2")]; ok {
+		t.Error("the client with one path asked for longest ago stayed")
+	}
+	for _, ip := range []string{"203.0.113.1", "203.0.113.3", "203.0.113.9"} {
+		if _, ok := r.rule.clients[key(ip)]; !ok {
+			t.Errorf("%s was let go", ip)
+		}
+	}
+	// The named client is still quiet: ten more paths name nobody.
+	r.walk("203.0.113.1", settings.AutoBanProbeSeedPaths, "/r")
+	if n := len(r.e.Trips("", 0)); n != 1 {
+		t.Errorf("%d findings, want the first one only: the named client was counted again", n)
 	}
 }
 

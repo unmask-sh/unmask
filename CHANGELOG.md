@@ -24,6 +24,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-09) **Ban candidates: the page no longer keeps every path and user agent a client sent.**  To list a candidate's top paths and user agents, the page read every distinct one into memory and kept them with the list; a client asking for a new URL each time has one per request.  Only the top few are kept now, and the page computes only its four windows, one at a time.
 
+- (2026-12-09) **Full in-memory tables give up a tenth, not everything.**  Four tables emptied themselves when full -- the 4xx auto-ban rule's counts, the beacon budget and pass records, the verify marks, and the spent CAPTCHA tokens -- so whoever filled one erased what it held, and a spent token could earn a second pass.  A full table now lets a tenth go, what matters least first.
+
 ## [0.1.61] - 2026-12-08
 
 ### Added

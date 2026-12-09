@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/evict"
 	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -130,11 +131,11 @@ type probeClient struct {
 const (
 	// probeClientsMax bounds the clients counted at once, and probePathsMax
 	// the paths kept over all of them -- a client's set is as large as the
-	// number set, which goes to 500.  Past either the counts start over,
-	// erring towards the client.  Together they bound the rule's memory to
-	// tens of megabytes whatever the traffic: a client's key and its sample
-	// paths are copies of their own, so what a line kept alive is not
-	// counted against them (TestProbeKeepsNoLineAlive).
+	// number set, which goes to 500.  Past either a tenth of the table is
+	// let go (makeRoom).  Together they bound the rule's memory to tens of
+	// megabytes whatever the traffic: a client's key and its sample paths
+	// are copies of their own, so what a line kept alive is not counted
+	// against them (TestProbeKeepsNoLineAlive).
 	probeClientsMax = 50000
 	probePathsMax   = 500000
 	// probeSamples is how many paths a finding shows.
@@ -234,6 +235,43 @@ func probePath(path string) bool {
 	return true
 }
 
+// makeRoom lets go of a share of a full table.  It used to start over, and
+// whoever filled it with keys of its own erased every count and every
+// ban's quiet with it.  What the window has passed goes first; then, down
+// to evict.Target of both bounds, the clients with the fewest paths -- the
+// furthest from the number, so what is lost mattered least -- with a
+// client named within its ban's time last, so it is not named again.
+func (p *Probe4xx) makeRoom(ts, horizon int64) {
+	for k, c := range p.clients {
+		if c.last < horizon && c.quietUntil < ts {
+			p.held -= len(c.paths)
+			delete(p.clients, k)
+			continue
+		}
+		for h, seen := range c.paths {
+			if seen < horizon {
+				delete(c.paths, h)
+				delete(c.samples, h)
+				p.held--
+			}
+		}
+	}
+	clients, paths := evict.Target(p.maxClients), evict.Target(p.maxPaths)
+	evict.Until(p.clients, func(a, b *probeClient) bool {
+		if qa, qb := a.quietUntil > ts, b.quietUntil > ts; qa != qb {
+			return qb
+		}
+		if len(a.paths) != len(b.paths) {
+			return len(a.paths) < len(b.paths)
+		}
+		return a.last < b.last
+	}, func() bool {
+		return len(p.clients) <= clients && p.held <= paths
+	}, func(_ string, c *probeClient) {
+		p.held -= len(c.paths)
+	})
+}
+
 // probeAddr is the address a client is counted under: an IPv6 client holds a
 // /64 at the least, and a ban of the rule's goes on the /64 (ban.AddAutoNet).
 // IPv4 is itself.
@@ -256,8 +294,11 @@ func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Ti
 	window := time.Duration(cfg.ResolvedWindowMinutes()) * time.Minute
 	ts, horizon := now.Unix(), now.Add(-window).Unix()
 
-	if p.clients == nil || len(p.clients) >= p.maxClients || p.held >= p.maxPaths {
+	if p.clients == nil {
 		p.clients, p.held, p.sweptAt = map[string]*probeClient{}, 0, now
+	} else if len(p.clients) >= p.maxClients || p.held >= p.maxPaths {
+		p.makeRoom(ts, horizon)
+		p.sweptAt = now
 	} else if now.Sub(p.sweptAt) > time.Minute {
 		for k, c := range p.clients {
 			if c.last < horizon && c.quietUntil < ts {

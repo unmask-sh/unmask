@@ -9,6 +9,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/cookies"
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/evict"
 )
 
 // passTrace is what the daemon keeps in memory about the challenge page's
@@ -67,10 +68,14 @@ const (
 	// passTraceDroppedKeep is how long an address's dropped count outlives
 	// its last drop.
 	passTraceDroppedKeep = 24 * time.Hour
-	// passTraceAddrsMax bounds the addresses counted; past it the counts
-	// start over, erring towards keeping a beacon.
+	// passTraceAddrsMax bounds the addresses counted.  Past it an address
+	// the window has not counted yet is not counted in it, erring towards
+	// keeping a beacon; the counts it has stand (they used to start over,
+	// every address's with them, for whoever brought the new ones).  The
+	// dropped counts let a tenth go, the oldest first.
 	passTraceAddrsMax = 100000
-	// passTraceSeenMax bounds the passes remembered the same way.
+	// passTraceSeenMax bounds the passes remembered: past it a tenth goes,
+	// the oldest first and a /bvj issue still in its grace last.
 	passTraceSeenMax = 200000
 	// passTraceDefaultLimit stands in for a limit the settings left at zero.
 	passTraceDefaultLimit = 20
@@ -97,14 +102,28 @@ func (p *passTrace) take(key, addr string, limit int, now time.Time) bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.budget == nil || now.Sub(p.budgetSince) > passTraceWindow || len(p.budget) >= passTraceAddrsMax {
-		p.budget, p.budgetSince = map[string]int{}, now
+	if !p.budgetHolds(key, now) {
+		return true
 	}
 	if p.budget[key] >= limit {
 		p.drop(addr, now)
 		return false
 	}
 	p.budget[key]++
+	return true
+}
+
+// budgetHolds starts a new window when the last one is over, and says
+// whether key is counted in this one: it is unless the window counts
+// passTraceAddrsMax addresses already and key is not one of them.  The
+// caller holds the lock.
+func (p *passTrace) budgetHolds(key string, now time.Time) bool {
+	if p.budget == nil || now.Sub(p.budgetSince) > passTraceWindow {
+		p.budget, p.budgetSince = map[string]int{}, now
+	}
+	if _, held := p.budget[key]; !held && len(p.budget) >= passTraceAddrsMax {
+		return false
+	}
 	return true
 }
 
@@ -132,8 +151,8 @@ func (p *passTrace) takeQuiet(key string, limit int, now time.Time) bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.budget == nil || now.Sub(p.budgetSince) > passTraceWindow || len(p.budget) >= passTraceAddrsMax {
-		p.budget, p.budgetSince = map[string]int{}, now
+	if !p.budgetHolds(key, now) {
+		return true
 	}
 	if p.budget[key] >= limit {
 		return false
@@ -144,10 +163,20 @@ func (p *passTrace) takeQuiet(key string, limit int, now time.Time) bool {
 
 // drop counts a refused beacon from addr.  The caller holds the lock.
 func (p *passTrace) drop(addr string, now time.Time) {
-	if p.dropped == nil || len(p.dropped) >= passTraceAddrsMax {
+	if p.dropped == nil {
 		p.dropped = map[string]*droppedBeacons{}
 	}
 	d := p.dropped[addr]
+	if d == nil && len(p.dropped) >= passTraceAddrsMax {
+		for k, o := range p.dropped {
+			if now.Sub(o.Last) > passTraceDroppedKeep {
+				delete(p.dropped, k)
+			}
+		}
+		target := evict.Target(passTraceAddrsMax)
+		evict.Until(p.dropped, func(a, b *droppedBeacons) bool { return a.Last.Before(b.Last) },
+			func() bool { return len(p.dropped) <= target }, nil)
+	}
 	if d == nil {
 		d = &droppedBeacons{}
 		p.dropped[addr] = d
@@ -218,15 +247,28 @@ func (p *passTrace) bvjFire(key string) bool {
 // seenEntry returns the record for key, made if new, sweeping the passes
 // that can no longer be reported.  The caller holds the lock.
 func (p *passTrace) seenEntry(key string, now time.Time) *passSeen {
-	if p.seen == nil || len(p.seen) >= passTraceSeenMax {
+	if p.seen == nil {
 		p.seen, p.sweptAt = map[string]*passSeen{}, now
-	} else if now.Sub(p.sweptAt) > time.Minute {
+	} else if _, held := p.seen[key]; (!held && len(p.seen) >= passTraceSeenMax) || now.Sub(p.sweptAt) > time.Minute {
+		full := !held && len(p.seen) >= passTraceSeenMax
 		for k, s := range p.seen {
 			if !s.bvjPending && now.Sub(s.at) > passTraceFresh+passTraceGrace {
 				delete(p.seen, k)
 			}
 		}
 		p.sweptAt = now
+		if full {
+			// A tenth goes, the oldest first and an issue in its grace last
+			// (its timer, finding it gone, writes the record rather than
+			// lose it: bvjFire).
+			target := evict.Target(passTraceSeenMax)
+			evict.Until(p.seen, func(a, b *passSeen) bool {
+				if a.bvjPending != b.bvjPending {
+					return b.bvjPending
+				}
+				return a.at.Before(b.at)
+			}, func() bool { return len(p.seen) <= target }, nil)
+		}
 	}
 	s := p.seen[key]
 	if s == nil {
