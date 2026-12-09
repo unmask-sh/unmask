@@ -97,7 +97,7 @@ func TestBypassRuntimePathNeedsADirectory(t *testing.T) {
 	if got := BypassRuntimePath("/var/lib/unmask/nginx/banned.txt"); got != "/var/lib/unmask/nginx/bypass-ip.txt" {
 		t.Errorf("BypassRuntimePath = %q", got)
 	}
-	if err := writeBypassRuntimeFile(BypassRuntimePath("banned.txt"), []string{"192.0.2.1"}); err != nil {
+	if err := writeBypassRuntimeFile(BypassRuntimePath("banned.txt"), bypassRuntimeText([]string{"192.0.2.1"})); err != nil {
 		t.Errorf("no directory is not an error: %v", err)
 	}
 }

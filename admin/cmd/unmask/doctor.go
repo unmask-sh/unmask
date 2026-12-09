@@ -194,6 +194,9 @@ func cmdDoctor(args []string) error {
 			// substance is identical, so an mtime check would false-positive on a
 			// hourly community-bans write-back that re-Saves without re-rendering).
 			checkRenderFreshness(tmpDir, s.Nginx.OutputDir, addWarn, addOK)
+			// 2c'. and the bypass list nginx's module reads as it runs,
+			// against the one the dry-run left beside its files.
+			checkBypassListFreshness(nginxconf.PreviewBypassPath(s, tmpDir), nginxconf.BypassRuntimePathOf(s), addWarn, addOK)
 		}
 	}
 
@@ -2064,6 +2067,51 @@ func checkRenderFreshness(freshDir, outputDir string, addWarn, addOK func(string
 	default:
 		addOK("nginx render freshness", "rendered conf matches config.yml")
 	}
+}
+
+// checkBypassListFreshness: does the bypass list nginx's module reads as it
+// runs hold what config.yml renders now?  The module's answer wins over the
+// static geo in http.inc whenever it has a list, so a list the daemon could
+// not write -- a full disk, a read-only file system, permissions -- keeps an
+// older one in force while http.inc itself is fresh, and the render that
+// failed to write it succeeded otherwise.  freshPath is the list doctor's own
+// dry-run wrote; livePath the one the module reads ("" = it reads none).
+func checkBypassListFreshness(freshPath, livePath string, addWarn, addOK func(string, string)) {
+	if freshPath == "" || livePath == "" {
+		return
+	}
+	fresh, err := os.ReadFile(freshPath)
+	if err != nil {
+		return // the dry-run wrote none: nothing to compare
+	}
+	live, err := os.ReadFile(livePath)
+	switch {
+	case errors.Is(err, iofs.ErrNotExist):
+		// No list: the module takes the ranges in http.inc, checked above.
+		return
+	case err != nil:
+		addWarn("bypass list freshness", fmt.Sprintf("cannot read %s: %v", livePath, err))
+		return
+	}
+	if bytes.Equal(live, fresh) {
+		addOK("bypass list freshness", fmt.Sprintf("%s matches config.yml (%d entries)", livePath, bypassEntries(fresh)))
+		return
+	}
+	addWarn("bypass list freshness", fmt.Sprintf(
+		"%s is not what config.yml renders (%s; %d entries in it, %d rendered) — nginx's module decides who skips the challenge by this file as it runs, so the difference is in force: a range taken out of the settings may still be let through. The daemon writes it at every render, and its log says why it could not (\"bypass list for the module not written\"). Fix the cause, then run `unmask render-nginx` (no reload needed).",
+		livePath, firstDifference(string(live), string(fresh)), bypassEntries(live), bypassEntries(fresh)))
+}
+
+// bypassEntries counts the addresses and ranges in a bypass list: its lines
+// that are neither blank nor a comment.
+func bypassEntries(b []byte) int {
+	n := 0
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			n++
+		}
+	}
+	return n
 }
 
 // firstDifference summarises how the live conf and a fresh render diverge, so

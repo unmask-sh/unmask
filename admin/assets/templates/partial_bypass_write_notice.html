@@ -1,0 +1,38 @@
+{{- /*
+  bypass_write_notice: the daemon could not write the bypass list nginx's
+  module reads as it runs (handlers/bypass_write_notice.go).  The module
+  goes on with the list it read last, so a range taken out of the settings
+  is still let through, and one put in is not yet.
+
+  Part of header_tools after the forward-auth notice, so it is on every
+  signed-in page, and moved under the page's <header> (below the other
+  notices that are there) by its script.  .BypassWriteNotice is nil --
+  nothing is rendered -- while the list is written.
+
+  One line: the file, the error, and when; what to do sits behind the
+  pages' shared help tip, like the reload notice's.
+*/ -}}
+{{ define "bypass_write_notice" }}{{ with .BypassWriteNotice }}
+<style>
+.bwnote{display:flex;align-items:center;gap:.5rem;padding:.35rem 1.5rem;font-size:.85rem;line-height:1.45;border-bottom:1px solid #fcd34d;background:#fffbeb;color:#78350f}
+.bwnote[hidden]{display:none}
+.bwnote-msg{min-width:0;overflow-wrap:anywhere}
+.bwnote .info-tip{margin-left:0;background:#c9a35a}
+.bwnote .info-tip:hover,.bwnote .info-tip:focus{background:#78350f}
+.bwnote .info-tip.pinned{background:#3b82f6}
+</style>
+<div id="bwnote" class="bwnote" role="alert" hidden>
+  <span class="bwnote-msg">{{ tf $.Lang "bypass_write_notice.msg" .Path .Err .AtHTML }}</span>
+  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang "bypass_write_notice.title" }}">?<span class="info-popup">{{ safeHTML (t $.Lang "bypass_write_notice.help") }}</span></span>
+</div>
+<script{{ nonceAttr $ }}>
+(function(){
+  var el = document.getElementById('bwnote');
+  if (!el) return;
+  // Under the header, below the other notices when they are there.
+  var anchor = document.getElementById('fanote') || document.getElementById('bfnote') || document.getElementById('rlnote') || document.querySelector('header.unmask-header') || document.querySelector('header');
+  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(el, anchor.nextSibling);
+  el.hidden = false;
+})();
+</script>
+{{ end }}{{ end }}

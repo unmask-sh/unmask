@@ -1165,6 +1165,12 @@ func (h *Handler) addMeToData(r *http.Request, data map[string]any) {
 		if _, ok := data["ForwardAuthNotice"]; !ok {
 			data["ForwardAuthNotice"] = h.forwardAuthNotice()
 		}
+		// The bypass list notice (partial_bypass_write_notice.html, under
+		// the forward-auth one): nil unless the last render could not write
+		// the bypass list nginx's module reads as it runs.
+		if _, ok := data["BypassWriteNotice"]; !ok {
+			data["BypassWriteNotice"] = h.bypassWriteNotice()
+		}
 		// The bell (partial_notice_bell.html): how many notices the account
 		// has not opened the list to.  One indexed count; a database that
 		// cannot answer in time shows no badge rather than holding the page.

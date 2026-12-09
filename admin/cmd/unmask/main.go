@@ -704,6 +704,10 @@ func cmdServe(args []string) error {
 	// here as `unmask render-nginx` loads them, or that render would write
 	// the built-in snapshot over what the last pulls brought.
 	nginxconf.SetOverrideDir(nginxconf.SyncDefaultDir)
+	// The admin says when a render could not write the bypass list nginx's
+	// module reads as it runs (handlers/bypass_write_notice.go): the renders
+	// of this process keep how that write went, from the first one on.
+	nginxconf.KeepBypassWriteOutcome()
 	if err := browsermajors.LoadState(""); err != nil {
 		log.Printf("browsermajors: state load: %v", err)
 	}

@@ -211,6 +211,12 @@ type Handler struct {
 	// forwardAuth: the last call a forward-auth configuration left behind
 	// sent, for the notice bar (forward_auth_notice.go).
 	forwardAuth forwardAuthCalls
+	// BypassWriteFault: the last failed write of the bypass list nginx's
+	// module reads, for the notice bar (bypass_write_notice.go).  nil means
+	// this process's renders (nginxconf.LastBypassWriteFault); a test sets
+	// one of its own.
+	BypassWriteFault func() *nginxconf.BypassWriteFault
+	bypassWrite      bypassWriteCache
 	// failsafe: the last look at the plugin's fail-safe marker, for the
 	// notice written when it comes and when it goes (failsafe_watch.go).
 	failsafe failsafeSeen

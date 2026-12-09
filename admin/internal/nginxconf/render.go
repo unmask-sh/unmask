@@ -289,11 +289,19 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 	// beside its other files, to be compared with the one in use (and
 	// writes none where that would be the one in use: PreviewBypassPath).
 	bypassPath := BypassRuntimePath(data.BanFilePath)
-	if !IsLiveOutputDir(s, outDir) {
+	live := IsLiveOutputDir(s, outDir)
+	if !live {
 		bypassPath = PreviewBypassPath(s, outDir)
 	}
-	if err := writeBypassRuntimeFile(bypassPath, data.BypassIPs, data.StatsExcludeIPs); err != nil {
-		log.Printf("unmask: WARNING: bypass list for the module not written: %v (the ranges in http.inc apply until it is)", err)
+	bypassText := bypassRuntimeText(data.BypassIPs, data.StatsExcludeIPs)
+	werr := writeBypassRuntimeFile(bypassPath, bypassText)
+	if live {
+		noteBypassWrite(bypassPath, bypassText, werr)
+	}
+	if werr != nil {
+		// Not "the ranges in http.inc apply": they apply only where there
+		// is no list, and a list the module read before is still there.
+		log.Printf("unmask: WARNING: bypass list for the module not written: %v (until it is, nginx's module goes on with the list it read last -- or, with none, the ranges in http.inc)", werr)
 	}
 	// The http.inc just written `include`s the community-bans map files when
 	// fetch_apply mode is active (= data.CommunityBansMapDir is then non-empty).
@@ -685,17 +693,9 @@ func PreviewBypassPath(s settings.Settings, dir string) string {
 	return filepath.Join(dir, BypassRuntimeFile)
 }
 
-// writeBypassRuntimeFile writes the bypass list -- the rendered geo's own
-// entries -- to path, for the module to read at run time: one address or
-// range a line, under a header.  Written whole and renamed into place (a
-// worker reads one list or the other), only when the text changed, so a
-// render that moves nothing does not make every worker read it again.  0644:
-// nginx's workers read it, and it holds nothing secret.  An empty path (a
-// ban file that names no directory: BypassRuntimePath) writes nothing.
-func writeBypassRuntimeFile(path string, lists ...[]string) error {
-	if path == "" {
-		return nil
-	}
+// bypassRuntimeText is the text of the run-time bypass list: the entries of
+// lists, each once, one a line, under a header.
+func bypassRuntimeText(lists ...[]string) []byte {
 	var b strings.Builder
 	b.WriteString("# Written by unmask at every render: the addresses and ranges that skip the\n")
 	b.WriteString("# challenge, read by nginx's unmask module at run time ($unmask_bypass_ip_rt).\n")
@@ -710,7 +710,20 @@ func writeBypassRuntimeFile(path string, lists ...[]string) error {
 			b.WriteString(e + "\n")
 		}
 	}
-	text := []byte(b.String())
+	return []byte(b.String())
+}
+
+// writeBypassRuntimeFile writes the bypass list -- the rendered geo's own
+// entries -- to path, for the module to read at run time: one address or
+// range a line, under a header.  Written whole and renamed into place (a
+// worker reads one list or the other), only when the text changed, so a
+// render that moves nothing does not make every worker read it again.  0644:
+// nginx's workers read it, and it holds nothing secret.  An empty path (a
+// ban file that names no directory: BypassRuntimePath) writes nothing.
+func writeBypassRuntimeFile(path string, text []byte) error {
+	if path == "" {
+		return nil
+	}
 	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, text) {
 		return nil
 	}
