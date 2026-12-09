@@ -267,7 +267,7 @@ nginx:
     # reads the admin's, 40 writes the nginx one.
     ban_file_path: /var/lib/unmask/nginx/banned.txt
     # DefaultAction stays UNSET on purpose (= inherits pow_then_captcha).  That is
-    # what scenario 49 asserts survives a restart, and what scenario 47's
+    # what scenario 49 asserts survives a restart, and what scenario 83's
     # per-rule captcha_only override has to differ from.
     # Per-site honeypot URL fixture used by scenario 21.  The host dispatcher
     # in http.conf.tmpl is supposed to route this trap onto requests landing
@@ -277,14 +277,15 @@ nginx:
       - path: "^/shop-trap/"
         title: "scenario 21 per-site honeypot (shop only)"
         site: "shop.example.com"
-      # Scenario 47: a honeypot rule with a per-rule action override.  captcha_only
+      # Scenario 83: a honeypot rule with a per-rule action override.  captcha_only
       # is the "escape hatch" the operator dials up on a high-risk trap -- a
       # PoW-passing bot still has to clear a CAPTCHA, while a mis-routed human can.
       # The honeypot DefaultAction is left unset (= inherits pow_then_captcha), so
       # this trap's resolved action MUST differ from every other honeypot's,
-      # proving the per-rule override is wired through the decision.
+      # proving the per-rule override is wired through the serve.  83 asserts
+      # the title as the rule the page names.
       - path: "^/pp-captcha-trap/"
-        title: "scenario 47 per-preset action override (captcha_only)"
+        title: "scenario 83 per-rule action override (captcha_only)"
         action: "captcha_only"
 
   # Protected paths fixtures:

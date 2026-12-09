@@ -18,9 +18,11 @@ RUN cd admin && CGO_ENABLED=0 go build \
     -trimpath -ldflags="-s -w -X main.Version=docker-e2e" \
     -o /out/unmask ./cmd/unmask
 
-# Runtime stage is alpine, not scratch (= shell required / for debugging)
+# Runtime stage is alpine, not scratch (= shell required / for debugging).
+# sqlite: the CLI scenario 49 checks and drops its ban row with (the daemon's
+# database is SQLite unless docker-compose.mariadb.yml swaps it).
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata sqlite
 COPY --from=build /out/unmask /usr/local/bin/unmask
 RUN mkdir -p /var/lib/unmask /run/unmask /etc/unmask
 COPY e2e/docker/unmask/config.yml /etc/unmask/config.yml
