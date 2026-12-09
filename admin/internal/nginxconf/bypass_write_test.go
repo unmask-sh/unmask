@@ -70,6 +70,17 @@ func TestBypassWriteFaultIsRecordedAndCleared(t *testing.T) {
 	if LastBypassWriteFault() == nil {
 		t.Error("an old list reads as written")
 	}
+	// No list at all: the module takes the geo in http.inc, which the
+	// render wrote, and no older list is in force.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if f := LastBypassWriteFault(); f != nil {
+		t.Errorf("fault %+v stands with no list for the module to read", f)
+	}
+	if err := os.WriteFile(path, []byte("# old\n198.51.100.0/24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// A render that writes it clears the fault.
 	if err := Render(s, outDir, "test"); err != nil {
 		t.Fatal(err)

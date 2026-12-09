@@ -16,8 +16,9 @@ import (
 // over the ranges in http.inc: a range taken out of the settings is still
 // let through, one put in is not yet.  The render succeeded otherwise, and a
 // change to the list is no reason to reload, so nothing else says so but the
-// daemon log.  nil once a render writes the list, or the file holds what the
-// failed one would have written (nginxconf.LastBypassWriteFault).
+// daemon log.  nil once a render writes the list, while the file holds what
+// the failed one would have written, and where there is no file at all (the
+// module then takes the ranges in http.inc): nginxconf.LastBypassWriteFault.
 type BypassWriteNotice struct {
 	Path   string
 	Err    string

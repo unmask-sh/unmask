@@ -3,6 +3,8 @@ package nginxconf
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
+	"io/fs"
 	"os"
 	"sync"
 	"time"
@@ -62,10 +64,13 @@ func noteBypassWrite(path string, text []byte, err error) {
 }
 
 // LastBypassWriteFault: the last write of the run-time bypass list this
-// process made, when it failed and the file still does not hold what it
-// would have written -- another process (`unmask render-nginx`) may have
-// written it since.  nil when there is nothing to say.  It reads the file:
-// a caller on every page caches the answer.
+// process made, when it failed and a list other than the one it would have
+// written is there for the module to read -- another process (`unmask
+// render-nginx`) may have written the right one since.  nil when there is
+// nothing to say, and where there is no list at all: the module then takes
+// the geo in http.inc, which the same render wrote, so no older list is in
+// force (doctor says nothing there either).  It reads the file: a caller on
+// every page caches the answer.
 func LastBypassWriteFault() *BypassWriteFault {
 	bypassWrite.mu.Lock()
 	f, want := bypassWrite.fault, bypassWrite.want
@@ -73,7 +78,11 @@ func LastBypassWriteFault() *BypassWriteFault {
 	if f == nil {
 		return nil
 	}
-	if cur, err := os.ReadFile(f.Path); err == nil && bytes.Equal(sumOf(cur), want[:]) {
+	cur, err := os.ReadFile(f.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err == nil && bytes.Equal(sumOf(cur), want[:]):
 		return nil
 	}
 	c := *f

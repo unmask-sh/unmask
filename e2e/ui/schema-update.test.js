@@ -65,19 +65,34 @@ async function waitFor(what, ms, fn) {
     process.exit(0);
   }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'unmask-ui-schema-'));
+  // The ban file's directory, which the daemon is kept from writing (below);
+  // made writable again before the directory goes.
+  const banDir = path.join(work, 'ban');
+  const removeWork = () => {
+    try { fs.chmodSync(banDir, 0o755); } catch (e) { /* not made yet */ }
+    fs.rmSync(work, { recursive: true, force: true });
+  };
   // Whatever way this ends, the temporary directory goes, and so does the
   // daemon with every process it started (its process group: the run of
   // `unmask migrate` the button starts is its child).
   let daemonPgid = 0;
   process.on('exit', () => {
     if (daemonPgid) { try { process.kill(-daemonPgid, 'SIGKILL'); } catch (e) { /* gone */ } }
-    try { fs.rmSync(work, { recursive: true, force: true }); } catch (e) { /* best effort */ }
+    try { removeWork(); } catch (e) { /* best effort */ }
   });
   const port = await freePort();
   const BASE = `http://127.0.0.1:${port}/unmask`;
   const cfg = path.join(work, 'config.yml');
   const dbPath = path.join(work, 'unmask.sqlite');
   fs.mkdirSync(path.join(work, 'nginx-out'));
+  // The bypass list's notice, up for the whole run: an older list beside the
+  // ban file, in a directory the daemon cannot write, so its render cannot
+  // put the new one there.  That notice comes under every notice already
+  // under the header -- this test's own included, which belongs right under
+  // it.  (It once came between the two.)
+  fs.mkdirSync(banDir);
+  fs.writeFileSync(path.join(banDir, 'bypass-ip.txt'), '# an older list\n198.51.100.0/24\n');
+  fs.chmodSync(banDir, 0o555);
   // The hub URLs point at a dead local port, as in run.sh: a throwaway daemon
   // must not register with, or pull from, the production hub.
   fs.writeFileSync(cfg, `db:
@@ -96,6 +111,8 @@ nginx_log:
   socket_path: ${work}/log.sock
 nginx:
   output_dir: ${work}/nginx-out
+  honeypot:
+    ban_file_path: ${banDir}/banned.txt
   sync_hub_url: "http://127.0.0.1:9/bypass-iprange-all.json"
   browser_majors_hub_url: "http://127.0.0.1:9/browser-majors.json"
 community_bans:
@@ -162,7 +179,7 @@ c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
       // Kept where run.sh collects the artifacts of a failing test.
       try { fs.copyFileSync(path.join(work, 'serve.log'), path.join(process.env.UI_E2E_OUT, 'schema-update-serve.log')); } catch (e) { /* best effort */ }
     }
-    fs.rmSync(work, { recursive: true, force: true });
+    removeWork();
     process.exit(code);
   };
 
@@ -206,6 +223,14 @@ c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         width: Math.round(r.width), pageWidth: document.documentElement.clientWidth,
         overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
         rawKey: /schema_update\.[a-z_]+/.test(el.innerText),
+        bottom: Math.round(r.bottom),
+        bar: (() => {
+          const b = document.getElementById('bwnote');
+          if (!b || b.hidden) return null;
+          const br = b.getBoundingClientRect();
+          return { top: Math.round(br.top), inHeader: !!b.closest('header'), width: Math.round(br.width),
+            rawKey: /bypass_write_notice\.[a-z_]+/.test(b.innerText) };
+        })(),
       };
     });
 
@@ -222,6 +247,10 @@ c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
       ok(!n.rawKey, `${pagePath}: a raw translation key is shown: ${n.text}`);
       ok(n.buttons.join() === 'schup-run', `${pagePath}: buttons ${JSON.stringify(n.buttons)}, want the run button alone`);
       ok(/A database update is waiting \(expected to take .+\)\./.test(n.text), `${pagePath}: the notice does not say how long: ${n.text}`);
+      const b = n.bar;
+      ok(b, `${pagePath}: the bypass list's notice is not on the page`);
+      ok(b && !b.inHeader && b.top >= n.bottom, `${pagePath}: the bypass list's notice belongs under the schema notice (its top ${b && b.top}px, the schema notice's bottom ${n.bottom}px)`);
+      ok(b && b.width === n.pageWidth && !b.rawKey, `${pagePath}: the bypass list's notice is ${b && b.width}px wide on a ${n.pageWidth}px page, or shows a raw key`);
     }
     const vw = await login('schema-viewer', 'ja', 1280);
     const nv = await notice(vw);

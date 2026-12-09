@@ -5,9 +5,10 @@
   is still let through, and one put in is not yet.
 
   Part of header_tools after the forward-auth notice, so it is on every
-  signed-in page, and moved under the page's <header> (below the other
-  notices that are there) by its script.  .BypassWriteNotice is nil --
-  nothing is rendered -- while the list is written.
+  signed-in page, and moved under the page's <header>, below every other
+  notice there (the schema update's included), by its script.
+  .BypassWriteNotice is nil -- nothing is rendered -- while the list is
+  written, and where there is none to be out of date.
 
   One line: the file, the error, and when; what to do sits behind the
   pages' shared help tip, like the reload notice's.
@@ -29,9 +30,15 @@
 (function(){
   var el = document.getElementById('bwnote');
   if (!el) return;
-  // Under the header, below the other notices when they are there.
-  var anchor = document.getElementById('fanote') || document.getElementById('bfnote') || document.getElementById('rlnote') || document.querySelector('header.unmask-header') || document.querySelector('header');
-  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(el, anchor.nextSibling);
+  // Under the header, below every notice already there -- the schema
+  // update and the reload notice put themselves right under the header,
+  // and the others under those -- so this, the last to come, is the last.
+  var hdr = document.querySelector('header.unmask-header') || document.querySelector('header');
+  if (hdr && hdr.parentNode) {
+    var at = hdr;
+    while (at.nextElementSibling && /^(schup|rlnote|bfnote|fanote)$/.test(at.nextElementSibling.id)) at = at.nextElementSibling;
+    hdr.parentNode.insertBefore(el, at.nextSibling);
+  }
   el.hidden = false;
 })();
 </script>
