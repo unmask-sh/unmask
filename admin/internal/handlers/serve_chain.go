@@ -89,11 +89,10 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		}
 	} else if forceReason == "honeypot" {
 		// The trap's own action (its row, or its preset group), then the tab
-		// default -- the same order forward-auth's honeypotDecide resolves, via
-		// the same resolver.  This branch used to read only the tab default, so
-		// a trap row pinned to captcha_only or deny was honoured behind a load
-		// balancer and ignored on native: the per-row picker was decorative on
-		// one wire, which is the shape the protected-path redesign removed.
+		// default, from the resolver the ban path reads too.  This branch
+		// used to read only the tab default, so a trap row pinned to
+		// captcha_only or deny was ignored on native: the per-row picker was
+		// decorative.
 		if act := strings.TrimSpace(h.cfg().Nginx.Honeypot.DefaultAction); act != "" && settings.IsValidRateChallengeMode(act) {
 			chMode = act
 		}
@@ -106,7 +105,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 			hpURI = banProbedOrigPath(r, h.basePath())
 		}
 		if act, matched := nginxconf.ResolveHoneypotAction(hpURI,
-			siteFromRequest(r, h.snapshotSettings()), h.cfg().Nginx); matched &&
+			siteFromRequest(r), h.cfg().Nginx); matched &&
 			settings.IsValidRateChallengeMode(act) {
 			chMode = act
 		}
@@ -127,7 +126,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		}
 	} else if forceReason == "ja4_bot" {
 		// EffectiveJA4BotChain, not the raw resolver: the same effective
-		// chain ja4Decide answers checks with and the grade gate demands.
+		// chain the render's grade gate demands.
 		// Serving anything else for an unconfigured axis could mint the very
 		// cookie the gate refuses -- a challenge loop.
 		chMode = nginxconf.EffectiveJA4BotChain(verdict, *h.cfg())
@@ -176,8 +175,8 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 				disabledTgt[id] = true
 			}
 			// A preset held for upgrade review is inert: it must not steer the
-			// challenge chain mode either, matching the decision wires
-			// (render.go / auth_check.go).  Without this a held target's
+			// challenge chain mode either, matching the render (render.go).
+			// Without this a held target's
 			// per-preset action would still upgrade pow -> captcha/deny for a
 			// visitor challenged by another axis.
 			for _, g := range nginxconf.ChallengeTargetGroups {
@@ -193,8 +192,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		}
 	}
 	// Community-feed chain: the operator's action for a shared-list hit, from
-	// the same resolver render.go bakes into the nginx conf and auth_check
-	// reads live.  Placed after the per-axis chain so it replaces whatever the
+	// the same resolver render.go bakes into the nginx conf.  Placed after the per-axis chain so it replaces whatever the
 	// base picked -- the action was chosen for exactly this population.
 	if cbHitKind != "" {
 		chMode = h.cfg().CommunityBans.ResolvedAction()
@@ -216,11 +214,10 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 			chMode = g.StaleBrowserResolvedAction()
 		}
 	}
-	// Header-integrity escalation (native): the nginx tier only signals "1"
-	// with no chMode, so resolve the axis's clamped action here for a request
-	// that mismatches.  Same never-soften-a-deny guard as the stale tier.  On
-	// the forward-auth path headerDecide already set the reason/chMode, so this
-	// only augments the native serve (a direct hit re-checks cheaply).
+	// Header-integrity escalation: the nginx tier only signals "1" with no
+	// chMode, so resolve the axis's clamped action here for a request that
+	// mismatches (a direct hit re-checks cheaply).  Same never-soften-a-deny
+	// guard as the stale tier.
 	if g := h.cfg().Global; chMode != settings.RateChallengeDeny && headerAxisFiresForServe(r, g) {
 		chMode = g.HeaderIntegrityResolvedAction()
 	}
@@ -271,7 +268,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// to addresses the daemon's lookups place under no rule.
 	if chMode != settings.RateChallengeDeny && !chainEndsInCaptcha(chMode) {
 		if gateNeedsCaptchaGrade(r) || requestNeedsCaptchaGrade(r.Header.Get("User-Agent"), protectedOrigURI(r, h.basePath()),
-			siteFromRequest(r, h.snapshotSettings()), h.snapshotSettings()) {
+			siteFromRequest(r), h.snapshotSettings()) {
 			chMode = settings.RateChallengePoWThenCaptcha
 		}
 	}

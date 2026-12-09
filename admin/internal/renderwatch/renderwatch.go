@@ -31,8 +31,7 @@
 // (ModuleLacks).
 //
 // Only a native install (or the container gateway) sends the daemon its
-// access log; a forward-auth install sends none, so nothing is ever seen and
-// nothing is ever reported.
+// access log; an install that sends none sees nothing and reports nothing.
 package renderwatch
 
 import (
@@ -186,8 +185,7 @@ func (w *Watch) SawModule(id, caps string, at time.Time) {
 // and its holder challenged again.  False when the lines answer for the
 // word, and false when there has been no line at all -- nothing has said
 // so: a new install before its first request, or an install that sends the
-// daemon no access log (forward-auth), where the daemon verifies its own
-// passes.  CapLacks is the rule.
+// daemon no access log.  CapLacks is the rule.
 func (w *Watch) ModuleLacks(word string, now time.Time) bool {
 	if w == nil {
 		return false

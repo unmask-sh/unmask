@@ -108,8 +108,7 @@ func checkPatternLists(s settings.Settings, addOK, addWarn func(t, m string)) {
 // by a configuration manager never passes it, and such a row is rendered as
 // it stands.  One that does not compile fails `nginx -t` at the next reload;
 // one only the daemon's engine refuses is enforced by nginx while the
-// daemon's own matching (forward-auth, the reason a log line gives) skips
-// it.  Nothing is changed here: the warning is the row to look at.
+// daemon's own matching (the reason a log line gives) skips it.  Nothing is changed here: the warning is the row to look at.
 func checkPatternIssues(s settings.Settings, addWarn func(t, m string)) {
 	for _, is := range s.PatternIssues() {
 		addWarn("Rule patterns", is.String()+". Correct the row (the settings page says what it accepts), then run nginx -t.")

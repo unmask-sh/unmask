@@ -8,8 +8,8 @@ import (
 
 // What goes into a utf8mb4 column has to be UTF-8 and within the column's
 // width in characters.  The User-Agent was cut at 255 bytes -- inside a
-// character, where one straddles the cut -- and in forward-auth mode it is
-// the request's header as sent, which need not be UTF-8 at all.
+// character, where one straddles the cut -- and a value need not be UTF-8
+// at all.
 func TestFitColumn(t *testing.T) {
 	cases := []struct {
 		name, in string
@@ -41,13 +41,12 @@ func TestFitColumn(t *testing.T) {
 }
 
 // Both counters that keep a User-Agent keep one the column takes, whatever
-// the request sent: the per-minute cookie reuse (also fed by forward-auth's
-// check, from the request's header) and the per-day pass count.
+// the request sent: the per-minute cookie reuse and the per-day pass count.
 func TestCountersKeepAUserAgentTheColumnTakes(t *testing.T) {
 	r, _ := passReader(t)
 	ua := strings.Repeat("a", 254) + "あ\xff tail"
 	ja4 := strings.Repeat("j", 64)
-	r.BumpCookieIP("default", "203.0.113.7", ja4, ua, "pow")
+	r.bumpCookieIP("default", "203.0.113.7", ja4, ua, "pow", true)
 	r.bumpPass("default", "s.example", "203.0.113.7", ja4, ua, "1785943030.pow2.aaaa.0", "", "pow", true)
 	r.mu.Lock()
 	defer r.mu.Unlock()

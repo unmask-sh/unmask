@@ -16,8 +16,8 @@
 // WWW-Authenticate challenge emission, and spent-nonce replay rejection -- the
 // double-spend check the Privacy Pass architecture (RFC 9576) leaves to the
 // origin, since a token's nonce is its only identity and one the origin has
-// already accepted is a replay.  The auth_check wiring lives in the handlers
-// package.
+// already accepted is a replay.  The handler wiring (the credential check)
+// lives in the handlers package.
 package privacypass
 
 import (
@@ -541,8 +541,9 @@ func (v *Verifier) verifyTokenWithKey(t Token, key IssuerKey, expectedDigest [di
 // its oldest entries.  Eviction would let a flood of fresh tokens push earlier
 // ones out of the record and make them replayable again, i.e. whoever can fill
 // the map would reopen the hole it exists to close.  Refusing only withdraws
-// the PAT shortcut: auth_check treats a non-OK result as "no token" and runs
-// the normal axes, so the visitor is challenged, not blocked, and room comes
+// the PAT shortcut: the credential check then answers without a
+// privacy_pass reason and the module's own judgement stands, so the visitor
+// is challenged, not blocked, and room comes
 // back as entries pass the horizon.  Those leave at the next sweep, so the cap
 // can over-refuse for up to NonceGCInterval; that beats an O(n) sweep on every
 // call once a flood has filled the map.

@@ -25,7 +25,7 @@ import (
 //
 // The header only ever raises what the page asks for, and the daemon's own
 // checks do not read it.  They did, in the first cut: forward-auth and Apache
-// fronts pass a client's X-Unmask-Local-Port and X-Unmask-Pow-Difficulty
+// fronts passed a client's X-Unmask-Local-Port and X-Unmask-Pow-Difficulty
 // through, so a client there named a difficulty of its own, answered an
 // 8-bit proof, and POST /api/bvj minted the credential a re-bind turns into
 // a pass.  Sent now, the two headers buy the sender a harder page.

@@ -23,8 +23,7 @@
 // nothing when it does not.  No request passes that did not pass before;
 // what stops passing is the name from everywhere else.
 //
-// The native render draws it.  The forward-auth path is frozen and does not
-// read this table: there the name passes as any monitor's does.
+// The native render draws it.
 package nginxconf
 
 import (

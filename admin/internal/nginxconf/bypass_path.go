@@ -50,45 +50,31 @@ type BypassPathGroup struct {
 	// stores deviations, so a new preset's default reaches existing installs
 	// too.
 	DefaultOn bool
-	// SafeMethodsOnly: the group's paths pass GET, HEAD and OPTIONS only
-	// (SafeMethods); another method on them is judged as usual.  Set on the
-	// presets for files that are only ever fetched; an API or Git preset
-	// takes POSTs and leaves it false.
+	// SafeMethodsOnly: the group's paths pass GET, HEAD and OPTIONS only --
+	// the methods that fetch rather than send; another method on them is
+	// judged as usual.  OPTIONS stays, for a CORS preflight; no server parses
+	// a request body for any of the three.  Set on the presets for files
+	// that are only ever fetched; an API or Git preset takes POSTs and leaves
+	// it false.
 	SafeMethodsOnly bool
-}
-
-// SafeMethods: the methods a SafeMethodsOnly preset, or an operator's row set
-// to them, passes -- the ones that fetch rather than send.  OPTIONS stays, for
-// a CORS preflight; no server parses a request body for any of the three.
-var SafeMethods = []string{"GET", "HEAD", "OPTIONS"}
-
-// IsSafeMethod reports whether m is one of SafeMethods (case-insensitive,
-// as nginx's map compares it).
-func IsSafeMethod(m string) bool {
-	for _, s := range SafeMethods {
-		if strings.EqualFold(m, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // BypassPathRule: a single entry.  Empty Site = all sites.
 //
 // Pattern convention: a **path-anchored** PCRE regex evaluated against
 // `$uri` (= just the normalized path, NOT host:uri).  Operators write
-// `^/api/` as they would for any path-matching regex; both the in-memory
-// matcher in auth_check.go and the nginx render in http.conf.tmpl feed the
-// pattern into a `map $uri ...` directive (= per-site rules go through a
-// host dispatcher map; pattern itself never carries host info).
+// `^/api/` as they would for any path-matching regex; the nginx render in
+// http.conf.tmpl feeds the pattern into a `map $uri ...` directive (=
+// per-site rules go through a host dispatcher map; pattern itself never
+// carries host info).
 //
 // Empty Site selects the rule for the global path map; non-empty Site
 // routes the rule into the per-host map for that exact host string.
 type BypassPathRule struct {
 	Pattern string // path-anchored PCRE (e.g., "^/api/", "/static/", "/foo$")
 	Site    string // empty = global (= every host); else exact host match
-	// SafeOnly: pass only SafeMethods -- a SafeMethodsOnly preset's rule, or
-	// an operator's row set to them.  The render fills it.
+	// SafeOnly: pass only GET, HEAD and OPTIONS -- a SafeMethodsOnly preset's
+	// rule, or an operator's row set to them.  The render fills it.
 	SafeOnly bool
 }
 
@@ -221,13 +207,13 @@ var BypassPathPresetGroups = []BypassPathGroup{
 // disabled (disabled list).  IDs unknown to the current build are ignored on
 // both lists (they may belong to a newer / older version's presets).
 //
-// This is the single resolution point shared by the nginx renderer, the
-// forward-auth in-memory matcher, and the settings UI — the three must agree
-// on what "enabled" means or the admin would lie about the conf it rendered.
+// This is the single resolution point shared by the nginx renderer and the
+// settings UI — the two must agree on what "enabled" means or the admin would
+// lie about the conf it rendered.
 //
 // A preset is active from the release that ships it: there is no version gate
-// here or in the callers (render / forward-auth match / settings UI), so a
-// preset added by an upgrade takes effect at its DefaultOn immediately.
+// here or in the callers (render / settings UI), so a preset added by an
+// upgrade takes effect at its DefaultOn immediately.
 func EffectiveBypassPathPresets(enabled, disabled []string) map[string]bool {
 	on := map[string]bool{}
 	en := map[string]bool{}

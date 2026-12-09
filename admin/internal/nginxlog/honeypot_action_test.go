@@ -18,8 +18,7 @@ import (
 // flags a honeypot (hp=1) and the access-log line reaches this reader; onLine
 // must fire onHoneypot, and the wired callback (mirroring cmd/unmask/main.go)
 // resolves the per-rule action via nginxconf.ResolveHoneypotAction and persists
-// it on the ban via AddWithSourceAction.  This is the native counterpart to the
-// forward-auth path (handlers.TestHoneypotDecidePerPreset / e2e scenario 47).
+// it on the ban via AddWithSourceAction.
 //
 // It is a Go integration test rather than a docker e2e scenario because the
 // docker harness runs nginx and the daemon in separate containers and the

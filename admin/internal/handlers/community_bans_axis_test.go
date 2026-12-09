@@ -33,10 +33,8 @@ func cbSettings(mode, action string) settings.Settings {
 	return s
 }
 
-// The forward-auth wire must enforce the feed at the action the operator
-// picked.  Before this axis existed an Apache / fa-nginx node pulled the feed,
-// listed it in the UI and enforced none of it -- the subscription was
-// decorative on exactly the deploy mode that cannot read the nginx maps.
+// The daemon's reading of the feed (the serve's deny dispatch and chain) must
+// resolve the action the operator picked.
 func TestCommunityBansDecideHonoursTheAction(t *testing.T) {
 	const listed = "203.0.113.9"
 	m := cbTestMatcher(t, listed)
@@ -96,12 +94,11 @@ func TestCommunityBansDecideRespectsSubscribeMode(t *testing.T) {
 	}
 }
 
-// Both wires resolve the SAME action from the SAME setting.  The native path
-// cannot call communityBansDecide -- nginx decides inline from a rendered
+// The daemon and nginx resolve the SAME action from the SAME setting.  nginx
+// cannot call communityBansDecide -- it decides inline from a rendered
 // constant -- so this pins the two derivations against each other for every
-// action, which is the whole point of the redesign: the previous native wiring
-// hardcoded "captcha" and forward-auth did nothing at all.
-func TestCommunityBansBothWiresAgreeOnTheAction(t *testing.T) {
+// action (the native wiring once hardcoded "captcha").
+func TestCommunityBansDaemonAndRenderAgreeOnTheAction(t *testing.T) {
 	const listed = "203.0.113.9"
 	m := cbTestMatcher(t, listed)
 
@@ -112,26 +109,26 @@ func TestCommunityBansBothWiresAgreeOnTheAction(t *testing.T) {
 		cfg := cbSettings(settings.SubscribeFetchApply, action)
 		resolved := cfg.CommunityBans.ResolvedAction()
 
-		// Wire 1: forward-auth.
+		// The daemon.
 		d, ok := communityBansDecide(m, listed, "", cfg)
 		if !ok {
-			t.Fatalf("action=%q: forward-auth did not enforce", action)
+			t.Fatalf("action=%q: the daemon did not enforce", action)
 		}
-		faDenies := d.sev == sevDeny
-		faNeedsCaptcha := d.chMode == settings.RateChallengeCaptchaOnly ||
+		daemonDenies := d.sev == sevDeny
+		daemonNeedsCaptcha := d.chMode == settings.RateChallengeCaptchaOnly ||
 			d.chMode == settings.RateChallengePoWThenCaptcha
 
-		// Wire 2: what render.go bakes into the nginx conf.
+		// What render.go bakes into the nginx conf.
 		nativeDenies := resolved == settings.RateChallengeDeny
 		nativeNeedsCaptcha := !nativeDenies &&
 			(resolved == settings.RateChallengeCaptchaOnly || resolved == settings.RateChallengePoWThenCaptcha)
 
-		if faDenies != nativeDenies {
-			t.Errorf("action=%q: forward-auth denies=%v, native denies=%v", action, faDenies, nativeDenies)
+		if daemonDenies != nativeDenies {
+			t.Errorf("action=%q: daemon denies=%v, native denies=%v", action, daemonDenies, nativeDenies)
 		}
-		if faNeedsCaptcha != nativeNeedsCaptcha {
-			t.Errorf("action=%q: forward-auth requires a CAPTCHA-grade pass=%v, native=%v",
-				action, faNeedsCaptcha, nativeNeedsCaptcha)
+		if daemonNeedsCaptcha != nativeNeedsCaptcha {
+			t.Errorf("action=%q: daemon requires a CAPTCHA-grade pass=%v, native=%v",
+				action, daemonNeedsCaptcha, nativeNeedsCaptcha)
 		}
 	}
 }

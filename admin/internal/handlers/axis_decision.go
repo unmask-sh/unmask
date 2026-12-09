@@ -15,11 +15,9 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// axisSeverity: how restrictive an axis vote is.  Higher = stronger.
-// Used by the max-severity decision pipeline so multiple axes (geo /
-// honeypot / ban / protected / ja4 / UA) can each contribute a vote and
-// the harshest one wins.  The values map directly to the rate-challenge
-// modes plus an explicit "pass" floor.
+// axisSeverity: how restrictive an axis vote is.  Higher = stronger.  The
+// values map directly to the rate-challenge modes plus an explicit "pass"
+// floor.
 type axisSeverity int
 
 const (
@@ -192,34 +190,32 @@ func headerDecide(ua, secChUA, scheme string, modernHTTP bool, g settings.Global
 }
 
 // headerDecideForServe runs the header-integrity axis against a challenge-serve
-// request: native reads the live headers, forward-auth the X-Original-* mirror
-// the snippet forwards.  Shared by ServeChallenge's force_reason attribution
-// and its chMode resolution so the two never drift.
+// request, from the headers the request carries.  Shared by ServeChallenge's
+// force_reason attribution and its chMode resolution so the two never drift.
 func headerDecideForServe(r *http.Request, g settings.GlobalConfig) (axisDecision, bool) {
 	ua := firstNonEmpty(r.Header.Get("X-Original-UA"), r.Header.Get("User-Agent"))
-	secChUA := firstNonEmpty(r.Header.Get("X-Original-Sec-CH-UA"), r.Header.Get("Sec-CH-UA"))
+	secChUA := r.Header.Get("Sec-CH-UA")
 	// Prefer the forwarded scheme: behind a TLS-terminating LB the direct
 	// r.TLS / r.ProtoMajor describe the LB->daemon hop (plain http/1.1), not the
-	// visitor.  X-Original-Scheme (forward-auth snippet) or X-Forwarded-Proto
-	// (the LB) carries the visitor's real scheme.
-	xfProto := firstNonEmpty(r.Header.Get("X-Original-Scheme"), r.Header.Get("X-Forwarded-Proto"))
+	// visitor.  X-Forwarded-Proto (the LB) carries the visitor's real scheme.
+	xfProto := r.Header.Get("X-Forwarded-Proto")
 	scheme := xfProto
 	if scheme == "" && r.TLS != nil {
 		scheme = "https"
 	}
-	// A forwarded request (any X-Forwarded-Proto / X-Original-Scheme present)
-	// came through an LB that masks the client's HTTP version, so treat it as a
-	// modern context -- a real Chromium over https still sends Sec-CH-UA
-	// regardless of h1/h2.  A direct hit uses the real negotiated protocol.
-	modern := xfProto != "" || r.Header.Get("X-Original-HTTP2") != "" || r.Header.Get("X-Original-HTTP3") != "" || r.ProtoMajor >= 2
+	// A forwarded request (X-Forwarded-Proto present) came through an LB that
+	// masks the client's HTTP version, so treat it as a modern context -- a
+	// real Chromium over https still sends Sec-CH-UA regardless of h1/h2.  A
+	// direct hit uses the real negotiated protocol.
+	modern := xfProto != "" || r.ProtoMajor >= 2
 	return headerDecide(ua, secChUA, scheme, modern, g)
 }
 
 // headerAxisFiresForServe reports whether the header-integrity axis escalated
-// this challenge serve.  Native mode trusts the nginx-computed X-Header-Mismatch
-// signal (the map is LB-aware and unspoofable -- proxy_set_header overwrites any
-// client-supplied value); forward-auth, whose daemon sees the real request,
-// re-derives via headerDecideForServe.  Off when the axis is disabled.
+// this challenge serve.  It trusts the nginx-computed X-Header-Mismatch signal
+// (the map is LB-aware and unspoofable -- proxy_set_header overwrites any
+// client-supplied value), and otherwise re-derives via headerDecideForServe.
+// Off when the axis is disabled.
 func headerAxisFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
 	if !g.HeaderIntegrity {
 		return false
@@ -233,8 +229,8 @@ func headerAxisFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
 
 // staleBrowserFiresForServe reports whether the stale-browser tier would escalate
 // this challenge-serve request: the axis is on and the UA is pinned to an
-// outdated Chrome / Firefox major.  Mirrors the auth_check stale tier so the
-// force_reason="stale" attribution never drifts from the actual decision.
+// outdated Chrome / Firefox major, as nginx's stale-browser map decides it, so
+// the force_reason="stale" attribution never drifts from the actual decision.
 func staleBrowserFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
 	if !g.StaleBrowserEnabled() {
 		return false
@@ -248,8 +244,8 @@ func staleBrowserFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
 // "geo" when the client's ASN / country matches a *direct* (non-rate) challenge
 // rule -- ASN wins over country, mirroring the decision order.  A rate-gated
 // rule (rate>0) serves through the rate-limit path (force_reason="rate_limit"),
-// so those matches are left for that bucket.  Side-effect-free (no rate-limiter
-// Hit): it uses the pure resolvers, not asnDecide/geoDecide.
+// so those matches are left for that bucket.  Side-effect-free: it uses the
+// pure resolvers.
 //
 // It returns the matched rule's chain as well as the label, from the same
 // lookup.  Attribution and chain used to be answered separately -- this named
@@ -305,19 +301,10 @@ func (h *Handler) communityBansMatcher() *communitybans.Matcher {
 	return h.CommunityBans.Matcher()
 }
 
-// communityBansDecide: the unmask.sh shared feed as a first-class axis.
-//
-// Native mode enforces the feed through nginx map lookups against
-// community-bans-{ipja4,ja4,ip}.map.  A forward-auth node -- Apache, or nginx
-// without the module -- has no such maps, so before this axis existed those
-// deployments pulled the feed, listed it in the UI, and enforced none of it:
-// the subscription was decorative on exactly the deploy mode that cannot see
-// the maps.  The daemon now loads those same files into memory
-// (communitybans.Matcher), so both wires answer from the same bytes.
-//
-// The rescues a feed entry must never override (search bot, bypass IP, bypass
-// path, valid _bv) sit in the veto switch above this axis, matching the native
-// map's ordering.
+// communityBansDecide: the unmask.sh shared feed as an axis.  nginx enforces
+// the feed through map lookups against community-bans-{ipja4,ja4,ip}.map; the
+// daemon loads those same files into memory (communitybans.Matcher), so the
+// labels it gives a request answer from the same bytes.
 func communityBansDecide(m *communitybans.Matcher, ip, ja4 string, cfg settings.Settings) (axisDecision, bool) {
 	if !cfg.CommunityBans.ApplyActive() {
 		return axisDecision{}, false

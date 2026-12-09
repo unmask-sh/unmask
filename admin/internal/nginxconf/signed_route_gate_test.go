@@ -71,7 +71,7 @@ func TestSignedRouteGatedByWebBotAuth(t *testing.T) {
 			t.Errorf("signed-route success path must re-enter via the sentinel try_files")
 		}
 		// The verify subrequest must hit the admin route that actually exists
-		// (= {base}/api/check, same handler forward-auth uses).  The original
+		// (= {base}/api/check, the credential check).  The original
 		// template proxied to a phantom /_unmask/check and every signed
 		// request 404'd at the daemon.
 		if !strings.Contains(out, "proxy_pass http://unmask_daemon/unmask/api/check;") {

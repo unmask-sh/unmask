@@ -72,11 +72,10 @@ func TestCrawlerNamesMatchedAsWrittenKeepTheirCaseInTheMaps(t *testing.T) {
 
 // TestAsWrittenPatternsAreOfTheNameOnlyLists: the patterns matched as
 // written are resolved through classify.MatchExpr by the category and tag
-// matchers and by the maps above.  Two of the daemon's matchers compile
-// their patterns themselves -- the range-verified crawlers' (uaRangeRE, and
-// the forward-auth path's copy of it) and the notification-preview one of
-// the forward-auth path -- so a pattern on the list must not be one of
-// theirs, or the daemon and nginx would read it differently.
+// matchers and by the maps above.  The range-verified crawlers' matcher
+// (uaRangeRE) compiles its patterns itself, as forward-auth's
+// notification-preview matcher did, so a pattern on the list must not be one
+// of theirs, or the daemon and nginx would read it differently.
 func TestAsWrittenPatternsAreOfTheNameOnlyLists(t *testing.T) {
 	notif := map[string]bool{}
 	for _, e := range classify.UpstreamRescueList()[classify.NotificationPreviewTag] {

@@ -307,9 +307,9 @@ func first(list []mirrorEntry, now int64, skip func(*mirrorEntry) bool) (mirrorE
 
 // match finds the ban in force on a request, in the module's order: the
 // tuple, the fingerprint alone, the address alone, then the prefixes (the
-// longest first).  A request without a fingerprint -- forward-auth with no
-// TLS data, a page asking whether an address is banned at all -- takes any
-// row naming the address, as the table lookup did, then the prefixes.  A
+// longest first).  A request without a fingerprint -- a page asking whether
+// an address is banned at all -- takes any row naming the address, as the
+// table lookup did, then the prefixes.  A
 // row that names the address is looked for under both spellings of it
 // (altSpelling), the one the request carries first.
 func (mr *mirror) match(ip, ja4 string, now int64, skip func(*mirrorEntry) bool) (mirrorEntry, bool) {

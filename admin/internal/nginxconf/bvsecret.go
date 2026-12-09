@@ -8,8 +8,7 @@ import (
 
 // RenderedBVSecret reads <outDir>/http.inc and returns the bv_secret value
 // baked into its `unmask_bv_secret "...";` directive, or "" when the file or
-// the directive is absent (= forward-auth render, fresh install, or a
-// plugin-less http.inc).
+// the directive is absent (= fresh install, or a plugin-less http.inc).
 //
 // Comparing it against the daemon's config secret detects a stale render whose
 // secret no longer matches what the daemon signs _bv cookies with: the native

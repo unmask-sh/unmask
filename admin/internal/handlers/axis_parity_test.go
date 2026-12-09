@@ -7,14 +7,13 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// A preset the operator pinned to a chain must resolve the same on both wires.
-// lookupUAListed used to drop the action on a preset match -- returning "" so
-// the caller fell back to the tab default -- while the native render read
-// ChallengeTargets.PresetAction.  A preset pinned to a CAPTCHA chain was
-// therefore enforced on native and not behind a load balancer, and the
-// CAPTCHA-grade gate (which reads this same lookup) let a self-minted
-// proof-of-work cookie through there: the exact hole that gate exists to close.
-func TestUAPresetActionReachesBothWires(t *testing.T) {
+// A preset the operator pinned to a chain must resolve in the daemon as the
+// native render reads it (ChallengeTargets.PresetAction).  lookupUAListed
+// used to drop the action on a preset match -- returning "" so the caller
+// fell back to the tab default -- and the CAPTCHA-grade gate (which reads
+// this same lookup) let a self-minted proof-of-work cookie through: the
+// exact hole that gate exists to close.
+func TestUAPresetActionReachesTheGradeGate(t *testing.T) {
 	// The shipped "empty" preset matches a very short UA.  Resolved from the
 	// live group list rather than hardcoded, so a renamed ID fails loudly here
 	// instead of silently skipping the parity check.
@@ -42,10 +41,6 @@ func TestUAPresetActionReachesBothWires(t *testing.T) {
 	}
 	// The grade gate reads the same lookup, so it now demands a real CAPTCHA.
 	if !uaRequiresCaptchaGrade(ua, cfg) {
-		t.Error("a preset pinned to a captcha chain must require a CAPTCHA-grade cookie on this wire too")
-	}
-	// And the axis decision agrees rather than serving the tab default.
-	if d, ok := uaDecide(ua, "", cfg, nil); !ok || d.chMode != settings.RateChallengeCaptchaOnly {
-		t.Errorf("uaDecide = %+v ok=%v, want the preset's captcha_only", d, ok)
+		t.Error("a preset pinned to a captcha chain must require a CAPTCHA-grade cookie")
 	}
 }

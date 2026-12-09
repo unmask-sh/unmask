@@ -80,24 +80,6 @@ func TestPostureNeedsCaptchaGrade(t *testing.T) {
 	}
 }
 
-// uaDecide and the posture's demand resolve the pick through one function,
-// so the chain the UA axis votes with is the chain whose grade is demanded.
-func TestPosturePickMatchesUADecide(t *testing.T) {
-	var cfg settings.Settings
-	cfg.Global.KnownBrowserAction = settings.RateChallengePoWThenCaptcha
-	cfg.Global.StaleBrowserChallenge = true
-	cfg.Global.CurrentChromeMajor = 150
-	cfg.Global.StaleBrowserLag = 35
-	cfg.Global.StaleBrowserAction = settings.RateChallengeCaptchaOnly
-	for _, ua := range []string{postureBrowserUA, postureStaleUA, postureOtherUA} {
-		pick, _ := posturePick(ua, cfg.Global)
-		d, _ := uaDecide(ua, "", cfg, nil)
-		if d.chMode != pick {
-			t.Errorf("%q: uaDecide votes %q, posturePick says %q", ua, d.chMode, pick)
-		}
-	}
-}
-
 // The rebind gate: a proof-of-work lineage is not carried onto a new address
 // where the posture ends in a CAPTCHA -- the gate would refuse the re-bound
 // credential and the challenge route re-bind it again, forever.  A lineage

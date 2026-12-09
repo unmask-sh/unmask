@@ -11,8 +11,8 @@
 // So the daemon compresses it before nginx sees it, for a client that says
 // it reads gzip.  nginx passes an answer that already carries a
 // Content-Encoding as it is.  Only for a request that came through the nginx
-// module's server.inc: forward-auth is frozen and keeps the page it had, and
-// so do Apache and a request made of the daemon directly.  And not where the
+// module's server.inc: a request made of the daemon directly keeps the page
+// it had.  And not where the
 // operator said no (challenge_page_gzip: false): an nginx that compresses
 // better (brotli), or that rewrites the page on its way out (sub_filter),
 // has to be given the page as it is.

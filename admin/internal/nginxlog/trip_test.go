@@ -21,7 +21,7 @@ func TestTripBannable(t *testing.T) {
 		{"", "", "", false, false, true, "a scanner sends none of the headers"},
 		{"", "document", "", false, false, true, "a client that says document and no more"},
 		{"", "empty", "", false, false, true, "a program that says empty and no more"},
-		{"bogus", "", "", false, false, true, "a value no browser sends counts as no header (forward-auth reads it raw; nginx's map lets only the four through)"},
+		{"bogus", "", "", false, false, true, "a value no browser sends counts as no header (nginx's map lets only the four through)"},
 		{"none", "document", "", false, false, false, "an address its user opened: typed, a bookmark, a link from a mail or chat app, a redirect after any of those"},
 		{"none", "empty", "", false, false, false, "a fetch the browser says its user started"},
 		{"cross-site", "image", "", false, false, false, "an <img> on a third party's page"},

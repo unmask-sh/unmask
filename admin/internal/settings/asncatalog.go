@@ -125,8 +125,8 @@ func HostingProviderByID(id string) *HostingProvider {
 }
 
 // OrgMatchesAny reports whether org (the ASN's organization name) contains any
-// of the given case-insensitive patterns.  Shared by the decision path
-// (forward-auth) and the render walk (native).
+// of the given case-insensitive patterns.  Shared by the daemon's ASN
+// resolver and the render walk.
 func OrgMatchesAny(org string, patterns []string) bool {
 	if org == "" {
 		return false

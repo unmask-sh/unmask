@@ -12,11 +12,11 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// faAdminCfg: a stock forward-auth install.  The shipped "unmask itself"
-// preset gates /unmask/admin/, no mode is pinned anywhere (so it follows the
-// tab default, which ends in a CAPTCHA), and browsers get a PoW-only screen --
-// which is what a default install looks like.
-func faAdminCfg() settings.Settings {
+// stockAdminCfg: a stock install.  The shipped "unmask itself" preset gates
+// /unmask/admin/, no mode is pinned anywhere (so it follows the tab default,
+// which ends in a CAPTCHA), and browsers get a PoW-only screen -- which is
+// what a default install looks like.
+func stockAdminCfg() settings.Settings {
 	var s settings.Settings
 	s.Nginx.ProtectedPaths.EnabledPresets = []string{"unmask"}
 	s.Global.KnownBrowserAction = settings.RateChallengePoWOnly
@@ -27,21 +27,20 @@ func faAdminCfg() settings.Settings {
 // The challenge served for a protected path must be able to satisfy the gate
 // that protected path imposes.
 //
-// On forward-auth the challenge arrives as a plain internal redirect: no
-// X-Protected-Mode header, and the URI the visitor actually asked for survives
-// only in X-Original-URI.  The serve used to discard that header whenever it
-// pointed under the unmask mount -- which is exactly where the shipped preset
-// points -- so it never learned the request was protected and handed out the
-// UA axis's PoW-only screen, while the check went on demanding a CAPTCHA-grade
-// pass.  The visitor solved the PoW, was refused for holding a "pow" credential
-// and was served the same screen again, forever.
-func TestForwardAuthProtectedAdminServesASatisfiableChain(t *testing.T) {
+// A challenge that arrives with no X-Protected-Mode header has only
+// X-Original-URI to say what the visitor asked for.  The serve used to
+// discard that header whenever it pointed under the unmask mount -- which is
+// exactly where the shipped preset points -- so it never learned the request
+// was protected and handed out the UA axis's PoW-only screen, while the gate
+// went on demanding a CAPTCHA-grade pass.  The visitor solved the PoW, was
+// refused for holding a "pow" credential and was served the same screen
+// again, forever.
+func TestProtectedAdminWithoutModeHeaderServesASatisfiableChain(t *testing.T) {
 	h := newTestHandler(t)
-	h.SetSettings(faAdminCfg())
+	h.SetSettings(stockAdminCfg())
 
 	req := httptest.NewRequest(http.MethodGet, "/unmask/challenge/", nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36")
-	// What fa-nginx forwards for `error_page 401 = /unmask/challenge/;`.
 	req.Header.Set("X-Original-URI", "/unmask/admin/")
 	rr := httptest.NewRecorder()
 	h.ServeChallenge(rr, req)
@@ -68,12 +67,12 @@ func TestForwardAuthProtectedAdminServesASatisfiableChain(t *testing.T) {
 	}
 }
 
-// The backstop, independent of how the chain was picked: even when the check
-// hands the serve an explicit chm= that cannot satisfy the gate, the serve must
-// not hand it out.
+// The backstop, independent of how the chain was picked: even when the
+// request carries an explicit chm= that cannot satisfy the gate, the serve
+// must not hand it out.
 func TestServeChallengeNeverServesAnUnsatisfiableChain(t *testing.T) {
 	h := newTestHandler(t)
-	h.SetSettings(faAdminCfg())
+	h.SetSettings(stockAdminCfg())
 
 	req := httptest.NewRequest(http.MethodGet, "/unmask/challenge/?chm=pow_only", nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36")
@@ -90,7 +89,7 @@ func TestServeChallengeNeverServesAnUnsatisfiableChain(t *testing.T) {
 // must not escalate everyone.
 func TestServeChallengeKeepsThePoWScreenWhenNoGradeIsRequired(t *testing.T) {
 	h := newTestHandler(t)
-	h.SetSettings(faAdminCfg())
+	h.SetSettings(stockAdminCfg())
 
 	req := httptest.NewRequest(http.MethodGet, "/unmask/challenge/", nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36")
@@ -144,15 +143,15 @@ func chModeFromChallengeHTML(body string) string {
 //
 // This is the configuration a first install actually runs: the "unmask itself"
 // preset ON, no mode pinned anywhere (so the tab default, which ends in a
-// CAPTCHA), and known browsers on a PoW-only screen.  On nginx forward-auth
-// the challenge arrives with the URI only in X-Original-URI, so every input to
-// this decision is a shipped default -- nobody has to misconfigure anything to
-// reach it.  The first thing a new user does is open the admin, so a loop here
+// CAPTCHA), and known browsers on a PoW-only screen.  A challenge that
+// arrives with the URI only in X-Original-URI makes every input to this
+// decision a shipped default -- nobody has to misconfigure anything to reach
+// it.  The first thing a new user does is open the admin, so a loop here
 // is the first thing they would ever see.
 //
 // Reading the settings through Load() rather than building a struct is the
 // point: it is defaults() that has to be safe, not a config a test invented.
-func TestFreshInstallDoesNotLockTheOperatorOutOnForwardAuth(t *testing.T) {
+func TestFreshInstallDoesNotLockTheOperatorOut(t *testing.T) {
 	h := newTestHandler(t)
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.yml")

@@ -86,8 +86,7 @@ func TestMariaDB_PassIPUpsert(t *testing.T) {
 // a string that is not UTF-8 ("Incorrect string value"), which rolls the
 // whole transaction back; the rows return to memory and are tried again a
 // minute later, the same value among them, so one such request stopped the
-// per-minute tables until the daemon was restarted.  In forward-auth mode
-// the value is the request's own header.
+// per-minute tables until the daemon was restarted.
 func TestMariaDB_FlushTakesAUserAgentOfAnyBytes(t *testing.T) {
 	r, d := mariadbReader(t)
 	const site = "nginxlog-mariadb-ua"
@@ -108,7 +107,7 @@ func TestMariaDB_FlushTakesAUserAgentOfAnyBytes(t *testing.T) {
 	}
 	now := time.Now()
 	for ip, ua := range uas {
-		r.BumpCookieIP(site, ip, strings.Repeat("j", 64), ua, "pow")
+		r.bumpCookieIP(site, ip, strings.Repeat("j", 64), ua, "pow", true)
 		r.bumpPassAt(site, "s1.example", ip, strings.Repeat("j", 64), ua, "1785943030.pow2.aaaa.0", "", "pow", true, now)
 	}
 	r.flushOnce(true)

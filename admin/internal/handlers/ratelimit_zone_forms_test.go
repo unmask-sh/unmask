@@ -12,8 +12,8 @@ import (
 // A rate zone's patterns are held against the request's URI as the client
 // sent it and as the web server routes it.  Held against the first alone, a
 // path with one character written as an escape ("/wp-login%2Ephp", served as
-// /wp-login.php) was on no zone's paths: forward-auth did not count it, and
-// the native rate route did not know its zone's cap for a deny.
+// /wp-login.php) was on no zone's paths: the native rate route did not know
+// its zone's cap for a deny.
 
 func loginDenyZone() settings.Settings {
 	return settings.Settings{
@@ -70,37 +70,5 @@ func TestRateRouteKnowsADenyZoneInEitherForm(t *testing.T) {
 	}
 	if e := serve("/blog/", "/blog/"); e == "rate_limited" || e == "" {
 		t.Errorf("/blog/, which the zone does not name, was answered %q; want a challenge to clear", e)
-	}
-}
-
-func TestRoutedURI(t *testing.T) {
-	for in, want := range map[string]string{
-		"/wp-login%2Ephp":           "/wp-login.php",
-		"/%73earch?s=%2Fshoes":      "/search?s=%2Fshoes", // the query stays as sent
-		"/wp-login.php":             "",                   // nothing to decode: the URI itself
-		"/plain?x=%41":              "",
-		"/bad%zzescape":             "",
-		"/%E3%81%82?":               "/あ?",
-		"/a%3Fb":                    "/a?b",
-		"/files/%E3%81%82.pdf?dl=1": "/files/あ.pdf?dl=1",
-		// The segments the web server resolves, written plainly or escaped.
-		"/x/../wp-login.php":     "/wp-login.php",
-		"/x/%2e%2e/wp-login.php": "/wp-login.php",
-		"/x/..%2Fwp-login.php":   "/wp-login.php",
-		"//wp-login.php?a=//":    "/wp-login.php?a=//",
-		"/./wp-login.php":        "/wp-login.php",
-		"/a/b/../":               "/a/",
-		"/a/.":                   "/a/",
-		"/a/..":                  "/",
-		"/../../etc":             "/etc",
-		"/api/":                  "", // a trailing slash is the path's own
-		"/.well-known/x":         "", // a name that starts with a dot is a name
-		"/a/.hidden/..b":         "",
-		"/x/..a/wp-login.php":    "",
-		"relative/../x":          "",
-	} {
-		if got := routedURI(in); got != want {
-			t.Errorf("routedURI(%q) = %q, want %q", in, got, want)
-		}
 	}
 }

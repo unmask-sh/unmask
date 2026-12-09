@@ -8,8 +8,8 @@ import (
 )
 
 // Native mode must not emit a switched-off zone at all: leaving the
-// limit_req_zone in the rendered config would keep enforcing on that wire what
-// the UI shows as off (and what forward-auth already stopped enforcing).
+// limit_req_zone in the rendered config would keep enforcing what the UI
+// shows as off.
 func TestDisabledZoneIsNotRendered(t *testing.T) {
 	conf := renderHTTPInc(t, func(s *settings.Settings) {
 		s.RateLimit.Zones = []settings.RateZone{

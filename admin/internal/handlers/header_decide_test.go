@@ -82,34 +82,32 @@ func TestHeaderDecide(t *testing.T) {
 }
 
 // TestHeaderDecideForServe covers the serve-time input extraction that feeds the
-// force_reason="header" attribution: forward-auth reads the X-Original-* mirror
-// the snippet forwards (the live headers are the proxy's), native reads the live
-// request headers directly.
+// force_reason="header" attribution: the daemon reads the request's own
+// headers and TLS state.
 func TestHeaderDecideForServe(t *testing.T) {
 	const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 	on := settings.GlobalConfig{HeaderIntegrity: true}
 
-	// forward-auth: inputs ride the X-Original-* mirror, no live TLS/UA.
-	fa := httptest.NewRequest("GET", "/unmask/challenge/", nil)
-	fa.Header.Set("X-Original-UA", chrome)
-	fa.Header.Set("X-Original-Scheme", "https")
-	fa.Header.Set("X-Original-HTTP2", "1")
-	if _, ok := headerDecideForServe(fa, on); !ok {
-		t.Error("forward-auth mirror (Chromium, https, h2, no Sec-CH-UA) must fire the header axis")
-	}
-	// a Sec-CH-UA present over the mirror -> consistent -> silent.
-	fa.Header.Set("X-Original-Sec-CH-UA", `"Chromium";v="120"`)
-	if _, ok := headerDecideForServe(fa, on); ok {
-		t.Error("a present Sec-CH-UA (via mirror) must be silent")
-	}
-
-	// native: no mirror, the daemon reads the live request headers + TLS.
 	nat := httptest.NewRequest("GET", "/unmask/challenge/", nil)
 	nat.Header.Set("User-Agent", chrome)
 	nat.ProtoMajor = 2
 	nat.TLS = &tls.ConnectionState{}
 	if _, ok := headerDecideForServe(nat, on); !ok {
 		t.Error("native live headers (Chromium, h2, https, no Sec-CH-UA) must fire the header axis")
+	}
+	// The mirror headers the forward-auth snippet used to set are a client's
+	// own now: they neither silence the axis nor make a request read as
+	// https over h2.
+	nat.Header.Set("X-Original-Sec-CH-UA", `"Chromium";v="120"`)
+	if _, ok := headerDecideForServe(nat, on); !ok {
+		t.Error("a client's X-Original-Sec-CH-UA must not silence the header axis")
+	}
+	mirror := httptest.NewRequest("GET", "/unmask/challenge/", nil)
+	mirror.Header.Set("X-Original-UA", chrome)
+	mirror.Header.Set("X-Original-Scheme", "https")
+	mirror.Header.Set("X-Original-HTTP2", "1")
+	if _, ok := headerDecideForServe(mirror, on); ok {
+		t.Error("X-Original-Scheme / X-Original-HTTP2 must not make a plain request read as https over h2")
 	}
 	// plain HTTP (no TLS) native -> Sec-CH-UA legitimately absent -> silent.
 	plain := httptest.NewRequest("GET", "/unmask/challenge/", nil)
@@ -139,7 +137,8 @@ func TestHeaderDecideForServe(t *testing.T) {
 
 // TestHeaderAxisFiresForServe: native trusts the nginx-computed X-Header-Mismatch
 // signal (unspoofable -- proxy_set_header overwrites any client value), the axis
-// is off entirely when disabled, and forward-auth falls back to re-derivation.
+// is off entirely when disabled, and without the signal the daemon re-derives
+// from the request.
 func TestHeaderAxisFiresForServe(t *testing.T) {
 	const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 	on := settings.GlobalConfig{HeaderIntegrity: true}
@@ -160,12 +159,12 @@ func TestHeaderAxisFiresForServe(t *testing.T) {
 	if headerAxisFiresForServe(bare, on) {
 		t.Error("no signal and no derivable mismatch must not fire")
 	}
-	// no signal but a re-derivable forward-auth mirror -> fires via fallback.
-	fa := httptest.NewRequest("GET", "/unmask/challenge/", nil)
-	fa.Header.Set("X-Original-UA", chrome)
-	fa.Header.Set("X-Original-Scheme", "https")
-	fa.Header.Set("X-Original-HTTP2", "1")
-	if !headerAxisFiresForServe(fa, on) {
-		t.Error("forward-auth mirror must fire via the re-derivation fallback")
+	// no signal but a re-derivable request -> fires via the fallback.
+	live := httptest.NewRequest("GET", "/unmask/challenge/", nil)
+	live.Header.Set("User-Agent", chrome)
+	live.ProtoMajor = 2
+	live.TLS = &tls.ConnectionState{}
+	if !headerAxisFiresForServe(live, on) {
+		t.Error("a re-derivable request must fire via the fallback")
 	}
 }

@@ -3,9 +3,9 @@ package settings
 import "testing"
 
 // A switched-off zone keeps its row but stops being enforced.  The flag has to
-// hold on EVERY evaluation path -- the resolver the forward-auth daemon calls,
-// and the zone list the native render walks -- or a row the UI shows as off
-// keeps firing on one of the two wires.
+// hold on EVERY evaluation path -- the daemon's resolver (the rate route's
+// deny check), and the zone list the native render walks -- or a row the UI
+// shows as off keeps firing on one of them.
 func TestDisabledZoneIsNotResolved(t *testing.T) {
 	c := RateLimitConfig{
 		Default: RateLimitValues{RequestsPerMin: 100, Burst: 50, ChallengeMode: RateChallengePoWOnly},

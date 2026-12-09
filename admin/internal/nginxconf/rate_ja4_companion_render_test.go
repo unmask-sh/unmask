@@ -85,9 +85,8 @@ func TestRenderJA4CompanionLimit(t *testing.T) {
 	})
 }
 
-// A no-path custom zone is now APPLIED by protect.inc, not merely declared.
-// Forward-auth has always counted such zones; native declaring-without-
-// applying was the same config enforcing on one wire and not the other.
+// A no-path custom zone is now APPLIED by protect.inc, not merely declared:
+// declaring it without applying it left a configured zone unenforced.
 func TestRenderNoPathZoneIsApplied(t *testing.T) {
 	_, protectInc := renderBothIncs(t, func(s *settings.Settings) {
 		s.RateLimit.Zones = []settings.RateZone{

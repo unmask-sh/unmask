@@ -7,8 +7,8 @@
   Part of header_tools, so it is on every signed-in page, and moved under the
   page's <header> by its script like the schema update notice beside it.
   .ReloadNotice is nil -- nothing is rendered -- while nginx runs what was
-  written, and on an install that sends the daemon no access log
-  (forward-auth), where there is nothing to tell it by.  The same line
+  written, and on an install that sends the daemon no access log, where
+  there is nothing to tell it by.  The same line
   serves the module: when the module file on disk is newer than the one
   nginx loaded (the module's own id on every log line, mo=), the help names
   a restart in place of the reload -- a reload keeps the old module -- and

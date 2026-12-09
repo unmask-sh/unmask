@@ -59,9 +59,9 @@ func (c *Client) start(ctx context.Context) {
 	}
 	// Seed the matcher from the map files already on disk, BEFORE the first
 	// pull.  Those files are the last successful pull's enforcement state and
-	// nginx is already serving from them; without this the forward-auth path
-	// would enforce nothing between daemon start and the first reachable hub
-	// -- an hour-long hole on every restart, and permanent while the hub is
+	// nginx is already serving from them; without this the serve would not
+	// know a listed client between daemon start and the first reachable hub
+	// -- an hour-long gap on every restart, and permanent while the hub is
 	// down.  The pull below overwrites this the moment it succeeds.
 	c.reloadMatcher(mapDir)
 	// The hub is spoken to only when either submit or subscribe is ON.

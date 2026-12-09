@@ -53,7 +53,7 @@ func TestMariaDB_EveryCrawlerCategoryIsWritten(t *testing.T) {
 	}
 	// A row of another table in the same flush: it is written only if the
 	// transaction as a whole is.
-	r.BumpCookieIP(site, "203.0.113.30", "t13d1516h2_8daaf6152771_02713d6af862", "Mozilla/5.0 (plain)", "pow")
+	r.bumpCookieIP(site, "203.0.113.30", "t13d1516h2_8daaf6152771_02713d6af862", "Mozilla/5.0 (plain)", "pow", true)
 	r.flushOnce(true)
 
 	for _, q := range []struct{ table, where string }{

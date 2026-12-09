@@ -250,15 +250,9 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	observeOnly := h.cfg().Challenge.Resolve(site).IsObserveOnly()
 	kpiWouldBlock := 0
 	if observeOnly {
-		// One source per deploy path, distinct requests, so a sum: forward-auth
-		// records the judgement as an event (would_be_action); the module path
-		// logs it, and the aggregator files the line under its own kind.
-		if n, err := dashboard.ObserveOnlyWouldBlock(ctx, h.DB, site, hosts, winHours); err == nil {
-			kpiWouldBlock = n
-		} else {
-			log.Printf("overview observe-mode count: %v", err)
-		}
-		kpiWouldBlock += comp.Observe
+		// The module logs the judgement, and the aggregator files the line
+		// under its own kind.
+		kpiWouldBlock = comp.Observe
 	}
 	// Abandon rate: of the visitors whose browser LOADED the challenge, how
 	// many never finished it.  This is the one number that says whether the
@@ -639,7 +633,7 @@ func crawlerSiteFilter(site string) string {
 }
 
 // aiTrafficSummary reads the last `minutes` of the crawler counters by
-// category (fed by the nginx access-log pipeline / auth_request BumpCrawler).
+// category (fed by the nginx access-log pipeline).
 // This is the only source that sees rescued crawlers — they are passed
 // straight through and never recorded in unmask_event.
 //

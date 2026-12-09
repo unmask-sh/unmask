@@ -44,7 +44,7 @@ func EnforcementHeld(n settings.Nginx, addedIn string) bool {
 // on by default after it shipped (DefaultOnIn) counts from that release --
 // except on an install that had turned it on while it was opt-in, which was
 // the operator's go-ahead.  An opt-in group is never held: naming it is
-// consent.  Every wire asks this one question (render, forward-auth,
+// consent.  Every reader asks this one question (render,
 // ResolveHoneypotAction, HeldEnforcementPresets).
 func HoneypotGroupHeld(n settings.Nginx, g HoneypotGroup) bool {
 	switch {

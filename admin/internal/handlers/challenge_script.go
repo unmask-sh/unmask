@@ -126,9 +126,8 @@ func (h *Handler) scriptInPage(r *http.Request, page []byte, ch settings.Challen
 		return true, false
 	case !throughModule(r):
 		// Not through the module's server.inc, which sets its header on
-		// every request it hands the daemon.  Forward-auth is frozen and
-		// keeps the page it had, and so do Apache and a request made of
-		// the daemon directly.
+		// every request it hands the daemon: a request made of the daemon
+		// directly keeps the page it had.
 		return true, false
 	}
 	if c, err := r.Cookie(scriptInPageCookie); err == nil && c.Value != "" {

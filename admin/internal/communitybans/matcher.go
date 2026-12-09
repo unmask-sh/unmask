@@ -25,9 +25,8 @@ const (
 )
 
 // Matcher answers "is this client on the enforceable community feed?" for the
-// code paths nginx's map lookups cannot serve: the forward-auth decision (an
-// Apache / fa-nginx node has no community-bans maps at all) and ServeChallenge
-// (which needs the reason and the chain, not just a yes/no).
+// code path nginx's map lookups cannot serve: ServeChallenge (which needs the
+// reason and the chain, not just a yes/no).
 //
 // It is built by parsing the very map files nginx includes rather than from
 // the feed document, so the two enforcement surfaces cannot drift: whatever

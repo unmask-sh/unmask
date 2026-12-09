@@ -12,10 +12,9 @@ import (
 // means nothing was configured and the caller keeps its own base.
 //
 // THE single resolver for this axis, shared by the nginx render (which needs to
-// know which verdicts deny) and the daemon (both its forward-auth decision and
-// its challenge serve).  It lives here rather than in handlers because the
-// render cannot import that package -- and keeping two copies is what left the
-// forward-auth wire ignoring this axis entirely while native honoured it.
+// know which verdicts deny) and the daemon's challenge serve.  It lives here
+// rather than in handlers because the render cannot import that package, and
+// two copies drift apart.
 func ResolveJA4VerdictAction(verdict string, n settings.Nginx) string {
 	if verdict == "" {
 		return ""
@@ -54,12 +53,10 @@ func ChainEndsInCaptcha(chMode string) bool {
 // tells simple no-JS bots (PoW stays zero) apart from JS-capable ones.
 //
 // THE effective-chain resolver for a bot-verdict fingerprint, used by the
-// forward-auth decision (ja4Decide), the challenge serve, the pass-cookie
-// grade gate, and the nginx render -- one place, so the chain a client is
-// served, the chain the check answers with, and the grade its cookie must
-// carry can never disagree (a gate/serve disagreement is a challenge loop;
-// ja4Decide's old hardcoded captcha_only vs native's base-default serve was
-// exactly such a split).  May return "deny"; deny never ends in a CAPTCHA
+// challenge serve and the nginx render (its pass-cookie grade gate) -- one
+// place, so the chain a client is served and the grade its cookie must carry
+// can never disagree (a gate/serve disagreement is a challenge loop).  May
+// return "deny"; deny never ends in a CAPTCHA
 // and is dispatched before cookies, so ChainEndsInCaptcha(deny) == false is
 // the right reading.
 func EffectiveJA4BotChain(verdict string, s settings.Settings) string {

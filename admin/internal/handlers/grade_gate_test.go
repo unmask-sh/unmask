@@ -47,9 +47,9 @@ func TestUARequiresCaptchaGrade(t *testing.T) {
 }
 
 // requestNeedsCaptchaGrade folds the UA-chain requirement AND the protected-path
-// requirement.  Regression: only the UA axis was consulted on the forward-auth
-// wire, so a captcha-graded protected path (the /unmask/admin gate) let a
-// PoW-only cookie through -- the hole this closes.
+// requirement: the serve's backstop reads it, so a captcha-graded protected
+// path (the /unmask/admin gate) is never served a chain that mints only a
+// PoW cookie.
 func TestRequestNeedsCaptchaGrade(t *testing.T) {
 	protectedCfg := func(mode string) settings.Settings {
 		var s settings.Settings

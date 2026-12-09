@@ -28,7 +28,7 @@ func matchJA4(ja4 string, n settings.Nginx) (verdict, action string) {
 // decision -- so every recorded event takes the name the daemon resolves here
 // rather than trusting the X-JA4-Verdict header.  "" when no rule matched (the
 // events table renders that as "ok").  matchJA4 reproduces the nginx
-// $ja4_verdict map exactly, so native and forward-auth store identical names.
+// $ja4_verdict map exactly, so the name is the one nginx decided on.
 func (h *Handler) resolvedVerdictName(ja4 string) string {
 	v, _ := matchJA4(ja4, h.cfg().Nginx)
 	return v
@@ -82,8 +82,8 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 	}
 	// SearchBots rescue list.  The built-in Googlebot / GPTBot / ... presets
 	// were removed (the crawler-user-agents.json upstream path in
-	// classify.IsBot already covers them, and isSearchBotUA checks that
-	// first); only the operator's own extra patterns remain here.
+	// classify.IsBot already covers them); only the operator's own extra
+	// patterns remain here.
 	for i, p := range n.SearchBots.Extra {
 		if i < len(n.SearchBots.ExtraDisabled) && n.SearchBots.ExtraDisabled[i] {
 			continue
@@ -103,13 +103,11 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 		}
 		for _, p := range g.Patterns {
 			if matchedRegex(p, ua) {
-				// The preset's own chain, when the operator pinned one.  Dropping
-				// it here (as this used to) left forward-auth resolving only
-				// DefaultAction while the native render honoured
-				// ChallengeTargets.PresetAction -- so a preset pinned to a
-				// captcha chain was enforced on one wire and not the other, and
-				// the CAPTCHA-grade gate (which reads this action) let a
-				// proof-of-work cookie through in forward-auth.
+				// The preset's own chain, when the operator pinned one: the
+				// native render honours ChallengeTargets.PresetAction, and the
+				// CAPTCHA-grade gate reads this action.  Dropping it here (as
+				// this used to) let a proof-of-work cookie through a preset
+				// pinned to a captcha chain.
 				return g.ID, "challenge", strings.TrimSpace(n.ChallengeTargets.PresetAction[g.ID])
 			}
 		}
@@ -119,7 +117,7 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 			continue
 		}
 		if matchedRegex(p, ua) {
-			// The row's own chain, when it pinned one.  Both callers apply it
+			// The row's own chain, when it pinned one.  Callers apply it
 			// over ChallengeTargets.DefaultAction, the same way a preset's
 			// PresetAction override does.
 			act := ""
@@ -133,9 +131,8 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 	// resolved to black -- a whole group, or a crawler set on its own --
 	// contribute additional challenge-target UAs.  The nginx render side
 	// already pushes these into the $is_challenge_target map; this branch
-	// keeps the admin's auth_request decision symmetric (otherwise curl /
-	// python-requests / Headless variants would 401 in native mode but 200 in
-	// forward-auth mode).
+	// keeps the daemon's answers (the serve's chain, the CAPTCHA-grade gate)
+	// in step with it.
 	sb := n.SearchBots
 	for cat, entries := range classify.UpstreamRescueList() {
 		// This runs on every request; with no crawler set on its own, a group
@@ -150,7 +147,7 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 			if matchedRegex(e.Pattern, ua) {
 				// Same for a rescue group the operator flipped to black and
 				// pinned a chain on: the native render applies
-				// SearchBots.UpstreamGroupAction, so forward-auth must too.
+				// SearchBots.UpstreamGroupAction, so this must too.
 				return cat, "challenge", strings.TrimSpace(n.SearchBots.UpstreamGroupAction[cat])
 			}
 		}
@@ -198,16 +195,14 @@ func hardDenyUA(ua string, n settings.Nginx) bool {
 	// No early-out on an empty UA, unlike lookupUAListed.  nginx matches
 	// $http_user_agent against the pattern list whatever it holds, and one of
 	// the shipped presets is "^.{0,5}$" -- an absent UA matches it.  Skipping
-	// the empty case here would have denied a headerless client in native mode
-	// and passed the same client in forward-auth, which is the divergence
-	// TestHardDenyRenderMatchesTheDaemon exists to catch (it caught this).
+	// the empty case here would disagree with nginx about a headerless
+	// client, which is the divergence TestHardDenyRenderMatchesTheDaemon
+	// exists to catch (it caught this).
 	ct := n.ChallengeTargets
-	// Cheap precheck first.  This is called from the decision switch, so it runs
-	// for nearly every forward-auth request, and the scan below walks every
-	// preset pattern -- the same work the UA axis already does further down.  An
-	// install that denies nothing by UA (most of them, and every fleet node
-	// today) can answer from a handful of string compares instead.  Mirrors the
-	// render side, which emits no deny plumbing at all in that case.
+	// Cheap precheck first: the scan below walks every preset pattern, and an
+	// install that denies nothing by UA (most of them) can answer from a
+	// handful of string compares instead.  Mirrors the render side, which
+	// emits no deny plumbing at all in that case.
 	if !anyUADenyConfigured(n) {
 		return false
 	}

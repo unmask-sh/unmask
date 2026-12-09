@@ -171,9 +171,9 @@ func TestChallengePageGzip_OnlyForAClientThatReadsIt(t *testing.T) {
 	}
 }
 
-// TestChallengePageGzip_NotOutsideTheModule: forward-auth, Apache and a
-// request made of the daemon directly carry no header from server.inc, and
-// are answered as they always were -- to the byte of the headers.
+// TestChallengePageGzip_NotOutsideTheModule: a request made of the daemon
+// directly carries no header from server.inc, and is answered as it always
+// was -- to the byte of the headers.
 func TestChallengePageGzip_NotOutsideTheModule(t *testing.T) {
 	h := newTestHandler(t)
 	rr := askPage(t, h, "203.0.113.91", "/unmask/challenge/", map[string]string{"Accept-Encoding": "gzip, deflate, br"})

@@ -7,12 +7,13 @@ import (
 )
 
 // The Web Bot Auth and Privacy Pass detours count as verified only for the
-// daemon's answer that names the credential.  The detour asks the whole
-// forward-auth check, which also answers "pass" for a pass cookie or for a
-// request none of its own axes flags; read as "verified", that skipped the
+// daemon's answer that names the credential.  The detour asked the whole
+// forward-auth check, which also answered "pass" for a pass cookie or for a
+// request none of its own axes flagged; read as "verified", that skipped the
 // configuration's own judgement -- a CAPTCHA-grade custom rule, the header
 // tiers -- for any request that added a junk Signature-Input or PrivateToken
-// header to a PoW cookie.
+// header to a PoW cookie.  The credential check answers "pass" to every call
+// now, so the reason is all that can say verified.
 func TestDetourVerifiedOnlyForTheCredentialsAnswer(t *testing.T) {
 	cases := []struct {
 		name, file, variable, action, reason, credential string

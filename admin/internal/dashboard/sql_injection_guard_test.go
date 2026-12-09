@@ -112,10 +112,6 @@ func TestFilterValuesCannotReachSQL(t *testing.T) {
 				_, err := CaptchaPassVerdictCounts(ctx, d, s, h, 24)
 				return err
 			}},
-			{"ObserveOnlyWouldBlock", func(s string, h []string) error {
-				_, err := ObserveOnlyWouldBlock(ctx, d, s, h, 24)
-				return err
-			}},
 			// The 30-day serve cards: a site or host filter takes the raw
 			// scan, whose WHERE the extracted row helpers (serveKindScanRows,
 			// countriesScanRows) receive ready-made from siteCond / hostCond.

@@ -211,8 +211,8 @@ func TestServeChallenge_ScriptInPage(t *testing.T) {
 		}
 	})
 	t.Run("not through the module", func(t *testing.T) {
-		// Forward-auth, Apache, a request made of the daemon: no header from
-		// server.inc.  Nothing asked, so nothing is recorded as asked.
+		// A request made of the daemon directly: no header from server.inc.
+		// Nothing asked, so nothing is recorded as asked.
 		h := newTestHandler(t)
 		rr, payload := serveChallengePage(t, h, "203.0.113.33", false, "")
 		inPage(t, rr)

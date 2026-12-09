@@ -52,7 +52,6 @@ var zeroMeansDefault = map[string]string{
 	"events_batch_size":                                 "a size, config file only",
 	"nginx.honeypot.ban_duration_sec":                   "a duration; 0 reads as the default (ResolvedBanDurationSec) and the page refuses it",
 	"notifications.burst_threshold_per_5m":              "a floor of 1 or more on the page; challenge_burst is the switch",
-	"rate_limit.default.window_sec":                     "a window",
 	"smtp.port":                                         "a port",
 
 	// Written by the daemon, not chosen: generated when empty, or a stamp.

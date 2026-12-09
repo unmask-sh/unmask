@@ -2261,8 +2261,8 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request, site strin
 	}{Total: cpTotal, Bot: cpBot, Ok: cpTotal - cpBot, TopIPs: cpTopIPs, Recent: cpRecent, ByReason: cpByReason}
 
 	// Cookie reuse rankings: the reuse table holds the JA4 STRING (not a verdict
-	// name), so classify each JA4 -> verdict action via matchJA4 (the same
-	// resolver the forward-auth path uses), tagging bot/suspect rows for
+	// name), so classify each JA4 -> verdict action via matchJA4 (the
+	// resolver behind every recorded verdict name), tagging bot/suspect rows for
 	// highlight.  Both kinds get the identical treatment.
 	reuseNginxCfg := h.cfg().Nginx
 	for _, rows := range [][]dashboard.CookieReuseRow{cpReuse, powReuse, rebindReuse, passCookies, passPeaks} {

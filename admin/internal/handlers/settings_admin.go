@@ -352,7 +352,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 	//
 	// Checked = the effective state (per-preset DefaultOn + the operator's
 	// recorded deviations), via the shared EffectiveBypassPathPresets so the
-	// UI shows exactly what the renderer / forward-auth matcher act on.  A
+	// UI shows exactly what the renderer acts on.  A
 	// NEW preset (added after the operator's last save) renders unchecked and
 	// inert regardless of its default; its default applies from the first
 	// save after review.
@@ -3492,10 +3492,9 @@ var lbExtraIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 //   - trusted_lb_preset[]   : preset IDs enabled via checkbox
 //   - lb_extra_id[] / lb_extra_cidrs[] / lb_extra_header[] : 3 parallel arrays from the row UI
 func applyTrustedLBForm(n *settings.Nginx, r *http.Request) {
-	// The trusted-LB list below is the single source of truth for both native
-	// mode (http.inc geo) and forward-auth (forward-auth-lbtrust.conf gate +
-	// the resolveForwardedJA4 peer check), so there is no separate "trust
-	// forwarded JA4" toggle to apply here.
+	// The trusted-LB list below is the single source of truth for the render
+	// (http.inc geo), so there is no separate "trust forwarded JA4" toggle to
+	// apply here.
 	// The visitor's address from X-Forwarded-For behind the set (native
 	// real_ip block): a checkbox beside the presets.
 	n.TrustedLBRealIP = r.FormValue("trusted_lb_realip") == "1"
@@ -5215,7 +5214,6 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 		on   bool
 		rpm  int // -1 = field left empty
 		bur  int
-		win  int
 		mode string
 	}
 	readInt := func(field string, minV, maxV int) (int, error) {
@@ -5241,9 +5239,6 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			return err
 		}
 		if p.bur, err = readInt("axis_"+ax.field+"_burst", 0, 100000); err != nil {
-			return err
-		}
-		if p.win, err = readInt("axis_"+ax.field+"_window", 1, 3600); err != nil {
 			return err
 		}
 		p.mode = strings.TrimSpace(r.FormValue("axis_" + ax.field + "_chmode"))
@@ -5282,7 +5277,6 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 	}
 	setDef(&c.Default.RequestsPerMin, pr.rpm, settings.AxisSeedRPM(pr.kind))
 	setDef(&c.Default.Burst, pr.bur, settings.AxisSeedBurst(pr.kind))
-	setDef(&c.Default.WindowSec, pr.win, settings.AxisSeedWindowSec)
 	if pr.mode != "" {
 		c.Default.ChallengeMode = pr.mode
 	} else if primaryChanged {
@@ -5307,7 +5301,7 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 		// The mode select always posts a concrete value (no inherit option on
 		// axis rows), so it carries no touched/untouched signal -- an
 		// untouched row is one with no numeric input and the toggle off.
-		if !p.on && p.rpm < 0 && p.bur < 0 && p.win < 0 {
+		if !p.on && p.rpm < 0 && p.bur < 0 {
 			*st = settings.AxisLimitConfig{} // untouched row leaves no trace
 			continue
 		}
@@ -5323,29 +5317,15 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 		}
 		row.RequestsPerMin = pick(p.rpm, settings.AxisSeedRPM(p.kind))
 		row.Burst = pick(p.bur, settings.AxisSeedBurst(p.kind))
-		row.WindowSec = pick(p.win, settings.AxisSeedWindowSec)
-		if p.win < 0 && st.WindowSec > 0 {
-			// The window is forward-auth's alone (the nginx module counts per
-			// minute) and the form no longer shows it: keep what is stored.
-			row.WindowSec = st.WindowSec
-		}
 		*st = row
 	}
 
 	// zones[]: zone_<i>_name / zone_<i>_paths (newline-sep) / zone_<i>_rpm /
-	// Read zone_<i>_burst / zone_<i>_chmode in order (zone_<i>_window too, when
-	// a caller still sends it).
+	// Read zone_<i>_burst / zone_<i>_chmode in order.
 	// After delete, JS keeps indices contiguous, so loop 0..N-1. Skip empty name.
 	const maxZones = 100
 	zones := make([]settings.RateZone, 0, maxZones)
 	zoneNamesSeen := map[string]bool{}
-	// A zone's window is forward-auth's alone (the nginx module counts per
-	// minute), and the form no longer shows it: a zone keeps the window
-	// stored under its name, and a new one leaves it unset (60 s).
-	storedWindow := make(map[string]int, len(c.Zones))
-	for _, z := range c.Zones {
-		storedWindow[z.Name] = z.WindowSec
-	}
 	for i := 0; i < maxZones; i++ {
 		prefix := fmt.Sprintf("zone_%d_", i)
 		name := strings.TrimSpace(r.FormValue(prefix + "name"))
@@ -5378,10 +5358,6 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 		burst, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "burst")))
 		if err != nil || burst < 0 || burst > 100000 {
 			return fmt.Errorf("zone %s: burst must be in 0-100000 (got %q)", name, r.FormValue(prefix+"burst"))
-		}
-		window := storedWindow[name]
-		if n, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "window"))); err == nil && n >= 1 && n <= 3600 {
-			window = n
 		}
 		chmode := strings.TrimSpace(r.FormValue(prefix + "chmode"))
 		if chmode != "" && !settings.IsValidRateChallengeMode(chmode) {
@@ -5434,7 +5410,6 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			Name:           name,
 			RequestsPerMin: rpm,
 			Burst:          burst,
-			WindowSec:      window,
 			PathPatterns:   paths,
 			ChallengeMode:  chmode,
 			Site:           site,

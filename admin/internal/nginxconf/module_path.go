@@ -15,8 +15,9 @@ import (
 // block, which is where place-module.sh wires the module (modules-enabled/,
 // /usr/share/nginx/modules/; for an nginx built from source, unmask's own
 // directory, which the operator's nginx.conf includes).
-// "" when none is wired: a forward-auth install, the fail-safe that stripped
-// the module, the gateway container whose nginx lives elsewhere.  The daemon
+// "" when none is wired: the fail-safe that stripped the module, the gateway
+// container whose nginx lives elsewhere, an install whose nginx does not load
+// the module.  The daemon
 // hashes the file there to tell, from the access log, whether the running
 // nginx loaded it (renderwatch).
 func ModuleFilePath(confPath string) string {

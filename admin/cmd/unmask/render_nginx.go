@@ -222,8 +222,8 @@ func cmdRenderNginx(args []string) error {
 // renderedPowDifficulty reads the unmask_bv_pow_difficulty directive out of an
 // already-rendered http.inc -- i.e. the value the running nginx parsed at its
 // last reload.  0 when the file is absent or carries no such line (a fresh
-// install, or a forward-auth deployment that renders no plugin directives), so
-// callers treat it as "nothing to compare".
+// install, or a render without the plugin directives), so callers treat it as
+// "nothing to compare".
 func renderedPowDifficulty(path string) int {
 	b, err := os.ReadFile(path)
 	if err != nil {

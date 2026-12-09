@@ -32,7 +32,7 @@ const (
 	PhaseVerifyNG         Phase = "verify_ng"           // /verify rejected (= CAPTCHA failed)
 	PhaseError            Phase = "error"               // JS exception / external CAPTCHA provider failure (payload.kind discriminates)
 	PhaseCookieErr        Phase = "cookie_err"
-	PhaseCheck            Phase = "check"            // single auth_request /api/check hit
+	PhaseCheck            Phase = "check"            // a forward-auth /api/check verdict; written up to 0.1.61, old rows still display
 	PhaseBVRebind         Phase = "bv_rebind"        // _bv silently re-bound to a new IP on the challenge route (roaming client, no PoW shown)
 	PhaseBVRebindReject   Phase = "bv_rebind_reject" // a silent roaming rebind was refused; payload.reason gives the cause (no_bvj / bvj_invalid / ja4_mismatch / ua_mismatch / asn_mismatch / cap) and the client falls through to a real challenge
 )
@@ -816,12 +816,11 @@ type Row struct {
 	// `unmask events --ref`.  Empty on phases that never render a page.
 	Ref string `json:"ref,omitempty"`
 	// LBWarning: operator-misconfiguration / spoof signal sourced from payload
-	// "lb_warning".  Non-empty when the /api/check request carried an LB-
-	// forwarded header (X-Client-JA4 / X-Unmask-Site) that the admin's
-	// TrustForwarded* settings rejected -- almost always an operator setup gap
-	// where the proxy forwards JA4 but the admin never opted in, occasionally
-	// a visitor probing whether the header is honored.  Empty on phase=check
-	// rows with a clean header set, and on all challenge-flow phases.
+	// "lb_warning".  Non-empty on a phase=check row (forward-auth, up to
+	// 0.1.61) whose request carried an LB-forwarded header (X-Client-JA4 /
+	// X-Unmask-Site) the admin's trust settings rejected -- almost always an
+	// operator setup gap, occasionally a visitor probing whether the header
+	// is honored.  Nothing writes it now; old rows keep it.
 	LBWarning string `json:"lb_warning,omitempty"`
 	// Reason: roaming-rebind decision sourced from payload "reason".  On
 	// phase=bv_rebind_reject it is the refusal cause (no_bvj / bvj_invalid /
@@ -923,10 +922,12 @@ func extractRLZone(payload string) string {
 	return extractStringField(payload, "rl_zone", 32)
 }
 
-// extractLBWarning pulls "lb_warning" out of payload_json.  Set by AuthCheck
-// (= phase=check only) when the request carried an LB-forwarded header that
-// the admin's trust config rejected.  Cap at 256 chars; the writer concatenates
-// at most a couple of short fixed strings, so anything longer is malformed.
+// extractLBWarning pulls "lb_warning" out of payload_json.  Only the
+// forward-auth check wrote it (phase=check rows, up to 0.1.61), when the
+// request carried an LB-forwarded header the admin's trust config rejected;
+// read on so those rows keep displaying.  Cap at 256 chars; the writer
+// concatenated at most a couple of short fixed strings, so anything longer is
+// malformed.
 func extractLBWarning(payload string) string {
 	return extractStringField(payload, "lb_warning", 256)
 }

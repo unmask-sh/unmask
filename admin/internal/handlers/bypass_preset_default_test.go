@@ -3,7 +3,6 @@ package handlers
 import (
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -82,46 +81,5 @@ func TestBypassPresetSaveIgnoresSeenVersion(t *testing.T) {
 	bypassPresetForm(t, &n2, "static-assets", "well-known", "browser-metadata", "health", "api-paths")
 	if got := n2.BypassPaths.EnabledPresets; len(got) != 1 || got[0] != "api-paths" {
 		t.Fatalf("enabled = %v, want [api-paths] regardless of SeenVersion", got)
-	}
-}
-
-// The forward-auth in-memory matcher applies the same defaults: an empty
-// config bypasses /.well-known/ but not /api/, and (with the opt-in gate
-// removed) a default-ON preset is active regardless of SeenVersion.
-func TestBypassMatchersApplyPresetDefaults(t *testing.T) {
-	h := newTestHandler(t)
-
-	// A fetch: the default-ON presets pass GET / HEAD / OPTIONS, so they
-	// compile into bypassSafe.
-	match := func(n settings.Nginx, uri string) bool {
-		pm := h.bypassMatchers(&settings.Settings{Nginx: n}, "example.test")
-		for _, re := range append(append([]*regexp.Regexp{}, pm.bypass...), pm.bypassSafe...) {
-			if re.MatchString(uri) {
-				return true
-			}
-		}
-		return false
-	}
-
-	n := settings.Nginx{}
-	if !match(n, "/.well-known/acme-challenge/tok") {
-		t.Errorf("default-ON well-known should bypass")
-	}
-	if !match(n, "/robots.txt") {
-		t.Errorf("default-ON static-assets should bypass robots.txt")
-	}
-	if match(n, "/api/users") {
-		t.Errorf("default-OFF api-paths must NOT bypass")
-	}
-
-	n2 := settings.Nginx{}
-	n2.BypassPaths.DisabledPresets = []string{"well-known"}
-	if match(n2, "/.well-known/acme-challenge/tok") {
-		t.Errorf("disabled_presets should remove well-known from the matcher")
-	}
-
-	n3 := settings.Nginx{SeenVersion: "v0.0"} // gate removed: SeenVersion no longer holds presets back
-	if !match(n3, "/robots.txt") {
-		t.Errorf("default-ON preset must be active in the matcher regardless of SeenVersion (gate removed)")
 	}
 }

@@ -131,8 +131,8 @@ func TestReloadNoticeHelpIsPinnableOnEveryPage(t *testing.T) {
 	}
 }
 
-// TestNoReloadNoticeWithoutEvidence: no access-log lines (a forward-auth
-// install, or no traffic yet) and no render watch at all both mean no
+// TestNoReloadNoticeWithoutEvidence: no access-log lines (no log feed, or no
+// traffic yet) and no render watch at all both mean no
 // notice -- silence is not a claim that nginx is behind.
 func TestNoReloadNoticeWithoutEvidence(t *testing.T) {
 	h, _, _ := reloadHandler(t)

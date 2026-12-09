@@ -14,9 +14,9 @@ import (
 // a forgery, write a ban so the plugin's ban-read enforces the operator's forged
 // action on every subsequent request.
 //
-// No-op unless rDNS is enabled.  The verification never blocks (VerifyAsync);
-// the ban lands from the second observation of that IP -- fine for a persistent
-// per-IP verdict.  Idempotent: re-banning the same IP is an upsert.
+// No-op unless rDNS is enabled.  The verification never blocks
+// (VerifyAsyncNotify); the ban lands when the lookup settles -- fine for a
+// persistent per-IP verdict.  Idempotent: re-banning the same IP is an upsert.
 func (h *Handler) ObserveCrawlerForBan(ip, ua string) {
 	if h == nil || h.CrawlerVerify == nil || h.BanMgr == nil {
 		return
@@ -31,8 +31,8 @@ func (h *Handler) ObserveCrawlerForBan(ip, ua string) {
 		return
 	}
 	// Skip a crawler-claim already covered by a bypass IP range: the range is
-	// authoritative (same gate as forward-auth), so rDNS would be a redundant
-	// lookup and a genuine in-range crawler is Verified anyway (never banned).
+	// authoritative, so rDNS would be a redundant lookup and a genuine
+	// in-range crawler is Verified anyway (never banned).
 	// bypassMatchers is memoized on the settings pointer, so this is cheap.
 	if h.bypassMatchers(snap, "").ipBypass.Match(ip) {
 		return

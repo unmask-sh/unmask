@@ -63,8 +63,8 @@ func (c Category) String() string {
 // NOT map into "search_ai" — otherwise IsBot would short-circuit to
 // SearchAI ("pass") for curl / Selenium / nmap, while the nginx render
 // puts the same UAs into $is_challenge_target.  Keeping them in
-// `service` lets AuthCheck fall through to lookupUAListed where the
-// per-axis ResolveGroupMode decides "challenge" symmetrically with nginx.
+// `service` leaves the decision to the per-axis ResolveGroupMode, the
+// same one the render reads.
 var tagCategory = map[string]string{
 	"search-engine":  "search_ai",
 	"ai-crawler":     "search_ai",
@@ -184,10 +184,10 @@ var CrawlerTagOrder = []string{
 // requests come from vendor servers, these arrive from residential IPs with
 // no publishable ranges -- so the UA string is the entire spoof surface, and
 // the tag's rescue is guarded: it fires only together with the Apple TLS
-// fingerprint below (both deploy modes).  Because of that, the tag's entries
-// deliberately join NONE of the IsBot category buckets: search_ai would
-// rescue on UA alone in forward-auth, and the unmapped-tag "service" default
-// would challenge-target the UA there while native stayed neutral.
+// fingerprint below.  Because of that, the tag's entries deliberately join
+// NONE of the IsBot category buckets: search_ai would rescue on UA alone, and
+// the unmapped-tag "service" default would set the daemon's reading apart
+// from the render, which stays neutral.
 const NotificationPreviewTag = "notification-preview"
 
 // AppleCFNetworkJA4B is the JA4_b segment (cipher-suite hash) of Apple's

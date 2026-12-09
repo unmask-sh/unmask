@@ -13,7 +13,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/handlers"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
-	"github.com/unmask-sh/unmask/admin/internal/ratelimit"
 	"github.com/unmask-sh/unmask/admin/internal/safe"
 )
 
@@ -91,17 +90,6 @@ func tick(ctx context.Context, t *time.Ticker) bool {
 		return false
 	case <-t.C:
 		return true
-	}
-}
-
-// runLimiterPurge drops the rate limiter's stale entries (no hits in the
-// last hour) every minute, so the table does not grow with every address
-// ever seen.
-func runLimiterPurge(ctx context.Context, limiter *ratelimit.Limiter) {
-	t := time.NewTicker(60 * time.Second)
-	defer t.Stop()
-	for tick(ctx, t) {
-		safe.Run("limiter-purge", limiter.Purge)
 	}
 }
 

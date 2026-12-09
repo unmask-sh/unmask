@@ -104,8 +104,7 @@ func FailsafeInert(dir string) bool {
 // container gateway, an operator's tooling, the metrics -- and is removed
 // once the access log shows nginx running that id (renderwatch.Settle).
 // Written only where that log reaches the daemon (the native install and
-// the container gateway); a forward-auth install sends none and gets no
-// marker.  Config only: the module file changing is a restart matter, not
+// the container gateway); an install that sends none gets no marker.  Config only: the module file changing is a restart matter, not
 // this one.
 const ReloadNeededMarker = ".reload-needed"
 

@@ -167,68 +167,6 @@ func TestCrawlerSiteRowsWithoutARangeCheck(t *testing.T) {
 	}
 }
 
-// Forward-auth has no access-log line: /api/check hands the site and the
-// client address over itself, and the rows come out as the log's would.
-func TestForwardAuthBumpCrawlerCarriesSiteAndAddress(t *testing.T) {
-	r, d := crawlerSiteReader(t)
-	r.SetCrawlerRangeCheck(func(name, ip string) bool { return ip == "192.0.2.10" })
-	r.BumpCrawler("shop.example.com", googlebotUA, "192.0.2.10", false)
-	r.BumpCrawler("shop.example.com", googlebotUA, "198.51.100.7", true)
-	r.BumpCrawler("blog.example.com", googlebotUA, "198.51.100.7", false)
-	r.BumpCrawler("blog.example.com", browserUA, "198.51.100.9", false) // not a crawler
-	r.BumpCrawler("", googlebotUA, "", false)                           // no host, no address
-	r.flushOnce(true)
-
-	wantSiteRows(t, crawlerSiteRows(t, d), map[string]crawlerSiteRow{
-		"shop.example.com/Googlebot": {total: 2, served: 1, verified: 1},
-		"blog.example.com/Googlebot": {total: 1},
-		"default/Googlebot":          {total: 1}, // a request without a host, as the log's is filed
-	})
-	if n, total, served := crawlerDetailTotals(t, d, "Googlebot"); n != 1 || total != 4 || served != 1 {
-		t.Errorf("unmask_crawler_detail_hourly: %d row(s), total %d, served %d; want 1 row, 4, 1", n, total, served)
-	}
-}
-
-// The Host header names the site on the forward-auth path too, so its site
-// is bounded as a logged Host is: off the defined list it is filed under
-// OtherSite, and past the cap of distinct sites in a minute likewise.  Only
-// a crawler's request counts against that cap.
-func TestForwardAuthBumpCrawlerBoundsTheSite(t *testing.T) {
-	t.Run("a host off the defined list", func(t *testing.T) {
-		r, d := crawlerSiteReader(t)
-		r.SetSiteCheck(func(site string) bool { return site == "shop.example.com" })
-		r.BumpCrawler("shop.example.com", googlebotUA, "192.0.2.10", false)
-		r.BumpCrawler("made-up-1.example", googlebotUA, "192.0.2.10", false)
-		r.BumpCrawler("made-up-2.example", googlebotUA, "192.0.2.10", false)
-		r.flushOnce(true)
-		got := crawlerSiteRows(t, d)
-		if len(got) != 2 || got["shop.example.com/Googlebot"].total != 1 || got[OtherSite+"/Googlebot"].total != 2 {
-			t.Errorf("per-site rows = %v, want shop.example.com with 1 and %s with 2", got, OtherSite)
-		}
-	})
-	t.Run("more hosts in a minute than the cap", func(t *testing.T) {
-		clearOfMinuteBoundary(t)
-		r, d := crawlerSiteReader(t)
-		// A browser varying its Host mints nothing and uses up nothing.
-		for i := 0; i < siteCapPerMinute+10; i++ {
-			r.BumpCrawler(fmt.Sprintf("b%d.example", i), browserUA, "192.0.2.20", false)
-		}
-		const over = 7
-		for i := 0; i < siteCapPerMinute+over; i++ {
-			r.BumpCrawler(fmt.Sprintf("h%d.example", i), googlebotUA, "192.0.2.10", false)
-		}
-		r.flushOnce(true)
-		got := crawlerSiteRows(t, d)
-		if len(got) != siteCapPerMinute+1 {
-			t.Fatalf("%d per-site rows, want the cap (%d) and %s", len(got), siteCapPerMinute, OtherSite)
-		}
-		if got[OtherSite+"/Googlebot"].total != over || got["h0.example/Googlebot"].total != 1 {
-			t.Errorf("%s holds %d requests (want %d), h0.example %d (want 1)",
-				OtherSite, got[OtherSite+"/Googlebot"].total, over, got["h0.example/Googlebot"].total)
-		}
-	})
-}
-
 // While nothing drains the per-site buckets -- a schema update's hold, a
 // database that refuses writes -- they stop growing at their bound: a site
 // and crawler with no bucket yet are counted under OtherSite, a pair that has

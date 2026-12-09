@@ -16,11 +16,11 @@ import (
 )
 
 // A pattern stored with a mode marker (contains: / exact:) must mean the same
-// thing on every wire: the rendered nginx maps (rx), the forward-auth
-// matchers, the serve-side protected-mode lookup and the honeypot action
-// resolver.  The Go side used to compile the raw string, marker included, so a
-// "contains:/feed/" bypass path matched nothing in forward-auth mode while the
-// native config honoured it.
+// thing everywhere it is read: the rendered nginx maps (rx), the daemon's
+// exempt-path matchers, the serve-side protected-mode lookup and the honeypot
+// action resolver.  The Go side used to compile the raw string, marker
+// included, so a "contains:/feed/" path matched nothing in the daemon while
+// the native config honoured it.
 func TestMarkerPatternsMeanTheSameOnBothWires(t *testing.T) {
 	h := newTestHandler(t)
 	s := h.snapshotSettings()
@@ -61,44 +61,22 @@ func TestMarkerPatternsMeanTheSameOnBothWires(t *testing.T) {
 		}
 	}
 
-	// Forward-auth: the matchers read the same patterns.
+	// The daemon's exempt-path matchers read the same patterns.
 	pm := h.bypassMatchers(h.cfg(), "")
-	matchAny := func(res []*regexp.Regexp, uri string) bool {
-		for _, re := range res {
-			if re.MatchString(uri) {
-				return true
-			}
-		}
-		return false
-	}
 	for _, c := range []struct {
 		name string
 		res  []*regexp.Regexp
 		uri  string
 		want bool
 	}{
-		{"bypass contains", pm.bypass, "/blog/feed/", true},
-		{"bypass contains, other path", pm.bypass, "/blog/", false},
 		{"geo exact", pm.geoExempt, "/rss.xml", true},
 		{"geo exact, escaped dot", pm.geoExempt, "/rssXxml", false},
 		{"geo exact, longer", pm.geoExempt, "/rss.xml/more", false},
 		{"asn contains", pm.asnExempt, "/feeds/atom", true},
-		{"protected contains", pm.protected, "/site/wp-admin/edit.php", true},
 	} {
-		if got := matchAny(c.res, c.uri); got != c.want {
-			t.Errorf("%s: forward-auth match(%q) = %v, want %v", c.name, c.uri, got, c.want)
+		if got := matchPath(c.uri, c.res); got != c.want {
+			t.Errorf("%s: matchPath(%q) = %v, want %v", c.name, c.uri, got, c.want)
 		}
-	}
-	hpMatch := func(uri string) bool {
-		for _, r := range pm.honeypot {
-			if r.re.MatchString(uri) {
-				return true
-			}
-		}
-		return false
-	}
-	if !hpMatch("/trap") || hpMatch("/trap/x") {
-		t.Errorf("honeypot exact: /trap must match and /trap/x must not (forward-auth)")
 	}
 
 	// Serve-side protected mode and the honeypot action resolver.

@@ -69,7 +69,7 @@ func TestProtectedMatchPathDecodes(t *testing.T) {
 			t.Errorf("protectedMatchPath(%q) = %q, want %q", in, got, want)
 		}
 	}
-	n := faAdminCfg().Nginx
+	n := stockAdminCfg().Nginx
 	plain, escaped := protectedModeForOrig(n, "", "/unmask/admin/"), protectedModeForOrig(n, "", "/unm%61sk/admin/?x=1")
 	if !nginxconf.ModeEndsInCaptcha(plain) || escaped != plain {
 		t.Errorf("protected mode: %q for the path, %q for it escaped; want the same captcha-ending mode", plain, escaped)

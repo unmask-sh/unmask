@@ -527,8 +527,8 @@ func Candidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclus
 }
 
 func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) ([]Candidate, error) {
-	// ja4 / user_agent / payload_json are nullable (a forward-auth check writes
-	// no user agent, an old row no payload); MAX over an all-NULL group is NULL
+	// ja4 / user_agent / payload_json are nullable (a forward-auth check row
+	// has no user agent, an old row no payload); MAX over an all-NULL group is NULL
 	// and Scan into a string rejects it -- seen live on 2026-09-04.  COALESCE
 	// keeps the scan simple and is portable across both drivers.
 	// HAVING repeats the aggregate expressions instead of the aliases: sqlite

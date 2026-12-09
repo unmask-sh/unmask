@@ -43,7 +43,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/notice"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
 	"github.com/unmask-sh/unmask/admin/internal/privacypass"
-	"github.com/unmask-sh/unmask/admin/internal/ratelimit"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 	"github.com/unmask-sh/unmask/admin/internal/rulehits"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -236,7 +235,6 @@ type Handler struct {
 	Notifier      *notifier.Notifier    // optional, may be nil (notification URL unset)
 	Notices       *notice.Store         // optional, may be nil (no database): the admin's notification list
 	Mailer        *mail.Mailer          // optional, may be nil (SMTP unset).  Used by alert / password reset.
-	RateLimiter   *ratelimit.Limiter    // sliding-window counter for forward-auth mode.  nil disables counting.
 	CommunityBans *communitybans.Client // optional, may be nil.  Async submit to community feed on BAN + periodic pull.
 	IPRangeSync   *nginxconf.Sync       // optional, may be nil.  Subscribe loop that pulls bypass-IP prefixes from the hub.
 	BrowserSync   *browsermajors.Sync   // optional, may be nil.  Subscribe loop that pulls stale-browser baselines from the hub.
@@ -525,7 +523,7 @@ func (h *Handler) ServeBrandingLogo(w http.ResponseWriter, r *http.Request) {
 	// site picker opt-in) — same gate as the site-scoped challenge/verify.  An
 	// unauthorized caller, or the plain /branding/logo route, resolves the
 	// request host's branding as before.
-	site := siteFromRequest(r, cfg)
+	site := siteFromRequest(r)
 	if o, ok := h.testSiteOverride(r); ok {
 		site = o
 	}
@@ -738,7 +736,7 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 		if orig == "" {
 			orig = "/"
 		}
-		site := siteFromRequest(r, h.snapshotSettings())
+		site := siteFromRequest(r)
 		// Any matching deny zone short-circuits: zones now stack (a URI can sit
 		// under a challenge zone AND a deny cap at once), and a hard cap must
 		// win regardless of which counter nginx tripped first.
@@ -810,7 +808,7 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 	// than to a challenge for a page that is not there, and a fetch gets the
 	// JSON below as before.  A forced reason keeps its challenge.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		site := siteFromRequest(r, h.snapshotSettings())
+		site := siteFromRequest(r)
 		if h.bodyRebindEligible(r, site) {
 			if h.rebindBody(w, r, site) {
 				return
@@ -931,7 +929,7 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 	action := strings.TrimSpace(r.Header.Get("X-JA4-Action"))
 	ja4 := strings.TrimSpace(r.Header.Get("X-Client-JA4"))
 	// Verdict NAME is unmask-derived from the JA4 (display-only label; not read
-	// from the X-JA4-Verdict header) so the recorded name matches forward-auth.
+	// from the X-JA4-Verdict header), as on every other recorded event.
 	verdict := h.resolvedVerdictName(ja4)
 	if action == "" && ja4 != "" {
 		if _, a := matchJA4(ja4, h.cfg().Nginx); a != "" {
@@ -981,7 +979,7 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 
 	// Event recording so the dashboard funnel still counts this as a serve
 	// (= distinguishable via payload.non_html_client=1).
-	site := siteFromRequest(r, h.snapshotSettings())
+	site := siteFromRequest(r)
 	ip := clientIP(r)
 	if pkt := events.PackIP(ip); pkt != nil {
 		payload := map[string]any{
@@ -1107,7 +1105,7 @@ func (h *Handler) serveRateDeny(w http.ResponseWriter, r *http.Request, site, re
 // is no escape hatch, but a ban is persistent until the operator lifts it, so
 // the copy is "blocked" with no Retry-After / "try again" framing.
 func (h *Handler) ServeBanDeny(w http.ResponseWriter, r *http.Request) {
-	site := siteFromRequest(r, h.snapshotSettings())
+	site := siteFromRequest(r)
 	ja4 := strings.TrimSpace(r.Header.Get("X-Client-JA4"))
 	verdict := h.resolvedVerdictName(ja4) // unmask-derived (not the X-JA4-Verdict header)
 	// ref: support correlation id shown on the ban page + stored on the event.
@@ -1233,7 +1231,7 @@ func (h *Handler) axisDenyReason(r *http.Request, ja4, verdict string) (reason, 
 // same JSON form for non-navigations, no escape hatch.  A ban is the one axis
 // that always worked this way; this makes the rest of them mean it too.
 func (h *Handler) ServeAxisDeny(w http.ResponseWriter, r *http.Request) {
-	site := siteFromRequest(r, h.snapshotSettings())
+	site := siteFromRequest(r)
 	ja4 := strings.TrimSpace(r.Header.Get("X-Client-JA4"))
 	verdict := h.resolvedVerdictName(ja4)
 	ref := newRef()
@@ -1310,20 +1308,17 @@ func (h *Handler) ServeAxisDeny(w http.ResponseWriter, r *http.Request) {
 // dropped), which the guard rejects.  Display-only; the ban keeps enforcing
 // per-request while the daemon is up.  Empty when there is nothing safe to use.
 // protectedOrigURI recovers the URI a challenge is being served FOR, so the
-// serve can resolve the same protected-path rule the forward-auth check just
-// enforced.
+// serve can resolve the same protected-path rule nginx just enforced.
 //
 // It deliberately does NOT apply banProbedOrigPath's off-basePath guard.  That
 // guard exists so a direct hit on the challenge cannot masquerade as a probed
 // URL, but reusing it here dropped exactly the path the shipped "unmask itself"
 // preset is for: /unmask/admin/.  The two halves of one decision then
-// disagreed -- the check resolved the rule and demanded a CAPTCHA-grade pass
+// disagreed -- the gate resolved the rule and demanded a CAPTCHA-grade pass
 // for a captcha-ending mode, while the serve, blind to the URI, handed out
 // whatever the UA axis picked (a PoW-only screen on a stock install).  The
 // visitor solved it, was refused for holding the wrong grade, and was
-// challenged again, forever.  Observed on a production forward-auth node:
-// 103 serve/check pairs in 30 minutes for one operator trying to reach
-// their own admin.
+// challenged again, forever -- an operator locked out of their own admin.
 //
 // The unmask mount itself is still excluded -- a direct request to the
 // challenge / api / static endpoints must not resolve to a rule about itself
@@ -1336,9 +1331,9 @@ func protectedOrigURI(r *http.Request, basePath string) string {
 	return truncateAt(oru, 200)
 }
 
-// unmaskEndpoint says whether uri is one of unmask's own endpoints -- the ones
-// the forward-auth conf leaves auth_request off -- which can never be the page
-// a challenge is served for: a direct hit carries them in X-Original-URI.
+// unmaskEndpoint says whether uri is one of unmask's own endpoints, which can
+// never be the page a challenge is served for: a direct hit carries them in
+// X-Original-URI.
 func unmaskEndpoint(uri, basePath string) bool {
 	for _, self := range []string{"/challenge/", "/challenge.html", "/api/", "/static/", "/_deny"} {
 		if strings.HasPrefix(uri, basePath+self) {
@@ -1351,13 +1346,13 @@ func unmaskEndpoint(uri, basePath string) bool {
 // visitorOrigURI is the URI the visitor asked for: the page a challenge is
 // served in place of, and where a re-bound pass or a visitor the breaker lets
 // through is sent back to.  X-Original-URI comes first.  server.inc's proxy
-// -- and the forward-auth conf -- set it from $request_uri, the request line's
-// URI as the client sent it, which no internal redirect changes: when nginx
+// sets it from $request_uri, the request line's URI as the client sent it,
+// which no internal redirect changes: when nginx
 // routed the request here from a page (protect.inc's rewrite, the module's
 // redirect, a ban's rewrite, the rate route), it names that page byte for
 // byte.  On a direct hit it names this request itself or one of unmask's own
 // endpoints, and the _orig arg is read instead: a link the challenge page
-// built, the Apache snippet's redirect, a proxy that sets no such header.
+// built, a proxy that sets no such header.
 //
 // _orig used to come first, and both of nginx's writers garble it.  The
 // classic rewrite puts $request_uri there unescaped and nginx appends the
@@ -1414,56 +1409,6 @@ func protectedMatchPath(uri string) string {
 	return uri
 }
 
-// routedURI is uri as the web server routes it, for the patterns that are
-// held against the query as well (a rate zone's): the escapes of the path
-// decoded and its "." and ".." segments and doubled slashes resolved, the
-// query left behind it as sent.  "" when that is uri itself.
-func routedURI(uri string) string {
-	path, query, hasQuery := strings.Cut(uri, "?")
-	p, err := url.PathUnescape(path)
-	if err != nil {
-		p = path
-	}
-	if p = resolveDotSegments(p); p == path {
-		return ""
-	}
-	if hasQuery {
-		return p + "?" + query
-	}
-	return p
-}
-
-// resolveDotSegments is a decoded path as nginx's $uri has it: a doubled
-// slash is one, a "." segment is dropped and a ".." takes the segment ahead
-// of it, and the path keeps its trailing slash.  (nginx refuses a ".." that
-// climbs past the root; here it stays at the root.)
-func resolveDotSegments(p string) string {
-	if !strings.HasPrefix(p, "/") || (!strings.Contains(p, "//") && !strings.Contains(p, "/.")) {
-		return p
-	}
-	segs := strings.Split(p[1:], "/")
-	out := make([]string, 0, len(segs))
-	for i, seg := range segs {
-		last := i == len(segs)-1
-		switch seg {
-		case "", ".":
-			if last {
-				out = append(out, "")
-			}
-		case "..":
-			if len(out) > 0 {
-				out = out[:len(out)-1]
-			}
-			if last {
-				out = append(out, "")
-			}
-		default:
-			out = append(out, seg)
-		}
-	}
-	return "/" + strings.Join(out, "/")
-}
-
 func banProbedOrigPath(r *http.Request, basePath string) string {
 	oru := strings.TrimSpace(r.Header.Get("X-Original-URI"))
 	if strings.HasPrefix(oru, "/") && !strings.HasPrefix(oru, basePath+"/") {
@@ -1477,8 +1422,8 @@ func banProbedOrigPath(r *http.Request, basePath string) string {
 // scanning the enabled preset groups (honoring a preset-level mode override)
 // and then the per-site custom rows the same way the rendered $protected_mode
 // map does (case-insensitive, first match wins).  Returns "" when the URI hits
-// no protected rule.  Used on the forward-auth axis (a plain proxy with no
-// nginx maps): both to serve the right chain and to enforce the CAPTCHA grade.
+// no protected rule.  Used where the daemon has the URI but not nginx's map:
+// to serve the right chain and to decide the grade a pass needs.
 func protectedModeForOrig(n settings.Nginx, site, orig string) string {
 	if orig == "" {
 		return ""
@@ -1530,7 +1475,7 @@ func protectedModeForOrig(n settings.Nginx, site, orig string) string {
 // form here, where the "/_rl/" prefix is detected, the original URI restored,
 // and the request treated as rl=1.
 func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
-	site := siteFromRequest(r, h.snapshotSettings())
+	site := siteFromRequest(r)
 	// Explicit operator-side force (= /test/force-pow / /admin/test/force-*
 	// add ?_force=...) -- short-circuit the breaker's pass-through below so
 	// the operator can preview the challenge page while it is tripped.
@@ -1547,17 +1492,17 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	if forceQuery != "" && !h.isTestRoute(r) {
 		forceQuery = ""
 	}
-	// Monitor mode takes no part here.  Forward-auth answers pass at
-	// /api/check; the module path renders the mode into nginx, whose gate
-	// then never sends a watched site's visitor to this route.  An earlier
+	// Monitor mode takes no part here: the module path renders the mode into
+	// nginx, whose gate then never sends a watched site's visitor to this
+	// route.  An earlier
 	// design answered them here with a cookie-less redirect back to the page,
 	// which nginx -- judging by the cookie alone -- sent back again, forever.
 	action := strings.TrimSpace(r.Header.Get("X-JA4-Action"))
 	ja4 := strings.TrimSpace(r.Header.Get("X-Client-JA4"))
 	// Verdict NAME is unmask-derived from the JA4 (X-Client-JA4 = nginx's
 	// $effective_ja4), not read from the X-JA4-Verdict header: the name is a
-	// display-only label unmask owns, and deriving it keeps native + forward-auth
-	// identical (a clean JA4 -> "" -> rendered "ok" at display time).
+	// display-only label unmask owns (a clean JA4 -> "" -> rendered "ok" at
+	// display time).
 	verdict := h.resolvedVerdictName(ja4)
 	// Even without the X-JA4-Action header (nginx configs that don't pass it,
 	// such as GCP LB / legacy snippets), bot detection should still work —
@@ -1609,20 +1554,18 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		forceReason = "protected"
 		ppMode = m
 	}
-	// The forward-auth axis serves the challenge through a plain proxy -- no
-	// nginx $protected_mode map, so no X-Protected-Mode header.  Resolve the
-	// protected rule (and its per-path mode) from the URI the visitor
-	// originally tried: the _orig query (apache mode's lua redirect), else
-	// X-Original-URI (fa-nginx's internal rewrite keeps $request_uri = the
-	// protected URI).  Gated on forceReason=="none" so a honeypot / ban / JA4
-	// escalation keeps its own screen.
+	// No X-Protected-Mode header (nginx's $protected_mode map did not name
+	// this request): resolve the protected rule (and its per-path mode) from
+	// the URI the visitor originally tried, so the screen agrees with the
+	// rule nginx applies to that page.  Gated on forceReason=="none" so a
+	// honeypot / ban / JA4 escalation keeps its own screen.
 	if ppMode == "" && forceReason == "none" {
 		orig := visitorOrigURI(r, h.basePath())
 		if orig == "" {
 			orig = protectedOrigURI(r, h.basePath())
 		}
 		if m := protectedModeForOrig(h.cfg().Nginx,
-			siteFromRequest(r, h.snapshotSettings()), orig); m != "" {
+			siteFromRequest(r), orig); m != "" {
 			forceReason = "protected"
 			ppMode = m
 		}
@@ -1638,7 +1581,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	//
 	// Listed after protected so a feed hit is the story when both apply: it is
 	// the rarer and more actionable signal.  A deny action never arrives here
-	// (nginx / auth_check block the request outright), so this only ever picks
+	// (nginx blocks the request outright), so this only ever picks
 	// a challenge chain.
 	cbHitKind := ""
 	if h.CommunityBans != nil && h.cfg().CommunityBans.ApplyActive() {
@@ -1954,7 +1897,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	//      UA-blacklist match) uses challenge_targets.default_action, with a
 	//      fall-back to the rate-limit default so existing installs that
 	//      don't yet have default_action set continue to behave as before.
-	//   3) ?chm= explicit override from the auth_request wrapper.
+	//   3) ?chm= from a wrapper's internal route.
 	//   4) ?_force= debug override (via /unmask/force-pow / -captcha).
 	// The over-block breaker's pass-through (over_block_breaker.auto_passthrough,
 	// while tripped): short-circuit the challenge, issue a signed _bv and bounce
@@ -2025,9 +1968,9 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	//
 	// This is the ONE value a site preview must NOT override.  The _bv this
 	// page yields is verified AFTER the post-solve redirect, by the physical
-	// host's native module (or forward-auth check) — which resolve the HOST's
-	// difficulty; neither knows the previewed site (the redirect lands on the
-	// host's own path, not the site-scoped one).  A previewed site whose
+	// host's native module — which resolves the HOST's difficulty and does not
+	// know the previewed site (the redirect lands on the host's own path, not
+	// the site-scoped one).  A previewed site whose
 	// difficulty differs (typically lower) produced a PoW the physical verifier
 	// rejected, so the visitor looped forever.  Branding / theme / CAPTCHA
 	// provider stay overridden — the CAPTCHA path is verified by this daemon,
@@ -2121,9 +2064,6 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// so only a GET may take it -- a POST entry would ask to resend the form --
 	// and only a page whose original the server knows: the module routes all
 	// name one (_orig, the rate route, the probed URL of a challenge ban).
-	// Forward-auth is frozen and stays out without a branch of its own: nginx
-	// forward-auth serves the page with no original, and Apache's redirects
-	// the visitor to /unmask/challenge/, which never steps back.
 	if r.Method == http.MethodGet && origPath != "" {
 		body = bytes.ReplaceAll(body, []byte(stepBackPlaceholder), []byte(`/*__STEP_BACK__*/1`))
 	}
@@ -2524,7 +2464,7 @@ func (h *Handler) ForcePoWThenCaptcha(w http.ResponseWriter, r *http.Request) {
 // dashboard funnel is not polluted.
 func (h *Handler) PreviewRateDeny(w http.ResponseWriter, r *http.Request) {
 	cfg := h.cfg()
-	br := cfg.Branding.Resolve(siteFromRequest(r, h.snapshotSettings()))
+	br := cfg.Branding.Resolve(siteFromRequest(r))
 	q := r.URL.Query()
 	isBan := strings.TrimSpace(q.Get("kind")) == "ban"
 	// Defaults come from the per-kind config -- the ban deny and the rate-limit
@@ -2604,7 +2544,7 @@ func (h *Handler) PreviewRateDeny(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) PublicTestGate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := h.snapshotSettings()
-		ch := cfg.Challenge.Resolve(siteFromRequest(r, cfg))
+		ch := cfg.Challenge.Resolve(siteFromRequest(r))
 		if !ch.IsPublicTestPages() {
 			http.NotFound(w, r)
 			return
@@ -2663,7 +2603,7 @@ func (h *Handler) testSiteOverride(r *http.Request) (string, bool) {
 		return s, true
 	}
 	cfg := h.snapshotSettings()
-	ch := cfg.Challenge.Resolve(siteFromRequest(r, cfg))
+	ch := cfg.Challenge.Resolve(siteFromRequest(r))
 	if ch.IsPublicTestPages() && ch.IsPublicTestPagesSitePicker() {
 		return s, true
 	}
@@ -2718,7 +2658,7 @@ func (h *Handler) testSiteConfigJSON() string {
 func (h *Handler) testSitePickerHTML(r *http.Request) string {
 	cfg := h.snapshotSettings()
 	if !strings.Contains(r.URL.Path, "/admin/test") {
-		ch := cfg.Challenge.Resolve(siteFromRequest(r, cfg))
+		ch := cfg.Challenge.Resolve(siteFromRequest(r))
 		if !ch.IsPublicTestPages() || !ch.IsPublicTestPagesSitePicker() {
 			return ""
 		}
@@ -3087,8 +3027,7 @@ func (h *Handler) ServePopoverPinCSS(w http.ResponseWriter, r *http.Request) {
 // steps through on its way back to the entry the visitor arrived on
 // (challenge.js returnToArrival), so the browser fetches that entry again with
 // its original referrer.  Under /static/ because every install already routes
-// it to the daemon without the challenge gate: native's /unmask/ catch-all,
-// and the forward-auth confs, which leave auth_request off /static/.
+// it to the daemon without the challenge gate (the /unmask/ catch-all).
 // no-store: the page decides from the tab's state each time it loads.
 func (h *Handler) ServeBackRelay(w http.ResponseWriter, r *http.Request) {
 	b, err := assets.Static.ReadFile("static/back.html")
@@ -3238,7 +3177,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	bindKey := bindKeyFor(r) // what the issued _bv is bound to: the address, or a relay's range
 	host := requestHost(r)   // binds the issued _bv to this vhost
 	reqJA4 := safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))
-	site := siteFromRequest(r, *h.cfg())
+	site := siteFromRequest(r)
 	// A per-address budget, the question's (CaptchaNew): an address answers
 	// this many times in five minutes, whichever path.  Every other endpoint
 	// the page talks to had one; this one, where a fabricated signal is
@@ -3508,7 +3447,7 @@ func (h *Handler) CaptchaNew(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 		return
 	}
-	site := siteFromRequest(r, h.snapshotSettings())
+	site := siteFromRequest(r)
 	limit := h.cfg().Challenge.Resolve(site).DebugRateLimitPer5Min
 	if !h.passTrace.takeQuiet("captcha-new|"+limitAddr(clientIP(r)), limit, time.Now()) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
@@ -3564,7 +3503,7 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 	if !pagePOST(w, r) {
 		return
 	}
-	site := siteFromRequest(r, h.snapshotSettings())
+	site := siteFromRequest(r)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16*1024))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0})
@@ -3800,8 +3739,7 @@ func clientIP(r *http.Request) string {
 // for a client inside one, empty for everyone else) or, without one, the
 // client address.  Reading the key off the request rather than deriving it
 // here keeps the issuer and the plugin's verifier on the same value whatever
-// the render / reload state; a forward-auth install never sends it and keeps
-// binding to the address.
+// the render / reload state.
 func bindKeyFor(r *http.Request) string {
 	if v := strings.TrimSpace(r.Header.Get("X-Unmask-Bind-Key")); v != "" {
 		return v
@@ -3810,10 +3748,10 @@ func bindKeyFor(r *http.Request) string {
 }
 
 // requestHost returns the lowercased, port-stripped host the client requested.
-// It binds the _bv cookie to a vhost: the issuer (here) and both verifiers (the
-// Go /api/check + the C plugin via nginx $host) must compute the SAME value, so
-// a cookie minted on site A can't pass on site B.  Uses the proxy-forced
-// X-Original-Host (native + forward-auth both set it from $host), falling back
+// It binds the _bv cookie to a vhost: the issuer (here) and the verifier (the
+// C plugin via nginx $host) must compute the SAME value, so a cookie minted on
+// site A can't pass on site B.  Uses the proxy-forced X-Original-Host
+// (server.inc sets it from $host), falling back
 // to X-Forwarded-Host / r.Host.  Lowercased + port-stripped to match nginx
 // $host, which the C plugin folds into its CAPTCHA HMAC / PoW seed.
 //
@@ -4056,14 +3994,3 @@ func MethodOnly(method string, h http.HandlerFunc) http.HandlerFunc {
 		h(w, r)
 	}
 }
-
-// resolveJA4Action resolves what a JA4 verdict of action="bot" actually runs:
-// the tab default, then a per-preset override, then a per-row one, each winning
-// over the last.  Returns "" when the operator configured nothing, leaving the
-// caller's own base in place.
-//
-// THE single resolver for this axis.  It used to live inline in ServeChallenge
-// while the forward-auth wire had no resolution at all -- ja4Decide hardcoded
-// captcha_only and never saw settings -- so every JA4 action the operator
-// picked (including deny) applied on native and silently did nothing behind a
-// load balancer.  Both wires call this now.

@@ -3,9 +3,9 @@
 // net/http only recovers a panic that happens in the request handler's OWN
 // goroutine.  A panic in any goroutine the handler spawns -- or in a background
 // worker (the hourly aggregate, the events flusher, the nginxlog reader, the
-// dashboard card fan-out) -- crashes the whole process.  For a forward-auth
-// daemon that gates every request on the site, one stray panic from a bad DB
-// row or a malformed log line takes the entire site's bot protection down.
+// dashboard card fan-out) -- crashes the whole process, so one stray panic
+// from a bad DB row or a malformed log line takes the challenge pages and the
+// pass issuing down with it.
 //
 // Wrap every goroutine so a single bad input can't kill the daemon.
 package safe

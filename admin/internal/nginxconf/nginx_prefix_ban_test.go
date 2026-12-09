@@ -18,8 +18,8 @@ import (
 // clients.  The daemon answers from its picture of the list (ban.mirror: the
 // narrowest prefix an address lies in decides, and a v4-mapped address is the
 // IPv4 address it carries); the module has to give the same answer, because
-// the daemon's is what the admin shows and what forward-auth enforces, and
-// the module's is what nginx does.
+// the daemon's is what the admin shows, and the module's is what nginx
+// does.
 //
 // Two ways it did not.  The file is sorted by key as text, so "10.0.0.0/8|"
 // comes ahead of "10.1.0.0/16|", and the module returned the first row an

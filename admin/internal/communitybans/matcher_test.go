@@ -96,8 +96,8 @@ func TestLoadMatcherMissingFilesIsEmpty(t *testing.T) {
 }
 
 // A nil matcher is the un-configured install (no client wired).  It must read
-// as "nothing on the feed", never panic -- the forward-auth request path calls
-// it on every request.
+// as "nothing on the feed", never panic -- the challenge serve calls it on
+// every serve.
 func TestNilMatcherNeverHits(t *testing.T) {
 	var m *Matcher
 	if _, ok := m.Hit("203.0.113.9", "t13d"); ok {

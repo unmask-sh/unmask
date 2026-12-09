@@ -46,26 +46,8 @@ func TestLiveHitPerLine(t *testing.T) {
 	}
 }
 
-// Forward-auth has no access-log line: the exported Bump entry points feed
-// the strip with what each one knows, and a line never counts twice.
-func TestLiveBumpForwardAuth(t *testing.T) {
-	r := Start("", nil)
-	c := live.New()
-	r.SetLive(c)
-	// Bump returns before counting when there is no database (the minute
-	// buckets need one), so forward-auth's strip needs the database too; the
-	// exported kinds-only paths do not.
-	r.BumpBypass("default")
-	r.BumpCrawlerPass("default")
-	sn := c.Snapshot(time.Now())
-	if sn.Last[live.Bypass] != 1 || sn.Last[live.Crawler] != 1 || sn.Last[live.Requests] != 0 {
-		t.Errorf("bypass=%d crawler=%d requests=%d, want 1/1/0", sn.Last[live.Bypass], sn.Last[live.Crawler], sn.Last[live.Requests])
-	}
-}
-
 func TestLiveUnsetIsFree(t *testing.T) {
 	r := Start("", nil)
 	// No counter attached: a line must not panic or allocate a strip.
 	r.onLine("1751400000.1 site=a kind= fc=0 hp=0 ip=203.0.113.1 ja4=- hpuri= bp=0 scheme=https ua=x")
-	r.BumpBypass("a")
 }

@@ -84,7 +84,7 @@ func ensureMapPlaceholders(dir string) {
 //	community-bans-ip.map     ← match=ip_only : `"<ip>"       1;`
 //
 // nginx includes them via map ${key} ${var} { default 0; include ...; } to
-// drive the hit check, and the forward-auth matcher loads the same files.
+// drive the hit check, and the daemon's Matcher loads the same files.
 //
 // Only promoted entries go in: the hub decides what is enforced, and the rest
 // of the feed is listed for browsing.  An entry without the flag -- whatever

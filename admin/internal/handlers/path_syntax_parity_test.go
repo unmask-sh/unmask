@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -18,12 +17,11 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// Path lists must read the same on both wires.  The nginx render says which
-// case rule a list follows -- "~" is case-sensitive, "~*" is not -- and this
-// pins the forward-auth matchers to the same answer.  They diverged once:
-// forward-auth folded "(?i)" into the PASS lists (bypass / geo-exempt /
-// asn-exempt) while native rendered them with "~", so /STATIC/ skipped
-// enforcement on one wire and took it on the other.
+// Path lists must read the same in nginx and in the daemon.  The nginx render
+// says which case rule a list follows -- "~" is case-sensitive, "~*" is not --
+// and this pins the daemon's readers of the same lists to the same answer:
+// the per-axis exempt matchers, the serve-side protected-mode lookup and the
+// honeypot rule resolver.
 func TestPathMatcherCaseParityWithNativeRender(t *testing.T) {
 	h := newTestHandler(t)
 	s := h.snapshotSettings()
@@ -34,7 +32,6 @@ func TestPathMatcherCaseParityWithNativeRender(t *testing.T) {
 	}
 	s.Nginx.OutputDir = dir
 	s.Nginx.ConfPath = conf
-	s.Nginx.BypassPaths.Paths = []settings.BypassPath{{Path: "^/static/"}}
 	s.Nginx.Geo.ExemptPaths = []settings.BypassPath{{Path: "^/feed"}}
 	s.Nginx.Asn.ExemptPaths = []settings.BypassPath{{Path: "^/rss"}}
 	s.Nginx.ProtectedPaths.Paths = []settings.ProtectedPath{{Path: "^/wp-admin/", Mode: nginxconf.ProtectedModeCaptcha}}
@@ -63,41 +60,22 @@ func TestPathMatcherCaseParityWithNativeRender(t *testing.T) {
 	}
 
 	pm := h.bypassMatchers(h.cfg(), "")
-	matchesUpper := func(res []*regexp.Regexp, upper string) bool {
-		for _, re := range res {
-			if re.MatchString(upper) {
-				return true
-			}
-		}
-		return false
-	}
-
+	_, hpUpper := nginxconf.ResolveHoneypotAction("/TRAP/x", "", s.Nginx)
 	for _, c := range []struct {
 		name    string
 		pattern string
 		upper   string
-		fa      bool
+		daemon  bool
 	}{
-		{"bypass", "^/static/", "/STATIC/x.js", matchesUpper(pm.bypass, "/STATIC/x.js")},
-		{"geo exempt", "^/feed", "/FEED", matchesUpper(pm.geoExempt, "/FEED")},
-		{"asn exempt", "^/rss", "/RSS", matchesUpper(pm.asnExempt, "/RSS")},
-		{"protected", "^/wp-admin/", "/WP-ADMIN/", matchesUpper(pm.protected, "/WP-ADMIN/")},
+		{"geo exempt", "^/feed", "/FEED", matchPath("/FEED", pm.geoExempt)},
+		{"asn exempt", "^/rss", "/RSS", matchPath("/RSS", pm.asnExempt)},
+		{"protected", "^/wp-admin/", "/WP-ADMIN/", protectedModeForOrig(s.Nginx, "", "/WP-ADMIN/") != ""},
+		{"honeypot", "^/trap/", "/TRAP/x", hpUpper},
 	} {
-		if want := nativeInsensitive(c.pattern); c.fa != want {
-			t.Errorf("%s: forward-auth matches %q = %v, but the native render is case-insensitive = %v",
-				c.name, c.upper, c.fa, want)
+		if want := nativeInsensitive(c.pattern); c.daemon != want {
+			t.Errorf("%s: the daemon matches %q = %v, but the native render is case-insensitive = %v",
+				c.name, c.upper, c.daemon, want)
 		}
-	}
-
-	// Honeypot carries its rules in a different shape; same assertion.
-	hpUpper := false
-	for _, r := range pm.honeypot {
-		if r.re.MatchString("/TRAP/x") {
-			hpUpper = true
-		}
-	}
-	if want := nativeInsensitive("^/trap/"); hpUpper != want {
-		t.Errorf("honeypot: forward-auth matches /TRAP/x = %v, native case-insensitive = %v", hpUpper, want)
 	}
 }
 
@@ -107,27 +85,15 @@ func TestPathMatcherCaseParityWithNativeRender(t *testing.T) {
 func TestPassListsAreCaseSensitiveBlockListsAreNot(t *testing.T) {
 	h := newTestHandler(t)
 	s := h.snapshotSettings()
-	s.Nginx.BypassPaths.Paths = []settings.BypassPath{{Path: "^/static/"}}
+	s.Nginx.Geo.ExemptPaths = []settings.BypassPath{{Path: "^/static/"}}
 	s.Nginx.ProtectedPaths.Paths = []settings.ProtectedPath{{Path: "^/wp-admin/", Mode: nginxconf.ProtectedModeCaptcha}}
 	h.SetSettings(s)
 	pm := h.bypassMatchers(h.cfg(), "")
 
-	passUpper := false
-	for _, re := range pm.bypass {
-		if re.MatchString("/STATIC/x.js") {
-			passUpper = true
-		}
-	}
-	if passUpper {
+	if matchPath("/STATIC/x.js", pm.geoExempt) {
 		t.Error("a pass list must not skip enforcement on a case variant it was never given")
 	}
-	blockUpper := false
-	for _, re := range pm.protected {
-		if re.MatchString("/WP-ADMIN/") {
-			blockUpper = true
-		}
-	}
-	if !blockUpper {
+	if protectedModeForOrig(h.cfg().Nginx, "", "/WP-ADMIN/") == "" {
 		t.Error("a block list must still catch the case variant")
 	}
 }

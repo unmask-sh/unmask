@@ -62,7 +62,7 @@ func TestUpgradeReviewApplyAdvancesReviewedVersion(t *testing.T) {
 	}
 
 	// The in-memory snapshot must be updated too, or the banner would persist and
-	// the forward-auth matcher would keep holding until a restart.
+	// the daemon's own matchers would keep holding until a restart.
 	if got := h.cfg().Nginx.EnforcementReviewedVersion; got != "v9.9.9" {
 		t.Errorf("in-memory reviewed version = %q, want v9.9.9 (SetSettings not called?)", got)
 	}

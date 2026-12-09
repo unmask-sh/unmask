@@ -11,12 +11,10 @@ import (
 )
 
 // TestAxisExemptPathMatchers pins the per-axis exempt paths (RSS/Atom feeds
-// etc.): each list compiles into its OWN matcher -- geo-exempt gates only
-// geoDecide, asn-exempt gates only asnDecide -- and neither lands in the full
-// bypass matcher.  The separation is the safety property: a feed exempted from
-// one network axis must NOT silently skip the other axis, and must NOT become
-// a full pass (which would skip honeypot + ja4 = attack surface).  Also pins
-// the per-site filter and the disabled-row skip.
+// etc.): each list compiles into its OWN matcher -- geo-exempt gates only the
+// country axis, asn-exempt only the ASN axis.  The separation is the safety
+// property: a feed exempted from one network axis must NOT silently skip the
+// other axis.  Also pins the per-site filter and the disabled-row skip.
 func TestAxisExemptPathMatchers(t *testing.T) {
 	h := newTestHandler(t)
 	h.updateSettingsInMemory(func(s *settings.Settings) {
@@ -27,9 +25,6 @@ func TestAxisExemptPathMatchers(t *testing.T) {
 		}
 		s.Nginx.Asn.ExemptPaths = []settings.BypassPath{
 			{Path: "^/rss"}, // global, asn axis only
-		}
-		s.Nginx.BypassPaths = settings.BypassPathsConfig{
-			Paths: []settings.BypassPath{{Path: "^/full-bypass"}},
 		}
 	})
 
@@ -54,14 +49,6 @@ func TestAxisExemptPathMatchers(t *testing.T) {
 	}
 	if matchPath("/gone", pm.geoExempt) {
 		t.Error("disabled row must not be compiled")
-	}
-	// Separation from full bypass: an axis-exempt feed must NOT land in the
-	// full bypass matcher (else it would skip ja4 / honeypot / rate too).
-	if matchPath("/feed.xml", pm.bypass) || matchPath("/rss.xml", pm.bypass) {
-		t.Error("axis-exempt paths must NOT be in the full bypass matcher")
-	}
-	if !matchPath("/full-bypass", pm.bypass) {
-		t.Error("/full-bypass belongs in the full bypass matcher")
 	}
 	// Per-site: on shop.example.com the /atom rule activates.
 	pmShop := h.bypassMatchers(h.cfg(), "shop.example.com")

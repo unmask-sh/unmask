@@ -51,7 +51,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
 	"github.com/unmask-sh/unmask/admin/internal/outbound"
 	"github.com/unmask-sh/unmask/admin/internal/privacypass"
-	"github.com/unmask-sh/unmask/admin/internal/ratelimit"
 	"github.com/unmask-sh/unmask/admin/internal/reexec"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
@@ -331,8 +330,8 @@ func cmdServe(args []string) error {
 	// the nginx RESTART the native module needs — every _bv the daemon issues is
 	// then rejected and visitors loop on the challenge.  This went unnoticed for
 	// hours on a production install once, so surface it loudly at startup; a
-	// deploy that forgot the restart is then obvious in the journal.  No-op in forward-auth mode
-	// (no rendered http.inc) and on a fresh install.
+	// deploy that forgot the restart is then obvious in the journal.  No-op
+	// with no rendered http.inc (a fresh install).
 	if nginxconf.BVSecretDesynced(s.Nginx.OutputDir, s.Secret.BVSecret) {
 		log.Printf("unmask: WARNING: bv_secret desync — rendered http.inc differs from the running config; the native plugin rejects every _bv and loops visitors on the challenge. Run `unmask render-nginx` and RESTART nginx (a reload won't reload the module).")
 	}
@@ -562,8 +561,7 @@ func cmdServe(args []string) error {
 		// it resolves the trap's per-preset action via h.SnapshotSettings (live
 		// settings) and h does not exist yet here.
 		// Never honeypot-ban a rescued search/AI crawler (a search crawler must
-		// never be blocked; mirrors
-		// the forward-auth search-bot veto-pass on the access-log ban path).
+		// never be blocked).
 		nlog.SetSearchBotCheck(classify.IsSearchAI)
 		// crawler funnel: classify each access-log UA into AI/crawler buckets.
 		nlog.SetCrawlerClassifier(classify.LookupTag)
@@ -614,10 +612,6 @@ func cmdServe(args []string) error {
 	})
 
 	log.Printf("host id: %s (recorded in the events.host column)", hostID)
-
-	limiter := ratelimit.New()
-	// GC stale entries (no hits in the last hour) every minute.  Prevents memory bloat.
-	workers.Go("limiter-purge", func(ctx context.Context) { runLimiterPurge(ctx, limiter) })
 
 	// The wait for the database of a set-up install that this start could
 	// not open (db_wait.go): retried until it answers, then the daemon
@@ -685,7 +679,6 @@ func cmdServe(args []string) error {
 		Notifier:      notifierInst,
 		Notices:       noticeStore,
 		Mailer:        mailerInst,
-		RateLimiter:   limiter,
 	}
 	// Publish the initial settings snapshot.  settingsPtr is unexported, so the
 	// daemon seeds it through the exported setter rather than a struct literal.
@@ -817,8 +810,8 @@ func cmdServe(args []string) error {
 		// per-preset / per-URL action so it is pinned onto the ban's action
 		// column.  This makes native honor the operator's per-preset choice (e.g.
 		// captcha_only on a high-risk trap) on every subsequent request via the
-		// ban-file "<key>|<source>|<action>" read, mirroring the forward-auth
-		// honeypotDecide path.  action="" = inherit Honeypot.DefaultAction.  Reads
+		// ban-file "<key>|<source>|<action>" read.  action="" = inherit
+		// Honeypot.DefaultAction.  Reads
 		// live settings (h.SnapshotSettings) so a UI action change applies without
 		// a restart.  Registered here (not beside the other nlog callbacks) so h
 		// exists; the reader takes no line before nlog.Receive() below, so
@@ -1072,9 +1065,8 @@ func cmdServe(args []string) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	// The daemon's own line per request (withAccessLog), unless the
-	// configuration turns it off: on a forward-auth install it is a line
-	// per request of the site, and a journal that rate-limits the daemon
-	// drops its warnings with them.
+	// configuration turns it off: a journal that rate-limits the daemon
+	// drops its warnings with a busy site's lines.
 	// Every route answers through withResponseGuard: a handler that panics
 	// is a 500, and so is a response header nginx's buffer could not hold.
 	// Inside the access log, so that line carries the status that went out.

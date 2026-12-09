@@ -260,8 +260,7 @@ type ChallengeValues struct {
 	// names the script's file (/unmask/static/challenge.<hash>.js, cached by
 	// the browser) and a serve to a client that runs no script is a fifth of
 	// the size; a browser that cannot load the file is given the page with
-	// the script inside, by itself.  Forward-auth and Apache installs serve
-	// the script inside the page whatever this says.
+	// the script inside, by itself.
 	ChallengeJSInline *bool `yaml:"challenge_js_inline,omitempty"`
 	// ChallengePageGzip: the daemon compresses the challenge page itself
 	// (gzip) for a client that reads it, when the request came through the
@@ -271,8 +270,7 @@ type ChallengeValues struct {
 	// went out at three times the size, mostly to clients that run no
 	// script.  Off, the page leaves the daemon as it is and nginx compresses
 	// it or not: the choice for an nginx that does it better (brotli), or
-	// that rewrites the page on its way out (sub_filter).  Forward-auth and
-	// Apache installs are sent the page uncompressed whatever this says.
+	// that rewrites the page on its way out (sub_filter).
 	ChallengePageGzip *bool `yaml:"challenge_page_gzip,omitempty"`
 	// PublicTestPages: /unmask/test/ + /unmask/test/{reset-cookie,force-pow,force-captcha}
 	// **publicly**. Default false (= 404). /unmask/admin/test/ is always
@@ -350,17 +348,14 @@ type ChallengeValues struct {
 	// deny, no ban.  For the observation phase after install, and the place
 	// to retreat to when a rule looks wrong.
 	//
-	//   - forward-auth mode: /api/check answers pass where it would have
-	//     answered challenge / block, and the event keeps the verdict
-	//     (observe_only=1, would_be_action).  Immediate.
-	//   - module (native) mode: rendered into nginx -- protect.inc's gate, the
-	//     rate zone keys and server.inc's deny / ban rewrites read
-	//     $unmask_observe, and the access log carries ob=1 so the aggregator
-	//     files the request under its own kind (observe_pass).  Takes effect
-	//     at render-nginx + reload, like every other map.  The daemon's
-	//     challenge route takes no part: an earlier design answered it with a
-	//     cookie-less redirect back to the page, which nginx -- judging by the
-	//     cookie alone -- sent back again, forever (fixed in 0.1.51).
+	// Rendered into nginx: protect.inc's gate, the rate zone keys and
+	// server.inc's deny / ban rewrites read $unmask_observe, and the access
+	// log carries ob=1 so the aggregator files the request under its own kind
+	// (observe_pass).  Takes effect at render-nginx + reload, like every
+	// other map.  The daemon's challenge route takes no part: an earlier
+	// design answered it with a cookie-less redirect back to the page, which
+	// nginx -- judging by the cookie alone -- sent back again, forever (fixed
+	// in 0.1.51).
 	//
 	// Resolved per site (Resolve); the operating-mode tab sets the default.
 	ObserveOnly *bool `yaml:"observe_only,omitempty"`
@@ -777,9 +772,7 @@ type Server struct {
 	// its own log (the journal): method, path, status, duration.  Unset or
 	// "on": every request (the default).  "off": none.  nginx's access log
 	// is the record of the traffic; the daemon's line is its own account,
-	// worth having when the two disagree -- and on a forward-auth install
-	// it is a line per request of the site, which a journal that
-	// rate-limits the daemon drops together with its warnings.
+	// worth having when the two disagree.
 	AccessLog string `yaml:"access_log,omitempty"`
 }
 
@@ -1141,27 +1134,6 @@ type Nginx struct {
 	// Validated by ParseAdminPublicURL.
 	AdminPublicURL string `yaml:"admin_public_url,omitempty"`
 
-	// TrustForwardedSite: in forward-auth mode the admin can derive the site
-	// (= which vhost's policy applies) from an X-Unmask-Site header the proxy
-	// sets, but nginx's default proxy_pass_request_headers forwards a
-	// CLIENT-supplied value of the same name, and the admin cannot tell an
-	// operator-set header from a client-forwarded one (both arrive from the
-	// trusted loopback peer).  So it is NOT trusted by default: a client could
-	// otherwise spoof X-Unmask-Site to select a weaker site's policy (=
-	// observe_only bypass).  Default (false): the site is derived from the
-	// proxy-forced X-Original-Host.  Set true ONLY when your proxy explicitly
-	// OVERWRITES the header (= `proxy_set_header X-Unmask-Site $unmask_site;` so
-	// a client value can't reach here).
-	//
-	// The forwarded JA4 (X-Client-JA4) has NO equivalent toggle: it is gated in
-	// nginx by the rendered forward-auth-lbtrust.conf, which forwards the real
-	// client JA4 only when the connection's original peer is inside a trusted LB
-	// range (= TrustedLBPresets / TrustedLBExtra), and "" otherwise.  So a
-	// non-LB peer's JA4 is dropped at the edge and never reaches the daemon --
-	// trusted_lb_* is the single source of truth for both native and
-	// forward-auth JA4 trust.
-	TrustForwardedSite bool `yaml:"trust_forwarded_site,omitempty"`
-
 	// Preset IDs of trusted LBs. Default is empty (= all disabled, secure default).
 	// Pick IDs from the presets in nginxconf/lb_iprange.go to enable. Example:
 	//   trusted_lb_presets: [gcp]
@@ -1214,8 +1186,7 @@ type Nginx struct {
 	// CustomRules: the operator's own rules, each a conjunction of
 	// conditions over the request (addresses, fingerprints, countries,
 	// networks, user agent, path, host) with one action.  Tried in order;
-	// the first that holds decides.  Native nginx only: rendered as maps,
-	// never evaluated by forward-auth (frozen).
+	// the first that holds decides.  Rendered as nginx maps.
 	CustomRules   []CustomRule        `yaml:"custom_rules,omitempty"`
 	CrawlerVerify CrawlerVerifyConfig `yaml:"crawler_verify,omitempty"`
 
@@ -1253,7 +1224,7 @@ type Nginx struct {
 	// growing set of AI agents), so they stay hidden in the UI and inert until
 	// an operator opts in.  Off by default.  When off, WebBotAuthActive /
 	// PrivacyPassActive are false regardless of the per-feature Enabled flags,
-	// so neither the nginx gates nor the auth_check veto-pass axes activate --
+	// so neither the nginx detours nor the credential check act on them --
 	// "off" means off, not just hidden.
 	AdvancedEnabled bool              `yaml:"advanced_enabled,omitempty"`
 	WebBotAuth      WebBotAuthConfig  `yaml:"web_bot_auth,omitempty"`
@@ -1262,7 +1233,7 @@ type Nginx struct {
 
 // WebBotAuthActive reports whether Web Bot Auth signature verification should
 // run: the advanced master switch AND the feature's own enable flag.  The
-// nginx render + the auth_check veto-pass axis both gate on this, so flipping
+// nginx render + the credential check both gate on this, so flipping
 // AdvancedEnabled off disables the feature everywhere without touching the
 // per-feature config (which is preserved for when it is re-enabled).
 func (n Nginx) WebBotAuthActive() bool { return n.AdvancedEnabled && n.WebBotAuth.Enabled }
@@ -1275,10 +1246,10 @@ func (n Nginx) PrivacyPassActive() bool { return n.AdvancedEnabled && n.PrivacyP
 // WebBotAuthConfig: Web Bot Auth (= RFC 9421 HTTP Message Signatures
 // applied to bot traffic, draft-meunier-web-bot-auth-architecture).
 //
-// When Enabled, the AuthCheck handler verifies any incoming Signature /
-// Signature-Input / Signature-Agent header chain.  A valid signature with
-// the "web-bot-auth" tag yields verdict=signed_agent + action=ok, so the
-// request joins the search-bot rescue path instead of the challenge flow.
+// When Enabled, the credential check (/api/check, which the module's detour
+// asks) verifies any incoming Signature / Signature-Input / Signature-Agent
+// header chain.  A valid signature with the "web-bot-auth" tag passes the
+// request instead of the challenge flow.
 //
 // AllowedOperators is an allowlist of agent URL hosts (e.g. "openai.com").
 // An empty list is fail-closed -- no signed agent passes (see
@@ -1360,12 +1331,13 @@ var WebBotAuthOperatorPresets = []OperatorPreset{
 }
 
 // PrivacyPassConfig: Privacy Pass / Private Access Token acceptance (RFC 9577
-// HTTP authentication scheme + RFC 9578 issuance).  When Enabled, the AuthCheck
-// handler verifies an incoming "Authorization: PrivateToken" header against the
-// configured trusted issuers; a valid, origin-bound token yields
-// verdict=privacy_pass + action=pass, so an attested real client (e.g. an Apple
-// device presenting a Private Access Token) skips the challenge.  Requests
-// without a PrivateToken Authorization header are unaffected.
+// HTTP authentication scheme + RFC 9578 issuance).  When Enabled, the
+// credential check (/api/check, which the module's detour asks) verifies an
+// incoming "Authorization: PrivateToken" header against the configured trusted
+// issuers; a valid, origin-bound token passes the request, so an attested real
+// client (e.g. an Apple device presenting a Private Access Token) skips the
+// challenge.  Requests without a PrivateToken Authorization header are
+// unaffected.
 //
 // Only the publicly verifiable token type 0x0002 (Blind RSA) is supported: the
 // origin checks the issuer's RSASSA-PSS signature with the issuer's public key,
@@ -1534,16 +1506,13 @@ func (b BansConfig) ResolveAction(source, honeypotDefault string) string {
 	return RateChallengeDeny
 }
 
-// GeoConfig: country-based decision axis, applied in both forward-auth mode
-// (= admin /authcheck does the lookup live) and native nginx-plugin mode
-// (= render-time mmdb walk emits a `geo $remote_addr $unmask_country` block
-// into http.inc).  Either way the plugin / module itself does not link
-// libmaxminddb — admin is the only consumer of the mmdb file.
+// GeoConfig: country-based decision axis.  A render-time mmdb walk emits a
+// `geo $remote_addr $unmask_country` block into http.inc, so the module
+// itself does not link libmaxminddb — admin is the only consumer of the mmdb
+// file.
 //
-// Requires IPGeo.MMDBPath to be configured (= mmdb loaded at startup for
-// forward-auth mode, walked at render time for native mode).  Rule / mmdb
-// changes take effect after `unmask render-nginx && nginx -s reload`
-// in native mode; forward-auth mode reloads the mmdb on settings save.
+// Requires IPGeo.MMDBPath to be configured (= walked at render time).  Rule /
+// mmdb changes take effect after `unmask render-nginx && nginx -s reload`.
 //
 // Model: one rule per country.  Default action for unmatched countries (= the
 // long-tail of the world) is `DefaultAction`.  Each rule may also opt the
@@ -2004,7 +1973,7 @@ func (g GeoConfig) LookupRule(country string) *GeoRule {
 // untouched.
 //
 // Requires IPGeo.MMDBASNPath (= the ASN mmdb).  Without it the axis is inert
-// (forward-auth: LookupInfo returns ASN 0; native: no CIDRs are emitted), so
+// (no CIDRs are emitted), so
 // an install that configured only the country db never fires ASN rules -- a
 // warning is surfaced in `unmask doctor` and the settings UI.
 //
@@ -2140,8 +2109,8 @@ func (a AsnConfig) ResolvedDefaultRuleAction() string {
 // matches (= this axis stays silent, other axes decide).  Precedence: an
 // exact-ASN custom rule wins over an org match (custom or provider), because
 // it is the more specific target; among matches the strongest is not chosen
-// here — the caller (asnDecide) already runs max-severity across axes, and
-// within the ASN axis a single winning action is enough.  The resolved action
+// here — axes compose by max-severity elsewhere, and within the ASN axis a
+// single winning action is enough.  The resolved action
 // resolves "" -> DefaultAction.
 func (a AsnConfig) ResolveAction(asn uint, org string) (action string, matched bool) {
 	action, _, matched = a.ResolveRule(asn, org)
@@ -2670,14 +2639,12 @@ type HoneypotConfig struct {
 	// BanFilePath: output path for the ban list (= honeypot / manual / all
 	// sources).  Install-wide; default /var/lib/unmask/nginx/banned.txt
 	// because the file is admin-rendered state, not a user-edited config
-	// (= FHS: /etc/ is for hand-edited files only).  Only the native mode
-	// reads this -- forward-auth checks the DB directly.
+	// (= FHS: /etc/ is for hand-edited files only).  The module reads it.
 	BanFilePath string `yaml:"ban_file_path,omitempty"`
 	// DefaultAction: chain to run when a honeypot trip results in a
 	// challenge (= chMode used by challenge.html JS).  Empty = the install's
 	// default chain (RateLimit.Default.ResolvedChallengeMode), which is where
 	// the native serve starts; Settings.HoneypotDefaultChain resolves it.
-	// (The forward-auth decision still pins pow_then_captcha there.)
 	DefaultAction string `yaml:"default_action,omitempty"`
 	// PresetAction: per-preset action override (preset ID → mode).
 	// Path-level resolution (= which preset was tripped) is wired up in a
@@ -2893,7 +2860,8 @@ type TrustedLBExtra struct {
 	CIDRs  []string `yaml:"cidrs"`
 	Header string   `yaml:"header,omitempty"`
 	// Disabled: row kept in the yml but excluded from the trusted set (=
-	// render, forward-auth gate and the settings preview all skip it).
+	// the render, the daemon's trusted proxies and the settings preview all
+	// skip it).
 	Disabled bool `yaml:"disabled,omitempty"`
 }
 
@@ -3004,8 +2972,8 @@ type RebindConfig struct {
 	// Disabled turns silent rebind OFF.  Zero value = false = rebind runs out of
 	// the box (on unless the operator explicitly opts out).
 	Disabled bool `yaml:"disabled,omitempty"`
-	// AllowNoJA4 permits rebind even when no JA4 is available (a pure forward-auth
-	// deployment that doesn't forward X-Client-JA4): the JA4 match degenerates to
+	// AllowNoJA4 permits rebind even when no JA4 is available (a front that
+	// doesn't forward X-Client-JA4): the JA4 match degenerates to
 	// empty==empty, leaving rebind to lean on the ASN veto + cap alone.  Default
 	// false = refuse rebind without a JA4 (safe side).
 	AllowNoJA4 bool `yaml:"allow_no_ja4,omitempty"`
@@ -3126,9 +3094,9 @@ type GlobalConfig struct {
 	KnownBrowserAction string `yaml:"known_browser_action,omitempty"`
 	// UnknownUAAction: chain for no-match requests whose UA is NOT a known
 	// browser (= curl / library / empty / oddball).  Default (unset) ==
-	// pow_only: defaults() deliberately leaves this empty and uaDecide maps
-	// empty -> RateChallengePoWOnly, so non-browser clients are PoW-challenged
-	// out of the box (a JS PoW that scripts can't solve).  Set "pass" to let
+	// pow_only: defaults() deliberately leaves this empty and the render and
+	// the serve map empty -> RateChallengePoWOnly, so non-browser clients are
+	// PoW-challenged out of the box (a JS PoW that scripts can't solve).  Set "pass" to let
 	// them through, or captcha_only / deny to gate harder.
 	UnknownUAAction string `yaml:"unknown_ua_action,omitempty"`
 
@@ -3902,9 +3870,8 @@ const DefaultCommunityBansAction = RateChallengePoWThenCaptcha
 // ResolvedAction returns the effective action for a feed hit: the operator's
 // pick when it is a valid chain mode, else DefaultCommunityBansAction.
 //
-// This is the single resolver both enforcement wires call -- render.go bakes
-// it into the nginx conf for the native path, and the forward-auth decision /
-// ServeChallenge read it live -- so the two can never disagree about what a
+// This is the single resolver -- render.go bakes it into the nginx conf, and
+// ServeChallenge reads it live -- so the two can never disagree about what a
 // hit costs the visitor.
 func (c CommunityBans) ResolvedAction() string {
 	a := strings.TrimSpace(c.Action)
@@ -4105,13 +4072,9 @@ func ExpandHostPlaceholder(s, hostID string) string {
 
 // RateLimitConfig: rate-limit settings. Introduced in v0.1 (= 2026-05-10).
 //
-// Behavior:
-//   - native mode: nginx-rendered.conf auto-renders `limit_req_zone` +
-//     `limit_req` in server { } + `error_page 429 = @unmask_rate_challenge;`.
-//     Users just paste the unmask block into server { } and rate-limit is wired up.
-//   - auth_request / forward-auth mode: counted by the admin's sliding-window
-//     counter (= internal/ratelimit). Works with any httpd
-//     (nginx / Apache).
+// Behavior: the render emits `limit_req_zone` + `limit_req` in server { } +
+// `error_page 429 = @unmask_rate_challenge;`.  Users just paste the unmask
+// block into server { } and rate-limit is wired up.
 //
 // Zone resolution order:
 //  1. Scan Zones in index order. Adopt the first zone whose PathPatterns
@@ -4244,10 +4207,9 @@ type RateLimitValues struct {
 	// Name: nginx `limit_req_zone` zone name (alnum + "_").  Default may be
 	// empty; render falls back to "unmask_rate".
 	Name string `yaml:"name,omitempty"`
-	// RequestsPerMin / Burst / WindowSec: the actual rate-limit triple.
+	// RequestsPerMin / Burst: the actual rate-limit pair.
 	RequestsPerMin int `yaml:"requests_per_min"`
 	Burst          int `yaml:"burst"`
-	WindowSec      int `yaml:"window_sec,omitempty"`
 	// ChallengeMode: behaviour for clients over the threshold.  Empty -> the
 	// "pow_then_captcha" recommended chain.
 	ChallengeMode string `yaml:"challenge_mode,omitempty"`
@@ -4269,14 +4231,6 @@ func (c RateLimitConfig) ResolveZones(site string) []RateZone {
 	return out
 }
 
-// ResolvedWindowSec: 0 -> 60 (= 1-minute window default).
-func (v RateLimitValues) ResolvedWindowSec() int {
-	if v.WindowSec <= 0 {
-		return 60
-	}
-	return v.WindowSec
-}
-
 // ResolvedChallengeMode: empty / invalid -> pow_then_captcha.
 func (v RateLimitValues) ResolvedChallengeMode() string {
 	if !IsValidRateChallengeMode(v.ChallengeMode) {
@@ -4292,7 +4246,6 @@ type AxisLimitConfig struct {
 	Enabled        bool   `yaml:"enabled,omitempty"`
 	RequestsPerMin int    `yaml:"requests_per_min,omitempty"`
 	Burst          int    `yaml:"burst,omitempty"`
-	WindowSec      int    `yaml:"window_sec,omitempty"`
 	ChallengeMode  string `yaml:"challenge_mode,omitempty"` // empty = inherit the primary row's mode
 }
 
@@ -4574,8 +4527,6 @@ func AxisSeedBurst(kind string) int {
 	return 50
 }
 
-const AxisSeedWindowSec = 60
-
 // AxisRow: one row of the default card's axis table, resolved from the
 // legacy (Key + Default) representation plus the per-axis structs.  Display
 // fields (Label / Field) ride along for the template.
@@ -4588,7 +4539,6 @@ type AxisRow struct {
 	On             bool
 	RequestsPerMin int
 	Burst          int
-	WindowSec      int
 	ChallengeMode  string
 }
 
@@ -4610,7 +4560,6 @@ func (rl RateLimitConfig) DefaultAxisRows() []AxisRow {
 	r.On = true
 	r.RequestsPerMin = rl.Default.RequestsPerMin
 	r.Burst = rl.Default.Burst
-	r.WindowSec = rl.Default.WindowSec
 	r.ChallengeMode = rl.Default.ChallengeMode
 	for kind, st := range map[string]AxisLimitConfig{
 		RateLimitKeyIP:       rl.IPLimit,
@@ -4624,7 +4573,6 @@ func (rl RateLimitConfig) DefaultAxisRows() []AxisRow {
 		r.On = st.Enabled
 		r.RequestsPerMin = st.RequestsPerMin
 		r.Burst = st.Burst
-		r.WindowSec = st.WindowSec
 		r.ChallengeMode = st.ChallengeMode
 	}
 	anyOn := false
@@ -4686,8 +4634,8 @@ func (rl RateLimitConfig) ZoneKeyResolved(z RateZone) string {
 	return rl.ResolvedKey()
 }
 
-// ResolvedRateZone: one enforcement row for a request as the forward-auth
-// counter sees it -- the zone's values plus its resolved counter-key kind.
+// ResolvedRateZone: one enforcement row for a request -- the zone's values
+// plus its resolved counter-key kind.
 type ResolvedRateZone struct {
 	RateLimitValues
 	Key string
@@ -4695,11 +4643,8 @@ type ResolvedRateZone struct {
 
 // ResolveZonesAll returns every enforcement row that applies to (path, site):
 // enabled custom zones in config order, then the Default -- ALL of them, not
-// first-match.  This mirrors native mode, where protect.inc stacks one
-// limit_req per zone and nginx counts the request in each; first-match
-// counting would let an all-paths JA4 zone silently switch off the per-IP
-// default in forward-auth mode only, which is exactly the pairing (IP default
-// + parallel JA4 flood zone) per-zone keys exist to make possible.
+// first-match.  This mirrors protect.inc, which stacks one limit_req per
+// zone, and nginx counts the request in each.
 //
 // also: the request's URI in the other forms it is known in.  A zone's
 // patterns are held against every form, as the native render holds them
@@ -4725,7 +4670,6 @@ func (rl RateLimitConfig) ResolveZonesAll(path, site string, also ...string) []R
 				Name:           z.Name,
 				RequestsPerMin: z.RequestsPerMin,
 				Burst:          z.Burst,
-				WindowSec:      z.WindowSec,
 				ChallengeMode:  z.ChallengeMode,
 			},
 			Key: rl.ZoneKeyResolved(z),
@@ -4765,7 +4709,6 @@ func (rl RateLimitConfig) ResolveZonesAll(path, site string, also ...string) []R
 					Name:           name,
 					RequestsPerMin: rpm,
 					Burst:          row.Burst,
-					WindowSec:      row.WindowSec,
 					ChallengeMode:  mode,
 				},
 				Key: row.Kind,
@@ -4803,13 +4746,11 @@ func IsValidDenyTheme(s string) bool {
 //     request before the default kicks in).
 //   - multiple entries: a match against any one selects this zone.
 //
-// WindowSec: 0 → 60 (= 1-minute window).
 // ChallengeMode: empty → "pow_then_captcha" (= recommended chain).
 type RateZone struct {
 	Name           string   `yaml:"name,omitempty"`
 	RequestsPerMin int      `yaml:"requests_per_min"`
 	Burst          int      `yaml:"burst"`
-	WindowSec      int      `yaml:"window_sec,omitempty"`
 	PathPatterns   []string `yaml:"path_patterns,omitempty"`
 	ChallengeMode  string   `yaml:"challenge_mode,omitempty"`
 	// Site: optional Host filter for this zone.  "" applies to every site;
@@ -4820,9 +4761,9 @@ type RateZone struct {
 	// The same "switch it off without losing what you tuned" affordance the
 	// other rule lists carry -- an operator testing whether a zone is causing
 	// a report should not have to delete it and retype it afterwards.  Every
-	// evaluation path skips a disabled zone: the forward-auth resolver, the
-	// native render (the zone is not emitted at all), and the deny-overlap
-	// detection that drives the compose warning.
+	// evaluation path skips a disabled zone: the native render (the zone is
+	// not emitted at all), the daemon's zone resolver (ResolveZonesAll), and
+	// the deny-overlap detection that drives the compose warning.
 	Disabled bool `yaml:"disabled,omitempty"`
 	// Key: per-zone counter-key kind ("ip" / "ja4" / "ip+ja4").  Empty =
 	// inherit the install-wide RateLimit.Key, so nothing counts against JA4
@@ -4849,14 +4790,6 @@ func IsValidRateChallengeMode(mode string) bool {
 		return true
 	}
 	return false
-}
-
-// ResolvedWindowSec: returns 60 when 0 (= 1-minute window default).
-func (z RateZone) ResolvedWindowSec() int {
-	if z.WindowSec <= 0 {
-		return 60
-	}
-	return z.WindowSec
 }
 
 // ResolvedChallengeMode: returns pow_then_captcha (= recommended chain) when empty.
@@ -4914,8 +4847,8 @@ func (z RateZone) matchAnyPath(forms []string) bool {
 }
 
 // cachedPathRe compiles a case-insensitive path pattern once per distinct
-// string.  MatchPath sits on the request path (ResolveZonesAll runs per
-// forward-auth request), so a compile per call would be a per-request cost on
+// string.  MatchPath sits on the request path (ResolveZonesAll runs on every
+// rate-limit route hit), so a compile per call would be a per-request cost on
 // a hot path; nil for a pattern that does not compile.
 var (
 	pathReMu    sync.Mutex
@@ -4963,7 +4896,6 @@ func (c RateLimitConfig) ResolveZone(path, site string) RateLimitValues {
 				Name:           z.Name,
 				RequestsPerMin: z.RequestsPerMin,
 				Burst:          z.Burst,
-				WindowSec:      z.WindowSec,
 				ChallengeMode:  z.ChallengeMode,
 			}
 		}
@@ -5025,7 +4957,6 @@ func defaults() Settings {
 				Name:           "unmask_rate",
 				RequestsPerMin: 100,
 				Burst:          50,
-				WindowSec:      60,
 				ChallengeMode:  RateChallengePoWThenCaptcha,
 			},
 			// Preset zones are seeded via BackfillRateLimitPresets on the first
@@ -5280,6 +5211,7 @@ func Load(path string) (Settings, error) {
 		warnRemovedUpstreamLists(resolved, raw)
 		warnRemovedAuditRetention(resolved, raw)
 		warnRemovedReusePassPerHour(resolved, raw)
+		warnRemovedForwardAuthKeys(resolved, raw)
 		warnReusePassWindow(resolved, s)
 		warnPowDifficultyRange(resolved, s)
 		warnPatternIssues(resolved, s)

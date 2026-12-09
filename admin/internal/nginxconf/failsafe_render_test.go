@@ -364,8 +364,8 @@ func TestReloadNeededMarker(t *testing.T) {
 		t.Error("FailsafeActive reports a marker where there is none")
 	}
 
-	// An install whose access log does not reach the daemon (forward-auth)
-	// gets no marker: nothing could ever clear it.
+	// An install whose access log does not reach the daemon gets no
+	// marker: nothing could ever clear it.
 	quiet := t.TempDir()
 	renderInto(t, quiet, "test", nil)
 	if _, ok := ReloadNeeded(quiet); ok {

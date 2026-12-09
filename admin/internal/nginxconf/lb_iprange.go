@@ -106,9 +106,9 @@ var headerAcronyms = map[string]string{
 // trusted LB list.  Evaluates the merge of the presets (= vendors enabled
 // via TrustedLBPresets) and extras.
 //
-// Use case: the IP filter on the forward-auth mode handler side
-// (= decides whether to trust X-Client-JA4).  Prevents header spoofing
-// from a direct-access (= non-LB) request.
+// Use case: doctor's real_ip check (checkRealIP) -- an hour of recorded
+// client addresses all inside the LB's own ranges means nginx never restored
+// the visitor's address.
 //
 // The returned vendor is "gcp" / "cloudflare" / the extras' id etc.
 // Returns "" when not trusted.
@@ -136,8 +136,9 @@ func IsTrustedLBIP(ip string, n settings.Nginx) (trusted bool, vendor string) {
 
 // EffectiveLBCIDRs returns the flat CIDR list across every enabled preset +
 // custom extra in n.  Used by callers outside this package that need the
-// same trust list — primarily the forward-auth admin peer check, which reuses
-// the native-mode LB list so an operator configures one place instead of two.
+// same trust list — the daemon's trusted-proxy peers (trustedProxyPeers),
+// which reuse the native-mode LB list so an operator configures one place
+// instead of two.
 func EffectiveLBCIDRs(n settings.Nginx) []string {
 	lbs := effectiveLBs(n.TrustedLBPresets, n.TrustedLBExtra)
 	out := make([]string, 0, len(lbs)*4)
@@ -353,8 +354,8 @@ var LBIPRanges = []LBIPRange{
 		// variable http.inc declares for this, and the module's own JA4 (the
 		// CloudFront-to-origin handshake) stands.  What the preset is for is
 		// the trust itself: with Nginx.TrustedLBRealIP the visitor's address
-		// comes out of X-Forwarded-For, and the forward-auth peer check and
-		// the gateway's real_ip ranges read the same set.
+		// comes out of X-Forwarded-For, and the daemon's trusted-proxy peers
+		// and the gateway's real_ip ranges read the same set.
 		ID:      "cloudfront",
 		Label:   "Amazon CloudFront (CDN, origin-facing)",
 		Source:  "https://ip-ranges.amazonaws.com/ip-ranges.json (CLOUDFRONT_ORIGIN_FACING)",

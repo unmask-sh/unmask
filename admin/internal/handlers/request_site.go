@@ -124,24 +124,8 @@ func portFromRequest(r *http.Request) int {
 
 // siteFromRequest derives the site identifier for an event.  The site is the
 // visitor's request Host (= the vhost they reached), so a host serving many
-// vhosts splits cleanly in the dashboard with no per-site config.  The
-// X-Unmask-Site header is an explicit override for proxies that map vhosts to
-// a custom site id.
-func siteFromRequest(r *http.Request, cfg settings.Settings) string {
-	// X-Unmask-Site lets an operator override the host-derived site.  But the
-	// peer being trusted (= loopback in forward-auth) does NOT make the header
-	// VALUE trustworthy: nginx's default proxy_pass_request_headers forwards a
-	// client-supplied X-Unmask-Site, and the admin can't distinguish that from
-	// an operator-set one.  So honor it ONLY when the operator has explicitly
-	// opted in (and thereby promised the proxy OVERWRITES the header), else a
-	// client spoofs it to select a weaker site's policy (observe_only =
-	// install-wide bypass).  Default: derive the site from the proxy-forced
-	// X-Original-Host below, which a client can't set.
-	if cfg.Nginx.TrustForwardedSite && peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg)) {
-		if s := strings.TrimSpace(r.Header.Get("X-Unmask-Site")); s != "" {
-			return normalizeSite(s)
-		}
-	}
+// vhosts splits cleanly in the dashboard with no per-site config.
+func siteFromRequest(r *http.Request) string {
 	return normalizeSite(firstNonEmpty(
 		r.Header.Get("X-Original-Host"),
 		r.Header.Get("X-Forwarded-Host"),

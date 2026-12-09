@@ -52,11 +52,9 @@ func TestUARowActionOverridesTheListDefault(t *testing.T) {
 	}
 }
 
-// Both wires have to agree.  Native picks the chain in ServeChallenge and
-// forward-auth in uaDecide, from the same settings -- a per-row action honoured
-// by one and not the other means the same visitor is treated differently
-// depending on how unmask is deployed.
-func TestUARowActionAppliesOnBothWires(t *testing.T) {
+// The serve path picks a row's own chain from the published settings, not the
+// list default.
+func TestUARowActionReachesTheServeLookup(t *testing.T) {
 	var s settings.Settings
 	s.Nginx.ChallengeTargets.Extra = []string{"X11; Linux x86_64"}
 	s.Nginx.ChallengeTargets.ExtraAction = []string{"captcha_only"}
@@ -64,16 +62,6 @@ func TestUARowActionAppliesOnBothWires(t *testing.T) {
 
 	const ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
 
-	// forward-auth
-	dec, ok := uaDecide(ua, "", s, nil)
-	if !ok {
-		t.Fatal("forward-auth did not decide on a black-listed UA")
-	}
-	if dec.chMode != settings.RateChallengeCaptchaOnly {
-		t.Errorf("forward-auth chMode = %q, want captcha_only (the row's own chain, not the list default)", dec.chMode)
-	}
-
-	// native: same settings, the serve path's resolution
 	h := newTestHandler(t)
 	cur := h.snapshotSettings()
 	cur.Nginx.ChallengeTargets = s.Nginx.ChallengeTargets

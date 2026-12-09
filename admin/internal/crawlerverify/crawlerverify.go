@@ -142,12 +142,12 @@ type cacheEntry struct {
 
 // Verifier performs (cached) rDNS verification.  Safe for concurrent use.
 //
-// Load discipline: the request path should call Cached (in-memory, no DNS) and,
-// on a miss, VerifyAsync (a bounded background job) -- NOT Verify.  DNS then
-// never sits in the request path, and a flood of forged crawler UAs from many
-// IPs cannot amplify into unbounded DNS traffic: the worker pool caps concurrent
-// lookups and a full queue is simply dropped (fail-open -- the existing gating
-// axes still handle that request).
+// Load discipline: the request path should call Cached (in-memory, no DNS)
+// and, on a miss, VerifyAsyncNotify (a bounded background job) -- NOT Verify.
+// DNS then never sits in the request path, and a flood of forged crawler UAs
+// from many IPs cannot amplify into unbounded DNS traffic: the worker pool
+// caps concurrent lookups and a full queue is simply dropped (fail-open --
+// the existing gating axes still handle that request).
 type Verifier struct {
 	res     Resolver
 	timeout time.Duration
@@ -194,8 +194,8 @@ func New(res Resolver) *Verifier {
 // Cached returns a decision for (ip, ua) using ONLY the in-memory cache -- no
 // DNS, so it is safe to call inline on every request.  ok=false means "not yet
 // known": the caller should fall through to its normal handling and may call
-// VerifyAsync to populate the cache for next time.  A UA that claims no crawler
-// is definitively NotApplicable (ok=true), never a lookup.
+// VerifyAsyncNotify to populate the cache for next time.  A UA that claims no
+// crawler is definitively NotApplicable (ok=true), never a lookup.
 func (v *Verifier) Cached(ip, ua string) (Result, bool) {
 	ip = canonIP(ip)
 	c := matchClaim(ua)
@@ -205,18 +205,14 @@ func (v *Verifier) Cached(ip, ua string) (Result, bool) {
 	return v.cacheGet(ip + "|" + c.name)
 }
 
-// VerifyAsync schedules a background rDNS verification whose result lands in the
-// cache.  It is a no-op when the UA claims no crawler, when a fresh result is
-// already cached, when a job for this key is already in flight, or when the
+// VerifyAsyncNotify schedules a background rDNS verification whose result
+// lands in the cache, and calls onDone (when not nil) with the settled result
+// once the lookup completes.  The native log-follower uses it to auto-ban a
+// forgery.  It is a no-op when the UA claims no crawler, when a fresh result
+// is already cached, when a job for this key is already in flight, or when the
 // bounded queue is full (the load cap -- dropped work is retried on a later
-// request from the same IP).  Never blocks.
-func (v *Verifier) VerifyAsync(ip, ua string) { v.enqueue(ip, ua, nil) }
-
-// VerifyAsyncNotify is VerifyAsync plus a callback invoked with the settled
-// result once the background lookup completes.  The native log-follower uses it
-// to auto-ban a forgery.  Same no-op / dedup / load-cap rules as VerifyAsync;
-// onDone does NOT fire when the job is skipped (cached / in-flight / queue-full)
-// -- a cached answer is already available via Cached.
+// request from the same IP).  onDone does NOT fire when the job is skipped
+// -- a cached answer is already available via Cached.  Never blocks.
 func (v *Verifier) VerifyAsyncNotify(ip, ua string, onDone func(Result)) { v.enqueue(ip, ua, onDone) }
 
 func (v *Verifier) enqueue(ip, ua string, onDone func(Result)) {

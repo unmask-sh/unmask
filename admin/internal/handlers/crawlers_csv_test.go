@@ -2,18 +2,23 @@ package handlers
 
 import (
 	"encoding/csv"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
+	"github.com/unmask-sh/unmask/admin/internal/testutil"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
@@ -379,9 +384,10 @@ func TestCrawlerCardCSVLink(t *testing.T) {
 }
 
 // TestCrawlersCSVReadsWhatTheLogReaderCounted: the whole path with nothing
-// stood in -- the reader classifies and names the crawler from the shipped
-// list, asks the shipped ranges whether the address is the vendor's, and
-// writes its rows; the CSV reads them back per site.  The two ends agree on
+// stood in -- access-log lines arrive on the reader's socket, the reader
+// classifies and names the crawler from the shipped list, asks the shipped
+// ranges whether the address is the vendor's, and writes its rows; the CSV
+// reads them back per site.  The two ends agree on
 // what each column means, which neither side's own tests can say.
 func TestCrawlersCSVReadsWhatTheLogReaderCounted(t *testing.T) {
 	h := crawlerHandler(t)
@@ -404,16 +410,45 @@ func TestCrawlersCSVReadsWhatTheLogReaderCounted(t *testing.T) {
 	}
 
 	before := time.Now().UTC()
-	r := nginxlog.Start("", h.DB)
+	path := filepath.Join(testutil.SocketDir(t), "log.sock")
+	r := nginxlog.Start(path, h.DB)
 	r.SetCrawlerClassifier(classify.LookupTag)
 	r.SetCrawlerNamer(classify.LookupCrawlerIn)
 	r.SetCrawlerRangeCheck(func(name, ip string) bool {
 		_, in := nginxconf.CrawlerVendorRange(name, ip)
 		return in
 	})
-	r.BumpCrawler("a.example.com", ua, vendorIP, false)   // the crawler itself, passed
-	r.BumpCrawler("a.example.com", ua, "192.0.2.1", true) // its name from elsewhere, challenged
-	r.BumpCrawler("b.example.com", ua, "192.0.2.1", true)
+	// Each line names a custom rule (cr=), so the test can tell when the
+	// reader has handled them all.
+	var handled atomic.Int32
+	r.SetRuleHit(func(string) { handled.Add(1) })
+	r.Receive()
+	nginx, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nginx.Close()
+	sent := []struct {
+		site, ip string
+		fc       int
+	}{
+		{"a.example.com", vendorIP, 0},    // the crawler itself, passed
+		{"a.example.com", "192.0.2.1", 1}, // its name from elsewhere, challenged
+		{"b.example.com", "192.0.2.1", 1},
+	}
+	for i, l := range sent {
+		line := fmt.Sprintf("<190>Oct  1 00:00:00 h nginx: 1751400000.1 site=%s kind= fc=%d hp=0 ip=%s ja4=- hpuri=- bp=0 "+
+			"scheme=https cr=l%d rv=0123456789ab pv=0 sb=0 ua=%s\n", l.site, l.fc, l.ip, i, ua)
+		if _, err := nginx.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(10 * time.Second); handled.Load() < int32(len(sent)); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the reader handled %d of %d lines", handled.Load(), len(sent))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	r.Close() // the final flush
 
 	_, _, lines := fetchCSV(t, h, csvRequest("", "", ""))

@@ -55,7 +55,7 @@ func (h *Handler) AdminUpgradeReviewApply(w http.ResponseWriter, r *http.Request
 	}
 	// The saved copy is the running config already (mutateSettings publishes
 	// it) -- without that the in-memory snapshot stays stale, so the banner
-	// would persist and the forward-auth matcher would keep holding the
+	// would persist and the daemon's own matchers would keep holding the
 	// presets until a restart.
 	if err := nginxconf.RenderFor(cur, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByReview}); err != nil {
 		setFlash(w, r, base, "err", "saved, but nginx render failed: "+err.Error())

@@ -60,8 +60,8 @@ type Client struct {
 	cachedDoc FeedDocument
 
 	// matcher: the enforceable feed, as the daemon sees it.  Loaded from the
-	// map files nginx includes (see matcher.go) so the forward-auth decision
-	// and ServeChallenge enforce exactly what the native path enforces.
+	// map files nginx includes (see matcher.go) so ServeChallenge enforces
+	// exactly what nginx enforces.
 	// Refreshed whenever those files are rewritten, and once at Run() start
 	// so a cold boot with an unreachable hub still enforces the last pull.
 	matcher atomic.Pointer[Matcher]

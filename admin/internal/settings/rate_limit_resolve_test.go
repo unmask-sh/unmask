@@ -62,20 +62,14 @@ func TestRateLimitResolveZoneMatch(t *testing.T) {
 	}
 }
 
-// TestRateLimitValuesHelpers: ResolvedWindowSec / ResolvedChallengeMode
-// fallback behaviour on the value record.
+// TestRateLimitValuesHelpers: ResolvedChallengeMode fallback behaviour on
+// the value record.
 func TestRateLimitValuesHelpers(t *testing.T) {
 	v := RateLimitValues{}
-	if got := v.ResolvedWindowSec(); got != 60 {
-		t.Fatalf("WindowSec=0: want 60, got %d", got)
-	}
 	if got := v.ResolvedChallengeMode(); got != RateChallengePoWThenCaptcha {
 		t.Fatalf("ChallengeMode empty: want pow_then_captcha, got %q", got)
 	}
-	v = RateLimitValues{WindowSec: 30, ChallengeMode: RateChallengePoWOnly}
-	if got := v.ResolvedWindowSec(); got != 30 {
-		t.Fatalf("WindowSec=30: want 30, got %d", got)
-	}
+	v = RateLimitValues{ChallengeMode: RateChallengePoWOnly}
 	if got := v.ResolvedChallengeMode(); got != RateChallengePoWOnly {
 		t.Fatalf("ChallengeMode=pow_only: want pow_only, got %q", got)
 	}

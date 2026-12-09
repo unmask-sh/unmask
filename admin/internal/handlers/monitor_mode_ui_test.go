@@ -101,7 +101,8 @@ func TestMonitorModeSaves(t *testing.T) {
 // to go live.  It named a setting on a tab that has never had one, so the
 // instruction sent them looking for a control that did not exist.
 func TestHeroPointsAtSomethingThatExists(t *testing.T) {
-	h := observeHandler(t, true, 1)
+	h := observeHandler(t, true)
+	seedModuleLog(t, h, map[string]int{"total": 2, "observe_pass": 1})
 	body := renderOverview(t, h)
 
 	if strings.Contains(body, "observe_only") {

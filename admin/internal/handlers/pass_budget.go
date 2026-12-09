@@ -87,8 +87,7 @@ const (
 	// at a time (makeRoom).
 	solveBudgetKeysMax = 200000
 	// solveBudgetEvictBatch: how many keys one eviction drops.  A batch buys
-	// that many new keys before the next whole-table pass, as in
-	// ratelimit.Limiter.
+	// that many new keys before the next whole-table pass.
 	solveBudgetEvictBatch = solveBudgetKeysMax / 10
 	// solveBudgetKeysPerAddr bounds the fingerprints one address (an IPv6
 	// /48) is counted under.  A browser build shows one JA4 (the extension
@@ -219,8 +218,8 @@ func (c *solveCount) tally(ip string) {
 // client uncounted.  So the stale keys go first, then the keys with the
 // fewest passes: the keys a flood is made of hold one pass each and go
 // before a client that has spent much of its budget, and a settled key
-// goes last of all.  Like ratelimit.Limiter.makeRoom, both steps walk the
-// whole table and so run once per batch of new keys, not once per key.
+// goes last of all.  Both steps walk the whole table and so run once per
+// batch of new keys, not once per key.
 // Returns how many keys the eviction dropped.
 func (b *solveBudget) makeRoom(now time.Time) int {
 	if len(b.counts) < solveBudgetKeysMax {

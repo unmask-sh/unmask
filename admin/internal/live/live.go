@@ -25,7 +25,7 @@ import (
 type Kind uint8
 
 const (
-	Requests  Kind = iota // every access-log line (or forward-auth check)
+	Requests  Kind = iota // every access-log line
 	Pass                  // admitted on a valid pass cookie (pow / captcha / rebind)
 	Bypass                // let through unjudged: a bypass rule, an unprotected location, monitor mode
 	Serve                 // a challenge page was the answer (its serve event)

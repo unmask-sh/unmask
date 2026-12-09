@@ -11,7 +11,7 @@ import (
 // TestResolveHoneypotAction: the native-mode resolver returns the per-preset /
 // per-URL action override of the first matching honeypot rule ("" = inherit
 // DefaultAction), honoring the same active-set logic (disabled presets, custom
-// URL site filter) the renderer + forward-auth matcher use.  "wordpress" is a
+// URL site filter) the renderer uses.  "wordpress" is a
 // stable default-on preset (/wp-login\.php) so the cases do not depend on any
 // opt-in group's enable state.
 func TestResolveHoneypotAction(t *testing.T) {

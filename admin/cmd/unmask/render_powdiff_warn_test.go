@@ -37,7 +37,7 @@ func TestRenderedPowDifficultyReadsTheLiveGate(t *testing.T) {
 		t.Errorf("missing file returned %d, want 0", got)
 	}
 	if got := renderedPowDifficulty(write("upstream unmask_daemon { server 127.0.0.1:9477; }\n")); got != 0 {
-		t.Errorf("forward-auth conf (no plugin directives) returned %d, want 0", got)
+		t.Errorf("a conf with no plugin directives returned %d, want 0", got)
 	}
 	if got := renderedPowDifficulty(write("unmask_bv_pow_difficulty abc;\n")); got != 0 {
 		t.Errorf("unparseable value returned %d, want 0", got)

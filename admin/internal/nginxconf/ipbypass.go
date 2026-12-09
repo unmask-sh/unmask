@@ -12,11 +12,11 @@ import (
 // presets (= Googlebot / Bingbot / GPTBot official ranges, internal LBs) plus
 // the operator's enabled bypass_ips rows.
 //
-// The native path hands this allowlist to nginx ($is_bypass_ip: the module's
-// run-time bypass-ip.txt, else the static geo in http.inc), but
-// the forward-auth path and the community-bans auto-ban guard need to test it
-// in Go.  Centralising it here keeps every caller CIDR- and preset-aware so a
-// trusted crawler is never challenged or banned regardless of mode.
+// The render hands this allowlist to nginx ($is_bypass_ip: the module's
+// run-time bypass-ip.txt, else the static geo in http.inc), but the daemon's
+// own checks (the ban guards, the pass budget, crawler verification) need to
+// test it in Go.  Centralising it here keeps every caller CIDR- and
+// preset-aware so a trusted crawler is never challenged or banned.
 type IPBypassMatcher struct {
 	nets []*net.IPNet
 	ips  map[string]bool
@@ -25,8 +25,8 @@ type IPBypassMatcher struct {
 // NewIPBypassMatcher precompiles the BAN-guard bypass ranges once (= the trusted
 // set: presets + bypass_ips, NOT stats_exclude).  It is cheap relative to regex
 // compilation, but callers on hot paths should still cache it alongside their
-// other per-settings matchers.  For the forward-auth CHALLENGE bypass (which also
-// exempts stats_exclude IPs, mirroring native's $is_bypass_ip) use
+// other per-settings matchers.  For the CHALLENGE bypass (which also exempts
+// stats_exclude IPs, mirroring native's $is_bypass_ip) use
 // NewChallengeBypassMatcher instead.
 func NewIPBypassMatcher(n settings.Nginx) *IPBypassMatcher {
 	nets, ips := parseBypassRanges(BypassIPCIDRs(n))
@@ -34,7 +34,7 @@ func NewIPBypassMatcher(n settings.Nginx) *IPBypassMatcher {
 }
 
 // NewChallengeBypassMatcher precompiles the CHALLENGE bypass ranges (the ban-guard
-// set PLUS stats_exclude), so the forward-auth authcheck exempts exactly the IPs
+// set PLUS stats_exclude), so the daemon's checks exempt exactly the IPs
 // native's $is_bypass_ip does from the challenge.
 func NewChallengeBypassMatcher(n settings.Nginx) *IPBypassMatcher {
 	nets, ips := parseBypassRanges(ChallengeBypassIPCIDRs(n))
@@ -125,8 +125,8 @@ func (m *IPBypassMatcher) Empty() bool {
 // grant -- no RELEASED version ever exempted those from bans (an unreleased
 // interim commit briefly did), and folding the
 // private-networks preset in here would make the whole RFC1918 space unbannable.
-// The forward-auth CHALLENGE bypass, which DOES mirror native's stats-exclude
-// exemption, is ChallengeBypassIPCIDRs.
+// The CHALLENGE bypass, which DOES mirror native's stats-exclude exemption, is
+// ChallengeBypassIPCIDRs.
 func BypassIPCIDRs(n settings.Nginx) []string {
 	out := FlattenBypassPresets(EffectiveBypassIPPresets(n))
 	for i, ip := range n.BypassIPs {
@@ -142,10 +142,9 @@ func BypassIPCIDRs(n settings.Nginx) []string {
 
 // ChallengeBypassIPCIDRs is the CHALLENGE bypass set: BypassIPCIDRs plus the
 // stats_exclude list.  The native render folds all of these into `geo
-// $is_bypass_ip`, so the forward-auth authcheck must exempt the same set from the
-// challenge -- else the two modes derive "bypass IP" from different sets and
-// disagree on the same request (a monitoring probe from a stats-exclude IP was
-// challenged on forward-auth web1-sg but passed on the native hosts).  Unlike
+// $is_bypass_ip`, so the daemon's checks of the same question read the same
+// set -- else they derive "bypass IP" from a different set than nginx and
+// disagree about the same request.  Unlike
 // the ban guard, a monitoring probe legitimately wants BOTH stats exclusion and
 // challenge bypass; it does not want to become unbannable, which is why the two
 // sets differ.

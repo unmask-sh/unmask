@@ -10,8 +10,8 @@ import (
 )
 
 // A crawler set on its own gets the same answer from every reader of the
-// setting: the render's deny list, the daemon's forward-auth lookups, the
-// serve-time chain and IsBot.
+// setting: the render's deny list, the daemon's lookups, the serve-time chain
+// and IsBot.
 func TestCrawlerSetOnItsOwnAgreesEverywhere(t *testing.T) {
 	const bytespider = "Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) " +
 		"Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)"

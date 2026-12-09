@@ -79,12 +79,11 @@ func TestServeChainUsesTheVisitorBehindARemoteNginx(t *testing.T) {
 			if reason != c.reason || chain != c.chain || entry != c.entry {
 				t.Errorf("served reason %q chain %q entry %q, want %q %q %q", reason, chain, entry, c.reason, c.chain, c.entry)
 			}
-			// The loop itself.  The gate's requirement for this visitor is
-			// the one nginx renders for its network ($unmask_asn_captcha /
-			// $unmask_geo_captcha), asked here through its daemon-side twin:
-			// a chain that does not end in a CAPTCHA mints a pass that gate
-			// refuses, and the refusal comes back to this page.
-			if h.axisNeedsCaptchaGradeFor(c.visitor, "/", pathMatchers{}, *h.cfg()) && !chainEndsInCaptcha(chain) {
+			// The loop itself.  Both rules end in a CAPTCHA, so nginx's gate
+			// asks this visitor for a CAPTCHA-grade pass ($unmask_asn_captcha /
+			// $unmask_geo_captcha): a chain that does not end in one mints a
+			// pass that gate refuses, and the refusal comes back to this page.
+			if c.reason != "none" && !chainEndsInCaptcha(chain) {
 				t.Errorf("the gate asks %s for a CAPTCHA-grade pass and the serve handed out %q: solved, refused, served again", c.visitor, chain)
 			}
 		})

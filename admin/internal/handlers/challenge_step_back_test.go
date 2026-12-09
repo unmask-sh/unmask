@@ -12,8 +12,7 @@ import (
 // on, so the page they asked for keeps its referrer (challenge.js
 // returnToArrival).  The server allows that only for a GET of a page whose
 // original it knows: going back to a POST entry asks to resend the form, and
-// a page with no original is a direct hit on the challenge or forward-auth,
-// which is frozen.
+// a page with no original is a direct hit on the challenge.
 func TestChallengeStepBackOnlyForAKnownGET(t *testing.T) {
 	h := newTestHandler(t)
 	for _, c := range []struct {
@@ -21,7 +20,7 @@ func TestChallengeStepBackOnlyForAKnownGET(t *testing.T) {
 		want                 string
 	}{
 		{"a GET of a protected page", "GET", "/unmask/challenge/?_orig=%2Fnews%2F1%3Fp%3D2", "/*__STEP_BACK__*/1"},
-		{"no original (forward-auth, a direct hit)", "GET", "/unmask/challenge/", "/*__STEP_BACK__*/0"},
+		{"no original (a direct hit)", "GET", "/unmask/challenge/", "/*__STEP_BACK__*/0"},
 		{"a POST", "POST", "/unmask/challenge/?_orig=%2Fform", "/*__STEP_BACK__*/0"},
 	} {
 		req := httptest.NewRequest(c.method, c.target, nil)

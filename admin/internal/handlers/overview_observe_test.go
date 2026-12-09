@@ -14,15 +14,8 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
-// observeHandler builds a handler on a migrated DB with n observed judgements
-// already recorded, so the landing page has something to count.
-//
-// The payload matches what AuthCheck actually writes in observe mode: the event
-// is recorded BEFORE the monitor-mode override, so "action" holds the verdict
-// unmask would have enforced and observe_only marks that it did not. Sampled
-// from a live install rather than assumed -- an earlier version of this fixture
-// wrote "action":"pass", which no monitor-mode install ever produces.
-func observeHandler(t *testing.T, observe bool, judged int) *Handler {
+// observeHandler builds a handler on a migrated DB, in monitor mode or not.
+func observeHandler(t *testing.T, observe bool) *Handler {
 	t.Helper()
 	conn, err := db.Open(settings.DB{
 		Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "o.sqlite"),
@@ -34,16 +27,6 @@ func observeHandler(t *testing.T, observe bool, judged int) *Handler {
 	if err := db.Migrate(conn); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < judged; i++ {
-		if _, err := conn.Exec(`INSERT INTO unmask_event
-			(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,
-			 phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
-			VALUES ('','','',0,x'7f000001','','','',0,'check',0,0,'','',
-			 '{"action":"challenge","observe_only":1,"would_be_action":"challenge","would_be_reason":"ua:target:http-library"}',
-			 datetime('now'))`); err != nil {
-			t.Fatal(err)
-		}
-	}
 	h := &Handler{DB: conn, UserRepo: &user.Repository{DB: conn}}
 	var s settings.Settings
 	s.Secret.BVSecret = "test-secret"
@@ -53,6 +36,20 @@ func observeHandler(t *testing.T, observe bool, judged int) *Handler {
 	}
 	h.SetSettings(s)
 	return h
+}
+
+// seedModuleLog writes this minute's access-log counts, by kind, the way the
+// aggregator files them: in monitor mode nginx lets a judged request through,
+// logs ob=1, and the line lands under observe_pass.
+func seedModuleLog(t *testing.T, h *Handler, kinds map[string]int) {
+	t.Helper()
+	now := time.Now().Unix() / 60
+	for kind, cnt := range kinds {
+		if _, err := h.DB.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt) VALUES (?, 'default', ?, ?)`,
+			now, kind, cnt); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func renderOverview(t *testing.T, h *Handler) string {
@@ -94,7 +91,8 @@ func heroValue(body string) string {
 // continuously.  On the host where this surfaced, the headline read 0 while the
 // judgement log held tens of thousands of bot verdicts.
 func TestObserveModeDoesNotClaimQuiet(t *testing.T) {
-	h := observeHandler(t, true, 12)
+	h := observeHandler(t, true)
+	seedModuleLog(t, h, map[string]int{"total": 20, "observe_pass": 12})
 	body := renderOverview(t, h)
 
 	if strings.Contains(body, "攻撃はゼロ") || strings.Contains(body, "no attacks") {
@@ -117,7 +115,7 @@ func TestObserveModeDoesNotClaimQuiet(t *testing.T) {
 // its original question, and an install with genuinely no blocks may still say
 // so.
 func TestLiveModeKeepsTheOriginalHeadline(t *testing.T) {
-	h := observeHandler(t, false, 0)
+	h := observeHandler(t, false)
 	body := renderOverview(t, h)
 
 	if strings.Contains(body, "監視モード") {
@@ -135,44 +133,37 @@ func TestLiveModeKeepsTheOriginalHeadline(t *testing.T) {
 // someone belong in the number.  Counting every observed request would report
 // total traffic and overstate what going live would change.
 func TestObserveCountIgnoresPassVerdicts(t *testing.T) {
-	h := observeHandler(t, true, 3)
-	// Three more observed requests that unmask would have let through anyway.
-	for i := 0; i < 5; i++ {
-		if _, err := h.DB.Exec(`INSERT INTO unmask_event
-			(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,
-			 phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
-			VALUES ('','','',0,x'7f000001','','','',0,'check',0,0,'','',
-			 '{"action":"pass","observe_only":1,"would_be_action":"pass"}', datetime('now'))`); err != nil {
-			t.Fatal(err)
-		}
-	}
+	h := observeHandler(t, true)
+	seedModuleLog(t, h, map[string]int{"total": 12, "observe_pass": 3, "crawler_pass": 4, "pow": 5})
 	if got := heroValue(renderOverview(t, h)); got != "3件" {
 		t.Errorf("hero value = %q, want only the 3 that would have been stopped", got)
 	}
 }
 
-// TestObserveModeCountsTheModuleLog: on a module install the judgement never
-// reaches the daemon -- nginx lets the request through and logs ob=1, and the
-// aggregator files it as observe_pass.  The headline has to add those to the
-// forward-auth events, or a module install in monitor mode reads 0 again.
-func TestObserveModeCountsTheModuleLog(t *testing.T) {
-	h := observeHandler(t, true, 3)
-	now := time.Now().Unix() / 60
-	for _, row := range []struct {
-		kind string
-		cnt  int
-	}{{"total", 9}, {"observe_pass", 5}, {"crawler_pass", 1}} {
-		if _, err := h.DB.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt) VALUES (?, 'default', ?, ?)`,
-			now, row.kind, row.cnt); err != nil {
+// TestObserveModeLeavesForwardAuthEventsOut: the forward-auth check recorded
+// its monitor-mode judgements as events (phase=check).  That mode is gone, so
+// what going live would stop is what the module logs; rows a forward-auth
+// install wrote before the upgrade stay in the event log and out of this
+// number.
+func TestObserveModeLeavesForwardAuthEventsOut(t *testing.T) {
+	h := observeHandler(t, true)
+	for i := 0; i < 3; i++ {
+		if _, err := h.DB.Exec(`INSERT INTO unmask_event
+			(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,
+			 phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
+			VALUES ('','','',0,x'7f000001','','','',0,'check',0,0,'','',
+			 '{"action":"challenge","observe_only":1,"would_be_action":"challenge","would_be_reason":"ua:target:http-library"}',
+			 datetime('now'))`); err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedModuleLog(t, h, map[string]int{"total": 9, "observe_pass": 5, "crawler_pass": 1})
 	body := renderOverview(t, h)
 	if !heroHasObserveClass(body) {
 		t.Fatal("observe mode is on but the hero is not in its observe state")
 	}
-	// The value carries the unit ("8件" / "8 requests"): compare the number.
-	if got := regexp.MustCompile(`^[0-9,]+`).FindString(heroValue(body)); got != "8" {
-		t.Errorf("hero = %q, want 8 (3 forward-auth judgements + 5 module-log passes)", heroValue(body))
+	// The value carries the unit ("5件" / "5 requests"): compare the number.
+	if got := regexp.MustCompile(`^[0-9,]+`).FindString(heroValue(body)); got != "5" {
+		t.Errorf("hero = %q, want 5 (the module-log passes alone)", heroValue(body))
 	}
 }

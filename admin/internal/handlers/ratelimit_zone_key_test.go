@@ -170,7 +170,7 @@ func TestApplyRateLimitFormJA4Companion(t *testing.T) {
 // parks in ip_limit for the day it is switched back on.
 func TestApplyRateLimitFormPrimaryFlip(t *testing.T) {
 	var c settings.RateLimitConfig
-	c.Default = settings.RateLimitValues{Name: "unmask_rate", RequestsPerMin: 100, Burst: 50, WindowSec: 60, ChallengeMode: "pow_then_captcha"}
+	c.Default = settings.RateLimitValues{Name: "unmask_rate", RequestsPerMin: 100, Burst: 50, ChallengeMode: "pow_then_captcha"}
 	r := httptest.NewRequest(http.MethodPost, "/unmask/admin/settings/save?section=rate-limit",
 		strings.NewReader(url.Values{
 			"axis_ip_rpm":     {"100"},

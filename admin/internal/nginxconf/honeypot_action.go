@@ -1,9 +1,8 @@
-// Honeypot per-preset / per-URL action resolution, shared by the native-mode
-// auto-ban path.  Forward-auth resolves the same override inline off its cached
-// matcher (handlers.bypassMatchers); this is the standalone resolver the native
-// honeypot callback (cmd/unmask/main.go) calls per hp=1 access-log line, where
-// nginx has already decided the URI is a honeypot and we only need the matched
-// rule's action to stamp onto the ban.
+// Honeypot per-preset / per-URL action resolution.  The honeypot callback
+// (cmd/unmask/main.go) calls it per hp=1 access-log line, where nginx has
+// already decided the URI is a honeypot and we only need the matched rule's
+// action to stamp onto the ban; the challenge serve reads the same answer for
+// the trap's screen.
 package nginxconf
 
 import (

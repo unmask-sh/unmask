@@ -64,8 +64,8 @@ func askedDifficulty(t *testing.T, page string) string {
 // verifies at the old difficulty, and the page asks for that one -- a page
 // that asked for the new one was answered with a proof the plugin refused,
 // and the visitor came back to the challenge until the reload.  A setting
-// raised is asked for at once.  Forward-auth and Apache have no nginx in
-// between, and get the setting.
+// raised is asked for at once.  A request with no nginx in between gets the
+// setting.
 func TestChallengePageAsksForADifficultyNginxAccepts(t *testing.T) {
 	h := newTestHandler(t)
 	h.updateSettingsInMemory(func(s *settings.Settings) { s.Challenge.Default.PowDifficulty = 12 })
@@ -102,7 +102,7 @@ func lowProof(t *testing.T, h *Handler, key, host string, issued int64, low, hig
 }
 
 // The daemon checks a proof of work at the configured difficulty, whatever
-// difficulty a request names.  Forward-auth and Apache fronts pass a
+// difficulty a request names.  Forward-auth and Apache fronts passed a
 // client's X-Unmask-Local-Port and X-Unmask-Pow-Difficulty through; when the
 // checks read the header, a client there named 8 bits, answered them, and
 // POST /api/bvj minted the credential a re-bind turns into a pass.

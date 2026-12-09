@@ -6,13 +6,10 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// Every wire must answer "what does a black-listed UA walk into?" identically.
-// They did not: the forward-auth axis carried a hardcoded captcha_only from
-// before the ua-filter picker existed, while the native serve path, the
-// CAPTCHA-grade calculation and the admin UI all inherited the install
-// default.  One black-listed visitor, two experiences, and the screens
-// described only one of them.
-func TestUABlacklistChainAgreesAcrossWires(t *testing.T) {
+// "What does a black-listed UA walk into?" has one answer: the resolver's,
+// which the serve path, the CAPTCHA-grade calculation and the admin UI all
+// read.
+func TestUABlacklistChainAgreesWithTheGrade(t *testing.T) {
 	const bot = "BadBot/1.0 (+https://example.com/bot)"
 
 	for _, c := range []struct {
@@ -38,17 +35,9 @@ func TestUABlacklistChainAgreesAcrossWires(t *testing.T) {
 			if got := cfg.UABlacklistChain(); got != c.want {
 				t.Fatalf("UABlacklistChain()=%q, want %q", got, c.want)
 			}
-			// Wire 1: the forward-auth decision.
-			d, ok := uaDecide(bot, "", cfg, nil)
-			if !ok {
-				t.Fatal("forward-auth did not challenge a black-listed UA")
-			}
-			if d.chMode != c.want {
-				t.Errorf("forward-auth chMode=%q, want %q", d.chMode, c.want)
-			}
-			// Wire 2: the CAPTCHA-grade requirement must agree about whether
-			// that chain ends in a CAPTCHA -- a grade demanded for a chain
-			// that never issues one is a permanent re-challenge.
+			// The CAPTCHA-grade requirement must agree about whether that
+			// chain ends in a CAPTCHA -- a grade demanded for a chain that
+			// never issues one is a permanent re-challenge.
 			wantGrade := c.want == settings.RateChallengeCaptchaOnly ||
 				c.want == settings.RateChallengePoWThenCaptcha
 			if got := uaRequiresCaptchaGrade(bot, cfg); got != wantGrade {

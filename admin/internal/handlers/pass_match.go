@@ -80,8 +80,7 @@ func (h *Handler) PassIdentity(value, ip, host string) string {
 // that names no form does, which every module verifies, and says so once in
 // its log; the setting takes effect by itself with the restart.  With no
 // line heard at all the setting stands: a new install before its first
-// request, or a forward-auth install, where the daemon verifies its own
-// passes.
+// request.
 func (h *Handler) sigHash() cookies.SigHash {
 	v, ok := cookies.ParseSigHash(strings.TrimSpace(h.cfg().Secret.SigHash))
 	if !ok {

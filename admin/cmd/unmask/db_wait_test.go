@@ -17,7 +17,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/handlers"
 	"github.com/unmask-sh/unmask/admin/internal/live"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
-	"github.com/unmask-sh/unmask/admin/internal/ratelimit"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -250,7 +249,7 @@ func waitingRouter(t *testing.T) (settings.Settings, *http.ServeMux) {
 	s.Nginx.OutputDir = filepath.Join(t.TempDir(), "nginx")
 	h := &handlers.Handler{
 		DBWaiting: true, ConfigPath: config, Version: "0.0.0", HostID: "db-wait-test",
-		Live: live.New(), RateLimiter: ratelimit.New(),
+		Live:     live.New(),
 		Notifier: notifier.New(handlers.NotifierConfigFrom(s.Notifications, "db-wait-test")),
 	}
 	h.SetSettings(s)

@@ -319,8 +319,8 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 		// And that nginx has yet to load this render (cleared by the render
 		// watch once the access log names its id).  A switch into or out of
 		// the degraded render is a change like any other.  Only where that
-		// log reaches the daemon: an install that sends none (forward-auth)
-		// could never clear it, and a marker nothing clears says nothing.
+		// log reaches the daemon: an install that sends none could never
+		// clear it, and a marker nothing clears says nothing.
 		if data.NginxLogEnabled {
 			writeReloadNeeded(outDir, id)
 		}
@@ -1087,8 +1087,7 @@ type renderData struct {
 	// whose resolved chain ends in a CAPTCHA -- the by-fingerprint source of
 	// $unmask_needs_captcha_grade, sibling of HardDenyJA4Patterns above.  Only
 	// an explicitly configured chain lands here (a blank resolve falls back to
-	// the operating posture, which must not demand the grade), mirroring the
-	// forward-auth gate's ja4NeedsCaptchaGrade.
+	// the operating posture, which must not demand the grade).
 	CaptchaGradeJA4Patterns []string
 	// CaptchaGradeUAPatterns: the subset of challenge-target UAs whose chain
 	// ends in a CAPTCHA.  For those, holding SOME pass cookie is not enough --
@@ -1134,8 +1133,7 @@ type renderData struct {
 
 	// Admin / metrics IP allowlists are NOT rendered into nginx config: both
 	// are enforced at the admin HTTP layer (AdminIPAllowMiddleware /
-	// handlers.Metrics), which works identically across native and
-	// forward-auth modes.  They used to be copied into this struct anyway,
+	// handlers.Metrics).  They used to be copied into this struct anyway,
 	// which no template ever read — removed so the data flow matches reality.
 
 	LBIPRanges []LBIPRange // per-vendor LB IP range presets (= expand as geo $unmask_lb_<id>)
@@ -1176,9 +1174,7 @@ type renderData struct {
 	// Empty Key falls back to "ip" (= the default).  $unmask_client_net is the
 	// plugin-provided client IP folded to a network granularity (IPv4 = /32,
 	// IPv6 = /64) so a v6 client can't multiply its budget by rotating privacy
-	// addresses within its /64; native-only (the plugin sets it), which is the
-	// only mode render.go emits -- forward-auth's static snippets keep
-	// $binary_remote_addr.
+	// addresses within its /64; the plugin sets it.
 	RateLimitKeyExpr string
 	// RateKeyVariants: extra $rate_limit_key_<suffix> (and _deny_<suffix>) maps
 	// for zones whose per-zone key kind differs from the install-wide one.
@@ -1187,10 +1183,9 @@ type renderData struct {
 	RateKeyVariants []RateKeyVariantRender
 	// RatePlainZones: no-path zones protect.inc must APPLY (limit_req) in
 	// addition to declaring.  Historically no-path custom zones were declared
-	// only -- an operator was expected to hand-place the limit_req -- while
-	// forward-auth counted them unconditionally: the same config enforcing on
-	// one wire and not the other.  Now both wires enforce.  Includes the
-	// built-in JA4 companion when enabled.
+	// only -- an operator was expected to hand-place the limit_req -- so a
+	// zone could be configured and never enforced.  Now the render applies
+	// them.  Includes the built-in JA4 companion when enabled.
 	RatePlainZones []RatePlainZoneRender
 	// ReuseZone: the pass-cookie reuse cap (settings.rate_limit.reuse), nil
 	// while it is off or held by the upgrade review.  Its own block rather than a RateZones entry: every
@@ -1565,8 +1560,8 @@ type AsnRateZoneRender struct {
 // GeoRateZoneRender: one native rate zone for a RatePerMin>0 country rule --
 // the by-country twin of AsnRateZoneRender.  No GeoBody: the zone keys on the
 // already-resolved $unmask_country (whose geo block includes rate-mode
-// countries), so the counter is per country, matching forward-auth's
-// "geo:<CC>" counter.  The key map drops verified crawlers / bypass IPs.
+// countries), so the counter is per country.  The key map drops verified
+// crawlers / bypass IPs.
 // CustomRuleRender: one custom rule as http.inc draws it.  Each condition
 // present becomes a map to 0/1 on its own variable ({{Var}}_ip, _ja4, _cc,
 // _asn, _ua, _path, _host); Keys joins those variables and Match is the all-
@@ -2004,7 +1999,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// addresses arriving bare -- every pow-cookie holder sailed past it for
 	// the cookie's remaining lifetime, exactly the geo/ASN hole this axis
 	// still had.  A pow_only effective chain opts out (it mints exactly the
-	// cookie it accepts), matching ja4NeedsCaptchaGrade.
+	// cookie it accepts).
 	for _, r := range d.JA4Verdicts {
 		if r.Action != JA4ActionBot {
 			continue
@@ -2100,8 +2095,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	//
 	// Preset resolution: each preset's DefaultOn + the operator's recorded
 	// deviations (enabled_presets / disabled_presets), via the shared
-	// EffectiveBypassPathPresets so this render agrees with the forward-auth
-	// matcher and the settings UI.
+	// EffectiveBypassPathPresets so this render agrees with the settings UI.
 	//
 	// A SafeMethodsOnly preset's rules, and an operator's row set to those
 	// methods, are marked SafeOnly and rendered into maps of their own, which
@@ -2471,8 +2465,6 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// `geo $binary_remote_addr $unmask_country { ... }` block listing only
 	// the CIDRs of countries the operator has rules for.  The plugin can
 	// then route on $unmask_country without needing libmaxminddb.
-	// forward-auth mode keeps doing live lookups via the admin /authcheck
-	// handler so behavior matches across the two modes.
 	d.GeoDefaultAction = s.Nginx.Geo.ResolvedDefaultAction()
 	geoCountrySet := map[string]bool{}
 	var geoCIDRCodes []string
@@ -2668,7 +2660,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 				ZoneName:       name,
 				RequestsPerMin: rr.RatePerMin,
 				// nginx limit_req is a leaky bucket (rate=Nr/m -> 1 per 60/N s),
-				// far stricter than forward-auth's sliding N-per-window.  A burst
+				// far stricter than a sliding N-per-window counter.  A burst
 				// of one window's worth (=RatePerMin) lets a normal minute's
 				// traffic through, then throttles the sustained overage -- and
 				// nginx rejects an explicit burst=0, so this also keeps it valid.
@@ -2703,7 +2695,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		d.CommunityBansMapHashBucket, d.CommunityBansMapHashMax, d.mapHashWarning = resolveMapHash(s)
 
 		// What a hit costs, from the same resolver the daemon reads live
-		// (auth_check's communityBansDecide, ServeChallenge's chain).  Baked
+		// (communityBansDecide, ServeChallenge's chain).  Baked
 		// in here because nginx cannot ask the daemon per request -- but both
 		// sides derive it from CommunityBans.Action, so a render is the only
 		// thing that can put them out of step, and every action change goes

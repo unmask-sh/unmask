@@ -98,7 +98,7 @@ func TestGuardNeverAppliesAnAddressNoVisitorComesFrom(t *testing.T) {
 }
 
 // Through Pull, as the daemon runs it: the inside addresses reach neither
-// the map file nor the forward-auth matcher, and the page is told why.
+// the map file nor the daemon's matcher, and the page is told why.
 func TestPullKeepsInsideAddressesOutOfTheMaps(t *testing.T) {
 	dir := t.TempDir()
 	doc := FeedDocument{GeneratedAt: time.Now().Unix(), Version: 2, Entries: []FeedEntry{

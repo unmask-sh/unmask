@@ -221,7 +221,7 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r) // the _bvj's solve-time ASN is the address's
 	key := bindKeyFor(r)
 	host := requestHost(r)
-	site := siteFromRequest(r, *cfg)
+	site := siteFromRequest(r)
 	ch := cfg.Challenge.Resolve(site)
 	entry, kind, passID, issued, ok := "", "", "", int64(0), false
 	for _, c := range r.Cookies() {
@@ -316,8 +316,8 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 		return false
 	}
 	if ja4 == "" && !cfg.Rebind.AllowNoJA4 {
-		// No JA4 reaches this deployment (pure forward-auth without the
-		// X-Client-JA4 wiring): the fingerprint gate would degenerate to
+		// No JA4 reaches this deployment (a front that does not forward
+		// X-Client-JA4): the fingerprint gate would degenerate to
 		// empty==empty, so refuse unless the operator opted in.
 		h.logRebindReject(r, site, ip, ja4, "no_ja4", claims.Lineage, bt, claims.ASN, 0)
 		return false
@@ -402,8 +402,8 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	// It ends where the solve it stands for ends.  Both verifiers honour a
 	// re-bound entry for the CAPTCHA window counted from the time it carries
 	// (cookies.kindWindow) -- a plugin from before 0.1.58 with the default
-	// window it was rendered with, the plugin since, this daemon and
-	// forward-auth with the site's -- so it carries the time that puts the
+	// window it was rendered with, the plugin since and this daemon with the
+	// site's -- so it carries the time that puts the
 	// end of the longer of the two at the end of the solve's own window.
 	// Dated now, every roam gave a proof-of-work pass a fresh CAPTCHA window:
 	// on the default settings, seven days became up to four weeks.
@@ -647,7 +647,7 @@ func (h *Handler) logRebindReject(r *http.Request, site, ip, ja4, reason, lineag
 		return
 	}
 	// Record the original URL too (the _orig that protect.inc's challenge rewrite
-	// carries, or the forward-auth _orig query) so the hunt log shows WHERE the
+	// carries) so the hunt log shows WHERE the
 	// roaming client was headed when the rebind was refused -- otherwise the path
 	// column is blank for every reject row.
 	origPath := truncateAt(visitorOrigPath(r, h.basePath()), 200)
@@ -684,8 +684,8 @@ func (h *Handler) logRebindReject(r *http.Request, site, ip, ja4, reason, lineag
 }
 
 // serveRebindRedirect bounces the just-rebound client back to its original
-// page.  Forward-auth arrivals carry ?_orig= (the browser sits on the
-// challenge URL); native arrivals carry nothing (the plugin rewrote the
+// page.  An arrival that carries ?_orig= (the browser sits on the
+// challenge URL) goes there; native arrivals carry nothing (the plugin rewrote the
 // request internally, the browser still shows the original URL), so the script
 // falls back to re-requesting the browser's own location -- and to "/" when
 // the browser really is parked on a challenge/test URL (direct access), which

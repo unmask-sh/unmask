@@ -63,8 +63,8 @@ func TestHeaderIntegrityRenderOn(t *testing.T) {
 // TestChromiumMapVersionFloorSemantics pins the rendered regex's MEANING (not
 // just its text) against the Go axis: every major the nginx map matches must be
 // exactly the set headerDecide has an opinion on (>= 89).  The two run in
-// different engines (PCRE vs Go regexp) on the two deploy modes, so a drift here
-// means native and forward-auth disagree about the same visitor.
+// different engines (PCRE vs Go regexp), so a drift here means nginx and the
+// daemon's serve disagree about the same visitor.
 func TestChromiumMapVersionFloorSemantics(t *testing.T) {
 	on := renderHTTPInc(t, func(s *settings.Settings) {
 		s.Global.HeaderIntegrity = true

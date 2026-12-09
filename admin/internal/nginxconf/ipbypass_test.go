@@ -68,18 +68,17 @@ func TestBypassIPCIDRsIncludesPresets(t *testing.T) {
 	}
 }
 
-// Forward-auth parity: stats_exclude_ips are folded into the native
+// Challenge-bypass parity: stats_exclude_ips are folded into the native
 // geo $is_bypass_ip (they skip the challenge), so the CHALLENGE matcher the
-// forward-auth authcheck consults must match them too -- otherwise a monitoring
-// probe from a stats-exclude IP is challenged on a forward-auth host (web1-sg)
-// but passes on a native one (web1-jp/us/gb), a permanent xymon false-positive.
+// daemon's checks consult must match them too -- otherwise the daemon and
+// nginx disagree about a monitoring probe from a stats-exclude IP.
 func TestChallengeBypassMatcherIncludesStatsExclude(t *testing.T) {
 	var n settings.Nginx // no explicit bypass_ips rows: the IPs come only from stats_exclude
-	n.StatsExcludeIPs = []string{"10.8.100.1", "153.121.77.40"}
+	n.StatsExcludeIPs = []string{"10.8.100.1", "203.0.113.40"}
 	m := NewChallengeBypassMatcher(n)
-	for _, ip := range []string{"10.8.100.1", "153.121.77.40"} {
+	for _, ip := range []string{"10.8.100.1", "203.0.113.40"} {
 		if !m.Match(ip) {
-			t.Errorf("stats-exclude IP %s must bypass the forward-auth challenge (native $is_bypass_ip folds it in)", ip)
+			t.Errorf("stats-exclude IP %s must match the challenge matcher (native $is_bypass_ip folds it in)", ip)
 		}
 	}
 	if m.Match("8.8.8.8") {
@@ -87,12 +86,12 @@ func TestChallengeBypassMatcherIncludesStatsExclude(t *testing.T) {
 	}
 
 	// The private-networks stats-exclude preset bypasses in native (folded into
-	// $is_bypass_ip when on); the forward-auth challenge matcher must agree.
+	// $is_bypass_ip when on); the daemon's challenge matcher must agree.
 	var p settings.Nginx
 	p.StatsExcludePrivateNetworks = true
 	mp := NewChallengeBypassMatcher(p)
 	if !mp.Match("10.1.2.3") || !mp.Match("192.168.5.5") {
-		t.Error("private-networks stats-exclude preset must bypass RFC1918 in forward-auth too")
+		t.Error("private-networks stats-exclude preset must match RFC1918 in the challenge matcher too")
 	}
 	if mp.Match("8.8.8.8") {
 		t.Error("a public IP must not match the private-networks preset")

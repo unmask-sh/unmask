@@ -265,11 +265,3 @@ func TestBypassSafeMethodRender(t *testing.T) {
 		t.Errorf("no preset on, yet the safe-method map lists patterns:\n%s", body)
 	}
 }
-
-func TestIsSafeMethod(t *testing.T) {
-	for m, want := range map[string]bool{"GET": true, "head": true, "OPTIONS": true, "POST": false, "PUT": false, "PATCH": false, "DELETE": false, "": false} {
-		if got := IsSafeMethod(m); got != want {
-			t.Errorf("IsSafeMethod(%q) = %v, want %v", m, got, want)
-		}
-	}
-}

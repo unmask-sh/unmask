@@ -7,7 +7,7 @@
 // name tag, not an ID: under the standing policy
 // (SearchBots.RequireRangeVerification, on unless the operator turns it off)
 // they are dropped from the UA whitelist and the rescue rides the vendor's IP
-// ranges instead (geo $is_bypass_ip / the forward-auth challenge matcher).  A
+// ranges instead (geo $is_bypass_ip).  A
 // genuine crawler always arrives from a published range, so it still passes;
 // a fake UA from outside the ranges falls through to the normal challenge
 // flow.
@@ -133,8 +133,8 @@ var UARangePresets = map[string][]string{
 }
 
 // RangePresetsActive reports whether every preset backing pattern is enabled —
-// i.e. the vendor's published ranges are actually wired into geo $is_bypass_ip /
-// the forward-auth matcher right now.  False for patterns with no published range.
+// i.e. the vendor's published ranges are actually wired into geo $is_bypass_ip
+// right now.  False for patterns with no published range.
 func RangePresetsActive(n settings.Nginx, pattern string) bool {
 	ids := UARangePresets[pattern]
 	if len(ids) == 0 {
@@ -170,9 +170,8 @@ func bypassIPGroupByID(id string) *BypassIPGroup {
 // RangeVerifiedUA returns the set of range-backed upstream UA patterns the
 // standing policy verifies by address: the policy is on and every preset
 // backing the pattern is enabled.  Callers drop these patterns from the UA
-// whitelist (native render) / the search_ai pass (forward-auth); whether the
-// request still passes is then purely the IP axis's business (bypass-IP
-// presets).
+// whitelist (native render); whether the request still passes is then purely
+// the IP axis's business (bypass-IP presets).
 //
 // A crawler set to "none" or "black" is not in this set: it has no UA rescue
 // to replace, and the render and IsBot already keep it off the rescue list

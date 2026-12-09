@@ -102,8 +102,7 @@ func DaemonDownTest(s settings.Settings) string {
 
 // DescribeDaemonDownTest says, for doctor, what the rendered fail-open goes by
 // on this nginx (ngxVer as DetectDryRunSupport read it, "" when it found none).
-// It speaks of server.inc, the native wiring: a forward-auth install does not
-// include that file, and its fail-open is the shipped snippet's own.
+// It speaks of server.inc, the native wiring.
 func DescribeDaemonDownTest(s settings.Settings, ngxVer string) string {
 	on := "nginx " + ngxVer
 	if ngxVer == "" {
@@ -153,7 +152,7 @@ func nginxVersionCode(ver string) (int, bool) {
 // module reads (the limit_req_dry_run directive itself is 1.17.1, but reading
 // the field is what compose needs; see the module's `#if (nginx_version >=
 // 1017006)`).  Returns (supported, version, detected).  detected is false when
-// nginx is not on PATH (an admin-only box / central forward-auth) or its version
+// nginx is not on PATH (an admin-only box) or its version
 // is unparseable; the caller treats "not detected" as unknown → classic.
 // Mirrors doctor's exec.LookPath("nginx") discovery.
 func DetectDryRunSupport() (supported bool, version string, detected bool) {

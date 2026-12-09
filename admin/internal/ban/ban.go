@@ -587,10 +587,9 @@ func (m *Manager) AddWithSource(ctx context.Context, ip, ja4, source, reason, ba
 // source default at flush/resolve time (= identical to AddWithSource); a valid
 // chain mode (deny / pow_only / pow_then_captcha / captcha_only) pins the ban to
 // that mode regardless of later DefaultAction edits.  The honeypot path uses
-// this to make a per-preset action override persist on the ban itself, so both
-// native (ban-file read) and forward-auth (banDecide rowAction) enforce the
-// operator's per-preset choice on every subsequent request -- not just the first
-// trip.  flush() writes EffectiveAction(action, source), so "" stays dynamic.
+// this to make a per-preset action override persist on the ban itself, so the
+// module (the ban-file read) enforces the operator's per-preset choice on every
+// subsequent request -- not just the first trip.  flush() writes EffectiveAction(action, source), so "" stays dynamic.
 func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reason, bannedBy, action string) {
 	if m == nil {
 		return
@@ -1336,8 +1335,8 @@ func upsertOn(g *gorm.DB, ip, ja4, source, reason string, bannedAt, expiresAt in
 }
 
 // IsBanned: returns whether the (ip, ja4) tuple is banned.  ja4 == "" is
-// an IP-only check (= fallback for when JA4 is not available in
-// forward-auth mode).  Fast path that runs a single indexed query.
+// an IP-only check (a page asking whether an address is banned at all).
+// Fast path that runs a single indexed query.
 // Expired entries are treated as false.
 func (m *Manager) IsBanned(ctx context.Context, ip, ja4 string) bool {
 	_, _, banned := m.IsBannedActionSource(ctx, ip, ja4)
@@ -1346,13 +1345,11 @@ func (m *Manager) IsBanned(ctx context.Context, ip, ja4 string) bool {
 
 // IsBannedActionSource: same as IsBannedSource but ALSO returns the per-row
 // action override from the matching ban row (= the `action` column; empty means
-// "use the source's default action").  banDecide uses this so a manual /
-// community ban row with an explicit action (e.g. set to "deny" in the UI) is
-// enforced in forward-auth mode too -- matching what native bakes into the ban
-// file via EffectiveAction.  Without it, forward-auth re-resolved the SOURCE
-// default and silently ignored the per-row action (UI showed "deny", daemon
-// enforced the source default).  The action column always exists (db.migrate
-// ensures it); old rows scan "".  First live row wins on multiple entries.
+// "use the source's default action").  The access-log reader's deny check
+// uses it, so a row set to "deny" in the UI reads as the module enforces it
+// (native bakes the same column into the ban file via EffectiveAction).  The
+// action column always exists (db.migrate ensures it); old rows scan "".
+// First live row wins on multiple entries.
 func (m *Manager) IsBannedActionSource(ctx context.Context, ip, ja4 string) (action, source string, banned bool) {
 	if m == nil || ip == "" {
 		return "", "", false
@@ -1387,7 +1384,7 @@ func (m *Manager) IsBannedActionSource(ctx context.Context, ip, ja4 string) (act
 			   AND (expires_at = 0 OR expires_at > ?)
 			 ORDER BY id`, ip, ja4, ip, ja4, now)
 	} else {
-		// JA4 absent (= e.g. forward-auth mode): decide by IP only.
+		// JA4 absent (an address-only lookup): decide by IP only.
 		rows, err = m.DB.QueryContext(ctx,
 			`SELECT id, action, source, COALESCE(banned_by,''), ip FROM unmask_ban
 			 WHERE ip = ? AND (expires_at = 0 OR expires_at > ?)

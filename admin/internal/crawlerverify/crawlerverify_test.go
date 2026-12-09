@@ -160,7 +160,7 @@ func TestCached_MissThenAsyncFill(t *testing.T) {
 	if _, ok := v.Cached("66.249.66.1", "Googlebot"); ok {
 		t.Fatal("expected cache miss before any verification")
 	}
-	v.VerifyAsync("66.249.66.1", "Googlebot")
+	v.VerifyAsyncNotify("66.249.66.1", "Googlebot", nil)
 	// The background worker populates the cache shortly.
 	var got Result
 	ok := false
@@ -175,13 +175,13 @@ func TestCached_MissThenAsyncFill(t *testing.T) {
 	}
 }
 
-func TestVerifyAsync_NoDNSForNonCrawler(t *testing.T) {
+func TestVerifyAsyncNotify_NoDNSForNonCrawler(t *testing.T) {
 	f := &fakeResolver{}
 	v := newV(f)
-	v.VerifyAsync("1.2.3.4", "Mozilla/5.0 Chrome/120")
+	v.VerifyAsyncNotify("1.2.3.4", "Mozilla/5.0 Chrome/120", nil)
 	time.Sleep(20 * time.Millisecond)
 	if f.addrHit != 0 {
-		t.Error("VerifyAsync must not schedule DNS for a non-crawler UA")
+		t.Error("VerifyAsyncNotify must not schedule DNS for a non-crawler UA")
 	}
 }
 

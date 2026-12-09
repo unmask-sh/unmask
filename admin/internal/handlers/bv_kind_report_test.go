@@ -9,8 +9,8 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// The forward-auth wire must name the _bv entry that actually let the request
-// through, not guess from the shape of the whole cookie.
+// The daemon must name the _bv entry that actually let the request through
+// (the reuse cap reads it), not guess from the shape of the whole cookie.
 //
 // A _bv carries one signed entry per address the client has been seen on,
 // joined by "~".  The old code counted dots across the entire value, so a real

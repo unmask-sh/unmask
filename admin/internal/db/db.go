@@ -598,7 +598,7 @@ func open(s settings.DB, maintenance bool) (*DB, error) {
 		return nil, err
 	}
 	// WAL mode allows multiple parallel readers; writes are serial (SQLite).
-	// Parallelising reads keeps the dashboard from contending with auth_request
+	// Parallelising reads keeps the dashboard from contending with event
 	// writes and hitting the busy timeout.  MariaDB's pool is sized for a
 	// server, not for the CPUs of this process (maxOpenFor).
 	conn.SetMaxOpenConns(maxOpenFor(driver, s))

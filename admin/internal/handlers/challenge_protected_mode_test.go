@@ -53,7 +53,7 @@ func TestServeChallengeProtectedPathMode(t *testing.T) {
 		t.Errorf("header pow_then_captcha: want pow_then_captcha, got %s", got)
 	}
 
-	// Forward-auth axis: no header; the _orig query resolves the rule + mode.
+	// No header: the _orig query resolves the rule + mode.
 	if got := servedChModeReq(t, h, "/unmask/challenge/?_orig=%2Fpow-gate%2Fdeep%3Fq%3D1", nil); got != settings.RateChallengePoWOnly {
 		t.Errorf("_orig pow-gate: want pow_only, got %s", got)
 	}

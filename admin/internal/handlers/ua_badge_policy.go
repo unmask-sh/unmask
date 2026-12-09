@@ -67,7 +67,7 @@ func crawlerBadgeNote(ua, tag string, n settings.Nginx) string {
 // verification.
 //
 // An enabled SearchBots Extra pattern rescues the UA no matter what the
-// upstream config says, mirroring isSearchBotUA's resolution order.
+// upstream config says.
 // ChallengeTargets entries are ignored on purpose: an upstream-white crawler
 // listed there is still rescued by the search-bot axis (it wins in the
 // decision map), so those rows cannot reach the log in the first place.

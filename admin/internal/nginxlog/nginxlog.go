@@ -154,7 +154,7 @@ type Reader struct {
 
 	// onHoneypot: callback for honeypot-path-trip events (= hp=1 lines).  site
 	// (= $host from the access log) lets the callback resolve a per-site custom
-	// honeypot URL's action override, matching forward-auth; scheme (http /
+	// honeypot URL's action override; scheme (http /
 	// https, "" on a line from a configuration that predates the field) lets
 	// the ban's reason name the URL in full.  Wired up by the ban manager via
 	// SetHoneypotCallback.  nil-safe.
@@ -165,8 +165,8 @@ type Reader struct {
 
 	// isSearchBot: UA -> true for a rescued search/AI crawler.  Wired by main to
 	// classify.IsBot==search_ai.  Native-mode honeypot bans are driven by the
-	// access-log hp=1 line, which (unlike forward-auth's veto-pass) has no
-	// search-bot exemption -- so without this, a Googlebot that crawls a page
+	// access-log hp=1 line, which has no search-bot exemption of its own --
+	// so without this, a Googlebot that crawls a page
 	// containing a honeypot link gets its IP banned = a ranking accident, and an
 	// attacker can <img src="victim/<honeypot>"> to ban victims' visitors.
 	// nil-safe (no exemption when unset).
@@ -309,9 +309,8 @@ func (r *Reader) SetNameOffAddressCheck(f func(ua, ip string) bool) {
 }
 
 // honeypotBanAllowed reports whether an hp=1 line may create an auto-ban.
-// The crawler veto exists because the access-log path -- unlike
-// forward-auth's veto-pass -- sees only the URI match, never the decision
-// that was taken.
+// The crawler veto exists because the access-log line says only that the
+// URI matched, never what was decided for the request.
 func (r *Reader) honeypotBanAllowed(p parsed) bool {
 	// The veto that reads fields of the line first: the one that reads the
 	// User-Agent is the reader's dearest step, and a trip that bans nobody
@@ -377,8 +376,8 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 //
 // What is banned is a trip that says nothing of where it came from: no
 // Sec-Fetch-Site (anything but the four values a browser sends counts as no
-// header: forward-auth reads it raw, and nginx's map lets only those four
-// through), no Referer, no Origin, and not a subresource -- a scanner's
+// header: nginx's map lets only those four through), no Referer, no Origin,
+// and not a subresource -- a scanner's
 // script.  An
 // old browser that sends no Sec-Fetch-* headers looks the same and is
 // banned as before.
@@ -776,9 +775,8 @@ func StartWith(socketPath string, d *db.DB, perm sockperm.Spec) *Reader {
 	// The counts kept here unwritten hold the dashboard's rollups back from
 	// their hours (unwrittenSince).
 	d.KeepsUnwritten(db.UnwrittenAccessLog, r.unwrittenSince)
-	// Even when socket path is unset (= forward-auth mode etc.), run
-	// the DB flush goroutine.  recvLoop is unnecessary (= buckets are
-	// incremented externally via Bump()).
+	// Even when socket path is unset, run the DB flush goroutine.  There
+	// is no line to receive, so recvLoop is not started.
 	if socketPath == "" {
 		// A socket the service manager kept over the restart (handover.go)
 		// is not wanted now: let it go, or nginx would log into it unread.
@@ -1439,7 +1437,7 @@ func (r *Reader) onLine(line string) {
 	isCrawler := cat != ""
 	switch {
 	case p.kind != "":
-		// counted by Bump above as "pow" / "captcha"; nothing further.
+		// counted by bumpLine above as "pow" / "captcha"; nothing further.
 	case p.fc:
 		// counted above as "challenge_served" (or "observe_pass" on a site in
 		// monitor mode).
@@ -1547,44 +1545,6 @@ func (r *Reader) liveHit(p parsed, isCrawler bool) {
 	c.Hit(time.Now(), cc, m)
 }
 
-// liveBump is the forward-auth twin of liveHit for the exported Bump* entry
-// points: /api/check has no access-log line, so each exported counter feeds
-// the strip with what it knows.  Country and denial are not known here.
-func (r *Reader) liveBump(m live.Mask) {
-	r.mu.Lock()
-	c := r.live
-	r.mu.Unlock()
-	if c != nil {
-		c.Hit(time.Now(), "", m)
-	}
-}
-
-// Bump: increment the minute bucket by 1 from outside
-// (= forward-auth mode in /api/check).  site == "" is treated as
-// "default".  kind == "" only +1s total (= records the "no cookie"
-// case).
-//
-// We flow into the same aggregation as the nginxlog syslog path, so
-// the dashboard's cookie-pass-rate chart looks identical regardless
-// of mode.
-//
-// nil-safe (= no-op when Reader isn't running).
-func (r *Reader) Bump(site, kind string) {
-	if r == nil || r.d == nil {
-		return
-	}
-	// No access-log line stands behind this call, so the live strip learns of
-	// the request here (onLine counts its lines itself, with more to go on).
-	// A challenge_served has its page's serve event, which counts it.
-	m := live.Of(live.Requests)
-	switch kind {
-	case "pow", "captcha", "rebind":
-		m |= live.Of(live.Pass)
-	}
-	r.liveBump(m)
-	r.bumpLine(site, kind)
-}
-
 // bumpLine is the minute-bucket increment itself: one call per request.
 func (r *Reader) bumpLine(site, kind string) {
 	if r == nil || r.d == nil {
@@ -1604,10 +1564,10 @@ func (r *Reader) bumpLine(site, kind string) {
 	r.mu.Unlock()
 }
 
-// bumpKind increments one counter WITHOUT touching the bucket's total.  Bump
-// owns "total" -- one call per access-log line -- so a second counter for the
-// same line has to stay out of it or every crawler request would be counted
-// twice in the request volume.
+// bumpKind increments one counter WITHOUT touching the bucket's total.
+// bumpLine owns "total" -- one call per access-log line -- so a second
+// counter for the same line has to stay out of it or every crawler request
+// would be counted twice in the request volume.
 func (r *Reader) bumpKind(site, kind string) {
 	if r == nil || r.d == nil || kind == "" {
 		return
@@ -1684,34 +1644,6 @@ func (r *Reader) bumpCountryHourly(site, ip, kind string) {
 		b.kinds[kind]++
 	}
 	r.mu.Unlock()
-}
-
-// crawlerCategory: the crawler category of ua, "" when there is nothing to
-// count -- the Reader is not running, no classifier is set, or the UA is not
-// a crawler's.
-func (r *Reader) crawlerCategory(ua string) string {
-	if r == nil || r.d == nil || r.classifyCrawler == nil || ua == "" {
-		return ""
-	}
-	return r.classifyCrawler(classUA(ua))
-}
-
-// bumpCrawler: classify ua and increment its per-minute crawler bucket, the
-// hourly drill-down bucket of the crawler and the bucket of the crawler on
-// that site.
-// site is the one the line's other buckets are keyed by (aggSite); only the
-// per-site rows carry it, the per-minute category bucket, the drill-down and
-// the name-only claims stay install-wide.
-// served=true means the request did not pass straight through (= challenged).
-// named=true means the request went through on the crawler's name alone
-// (the access-log line's sb=1 with nothing else passing it); ip is then folded
-// into that crawler's hourly address sketch.  ip is also what the per-site
-// rows' verified count is decided on (crawlerInRange).  No-op when the
-// classifier is unset or the UA is not a crawler.
-func (r *Reader) bumpCrawler(site, ua string, served, named bool, ip string) {
-	if cat := r.crawlerCategory(ua); cat != "" {
-		r.countCrawler(site, cat, ua, served, named, ip)
-	}
 }
 
 // countCrawler is bumpCrawler past the classification: cat is ua's category
@@ -1813,77 +1745,6 @@ func (r *Reader) countCrawler(site, cat, ua string, served, named bool, ip strin
 	r.mu.Unlock()
 }
 
-// BumpCrawler: exported entry point for forward-auth mode (= /api/check has
-// the UA but emits no access-log line of its own).  site is the request's
-// site as /api/check resolved it and ip its client address, for the per-site
-// rows and their verified count.  nil-safe.
-//
-// The site goes through aggSite, as a logged Host does in onLine: the Host
-// header names it, and a client varying that header would otherwise get a
-// row per value, per crawler, per hour.  (Bump and the other forward-auth
-// entry points key their buckets by the site as given.)  Only for a request
-// that is counted: every request of the install passes here, and the others
-// neither take aggSite's lock nor use up its distinct sites of the minute.
-func (r *Reader) BumpCrawler(site, ua, ip string, served bool) {
-	cat := r.crawlerCategory(ua)
-	if cat == "" {
-		return
-	}
-	r.countCrawler(r.aggSite(site), cat, ua, served, false, ip)
-}
-
-// BumpBypass records a request the configuration let through without judging
-// it.  Forward-auth mode writes no access-log line, so it has to feed the same
-// counter onLine fills in native mode -- otherwise the two wires disagree on
-// what the traffic was made of, which is the divergence this counter exists to
-// remove in the first place.
-func (r *Reader) BumpBypass(site string) {
-	if r == nil {
-		return
-	}
-	r.bumpKind(site, "bypass_pass")
-	r.liveBump(live.Of(live.Bypass))
-}
-
-// BumpCrawlerPass: the forward-auth twin of onLine's crawler_pass case -- a
-// listed crawler this configuration passed on purpose.
-//
-// It was missing, and forward-auth is the only wire that can lose it: native
-// classifies straight off the access-log line, while forward-auth has to say so
-// explicitly.  So on a node answering /api/check every rescued crawler landed
-// in the composition card's residue instead of its benign share, and the
-// residue matched the crawler table request for request -- 227 of 1,094 on the
-// node where it surfaced, with crawler_pass flat zero for the whole day.
-func (r *Reader) BumpCrawlerPass(site string) {
-	if r == nil {
-		return
-	}
-	r.bumpKind(site, "crawler_pass")
-	r.liveBump(live.Of(live.Crawler))
-}
-
-// BumpTrafficHLL / BumpCountry: exported entry points for forward-auth mode.
-// /api/check has the IP (and the Reader's geo is wired in both modes), but emits
-// no access-log line, so without these the unique-IP (DailyUniqueIPs) and
-// per-country (DailyPassByCountry) 30-day charts stay flat-zero in forward-auth.
-// nil-safe.
-func (r *Reader) BumpTrafficHLL(site, ip string, fc bool, bvKind, ua string) {
-	if r == nil {
-		return
-	}
-	// ua feeds the benign-bot sketch; forward-auth has it on the request, so
-	// the split is populated identically on both wires.  Callers with no UA
-	// pass "" and simply contribute nothing to that sketch.
-	r.bumpTrafficHLL(site, ip, fc, bvKind, ua)
-}
-
-func (r *Reader) BumpCountry(site, ip, kind string) {
-	if r == nil {
-		return
-	}
-	r.bumpCountryHourly(site, ip, kind)
-}
-
 // cookieIPUAMax bounds the UA stored in unmask_cookie_ip_minute to the column
 // width (= unmask_event.user_agent VARCHAR(255)).  A longer UA under MariaDB
 // STRICT_TRANS_TABLES would abort the whole flush batch, so clamp it here --
@@ -1894,9 +1755,7 @@ const cookieIPUAMax = 255
 // that are not UTF-8 are dropped, and what lies past n characters is cut, on
 // a character.
 //
-// The User-Agent was cut at 255 bytes, which can fall inside a character,
-// and in forward-auth mode it is the request's own header, which can hold
-// any bytes at all (in module mode nginx has escaped them in the log line).
+// The User-Agent was cut at 255 bytes, which can fall inside a character.
 // MariaDB refuses such a string, and with it the transaction it rides in --
 // the whole minute's flush.  The rows go back into memory and are tried
 // again the next minute, with the same value among them: one request, and
@@ -1976,17 +1835,6 @@ func (r *Reader) bumpCookieIP(site, ip, ja4, ua, kind string, judged bool) {
 // keeps them for as long as an index build takes -- and a flood of addresses
 // must not grow them without limit meanwhile.
 const cookieIPBucketsMax = 200000
-
-// BumpCookieIP: exported entry point for forward-auth mode (= /api/check sees
-// the reuse request but emits no access-log line of its own, so without this the
-// cookie-reuse card stays empty in forward-auth).  Every request that reaches
-// /api/check was judged.  nil-safe.
-func (r *Reader) BumpCookieIP(site, ip, ja4, ua, kind string) {
-	if r == nil {
-		return
-	}
-	r.bumpCookieIP(site, ip, ja4, ua, kind, true)
-}
 
 // flushOnce: UPSERT buckets "older than the current minute" into the DB.
 // final=true flushes everything including the current minute (= for shutdown).

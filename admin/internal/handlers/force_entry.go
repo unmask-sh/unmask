@@ -102,8 +102,7 @@ var uaTLSCheckNames = map[string]bool{"family": true, "version": true, "reverse"
 // uaTLSFiresForServe reports whether the UA-TLS consistency tier escalated
 // this challenge serve: the tier is in force (on, and not held by the upgrade
 // review) and nginx named a contradiction on the internal rewrite
-// (X-UA-TLS-Mismatch; proxy_set_header overwrites a client's value).  Native
-// only: the forward-auth path is frozen and gets no new axis.
+// (X-UA-TLS-Mismatch; proxy_set_header overwrites a client's value).
 func uaTLSFiresForServe(r *http.Request, s settings.Settings) bool {
 	if !nginxconf.UATLSActive(s) {
 		return false
