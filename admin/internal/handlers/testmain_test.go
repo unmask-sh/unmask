@@ -4,12 +4,14 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/advisor"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/outbound"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // Same rationale as nginxconf's TestMain: the auto-from-UA bypass derivation
@@ -42,12 +44,18 @@ func TestMain(m *testing.M) {
 	// sets the wait to zero itself.
 	restoreWait := advisor.SetComputeWaitForTest(2 * time.Minute)
 	// The renders here read the fail-safe marker from the package's render
-	// dir as well as their own; the test host's must stay out of it.
+	// dir as well as their own; the test host's must stay out of it.  The
+	// same directory stands in for the host's /var/lib/unmask/nginx as the
+	// home of the default ban list: a test that renders into a directory of
+	// its own but leaves ban_file_path unset -- most of the settings saves
+	// here -- writes the module's bypass list beside that, and as root
+	// that was the host's own bypass-ip.txt.
 	pkgDir, err := os.MkdirTemp("", "unmask-failsafe-")
 	if err != nil {
 		panic(err)
 	}
 	nginxconf.FailsafePackageDir = pkgDir
+	settings.DefaultBanFilePath = filepath.Join(pkgDir, "banned.txt")
 	// The tests' servers listen on loopback, which the outbound policy
 	// refuses by default (internal/outbound); the suite opens it -- as a
 	// test-only allowance, which a settings save in the suite cannot take

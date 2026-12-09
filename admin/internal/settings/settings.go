@@ -4903,6 +4903,14 @@ func (c RateLimitConfig) ResolveZone(path, site string) RateLimitValues {
 	return c.Default
 }
 
+// DefaultBanFilePath is nginx.honeypot.ban_file_path when config.yml names
+// none.  The module's run-time bypass list is written beside it
+// (nginxconf.BypassRuntimePath), so a test suite that renders and saves
+// settings the way the daemon does points this into a directory of its
+// own: run as root, it would otherwise replace the lists a running nginx
+// reads.
+var DefaultBanFilePath = "/var/lib/unmask/nginx/banned.txt"
+
 func defaults() Settings {
 	return Settings{
 		EventsRetentionDays:   7,
@@ -5101,7 +5109,7 @@ func defaults() Settings {
 				DisabledPresets: []string{
 					"wordpress", "secrets", "cms-admin", "shell", "cgi-tomcat", "scan-paths",
 				},
-				BanFilePath: "/var/lib/unmask/nginx/banned.txt",
+				BanFilePath: DefaultBanFilePath,
 				// DefaultAction left empty -> inherits the same fallback as
 				// the rate-limit default (pow_then_captcha).  Keeps the
 				// chain choice consistent across axes.
