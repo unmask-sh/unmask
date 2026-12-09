@@ -149,6 +149,96 @@ own_includes_say() {
 }
 # <<< nginx-layout <<<
 
+# The configuration whose includes are read for what still uses forward-auth
+# (near the end): a distribution's, or that of an nginx built from source.
+NGINX_CONF=$(nginx_conf_path)
+
+# >>> leftover >>>
+# What a removal leaves for the operator: the lines of their own configuration
+# that include unmask's files, and whether nginx still loads the whole.  (The
+# postinstall of unmask-web-nginx reads the same files for what still uses
+# forward-auth.)
+#
+# The lines between the two markers are the same, byte for byte, in
+# preremove-plugin-nginx.sh, postremove-web-nginx.sh and
+# postinstall-web-nginx.sh (uninstall_test.sh fails when they differ).  A copy
+# in each: a package script runs alone, and the other package -- with every
+# file it shipped -- may be gone by then.
+
+# nginx_conf_files: what nginx reads -- nginx.conf and the files it includes,
+# includes of includes too -- one path per line (a file reached twice is
+# listed twice).  A relative include is read against nginx.conf's directory,
+# as nginx reads it, and a mask is expanded by the shell.  Only these count:
+# a line in a file nginx never includes (a disabled site, an editor's backup)
+# stops nothing.  Each level is read in one pass (comments dropped, one
+# directive per line), so a host with thousands of sites costs a handful of
+# processes, not a handful per site.
+nginx_conf_files() {
+    [ -r "$NGINX_CONF" ] || return 0
+    _cf_ifs=$IFS
+    IFS='
+'
+    set -f
+    _cf_level=$NGINX_CONF
+    _cf_depth=0
+    # Eight levels: an include that leads back to itself ends here.
+    while [ -n "$_cf_level" ] && [ "$_cf_depth" -lt 8 ]; do
+        printf '%s\n' "$_cf_level"
+        _cf_next=""
+        for _cf_p in $(sed 's/#.*//' $_cf_level 2>/dev/null | tr '{};' '\n\n\n' |
+                       sed -n 's/^[[:space:]]*include[[:space:]]\{1,\}\(.*[^[:space:]]\)[[:space:]]*$/\1/p' | tr -d "\"'"); do
+            case "$_cf_p" in
+                /*) ;;
+                *) _cf_p="${NGINX_CONF%/*}/$_cf_p" ;;
+            esac
+            set +f
+            for _cf_m in $_cf_p; do
+                [ -f "$_cf_m" ] && _cf_next="$_cf_next
+$_cf_m"
+            done
+            set -f
+        done
+        _cf_level=$(printf '%s\n' "$_cf_next" | sed '/^$/d' | sort -u)
+        _cf_depth=$((_cf_depth + 1))
+    done
+    set +f
+    IFS=$_cf_ifs
+}
+
+# unmask_include_lines <ERE>: the lines, in what nginx reads, that include a
+# file whose path matches the ERE -- "    file:line: text", ready to print.
+# unmask's own files are left out: they include each other (server.inc may
+# include protect.inc), and those are not lines for the operator to edit.
+unmask_include_lines() {
+    _il_files=$(nginx_conf_files | sort -u | grep -v -e '^/var/lib/unmask/' -e '^/etc/unmask/')
+    [ -n "$_il_files" ] || return 0
+    _il_ifs=$IFS
+    IFS='
+'
+    set -f
+    grep -nE "^([^#]*[[:space:];{}])?include[[:space:]]+[\"']?($1)[\"']?[[:space:]]*;" /dev/null $_il_files 2>/dev/null |
+        sed 's/^\([^:]*:[0-9]*:\)[[:space:]]*/    \1 /'
+    set +f
+    IFS=$_il_ifs
+}
+
+# nginx_t_report <package>: run nginx -t and say what it answered; 0 when it
+# passes.  nginx itself is left alone, neither reloaded nor restarted.
+nginx_t_report() {
+    # Alpine keeps nginx's pid file in /run/nginx, a directory its service
+    # makes when it starts; without it nginx -t fails on a valid configuration.
+    [ -d /run/nginx ] || mkdir -p /run/nginx 2>/dev/null || true
+    if _nt_out=$(nginx -t 2>&1); then
+        echo "$1: 'nginx -t' passes."
+        return 0
+    fi
+    echo "$1: WARNING -- 'nginx -t' does NOT pass.  nginx was not touched: it keeps running on the"
+    echo "  configuration it has loaded, and a reload or restart fails until this is fixed:"
+    printf '%s\n' "$_nt_out" | sed 's/^/    /'
+    return 1
+}
+# <<< leftover <<<
+
 # SELFBUILT_NGINX=1: an nginx built from source, whose files this package
 # leaves alone.  What it wires goes into unmask's own http directory, which
 # the operator includes once (the last lines of this run say so while the
@@ -497,6 +587,43 @@ fi
 # unmask's directories: say which line is still missing, on every run that
 # finds one missing.
 [ "$SELFBUILT_NGINX" = 1 ] && [ -z "$NGINX_LACKS" ] && own_includes_say unmask-web-nginx
+
+# forward-auth was removed in 0.1.62: the daemon answers its check with a pass
+# for every request, so a server that still hands its requests to it is served
+# unprotected.  This package keeps its two include files, unchanged, so that
+# such a configuration still loads; a later release removes them.  Every
+# install and upgrade that finds forward-auth in nginx's configuration names
+# the files -- this output is where an operator who did not read the upgrade
+# notes meets the removal -- and says nothing when it finds none.
+#
+# forward_auth_files: the files nginx reads (nginx_conf_files) with a line,
+# comments aside, that includes a file under /etc/unmask/forward-auth/, or that
+# is an `auth_request /_unmask/check;` of its own (a copy of the snippet in
+# /usr/share/unmask/snippets/).  One path per line.  The two packaged files are
+# not named: the line to change is the one that includes them.  Every step ends
+# well (`|| :`), so the scan cannot stop the script, even under `sh -e`.
+forward_auth_files() {
+    _fa_files=$(nginx_conf_files | sort -u | grep -v -e '^/etc/unmask/forward-auth/' -e '^/var/lib/unmask/' || :)
+    [ -n "$_fa_files" ] || return 0
+    _fa_ifs=$IFS
+    IFS='
+'
+    set -f
+    grep -lE "^([^#]*[[:space:];{}])?(include[[:space:]]+[\"']?/etc/unmask/forward-auth/|auth_request[[:space:]]+[\"']?/_unmask/check[\"']?[[:space:]]*;)" $_fa_files 2>/dev/null || :
+    set +f
+    IFS=$_fa_ifs
+}
+FA_FILES=$(forward_auth_files)
+if [ -n "$FA_FILES" ]; then
+    echo ""
+    echo "unmask-web-nginx: WARNING -- forward-auth was removed in unmask 0.1.62, and nginx still uses it in:"
+    printf '%s\n' "$FA_FILES" | sed 's/^/    /'
+    echo "  Every request it checked is now let through unchecked: no challenge, no ban, no rate limit."
+    echo "  -> move to the nginx module or the gateway container (https://unmask.sh/install/), take the"
+    echo "     forward-auth lines out of the files above, then nginx -t and restart nginx."
+    echo "     UPGRADING.md has the steps.  A later release removes /etc/unmask/forward-auth/, and nginx"
+    echo "     will not load a configuration that still includes it."
+fi
 
 # setup wizard URL + token hint (= the main package creates .setup-token on first install).
 #

@@ -369,12 +369,15 @@ unwire_module() {
 
 # >>> leftover >>>
 # What a removal leaves for the operator: the lines of their own configuration
-# that include unmask's files, and whether nginx still loads the whole.
+# that include unmask's files, and whether nginx still loads the whole.  (The
+# postinstall of unmask-web-nginx reads the same files for what still uses
+# forward-auth.)
 #
 # The lines between the two markers are the same, byte for byte, in
-# preremove-plugin-nginx.sh and postremove-web-nginx.sh (uninstall_test.sh
-# fails when they differ).  A copy in each: a package script runs alone, and
-# the other package -- with every file it shipped -- may be gone by then.
+# preremove-plugin-nginx.sh, postremove-web-nginx.sh and
+# postinstall-web-nginx.sh (uninstall_test.sh fails when they differ).  A copy
+# in each: a package script runs alone, and the other package -- with every
+# file it shipped -- may be gone by then.
 
 # nginx_conf_files: what nginx reads -- nginx.conf and the files it includes,
 # includes of includes too -- one path per line (a file reached twice is

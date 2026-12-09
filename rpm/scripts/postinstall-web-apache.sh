@@ -93,11 +93,19 @@ else
     echo "unmask-web-apache: Apache binary not found — install httpd / apache2 first."
 fi
 
-# forward-auth is deprecated, and this package is forward-auth.  Said on
-# every install and upgrade, before the banner below (which a finished setup
-# skips): the operator who has to move is reading this output now.
-echo "unmask-web-apache: DEPRECATED -- unmask 0.1.61 is the last release that carries forward-auth, and this package goes with it."
-echo "  -> put the unmask gateway container in front of Apache instead: https://unmask.sh/install/#gateway"
+# forward-auth was removed in 0.1.62, and this package is forward-auth: the
+# daemon now answers its Lua hook with a pass for every request.  It is
+# built once more, with the files it had, because the exact version pins
+# would otherwise hold back the upgrade of every unmask package on a host
+# that has it; a later release removes it.  Said on every install and
+# upgrade, before the banner below (which a finished setup skips): the
+# operator who has to move is reading this output now.
+echo "unmask-web-apache: WARNING -- forward-auth was removed in unmask 0.1.62.  The Lua hook this package"
+echo "  ships now lets every request through unchecked: no challenge, no ban, no rate limit."
+echo "  This is a transitional package, and a later release removes it."
+echo "  -> put the unmask gateway container in front of Apache (https://unmask.sh/install/#gateway),"
+echo "     or an nginx with the unmask module, then remove the LuaHookAccessChecker lines and reload"
+echo "     Apache.  UPGRADING.md has the steps."
 
 # setup wizard URL + token hint.
 #

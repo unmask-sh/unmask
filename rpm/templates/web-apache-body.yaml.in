@@ -2,20 +2,25 @@
 # Server web-integration snippet under /etc/httpd/conf.d/ (RHEL) or
 # /etc/apache2/conf-available/ (Debian)).
 #
-# default mode = forward-auth via mod_lua + mod_proxy_http (= no ja4 module
-# required).  See /usr/share/unmask/snippets/apache-forward-auth.conf for the
-# full spec.
+# A transitional package since 0.1.62.  It was forward-auth via mod_lua +
+# mod_proxy_http, which 0.1.62 removed: the daemon answers the Lua hook with
+# a pass for every request.  It is still built, with the same files, because
+# the exact `unmask` pin below would otherwise make dnf, apt and apk refuse
+# or hold back the upgrade of a host that has it installed.  The release
+# that drops it gives the main package an Obsoletes/Replaces (and a deb
+# Breaks) for it.  See /usr/share/unmask/snippets/apache-forward-auth.conf
+# for what the config does.
 
 description: |
-  Apache HTTP Server integration for unmask (forward-auth through mod_lua).
-  DEPRECATED: unmask 0.1.61 is the last release that carries forward-auth,
-  and this package goes with it.  Put the unmask gateway container in front
-  of Apache instead: https://unmask.sh/install/#gateway
-  Drops a config in /etc/httpd/conf.d/ (conf-available/ on Debian) so
-  /unmask/admin/, /unmask/challenge/ and the forward-auth check are reachable
-  through your existing httpd.  No JA4 fingerprint, which needs the TLS
-  handshake only the nginx module sees.  After install, restart httpd and
-  open https://your-host/unmask/admin/.
+  Apache HTTP Server integration for unmask (transitional package).
+  forward-auth was removed in unmask 0.1.62: the mod_lua hook this package
+  ships now lets every request through unchecked, and a later release
+  removes this package.  Put the unmask gateway container in front
+  of Apache instead (https://unmask.sh/install/#gateway), or an nginx with
+  the unmask module; UPGRADING.md has the steps.  The files are those of
+  0.1.61: a config in /etc/httpd/conf.d/ (conf-available/ on Debian) that
+  keeps /unmask/admin/ and /unmask/challenge/ reachable through your
+  existing httpd.
 
 depends:
   - unmask

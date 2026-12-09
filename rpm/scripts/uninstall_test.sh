@@ -805,10 +805,11 @@ check "... and nothing temporary is left beside it" "" "$left"
 rm -rf "$T"
 
 # --- one implementation, in the files that need it ------------------------------
-# A package script runs alone, so what two of them share is carried by both;
-# these fail when the copies drift apart.
+# A package script runs alone, so what several of them share is carried by
+# each; these fail when the copies drift apart.
 block() { sed -n "/^# >>> $2 >>>\$/,/^# <<< $2 <<<\$/p" "$DIR/$1"; }
-for pair in "unwire place-module.sh preremove-plugin-nginx.sh" "leftover preremove-plugin-nginx.sh postremove-web-nginx.sh"; do
+for pair in "unwire place-module.sh preremove-plugin-nginx.sh" "leftover preremove-plugin-nginx.sh postremove-web-nginx.sh" \
+            "leftover postremove-web-nginx.sh postinstall-web-nginx.sh"; do
     set -- $pair
     a=$(block "$2" "$1"); b=$(block "$3" "$1")
     if [ -n "$a" ] && [ "$(printf '%s\n' "$a" | wc -l)" -gt 20 ]; then pass "the $1 block is there in $2"; else fail "the $1 block is there in $2"; fi

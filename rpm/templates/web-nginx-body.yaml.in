@@ -6,20 +6,23 @@
 # (= /usr/sbin/unmask) listens on localhost; this package wires
 # nginx ↔ unmask together.
 #
-# The recommended setup is the native module (= JA4 capture + .so module):
+# What it wires is for the native module (= JA4 capture + .so module):
 # install unmask-plugin-nginx beside this package, and its postinstall places
-# the `load_module` line.  The forward-auth snippets shipped here work without
-# the module (no JA4 fingerprint) and are deprecated: 0.1.61 is the last
-# release that carries them.  This package provides the proxy / location
-# definitions shared by both setups.
+# the `load_module` line.  forward-auth was removed in 0.1.62: the daemon
+# answers its check with a pass for every request.  Its two include files are
+# still shipped, unchanged, so that an nginx that includes them keeps loading
+# its configuration; the postinstall names the files of nginx's configuration
+# that still use them, and a later release removes them.
 
 description: |
   nginx web integration for unmask (conf.d snippets).
   Wires nginx to the daemon: the upstream, and the includes that carry the
-  /unmask/ locations (admin UI, setup wizard, challenge page) for both
-  setups -- the native module (recommended; install unmask-plugin-nginx)
-  and the deprecated forward-auth mode (auth_request, no JA4; unmask 0.1.61
-  is the last release that carries it).
+  /unmask/ locations (admin UI, setup wizard, challenge page) for the
+  native module (install unmask-plugin-nginx).  The forward-auth include
+  files under /etc/unmask/forward-auth/ are kept only so that an nginx that
+  still includes them loads its configuration: forward-auth was removed in
+  unmask 0.1.62, every request through them is let through unchecked, and a
+  later release removes them.
   After install, add the server.inc include to your server block, reload
   nginx and open https://your-host/unmask/admin/setup/.
 
@@ -32,7 +35,9 @@ suggests:
   - nginx
 
 contents:
-  # forward-auth mode: server-scope snippet (= the /unmask/* location set)
+  # forward-auth mode (removed in 0.1.62; these two stay byte for byte until
+  # the release that drops them, see the head of this file): server-scope
+  # snippet (= the /unmask/* location set)
   - src: ./conf/forward-auth/server.inc
     dst: /etc/unmask/forward-auth/server.inc
     type: config|noreplace
@@ -85,8 +90,7 @@ contents:
     packager: deb
   # Note: the shipped server block (= the old unmask-web.conf default_server)
   # has been removed.  Users add `include /var/lib/unmask/nginx/server.inc;`
-  # (native) or `include /etc/unmask/forward-auth/server.inc;` to their own
-  # vhost as a one-liner.  The upstream block (= resolves
+  # to their own vhost as a one-liner.  The upstream block (= resolves
   # proxy_pass http://unmask_daemon) is auto-loaded by postinstall via the
   # /etc/nginx/conf.d/00-unmask-upstream.conf → /etc/unmask/upstream.conf symlink.
 
@@ -94,7 +98,7 @@ overrides:
   # The unmask dependency is pinned to the EXACT build version in each
   # packager's own constraint syntax (rpm `=`, deb `(= )`, apk `=`), so a
   # web snippet can never be installed/upgraded against a mismatched daemon
-  # (the /unmask/* routing + forward-auth contract are version-coupled).
+  # (the /unmask/* routing is version-coupled).
   # nfpm `overrides` REPLACE the top-level depends, so each lists its full set.
   rpm:
     depends:

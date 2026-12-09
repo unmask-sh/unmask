@@ -242,8 +242,9 @@ if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [
         fi
         # The admin listens on localhost:9477.  External access is intended
         # to go through a web server at https://host/unmask/admin/setup/.
-        # That's why the user is expected to install one of the next
-        # `unmask-web-{nginx,apache}` packages.
+        # That's why the user is expected to install `unmask-web-nginx` next.
+        # unmask-web-apache, offered here until 0.1.61, is forward-auth,
+        # which 0.1.62 removed.
         host=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo your-host)
         echo ""
         echo "================================================================"
@@ -251,7 +252,6 @@ if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [
         echo "  ================================================================"
         echo "  next step: install web integration to expose the admin UI"
         echo "    sudo dnf install unmask-web-nginx     (= /etc/nginx/conf.d/ snippet)"
-        echo "    sudo dnf install unmask-web-apache    (= /etc/httpd/conf.d/ snippet)"
         echo "  -> once done, open https://${host}/unmask/admin/setup/ to launch the wizard."
         echo ""
         echo "  setup token (= enter in the wizard):"
