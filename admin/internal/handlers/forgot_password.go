@@ -372,7 +372,7 @@ func literalHost(entry string) string {
 // would carry the token over the wire in the clear when the mail is opened.
 // Direct to the daemon, the connection itself says.
 func resetLinkScheme(r *http.Request, cfg settings.Settings) string {
-	if peerIsTrustedProxy(r.RemoteAddr, forwardAuthTrustedPeers(cfg)) || peerIsUnixSocket(r.RemoteAddr) {
+	if peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg)) || peerIsUnixSocket(r.RemoteAddr) {
 		if v := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); v == "http" || v == "https" {
 			return v
 		}

@@ -3856,7 +3856,7 @@ func requestHost(r *http.Request) string {
 // any visitor name any host and walk through the allowlist.  Verified against
 // Apache 2.4.62 rather than assumed.
 func adminClientHost(r *http.Request, cfg settings.Settings) string {
-	if !peerIsTrustedProxy(r.RemoteAddr, forwardAuthTrustedPeers(cfg)) && !peerIsUnixSocket(r.RemoteAddr) {
+	if !peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg)) && !peerIsUnixSocket(r.RemoteAddr) {
 		return r.Host
 	}
 	fwd := r.Header.Get("X-Forwarded-Host")
@@ -3883,7 +3883,7 @@ func adminClientHost(r *http.Request, cfg settings.Settings) string {
 // with nginx's own address, so a country or ASN rule looked up on it judges
 // nginx's network instead of the visitor's.
 func adminClientIP(r *http.Request, cfg settings.Settings) string {
-	if peerIsTrustedProxy(r.RemoteAddr, forwardAuthTrustedPeers(cfg)) {
+	if peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg)) {
 		return clientIP(r)
 	}
 	// A unix-socket peer has no IP (RemoteAddr is "" / "@").  The connection is

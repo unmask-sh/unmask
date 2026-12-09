@@ -45,7 +45,7 @@ func installedHandler(t *testing.T) *Handler {
 // every audited action silently records "from nowhere" -- with no error and no
 // failing call site.  The wiring is what needs the test, not the plumbing.
 func TestAuthMiddlewarePutsClientIPInContext(t *testing.T) {
-	// Loopback is a trusted peer by default (forwardAuthTrustedPeers), so the
+	// Loopback is a trusted peer by default (trustedProxyPeers), so the
 	// forwarded header is honoured exactly as it is behind a real proxy.
 	h := installedHandler(t)
 

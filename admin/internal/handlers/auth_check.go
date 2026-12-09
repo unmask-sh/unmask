@@ -44,7 +44,6 @@ package handlers
 import (
 	"context"
 	"log"
-	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -52,13 +51,9 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"sync"
-	"unicode/utf8"
 
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/classify"
-	"github.com/unmask-sh/unmask/admin/internal/communitybans"
-	"github.com/unmask-sh/unmask/admin/internal/cookies"
 	"github.com/unmask-sh/unmask/admin/internal/crawlerverify"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
@@ -103,64 +98,6 @@ func wbaVerifyRequest(r *http.Request) *http.Request {
 		vr.URL.Scheme = "https"
 	}
 	return vr
-}
-
-// axisSeverity: how restrictive an axis vote is.  Higher = stronger.
-// Used by the max-severity decision pipeline so multiple axes (geo /
-// honeypot / ban / protected / ja4 / UA) can each contribute a vote and
-// the harshest one wins.  The values map directly to the rate-challenge
-// modes plus an explicit "pass" floor.
-type axisSeverity int
-
-const (
-	sevPass           axisSeverity = 0
-	sevPoWOnly        axisSeverity = 1
-	sevCaptchaOnly    axisSeverity = 2
-	sevPoWThenCaptcha axisSeverity = 3
-	sevDeny           axisSeverity = 4
-)
-
-// axisDecision: one axis' vote.  Empty (= sevPass with no reason) means the
-// axis chose not to contribute.  reason is a short label for analytics /
-// audit; chMode is the chain-mode string for challenge votes (= empty for
-// pass / deny).
-type axisDecision struct {
-	sev    axisSeverity
-	reason string
-	chMode string
-}
-
-// severityFromAction maps an action / chMode string into the severity scale.
-// Empty / "pass" / "skip" all map to sevPass (= floor).
-func severityFromAction(s string) axisSeverity {
-	switch s {
-	case "", "pass", settings.GeoActionSkip:
-		return sevPass
-	case settings.RateChallengePoWOnly:
-		return sevPoWOnly
-	case settings.RateChallengeCaptchaOnly:
-		return sevCaptchaOnly
-	case settings.RateChallengePoWThenCaptcha:
-		return sevPoWThenCaptcha
-	case settings.RateChallengeDeny:
-		return sevDeny
-	}
-	return sevPass
-}
-
-// chModeFromSeverity returns the canonical chMode string for a severity
-// (= used to surface chMode to the challenge HTML when an axis wins).
-// sevPass and sevDeny intentionally return "" (= no chain needed).
-func chModeFromSeverity(s axisSeverity) string {
-	switch s {
-	case sevPoWOnly:
-		return settings.RateChallengePoWOnly
-	case sevCaptchaOnly:
-		return settings.RateChallengeCaptchaOnly
-	case sevPoWThenCaptcha:
-		return settings.RateChallengePoWThenCaptcha
-	}
-	return ""
 }
 
 // pickStrongest returns the highest-severity decision and a list of
@@ -813,9 +750,6 @@ func (h *Handler) AuthCheck(w http.ResponseWriter, r *http.Request) {
 // pickStrongest picks the harshest severity.  Side-effects (= honeypot's
 // BAN add) run inside the helper so they fire regardless of who wins.
 
-// geoDecide consults settings.Nginx.Geo for the visitor's country.  Country
-// resolution (= mmdb lookup) and the per-country policy decision are split
-// so the latter can be table-tested.
 // forgedCrawlerDecision maps the operator's ForgedAction to a decision, reusing
 // the shared severity/chMode mapping so a forged crawler challenges (or denies)
 // exactly like the gating axes.
@@ -829,6 +763,9 @@ func forgedCrawlerDecision(cfg settings.CrawlerVerifyConfig, crawler string) axi
 	return axisDecision{sev: s, reason: reason, chMode: chModeFromSeverity(s)}
 }
 
+// geoDecide consults settings.Nginx.Geo for the visitor's country.  Country
+// resolution (= mmdb lookup) and the per-country policy decision are split
+// so the latter can be table-tested.
 func (h *Handler) geoDecide(ip string, cfg settings.Settings) (axisDecision, bool) {
 	if h.IPGeo == nil || !h.IPGeo.Loaded() {
 		return axisDecision{}, false
@@ -842,40 +779,6 @@ func (h *Handler) geoDecide(ip string, cfg settings.Settings) (axisDecision, boo
 	// country); the action fires only on the overage -- the by-country twin
 	// of the ASN rate path.
 	return applyNetRate(d, "geo:"+country, rate, h.RateLimiter)
-}
-
-// geoDecideForCountry: pure decision given a resolved country string.
-//   - empty country -> silent (= mmdb miss / private IP, fail-open)
-//   - resolved action "skip" or empty -> silent (= geo intentionally
-//     declines to act for this country; lets other axes decide)
-//   - "deny" -> sevDeny
-//   - challenge-mode action -> matching severity, chMode set
-//
-// A REGISTERED country with a blank action inherits DefaultRuleAction (a
-// registered row exists to act); only an unmatched country falls to
-// DefaultAction.  rate is the matched rule's effective RatePerMin (0 for an
-// unmatched country -- the default action is never throttled).
-func geoDecideForCountry(country string, geo settings.GeoConfig) (d axisDecision, rate int, ok bool) {
-	if country == "" {
-		return axisDecision{}, 0, false
-	}
-	act := geo.ResolvedDefaultAction()
-	if rule := geo.LookupRule(country); rule != nil {
-		act = rule.Action
-		if strings.TrimSpace(act) == "" {
-			act = geo.ResolvedDefaultRuleAction()
-		}
-		rate = geo.EffectiveRatePerMin(rule.RatePerMin)
-	}
-	switch act {
-	case "", settings.GeoActionSkip:
-		return axisDecision{}, 0, false
-	case settings.GeoActionDeny:
-		return axisDecision{sev: sevDeny, reason: "geo:" + country + ":deny"}, rate, true
-	default:
-		s := severityFromAction(act)
-		return axisDecision{sev: s, reason: "geo:" + country + ":" + act, chMode: chModeFromSeverity(s)}, rate, true
-	}
 }
 
 // asnDecide consults settings.Nginx.Asn for the visitor's autonomous system.
@@ -901,18 +804,6 @@ func (h *Handler) asnDecide(ip string, cfg settings.Settings) (axisDecision, boo
 // matched AS number is throttled to `rate` req/min (one shared counter); the
 // action fires only on the overage, and stays silent under the cap.  A nil
 // limiter can't count, so it fails open (silent).
-// netRateOverageAction resolves the action a native rate-limit OVERAGE should
-// serve for a client, re-deriving its ASN / country from the IP (native only
-// carries "you hit a rate zone", not which rule).  It answers the ASN/geo
-// per-rule action when the client matches a rate-mode rule, else "".  Exact-AS
-// / org rules win over the country rule when both match (ASN is the more
-// specific network signal), matching the max-specificity intent -- but note
-// the caller only reaches here on an overage, so either rule firing is enough.
-func (h *Handler) netRateOverageAction(ip string, cfg settings.Settings) string {
-	action, _ := h.netRateRule(ip, cfg) // reuse_cap.go
-	return action
-}
-
 func applyNetRate(d axisDecision, netKey string, rate int, rl *ratelimit.Limiter) (axisDecision, bool) {
 	if rate <= 0 {
 		return d, true
@@ -925,37 +816,6 @@ func applyNetRate(d axisDecision, netKey string, rate int, rl *ratelimit.Limiter
 	}
 	d.reason = netKey + ":rate>" + strconv.Itoa(rate) + strings.TrimPrefix(d.reason, netKey)
 	return d, true
-}
-
-// asnResolve is the pure ASN resolution: the matched rule/provider -> an action
-// decision, plus the network key (per-AS-number counter) and the rule's
-// RatePerMin.  netKey is "asn:AS<n>" (or "asn:<org>" when the AS number is
-// unknown).
-//   - no match / action skip|empty -> silent
-//   - deny -> sevDeny ; challenge-mode action -> matching severity + chMode
-func asnResolve(asn uint, org string, cfg settings.AsnConfig) (d axisDecision, netKey string, rate int, ok bool) {
-	if asn == 0 && org == "" {
-		return axisDecision{}, "", 0, false
-	}
-	act, r, matched := cfg.ResolveRule(asn, org)
-	if !matched {
-		return axisDecision{}, "", 0, false
-	}
-	netKey = "asn:"
-	if asn != 0 {
-		netKey += "AS" + strconv.FormatUint(uint64(asn), 10)
-	} else {
-		netKey += org
-	}
-	switch act {
-	case "", settings.GeoActionSkip:
-		return axisDecision{}, "", 0, false
-	case settings.GeoActionDeny:
-		return axisDecision{sev: sevDeny, reason: netKey + ":deny"}, netKey, r, true
-	default:
-		s := severityFromAction(act)
-		return axisDecision{sev: s, reason: netKey + ":" + act, chMode: chModeFromSeverity(s)}, netKey, r, true
-	}
 }
 
 // asnDecideFor is the immediate action decision (rate ignored), retained for the
@@ -1021,108 +881,6 @@ func honeypotDecide(ctx context.Context, uri string, matchers pathMatchers, cfg 
 	}
 	s := severityFromAction(act)
 	return axisDecision{sev: s, reason: "honeypot:" + act, chMode: chModeFromSeverity(s)}, true
-}
-
-// HoneypotTrip is what a honeypot ban's reason is written from: the rule that
-// fired and the URL that tripped it, in the parts the two wires have.  Any
-// part may be empty -- the scheme on an access-log line from a configuration
-// that predates the field, or on a forward-auth check whose server sends no
-// X-Original-Scheme; the rule when the settings changed between nginx's match
-// and the daemon's -- and the reason says what it can.
-type HoneypotTrip struct {
-	Scheme, Host, URI, Rule string
-}
-
-// HoneypotReason writes the ban reason for a honeypot trip: which rule fired,
-// and which URL -- scheme, host and path -- tripped it.
-//
-//	SQL injection signatures: https://www.example.com/x?id=1'+UNION+SELECT+1
-//	hit https://www.example.com/cgi-bin/x    (no rule resolved)
-//	honeypot on www.example.com              (no path: an older log line)
-//
-// The rule leads because it is the one part the operator cannot read off the
-// URL, and the one an attacker does not supply.  The host comes before the
-// path because on a multi-site install /cgi-bin/ exists on every vhost that
-// has one, and "which site is being scanned" is usually the first question.
-// Host and path are the request's own, attacker-supplied like the scheme
-// header; all are bounded and none is interpreted.  One function for both
-// wires, because a reason is what the operator reads months later and two
-// spellings of the same event read as two different events.
-//
-// honeypotReason is the unexported spelling used inside this package; the
-// exported one exists for the native wire, which builds the same reason from
-// an access-log line in main.go.
-func HoneypotReason(t HoneypotTrip) string { return honeypotReason(t) }
-
-// The parts are budgeted to fit the reason column (VARCHAR(255) on both
-// backends, counted in characters) under forward-auth's "auth_request: "
-// prefix, rather than trimmed afterwards: the rule and the host are cut at
-// their own limits first and the path takes what they leave (at least 103
-// characters; some 190 under a preset's name), so a scanner sending a
-// kilobyte of path cannot decide how much of the rule or the host survives
-// the insert.  A cut value ends in an ellipsis, so a path cut mid-way does
-// not read as a complete URL, and falls on a rune boundary: a custom rule's
-// title is the operator's text.
-//
-// reasonRuleMax is also the title's limit on the honeypot tab
-// (applyHoneypotForm, and the page as the operator types), so the cut here
-// is for titles stored before that limit existed.  80 fits the titles this
-// operator writes on the other rule lists (up to 66 so far).
-const (
-	reasonMaxLen    = 255
-	reasonPrefixMax = 14 // len("auth_request: ")
-	reasonRuleMax   = 80
-	reasonSchemeMax = 8 // len("https://")
-	reasonHostMax   = 48
-)
-
-func honeypotReason(t HoneypotTrip) string {
-	host := cutRunes(strings.TrimSpace(t.Host), reasonHostMax)
-	rule := cutRunes(strings.TrimSpace(t.Rule), reasonRuleMax)
-	lead := utf8.RuneCountInString(rule) + 2 // "<rule>: "
-	if rule == "" {
-		lead = 4 // "hit "
-	}
-	uri := cutRunes(strings.TrimSpace(t.URI), reasonMaxLen-reasonPrefixMax-lead-reasonSchemeMax-utf8.RuneCountInString(host))
-	if uri == "" {
-		// Nothing to name.  "honeypot" alone is what the column said before a
-		// trip carried its URL, and it stays truthful when one does not.
-		if host == "" {
-			return "honeypot"
-		}
-		return "honeypot on " + host
-	}
-	url := host + uri
-	if host != "" {
-		// Only http and https are schemes here -- the header is
-		// request-supplied on a forward-auth check -- and a host-less path has
-		// nothing to be absolute to.
-		switch scheme := strings.ToLower(strings.TrimSpace(t.Scheme)); scheme {
-		case "http", "https":
-			url = scheme + "://" + url
-		}
-	}
-	if rule == "" {
-		return "hit " + url
-	}
-	return rule + ": " + url
-}
-
-// cutRunes returns s, or its first n-1 runes and an ellipsis when it is longer
-// than n runes -- within the budget, and never splitting a multi-byte
-// character.
-func cutRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	i := 0
-	for pos := range s {
-		if i == n-1 {
-			return s[:pos] + "…"
-		}
-		i++
-	}
-	return s
 }
 
 // matchHoneypot returns the action override and the name of the FIRST honeypot
@@ -1194,47 +952,6 @@ func protectedDecide(uri string, matchers pathMatchers, cfg settings.Settings, s
 	return axisDecision{sev: severityFromAction(chMode), reason: "protected-path", chMode: chMode}, true
 }
 
-// headerDecide fires the header-integrity axis: a UA advertising a
-// Chromium-family browser, over HTTPS on h2/h3, that carries no Sec-CH-UA is a
-// spoof tell (a real Chromium sends client hints in that context).  All four
-// preconditions must hold -- anything failing one is silent, which is the
-// structural FP fence: the axis never fires on the populations that
-// legitimately lack the header (HTTP, HTTP/1.1, Firefox/Safari, TLS-intercept
-// proxies over http).  Severity is clamped to the operator's action, which is
-// itself clamped to pow/captcha (never deny) by HeaderIntegrityResolvedAction.
-func headerDecide(ua, secChUA, scheme string, modernHTTP bool, g settings.GlobalConfig) (axisDecision, bool) {
-	if !g.HeaderIntegrity {
-		return axisDecision{}, false
-	}
-	major := classify.ChromeMajor(ua)
-	if major == 0 { // not Chromium-family -> no opinion
-		return axisDecision{}, false
-	}
-	if major < classify.SecCHUAMinChromeMajor {
-		// Chromium only started sending Sec-CH-UA in 89; on anything older its
-		// absence is the norm, not a contradiction.  Without this fence the axis
-		// challenged every genuine old browser (an aging Android WebView, a
-		// pinned kiosk build) for a header it never had.  A valid _bv cookie is a
-		// Phase A veto-pass, so clearing the challenge did buy the usual cookie
-		// lifetime -- this was not a permanent lockout.  What made it worse than
-		// an ordinary false positive is that the tell is a permanent property of
-		// the browser: the same visitor was asked again every time the cookie
-		// lapsed, for as long as they kept that device, and the behavioural
-		// CAPTCHA is hardest to clear on exactly the old touch handsets this
-		// caught.  Observed in the wild as challenge -> challenge -> abandon.
-		return axisDecision{}, false
-	}
-	if scheme != "https" || !modernHTTP {
-		return axisDecision{}, false // no secure/modern context -> CH legitimately absent
-	}
-	if strings.TrimSpace(secChUA) != "" {
-		return axisDecision{}, false // the header is present -> consistent
-	}
-	act := g.HeaderIntegrityResolvedAction()
-	s := severityFromAction(act)
-	return axisDecision{sev: s, reason: "header:no_sch_ua", chMode: chModeFromSeverity(s)}, true
-}
-
 // escalationNeedsCaptchaGrade reports whether the stale-browser or the
 // header-integrity tier puts this request on a chain that ends in a CAPTCHA:
 // the tier fires for it, and the tier's action (the screen the serve would
@@ -1258,153 +975,9 @@ func escalationNeedsCaptchaGrade(ua, secChUA, scheme string, modernHTTP bool, cf
 	return false
 }
 
-// headerDecideForServe runs the header-integrity axis against a challenge-serve
-// request: native reads the live headers, forward-auth the X-Original-* mirror
-// the snippet forwards.  Shared by ServeChallenge's force_reason attribution
-// and its chMode resolution so the two never drift.
-func headerDecideForServe(r *http.Request, g settings.GlobalConfig) (axisDecision, bool) {
-	ua := firstNonEmpty(r.Header.Get("X-Original-UA"), r.Header.Get("User-Agent"))
-	secChUA := firstNonEmpty(r.Header.Get("X-Original-Sec-CH-UA"), r.Header.Get("Sec-CH-UA"))
-	// Prefer the forwarded scheme: behind a TLS-terminating LB the direct
-	// r.TLS / r.ProtoMajor describe the LB->daemon hop (plain http/1.1), not the
-	// visitor.  X-Original-Scheme (forward-auth snippet) or X-Forwarded-Proto
-	// (the LB) carries the visitor's real scheme.
-	xfProto := firstNonEmpty(r.Header.Get("X-Original-Scheme"), r.Header.Get("X-Forwarded-Proto"))
-	scheme := xfProto
-	if scheme == "" && r.TLS != nil {
-		scheme = "https"
-	}
-	// A forwarded request (any X-Forwarded-Proto / X-Original-Scheme present)
-	// came through an LB that masks the client's HTTP version, so treat it as a
-	// modern context -- a real Chromium over https still sends Sec-CH-UA
-	// regardless of h1/h2.  A direct hit uses the real negotiated protocol.
-	modern := xfProto != "" || r.Header.Get("X-Original-HTTP2") != "" || r.Header.Get("X-Original-HTTP3") != "" || r.ProtoMajor >= 2
-	return headerDecide(ua, secChUA, scheme, modern, g)
-}
-
-// headerAxisFiresForServe reports whether the header-integrity axis escalated
-// this challenge serve.  Native mode trusts the nginx-computed X-Header-Mismatch
-// signal (the map is LB-aware and unspoofable -- proxy_set_header overwrites any
-// client-supplied value); forward-auth, whose daemon sees the real request,
-// re-derives via headerDecideForServe.  Off when the axis is disabled.
-func headerAxisFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
-	if !g.HeaderIntegrity {
-		return false
-	}
-	if r.Header.Get("X-Header-Mismatch") == "1" {
-		return true
-	}
-	_, ok := headerDecideForServe(r, g)
-	return ok
-}
-
-// staleBrowserFiresForServe reports whether the stale-browser tier would escalate
-// this challenge-serve request: the axis is on and the UA is pinned to an
-// outdated Chrome / Firefox major.  Mirrors the auth_check stale tier so the
-// force_reason="stale" attribution never drifts from the actual decision.
-func staleBrowserFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
-	if !g.StaleBrowserEnabled() {
-		return false
-	}
-	ua := firstNonEmpty(r.Header.Get("X-Original-UA"), r.Header.Get("User-Agent"))
-	return classify.IsStaleBrowser(ua, g.CurrentChromeMajorResolved(), g.CurrentFirefoxMajorResolved(),
-		g.FirefoxESRMajors(), g.StaleBrowserLagN(), g.FirefoxStaleLagN())
-}
-
-// netChallengeReason attributes a network-axis challenge serve to "asn" or
-// "geo" when the client's ASN / country matches a *direct* (non-rate) challenge
-// rule -- ASN wins over country, mirroring the decision order.  A rate-gated
-// rule (rate>0) serves through the rate-limit path (force_reason="rate_limit"),
-// so those matches are left for that bucket.  Side-effect-free (no rate-limiter
-// Hit): it uses the pure resolvers, not asnDecide/geoDecide.
-//
-// It returns the matched rule's chain as well as the label, from the same
-// lookup.  Attribution and chain used to be answered separately -- this named
-// the axis and nothing applied its action, so a rule set to captcha_only was
-// attributed correctly and then served whatever the default chain was.  One
-// lookup cannot drift between the two, and it costs one mmdb read rather than
-// two.
-//
-// asnExempt / geoExempt: the request's path is on that axis's exempt list, so
-// the axis did not decide it (the conf leaves it out there, $asn_challenge_eff
-// / $geo_challenge_eff) and a rule it would match is not named -- see
-// netChallengeReasonFor.
-func (h *Handler) netChallengeReason(ip string, cfg settings.Settings, asnExempt, geoExempt bool) (reason, chMode, entry string) {
-	if h.IPGeo == nil || ip == "" {
-		return "", "", ""
-	}
-	info := h.IPGeo.LookupInfo(ip)
-	if h.IPGeo.ASNLoaded() && !asnExempt {
-		if d, netKey, rate, ok := asnResolve(info.ASN, info.ASNOrg, cfg.Nginx.Asn); ok && d.sev != sevPass && rate == 0 {
-			// The entry: the rule's AS number, or an org rule's substring.
-			return "asn", d.chMode, strings.TrimPrefix(netKey, "asn:")
-		}
-	}
-	if h.IPGeo.Loaded() && !geoExempt {
-		cc := strings.ToUpper(strings.TrimSpace(info.Country))
-		if d, rate, ok := geoDecideForCountry(cc, cfg.Nginx.Geo); ok && d.sev != sevPass && rate == 0 {
-			return "geo", d.chMode, cc
-		}
-	}
-	return "", "", ""
-}
-
-// netChallengeReasonFor is netChallengeReason for the URI a challenge is
-// served for.  A rule whose axis the operator exempted that path from did not
-// decide the request -- the conf leaves the axis out there and the posture
-// decides instead -- so the serve must not name it, nor serve its chain.  It
-// did, before the posture demanded a grade: harmless while any pass satisfied
-// the posture, a loop once the rule's chain (pow_only, say) mints a pass the
-// posture refuses and the visitor is handed that rule's screen again.  An
-// empty URI (a direct hit on the challenge route) is exempt from nothing.
-func (h *Handler) netChallengeReasonFor(ip, uri, site string, snap *settings.Settings) (reason, chMode, entry string) {
-	m := h.bypassMatchers(snap, site)
-	return h.netChallengeReason(ip, *snap, matchPath(uri, m.asnExempt), matchPath(uri, m.geoExempt))
-}
-
 // ja4Decide returns a challenge decision when the JA4 verdict says "bot".
 // Severity is captcha_only (= JA4 bot is a strong signal so the chain
 // skips PoW and goes straight to CAPTCHA, matching the legacy semantics).
-// communityBansMatcher returns the enforceable shared feed, or nil when this
-// install has no client wired (= tests, or submit/subscribe never configured).
-// A nil *Matcher never hits, so callers need no guard of their own.
-func (h *Handler) communityBansMatcher() *communitybans.Matcher {
-	if h == nil || h.CommunityBans == nil {
-		return nil
-	}
-	return h.CommunityBans.Matcher()
-}
-
-// communityBansDecide: the unmask.sh shared feed as a first-class axis.
-//
-// Native mode enforces the feed through nginx map lookups against
-// community-bans-{ipja4,ja4,ip}.map.  A forward-auth node -- Apache, or nginx
-// without the module -- has no such maps, so before this axis existed those
-// deployments pulled the feed, listed it in the UI, and enforced none of it:
-// the subscription was decorative on exactly the deploy mode that cannot see
-// the maps.  The daemon now loads those same files into memory
-// (communitybans.Matcher), so both wires answer from the same bytes.
-//
-// The rescues a feed entry must never override (search bot, bypass IP, bypass
-// path, valid _bv) sit in the veto switch above this axis, matching the native
-// map's ordering.
-func communityBansDecide(m *communitybans.Matcher, ip, ja4 string, cfg settings.Settings) (axisDecision, bool) {
-	if !cfg.CommunityBans.ApplyActive() {
-		return axisDecision{}, false
-	}
-	kind, ok := m.Hit(ip, ja4)
-	if !ok {
-		return axisDecision{}, false
-	}
-	act := cfg.CommunityBans.ResolvedAction()
-	reason := "community_bans:" + kind
-	if act == settings.RateChallengeDeny {
-		return axisDecision{sev: sevDeny, reason: reason}, true
-	}
-	s := severityFromAction(act)
-	return axisDecision{sev: s, reason: reason, chMode: chModeFromSeverity(s)}, true
-}
-
 func ja4Decide(ja4Action, ja4Verdict string, cfg settings.Settings) (axisDecision, bool) {
 	if ja4Action != "bot" {
 		return axisDecision{}, false
@@ -1543,156 +1116,9 @@ func headerOrFallback(r *http.Request, name string, fallbacks ...string) string 
 	return firstNonEmpty(fallbacks...)
 }
 
-func firstNonEmpty(vs ...string) string {
-	for _, v := range vs {
-		if v = strings.TrimSpace(v); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// normalizeSite turns a request Host into a stable site identifier:
-// lowercased, :port stripped, capped at 64 bytes (= the unmask_event.site
-// column width).  An empty / unusable host falls back to defaultSite.
-func normalizeSite(host string) string {
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return defaultSite
-	}
-	// Strip a :port suffix — handles "host:8080" and "[::1]:8080".
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.ToLower(strings.Trim(host, "[]"))
-	// Drop a trailing FQDN dot.  Browsers and curl will happily send
-	// `Host: example.com.` (= absolute DNS form), but the operator typed
-	// `example.com` into the per-site config -- without this strip the two
-	// would key different rows and the request would fall back to defaultSite
-	// (= an operator running monitor-mode on the default while challenging
-	// per-site would be silently bypassable via that one extra dot).
-	host = strings.TrimRight(host, ".")
-	// Keep only hostname-safe characters (a-z 0-9 . - _ and : for IPv6
-	// literals).  Bounds the value so it is safe to interpolate into the site
-	// SQL fragment and stops a junk Host from polluting the site column.
-	host = strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9',
-			r == '.', r == '-', r == '_', r == ':':
-			return r
-		default:
-			return -1
-		}
-	}, host)
-	if len(host) > 64 {
-		host = host[:64]
-	}
-	if host == "" {
-		return defaultSite
-	}
-	return host
-}
-
-// schemeFromRequest derives the request scheme ("http" / "https") server-
-// side.  Trusts X-Forwarded-Proto because the nginx-rendered admin upstream
-// sets it via `proxy_set_header X-Forwarded-Proto $scheme;` unconditionally
-// (= the value reflects what nginx itself terminated on and the client cannot
-// influence it).  Falls back to r.TLS for direct-to-admin requests (= dev
-// mode without nginx in front).  Returns "" only when neither is available.
-func schemeFromRequest(r *http.Request) string {
-	if v := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); v != "" {
-		v = strings.ToLower(v)
-		if v == "https" || v == "http" {
-			return v
-		}
-	}
-	if r.TLS != nil {
-		return "https"
-	}
-	return ""
-}
-
-// portFromRequest returns the listener port from X-Forwarded-Port (= set
-// server-side by the nginx-rendered admin upstream so the client cannot
-// influence it).  Falls back to the Host header's :port for direct-to-admin
-// requests.  0 = unknown.
-// localPortNote returns the port THIS nginx accepted on (X-Unmask-Local-Port)
-// when it disagrees with the client-facing port recorded for the event, else 0.
-//
-// They disagree exactly when a load balancer forwarded the request: it sends
-// X-Forwarded-Proto but commonly no X-Forwarded-Port (GCP's does not), so the
-// client-facing port is inferred from the scheme.  Carrying the accepted port
-// only in that case keeps the payload unchanged for everyone not behind an LB,
-// and lets the hunt popover show the inference beside the fact it was inferred
-// from -- an LB terminating on a non-standard port is visible instead of
-// silently recorded as 443.
-func localPortNote(r *http.Request, reportedPort int) int {
-	v := strings.TrimSpace(r.Header.Get("X-Unmask-Local-Port"))
-	if v == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 || n > 65535 || n == reportedPort {
-		return 0
-	}
-	return n
-}
-
-func portFromRequest(r *http.Request) int {
-	if v := strings.TrimSpace(r.Header.Get("X-Forwarded-Port")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 65535 {
-			return n
-		}
-	}
-	if _, p, err := net.SplitHostPort(r.Host); err == nil {
-		if n, err := strconv.Atoi(p); err == nil && n > 0 && n <= 65535 {
-			return n
-		}
-	}
-	return 0
-}
-
-// siteFromRequest derives the site identifier for an event.  The site is the
-// visitor's request Host (= the vhost they reached), so a host serving many
-// vhosts splits cleanly in the dashboard with no per-site config.  The
-// X-Unmask-Site header is an explicit override for proxies that map vhosts to
-// a custom site id.
-func siteFromRequest(r *http.Request, cfg settings.Settings) string {
-	// X-Unmask-Site lets an operator override the host-derived site.  But the
-	// peer being trusted (= loopback in forward-auth) does NOT make the header
-	// VALUE trustworthy: nginx's default proxy_pass_request_headers forwards a
-	// client-supplied X-Unmask-Site, and the admin can't distinguish that from
-	// an operator-set one.  So honor it ONLY when the operator has explicitly
-	// opted in (and thereby promised the proxy OVERWRITES the header), else a
-	// client spoofs it to select a weaker site's policy (observe_only =
-	// install-wide bypass).  Default: derive the site from the proxy-forced
-	// X-Original-Host below, which a client can't set.
-	if cfg.Nginx.TrustForwardedSite && peerIsTrustedProxy(r.RemoteAddr, forwardAuthTrustedPeers(cfg)) {
-		if s := strings.TrimSpace(r.Header.Get("X-Unmask-Site")); s != "" {
-			return normalizeSite(s)
-		}
-	}
-	return normalizeSite(firstNonEmpty(
-		r.Header.Get("X-Original-Host"),
-		r.Header.Get("X-Forwarded-Host"),
-		r.Host,
-	))
-}
-
-// forwardAuthTrustedPeers builds the CIDR list that gates whether
-// X-Client-JA4 is honored: the loopback range (= nginx ↔ admin via local
-// upstream, the default deployment shape) plus every CIDR configured for
-// native-mode LB trust (= settings.Nginx.TrustedLBPresets / TrustedLBExtra).
-// Operators configure one list; both modes consume it.
-func forwardAuthTrustedPeers(cfg settings.Settings) []string {
-	peers := []string{"127.0.0.0/8", "::1/128"}
-	peers = append(peers, nginxconf.EffectiveLBCIDRs(cfg.Nginx)...)
-	return peers
-}
-
 // resolveForwardedJA4 extracts the client JA4 from the X-Client-JA4 request
 // header, gated on the connection peer being inside
-// forwardAuthTrustedPeers().  Any other case returns "" (= no JA4; the ja4
+// trustedProxyPeers().  Any other case returns "" (= no JA4; the ja4
 // axis stays silent).
 //
 // X-Client-JA4 is the only name.  X-Original-JA4 was read as a second one
@@ -1724,7 +1150,7 @@ func resolveForwardedJA4(r *http.Request, cfg settings.Settings) string {
 	// client that reaches the admin port directly.  The peer is the proxy
 	// (loopback for the local nginx/apache, or a trusted-LB CIDR when an LB
 	// talks to the admin directly).
-	if !peerIsTrustedProxy(r.RemoteAddr, forwardAuthTrustedPeers(cfg)) {
+	if !peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg)) {
 		return ""
 	}
 	// Second gate (Apache forward-auth): Apache can't gate the value in the web
@@ -1745,32 +1171,9 @@ func resolveForwardedJA4(r *http.Request, cfg settings.Settings) string {
 	return safeJA4(ja4)
 }
 
-// peerIsTrustedProxy reports whether the raw connection address (host:port
-// from r.RemoteAddr) falls inside one of the trusted-proxy CIDRs.
-func peerIsTrustedProxy(remoteAddr string, cidrs []string) bool {
-	host := remoteAddr
-	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
-		host = h
-	}
-	peer := net.ParseIP(strings.Trim(host, "[]"))
-	if peer == nil {
-		return false
-	}
-	for _, c := range cidrs {
-		_, ipnet, err := net.ParseCIDR(strings.TrimSpace(c))
-		if err != nil {
-			continue
-		}
-		if ipnet.Contains(peer) {
-			return true
-		}
-	}
-	return false
-}
-
 // detectLBHeaderWarning flags an LB-forwarded header that the admin's trust
 // config rejects, so the value was silently dropped.  Cases:
-//   - X-Client-JA4 from a peer outside forwardAuthTrustedPeers (loopback +
+//   - X-Client-JA4 from a peer outside trustedProxyPeers (loopback +
 //     trusted-LB CIDRs) = a misconfigured proxy chain or a direct visitor
 //     trying to spoof the header.  (The value-trust itself is gated in nginx by
 //     forward-auth-lbtrust.conf, so there is no admin-side JA4 toggle.)
@@ -1788,7 +1191,7 @@ func detectLBHeaderWarning(r *http.Request, cfg settings.Settings) string {
 	}
 	var peerOK bool
 	if hasJA4 || hasSite {
-		peerOK = peerIsTrustedProxy(r.RemoteAddr, forwardAuthTrustedPeers(cfg))
+		peerOK = peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg))
 	}
 	var reasons []string
 	if hasJA4 && !peerOK {
@@ -1804,33 +1207,6 @@ func detectLBHeaderWarning(r *http.Request, cfg settings.Settings) string {
 	return strings.Join(reasons, "; ")
 }
 
-// --- Regex matcher cache (= recompile only when settings change) ---
-
-type pathMatchers struct {
-	bypass []*regexp.Regexp
-	// bypassSafe: the patterns that pass GET / HEAD / OPTIONS only -- the
-	// SafeMethodsOnly presets' and the operator's rows set to them.
-	bypassSafe []*regexp.Regexp
-	geoExempt  []*regexp.Regexp // country-axis-only exemption (RSS/Atom feeds etc.); asn/ja4/honeypot/ua still run
-	asnExempt  []*regexp.Regexp // ASN-axis-only exemption; geo/ja4/honeypot/ua still run
-	honeypot   []honeypotRule
-	protected  []*regexp.Regexp
-	ipBypass   *nginxconf.IPBypassMatcher
-	// rangeVerifiedUA: alternation over the crawler UA patterns whose rescue
-	// rides the enabled IP-range presets instead of the UA string (see
-	// nginxconf/uarange.go).  A UA matching this is NOT rescued as search_ai;
-	// the genuine crawler passes via ipBypass (its vendor ranges are folded
-	// into that matcher), a spoof falls through to the gating axes.  nil when
-	// no pattern is inverted.
-	rangeVerifiedUA *regexp.Regexp
-	// notifPreviewUA: alternation over the notification-preview group's
-	// enabled patterns (classify.NotificationPreviewTag).  Rescue is guarded:
-	// a match passes only together with Apple's TLS fingerprint -- see
-	// notifPreviewRescue.  nil when the group is not white or every pattern
-	// is disabled.
-	notifPreviewUA *regexp.Regexp
-}
-
 // notifPreviewRescue mirrors native's guarded notification-preview composite:
 // UA matches the group AND the JA4 carries Apple's cipher-suite hash.  ja4 ==
 // "" (plain HTTP, or a TLS-terminating hop that hides the client hello) never
@@ -1839,572 +1215,4 @@ func notifPreviewRescue(ua, ja4 string, m pathMatchers) bool {
 	return m.notifPreviewUA != nil && ja4 != "" &&
 		strings.Contains(ja4, classify.AppleCFNetworkJA4B) &&
 		m.notifPreviewUA.MatchString(ua)
-}
-
-// honeypotRule pairs a compiled honeypot pattern with its per-preset
-// (PresetAction[groupID]) / per-URL (HoneypotURL.Action) action override; ""
-// means "inherit Honeypot.DefaultAction".  Carrying the action on the matcher
-// lets honeypotDecide both return the per-preset immediate decision AND persist
-// the override on the ban (so subsequent requests honor it) without re-resolving
-// which rule matched.
-type honeypotRule struct {
-	re     *regexp.Regexp
-	action string
-	name   string // what the ban's reason calls the rule: HoneypotGroup.Name / HoneypotURLName
-}
-
-// The bypass matcher cache: one compile per (settings generation, site),
-// kept for the generation.  The generation is the pointer the handler
-// PUBLISHES (settingsPtr via h.cfg()) — settings updates swap that pointer,
-// so a save drops every site's compile at once.  Sites are kept side by
-// side: with one slot, as it was, two sites whose /api/check calls
-// interleaved evicted each other on every request, and each miss parsed the
-// embedded crawler ranges and compiled the preset patterns again under the
-// lock.  (The original key was the address of a per-call value copy, which
-// never matched — every /api/check rebuilt ~100 matchers.)
-//
-// The Host header names the site, so the set of keys is not the
-// operator's to bound: past matchersCacheSites entries the map is dropped
-// and starts over, which costs a stranger one compile per request -- what
-// every request cost before -- and never more memory than the cap.
-var (
-	matchersMu     sync.Mutex
-	matchersSnap   *settings.Settings
-	matchersBySite map[string]pathMatchers
-)
-
-const matchersCacheSites = 256
-
-// reCache memoizes compiled patterns by their STRING, which always compiles to
-// the same regex -- so it is staleness-free (unlike the settings-pointer cache
-// above, whose key `&n` is a fresh local-copy address that never matches, so it
-// recompiled ~100 preset regexes on EVERY /api/check under matchersMu = an
-// unauthenticated CPU sink).  Bounded by the count of distinct preset+operator
-// patterns (finite, not request-controllable), so it can't grow unboundedly.
-var reCache sync.Map // pattern string -> *regexp.Regexp (nil = compile failed)
-
-func compileCachedRe(pattern string) *regexp.Regexp {
-	if v, ok := reCache.Load(pattern); ok {
-		re, _ := v.(*regexp.Regexp)
-		return re // may be nil = a previously-cached compile failure
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		reCache.Store(pattern, (*regexp.Regexp)(nil))
-		return nil
-	}
-	reCache.Store(pattern, re)
-	return re
-}
-
-// bypassMatchers: build the per-site regex list from settings.  Uses
-// BypassPathsConfig.ResolvePaths(site) / ProtectedPathsConfig.ResolvePaths /
-// HoneypotConfig.ResolveURLs so a row's Site filter is honored once, here,
-// and the downstream matchers stay site-agnostic.
-//
-// snap must be the PUBLISHED snapshot pointer (h.cfg()), not the address of
-// a local copy — the cache above keys on it.
-func (h *Handler) bypassMatchers(snap *settings.Settings, site string) pathMatchers {
-	matchersMu.Lock()
-	defer matchersMu.Unlock()
-	if matchersSnap != snap || len(matchersBySite) >= matchersCacheSites {
-		matchersSnap = snap
-		matchersBySite = map[string]pathMatchers{}
-	}
-	if pm, ok := matchersBySite[site]; ok {
-		return pm
-	}
-	n := snap.Nginx
-	pm := pathMatchers{}
-
-	// bypass IPs (CHALLENGE side): preset ranges (Googlebot etc.) + enabled
-	// bypass_ips rows + stats_exclude, CIDR-aware -- exactly the set the native
-	// geo $is_bypass_ip block bakes in, so forward-auth never challenges a trusted
-	// crawler / monitoring probe the native path would exempt.  This is the
-	// challenge matcher, NOT the ban guard (banDecide above uses BanMgr, whose
-	// whitelist is the narrower NewIPBypassMatcher set without stats_exclude).
-	pm.ipBypass = nginxconf.NewChallengeBypassMatcher(n)
-
-	// Range-backed crawler UA patterns the standing policy verifies by
-	// address (uarange.go): one alternation regex.  compileCachedRe memoizes
-	// by the joined string, so the hot path pays a map lookup, not a compile.
-	if pats := nginxconf.SortedRangeVerifiedUA(n); len(pats) > 0 {
-		pm.rangeVerifiedUA = compileCachedRe("(?i)(?:" + strings.Join(pats, ")|(?:") + ")")
-	}
-
-	// Guarded notification-preview UA matcher (rescue = UA + Apple TLS, see
-	// notifPreviewRescue).  Built from the group's patterns that resolve to
-	// white -- the group's mode, or the crawler's own where it was set one by
-	// one -- so it behaves exactly like the native render
-	// (collectUpstreamPatternsByMode).
-	{
-		sb := n.SearchBots
-		var pats []string
-		for _, e := range classify.UpstreamRescueList()[classify.NotificationPreviewTag] {
-			if e.Pattern != "" && classify.ResolvePatternMode(classify.NotificationPreviewTag, e.Pattern, sb.UpstreamGroupMode, sb.UpstreamPatternMode) == classify.GroupModeWhite {
-				pats = append(pats, e.Pattern)
-			}
-		}
-		if len(pats) > 0 {
-			pm.notifPreviewUA = compileCachedRe("(?i)(?:" + strings.Join(pats, ")|(?:") + ")")
-		}
-	}
-
-	// bypass paths: enabled presets + per-site rows from ResolvePaths.
-	//
-	// Pattern convention: BypassPathRule.Pattern is a **path-anchored** PCRE
-	// regex evaluated against the URI directly (e.g., `^/api/`).  We compile
-	// it as-is with a case-insensitive flag; no anchor manipulation, matching
-	// what the nginx renderer feeds into `map $request_uri ...`.
-	//
-	// Preset resolution: per-preset DefaultOn + operator deviations via the
-	// shared EffectiveBypassPathPresets — so admin's in-memory check agrees with
-	// the nginx config it produced.
-	enabledBP := nginxconf.EffectiveBypassPathPresets(n.BypassPaths.EnabledPresets, n.BypassPaths.DisabledPresets)
-	for _, g := range nginxconf.BypassPathPresetGroups {
-		if !enabledBP[g.ID] {
-			continue
-		}
-		for _, r := range g.Rules {
-			if r.Site != "" && r.Site != site {
-				continue
-			}
-			// Case-SENSITIVE, matching the native render's "~" map (the
-			// block lists below use "~*" on both wires -- see the pass-list
-			// note on compileExemptRows).
-			if re := compileCachedRe(r.Pattern); re != nil {
-				if g.SafeMethodsOnly {
-					pm.bypassSafe = append(pm.bypassSafe, re)
-				} else {
-					pm.bypass = append(pm.bypass, re)
-				}
-			}
-		}
-	}
-	for _, row := range n.BypassPaths.ResolvePaths(site) {
-		if row.Disabled {
-			continue
-		}
-		if re := compileCachedRe(settings.PatternRegex(row.Path)); re != nil {
-			// A row set to GET / HEAD / OPTIONS only joins the presets'
-			// list: read as passing every method, the restriction the
-			// operator set would not hold on this wire.
-			if row.SafeMethodsOnly {
-				pm.bypassSafe = append(pm.bypassSafe, re)
-			} else {
-				pm.bypass = append(pm.bypass, re)
-			}
-		}
-	}
-
-	// Per-axis exempt paths (no presets).  Same compile convention as bypass
-	// paths; each list is matched in the decision's default case to skip ONLY
-	// its own axis (geoDecide or asnDecide).
-	// Pass lists (bypass / geo-exempt / asn-exempt) compile case-SENSITIVE,
-	// the same as the native render's "~" maps -- forward-auth used to fold in
-	// "(?i)" and quietly passed /STATIC/ where native challenged it, and for a
-	// list whose entries SKIP enforcement the narrower reading is the safe
-	// one.  Block lists (protected paths / honeypot) stay case-insensitive on
-	// both wires, where wider is the safe direction.  An operator who wants
-	// either one relaxed writes "(?i)" into the pattern: both PCRE (nginx) and
-	// RE2 (Go) honour it.
-	compileExemptRows := func(rows []settings.BypassPath) (out []*regexp.Regexp) {
-		for _, row := range rows {
-			if row.Disabled {
-				continue
-			}
-			if re := compileCachedRe(settings.PatternRegex(row.Path)); re != nil {
-				out = append(out, re)
-			}
-		}
-		return out
-	}
-	pm.geoExempt = compileExemptRows(n.Geo.ResolveExemptPaths(site))
-	pm.asnExempt = compileExemptRows(n.Asn.ResolveExemptPaths(site))
-
-	// honeypot: enabled presets + per-site URLs.  Each rule carries its
-	// per-preset (PresetAction[g.ID]) / per-row (u.Action) action override so
-	// honeypotDecide can apply + persist it ("" = inherit DefaultAction).  The
-	// active-set logic (OptIn / Disabled / Enabled) mirrors render.go +
-	// nginxconf.ResolveHoneypotAction so all three modes agree on which presets
-	// are live -- previously this scan honored only DisabledPresets, silently
-	// activating OptIn presets (e.g. sql-injection) the operator never enabled.
-	disabledHP := toSet(n.Honeypot.DisabledPresets)
-	enabledHP := toSet(n.Honeypot.EnabledPresets)
-	for _, g := range nginxconf.HoneypotPresetGroups {
-		if g.OptIn {
-			if !enabledHP[g.ID] {
-				continue
-			}
-		} else if disabledHP[g.ID] {
-			continue
-		}
-		if nginxconf.HoneypotGroupHeld(n, g) {
-			continue // held pending upgrade review -- match native render
-		}
-		act := strings.TrimSpace(n.Honeypot.PresetAction[g.ID])
-		for _, p := range g.Patterns {
-			if re := compileCachedRe("(?i)" + p); re != nil {
-				pm.honeypot = append(pm.honeypot, honeypotRule{re: re, action: act, name: g.Name()})
-			}
-		}
-	}
-	for _, u := range n.Honeypot.ResolveURLs(site) {
-		if u.Disabled {
-			continue
-		}
-		if re := compileCachedRe("(?i)" + settings.PatternRegex(u.Path)); re != nil {
-			pm.honeypot = append(pm.honeypot, honeypotRule{re: re, action: strings.TrimSpace(u.Action), name: nginxconf.HoneypotURLName(u)})
-		}
-	}
-
-	// protected paths: presets + per-site rows.
-	enabledPP := toSet(n.ProtectedPaths.EnabledPresets)
-	for _, g := range nginxconf.ProtectedPathPresetGroups {
-		if !enabledPP[g.ID] {
-			continue
-		}
-		for _, r := range g.Rules {
-			if re := compileCachedRe("(?i)" + r.Pattern); re != nil {
-				pm.protected = append(pm.protected, re)
-			}
-		}
-	}
-	for _, row := range n.ProtectedPaths.ResolvePaths(site) {
-		if row.Disabled {
-			continue
-		}
-		if re := compileCachedRe("(?i)" + settings.PatternRegex(row.Path)); re != nil {
-			pm.protected = append(pm.protected, re)
-		}
-	}
-
-	matchersBySite[site] = pm
-	return pm
-}
-
-// matchPath reports whether the URI hits any of the compiled bypass regex.
-// site filtering happened once in bypassMatchers, so this is a flat scan.
-func matchPath(uri string, list []*regexp.Regexp) bool {
-	for _, re := range list {
-		if re.MatchString(uri) {
-			return true
-		}
-	}
-	return false
-}
-
-// matchJA4: JA4 hash -> (verdict, action).  Enabled presets ->
-// enabled extras in order, first match wins.  No match -> "" / "ok".
-//
-// Reproduce the same logic as the nginx JA4 verdict map on the Go
-// side.  Used when X-Client-JA4 arrives via a GCP LB rather than via
-// the nginx module.
-func matchJA4(ja4 string, n settings.Nginx) (verdict, action string) {
-	v, a, _ := lookupJA4Verdict(ja4, n)
-	return v, a
-}
-
-// resolvedVerdictName derives the JA4 verdict NAME from the client JA4 the
-// request carries (X-Client-JA4 = nginx's $effective_ja4).  The verdict name is
-// a display-only label that unmask owns -- nginx only needs the bot/not action
-// decision -- so every recorded event takes the name the daemon resolves here
-// rather than trusting the X-JA4-Verdict header.  "" when no rule matched (the
-// events table renders that as "ok").  matchJA4 reproduces the nginx
-// $ja4_verdict map exactly, so native and forward-auth store identical names.
-func (h *Handler) resolvedVerdictName(ja4 string) string {
-	v, _ := matchJA4(ja4, h.cfg().Nginx)
-	return v
-}
-
-// lookupJA4Verdict: extended matchJA4 that also returns the hit
-// source (= "preset:<id>" or "extra").  The bot-hunt tab's "already
-// registered" display needs the source info.
-func lookupJA4Verdict(ja4 string, n settings.Nginx) (verdict, action, source string) {
-	if ja4 == "" {
-		return "", "ok", ""
-	}
-	disabled := map[string]bool{}
-	for _, id := range n.JA4Verdicts.DisabledPresets {
-		disabled[strings.TrimSpace(id)] = true
-	}
-	for _, g := range nginxconf.JA4VerdictGroups {
-		if disabled[g.ID] || nginxconf.EnforcementHeld(n, g.AddedIn) {
-			continue
-		}
-		for _, rule := range g.Rules {
-			if matchedRegex(rule.Pattern, ja4) {
-				return rule.Verdict, rule.Action, "preset:" + g.ID
-			}
-		}
-	}
-	for i, p := range n.JA4Verdicts.Extra {
-		if i < len(n.JA4Verdicts.ExtraDisabled) && n.JA4Verdicts.ExtraDisabled[i] {
-			continue
-		}
-		if matchedRegex(p.Pattern, ja4) {
-			return p.Verdict, p.Action, "extra"
-		}
-	}
-	return "", "ok", ""
-}
-
-// lookupUAListed: if the UA hits any of search_bots /
-// challenge_targets presets / extras, return the listed name, category, and
-// the chain that entry pinned for itself (empty = inherit the list default).
-// Unregistered -> "" / "" / "".
-//
-// category:
-//
-//	"search_ai"  : matched SearchBots (= normally rescued)
-//	"challenge"  : matched ChallengeTargets (= normally blocked)
-//	""           : matched neither (= normal human handling -> show the button)
-func lookupUAListed(ua string, n settings.Nginx) (listed, category, action string) {
-	if ua == "" {
-		return "", "", ""
-	}
-	// SearchBots rescue list.  The built-in Googlebot / GPTBot / ... presets
-	// were removed (the crawler-user-agents.json upstream path in
-	// classify.IsBot already covers them, and isSearchBotUA checks that
-	// first); only the operator's own extra patterns remain here.
-	for i, p := range n.SearchBots.Extra {
-		if i < len(n.SearchBots.ExtraDisabled) && n.SearchBots.ExtraDisabled[i] {
-			continue
-		}
-		if matchedRegex(p, ua) {
-			return "extra", "search_ai", ""
-		}
-	}
-	// ChallengeTargets: the block list (= curl / Python-Requests / Headless etc.)
-	disabledCT := map[string]bool{}
-	for _, id := range n.ChallengeTargets.DisabledPresets {
-		disabledCT[strings.TrimSpace(id)] = true
-	}
-	for _, g := range nginxconf.ChallengeTargetGroups {
-		if disabledCT[g.ID] || nginxconf.EnforcementHeld(n, g.AddedIn) {
-			continue
-		}
-		for _, p := range g.Patterns {
-			if matchedRegex(p, ua) {
-				// The preset's own chain, when the operator pinned one.  Dropping
-				// it here (as this used to) left forward-auth resolving only
-				// DefaultAction while the native render honoured
-				// ChallengeTargets.PresetAction -- so a preset pinned to a
-				// captcha chain was enforced on one wire and not the other, and
-				// the CAPTCHA-grade gate (which reads this action) let a
-				// proof-of-work cookie through in forward-auth.
-				return g.ID, "challenge", strings.TrimSpace(n.ChallengeTargets.PresetAction[g.ID])
-			}
-		}
-	}
-	for i, p := range n.ChallengeTargets.Extra {
-		if i < len(n.ChallengeTargets.ExtraDisabled) && n.ChallengeTargets.ExtraDisabled[i] {
-			continue
-		}
-		if matchedRegex(p, ua) {
-			// The row's own chain, when it pinned one.  Both callers apply it
-			// over ChallengeTargets.DefaultAction, the same way a preset's
-			// PresetAction override does.
-			act := ""
-			if i < len(n.ChallengeTargets.ExtraAction) {
-				act = strings.TrimSpace(n.ChallengeTargets.ExtraAction[i])
-			}
-			return "extra", "challenge", act
-		}
-	}
-	// Upstream rescue crawlers (= crawler-user-agents.json categories)
-	// resolved to black -- a whole group, or a crawler set on its own --
-	// contribute additional challenge-target UAs.  The nginx render side
-	// already pushes these into the $is_challenge_target map; this branch
-	// keeps the admin's auth_request decision symmetric (otherwise curl /
-	// python-requests / Headless variants would 401 in native mode but 200 in
-	// forward-auth mode).
-	sb := n.SearchBots
-	for cat, entries := range classify.UpstreamRescueList() {
-		// This runs on every request; with no crawler set on its own, a group
-		// that is not stopped has nothing to contribute.
-		if len(sb.UpstreamPatternMode) == 0 && classify.ResolveGroupMode(cat, sb.UpstreamGroupMode) != classify.GroupModeBlack {
-			continue
-		}
-		for _, e := range entries {
-			if classify.ResolvePatternMode(cat, e.Pattern, sb.UpstreamGroupMode, sb.UpstreamPatternMode) != classify.GroupModeBlack {
-				continue
-			}
-			if matchedRegex(e.Pattern, ua) {
-				// Same for a rescue group the operator flipped to black and
-				// pinned a chain on: the native render applies
-				// SearchBots.UpstreamGroupAction, so forward-auth must too.
-				return cat, "challenge", strings.TrimSpace(n.SearchBots.UpstreamGroupAction[cat])
-			}
-		}
-	}
-	return "", "", ""
-}
-
-// anyUADenyConfigured: does ANY UA-list source name "deny"?  String compares
-// only -- no regex, no UA involved -- so hardDenyUA can bail before the scan.
-func anyUADenyConfigured(n settings.Nginx) bool {
-	ct := n.ChallengeTargets
-	if strings.TrimSpace(ct.DefaultAction) == settings.RateChallengeDeny {
-		return true
-	}
-	for _, a := range ct.ExtraAction {
-		if strings.TrimSpace(a) == settings.RateChallengeDeny {
-			return true
-		}
-	}
-	for _, a := range ct.PresetAction {
-		if strings.TrimSpace(a) == settings.RateChallengeDeny {
-			return true
-		}
-	}
-	for _, a := range n.SearchBots.UpstreamGroupAction {
-		if strings.TrimSpace(a) == settings.RateChallengeDeny {
-			return true
-		}
-	}
-	return false
-}
-
-// hardDenyUA reports whether the UA black list resolves ua to "deny".
-//
-// ANY matching source saying deny is decisive -- the list default, the
-// operator's own row, an upstream group, a preset.  That is not the
-// last-writer-wins rule the ordinary chain uses further down ServeChallenge,
-// and deliberately so: that rule picks among challenge chains, where "which
-// screen" is a preference, while this one answers "is this client served at
-// all", where the strongest statement has to win.  It is the same
-// max-severity rule the security axes already compose by, and it is what lets
-// the nginx render (hardDenyUAPatterns) emit a flat pattern list that cannot
-// disagree with this function.
-func hardDenyUA(ua string, n settings.Nginx) bool {
-	// No early-out on an empty UA, unlike lookupUAListed.  nginx matches
-	// $http_user_agent against the pattern list whatever it holds, and one of
-	// the shipped presets is "^.{0,5}$" -- an absent UA matches it.  Skipping
-	// the empty case here would have denied a headerless client in native mode
-	// and passed the same client in forward-auth, which is the divergence
-	// TestHardDenyRenderMatchesTheDaemon exists to catch (it caught this).
-	ct := n.ChallengeTargets
-	// Cheap precheck first.  This is called from the decision switch, so it runs
-	// for nearly every forward-auth request, and the scan below walks every
-	// preset pattern -- the same work the UA axis already does further down.  An
-	// install that denies nothing by UA (most of them, and every fleet node
-	// today) can answer from a handful of string compares instead.  Mirrors the
-	// render side, which emits no deny plumbing at all in that case.
-	if !anyUADenyConfigured(n) {
-		return false
-	}
-	def := strings.TrimSpace(ct.DefaultAction)
-	denies := func(act string) bool {
-		if act = strings.TrimSpace(act); act == "" {
-			act = def
-		}
-		return act == settings.RateChallengeDeny
-	}
-	disabled := map[string]bool{}
-	for _, id := range ct.DisabledPresets {
-		disabled[strings.TrimSpace(id)] = true
-	}
-	for _, g := range nginxconf.ChallengeTargetGroups {
-		if disabled[g.ID] || nginxconf.EnforcementHeld(n, g.AddedIn) || !denies(ct.PresetAction[g.ID]) {
-			continue // held pending upgrade review -- match native uaPatternsWhereAction
-		}
-		for _, p := range g.Patterns {
-			if matchedRegex(p, ua) {
-				return true
-			}
-		}
-	}
-	for i, p := range ct.Extra {
-		if i < len(ct.ExtraDisabled) && ct.ExtraDisabled[i] {
-			continue
-		}
-		act := ""
-		if i < len(ct.ExtraAction) {
-			act = ct.ExtraAction[i]
-		}
-		if denies(act) && matchedRegex(p, ua) {
-			return true
-		}
-	}
-	sb := n.SearchBots
-	for cat, entries := range classify.UpstreamRescueList() {
-		if !denies(sb.UpstreamGroupAction[cat]) {
-			continue
-		}
-		for _, e := range entries {
-			if classify.ResolvePatternMode(cat, e.Pattern, sb.UpstreamGroupMode, sb.UpstreamPatternMode) == classify.GroupModeBlack && matchedRegex(e.Pattern, ua) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// pickValidBV returns the first `_bv` cookie value on the request that
-// verifies against the configured secret / validity windows; "" if none do.
-//
-// Why iterate: r.Cookie("_bv") only returns the first match, and browsers
-// can carry duplicate `_bv` entries (= stale cookie at a different path /
-// domain shadowing the freshly-set one).  Stopping at the first match
-// would lock a legitimate visitor into a permanent challenge loop after
-// the stale cookie sorts ahead of the new one in the Cookie header.  The
-// matching nginx C plugin does the same iteration in
-// ngx_unmask_bv_kind_compute.
-// pickValidBV returns the first _bv that verifies for this ip+host, together
-// with the kind of the ENTRY that actually verified -- "captcha", "rebind" or
-// "pow".
-//
-// The kind has to come from the matching entry, not from the cookie as a
-// whole.  A _bv carries one signed entry per address the client has been seen
-// on, joined by "~", so counting dots across the whole value answers a
-// different question: a real cookie observed in production reads
-// "<3-seg>.rebind~<4-seg>.pow2" -- five dots, neither form -- and the caller
-// used to read that as a CAPTCHA pass no matter which half let the request
-// through.  MatchingEntryKind runs the same any-match the gate does and
-// reports the entry that won.
-func pickValidBV(r *http.Request, cfg settings.Settings, ip, site string) (string, string) {
-	ch := cfg.Challenge.Resolve(site)
-	host := requestHost(r) // must match the host the cookie was issued for
-	// How many `_bv` values this request may still verify.  MatchingEntryKind
-	// caps the entries inside one value (cookies.maxVerifyEntries), but a
-	// client can send any number of `_bv=` pairs, and each one costs an HMAC
-	// and a SHA-256 per entry; the native plugin bounds the same work with one
-	// per-request budget.  Four values is more than a browser carrying a stale
-	// cookie beside the fresh one ever presents.
-	budget := 4
-	for _, c := range r.Cookies() {
-		if c.Name != "_bv" {
-			continue
-		}
-		if budget == 0 {
-			break
-		}
-		budget--
-		// Upper bound generous enough for a full 16-entry "~"-list of per-IP
-		// signatures (~35 bytes each); MatchingEntryKind any-matches the entries.
-		if c.Value == "" || len(c.Value) > 1024 {
-			continue
-		}
-		if kind, ok := cookies.MatchingEntryKind(c.Value, cfg.Secret.BVSecret, ip, host,
-			ch.PowCookieValidSecondsResolved(),
-			ch.CaptchaCookieValidSecondsResolved(),
-			ch.ResolvedPowDifficulty()); ok {
-			return c.Value, normalizeBVKind(kind)
-		}
-	}
-	return "", ""
-}
-
-// normalizeBVKind maps the cookie package's wire words onto the counter names
-// the dashboard aggregates on: the 4-segment form signs itself "pow2" (the
-// marker that distinguishes it from a retired scheme) but has always been
-// counted as "pow".  An unrecognized kind passes through rather than being
-// flattened -- a newer admin minting a kind this build has not heard of should
-// show up as itself in the counters, not as a wrong one.
-func normalizeBVKind(kind string) string {
-	if kind == "pow2" {
-		return "pow"
-	}
-	return kind
 }
