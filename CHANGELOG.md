@@ -12,6 +12,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Added
+
+- (2026-12-11) **Auto ban: three rules the daemon feeds itself.**  BAN > Auto ban gains rules that need no access log: an address calling the challenge page's endpoints as no page does, one passing the proof-of-work with no sign of the page having run in a browser, and one earning many new passes in a short time.  Each is off until set, and has an observe mode.
+
+### Changed
+
+- (2026-12-11) **The CAPTCHA's answer endpoint counts the calls it refuses.**  A call with no page behind it -- a body that is not the page's, a page token that is missing, forged or run out -- was refused however often it came.  Once an address's refused calls reach the challenge's per-address limit, the answer and question endpoints answer it 429 until the five-minute window ends.
+
+### Fixed
+
+- (2026-12-11) **Challenge page: no answer goes out under a question that never arrived.**  When the arithmetic fallback could not draw its question (the address's budget was spent, the request failed), the OK button posted what was typed.  It now stays off until a question is on the card.  A page left open while the site was switched to a CAPTCHA provider starts over at its first refused answer.
+
 ## [0.1.62-rc1] - 2026-12-10 (testing build)
 
 ### Added

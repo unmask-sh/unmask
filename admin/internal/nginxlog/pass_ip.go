@@ -114,18 +114,52 @@ func (r *Reader) SetPassMatcher(f func(value, ip, host string) string) {
 	r.mu.Unlock()
 }
 
+// PassSeen is one pass as the log shows an address using it: what the pass
+// observer is told (SetPassObserver).
+type PassSeen struct {
+	// IP and JA4: the client, as the line names it.
+	IP, JA4 string
+	// Site is the bucket's site (OtherSite past the cap); Host the $host as
+	// logged, which is what the pass is bound to.
+	Site, Host string
+	// Kind: the pass's kind as logged ("pow" / "captcha" / ...).
+	Kind string
+	// ID: the pass's name -- the plugin's (bvid=), or the matcher's.
+	ID string
+	// BV: the pass cookie as the line carried it (bv=): "" on a line with
+	// none.  It says what the name does not -- when the pass was issued.
+	BV string
+	// UA: the User-Agent, cut to the column.
+	UA string
+	// Said: the line's request said that a page sent it (saidByPage).
+	Said bool
+}
+
+// saidByPage reports whether a line's request said that a page sent it, or
+// led to it: a Sec-Fetch-Site of a request a document makes (same-origin,
+// same-site, cross-site), a Referer, an Origin.  A browser that moves on
+// from the challenge page says so on the request that first carries the
+// pass, in one of those ways or several.  "none" is not one of them: it is
+// what a browser says of a navigation its user started, and what a program
+// dressed as a browser says of every request it sends.
+func saidByPage(sfs, refHost string, origin bool) bool {
+	switch sfs {
+	case "same-origin", "same-site", "cross-site":
+		return true
+	}
+	return refHost != "" || origin
+}
+
 // SetPassObserver installs the function told of every pass the log shows an
 // address using for the first time in a day -- and, once the day's table is
 // at one of its bounds, of every line carrying a pass the table has no room
 // to remember, so the observer must count a pass once however often it is
-// told of it.  It is given the address, the line's fingerprint, the bucket's
-// site, the kind as logged ("pow" / "captcha" / ...) and the pass's name
-// from the matcher.  Only a pass the matcher verified is reported -- a value
+// told of it.  Only a pass the matcher verified is reported -- a value
 // that verified for nobody is counted in the bucket (never fewer passes than
 // there were) but is nobody's to answer for.  The pass budget reads these
 // (handlers.Handler.ObservePass): the passes an address presents are what
 // the daemon sees of a client that never reports its solves.  nil-safe.
-func (r *Reader) SetPassObserver(f func(ip, ja4, site, kind, id string)) {
+func (r *Reader) SetPassObserver(f func(PassSeen)) {
 	if r == nil {
 		return
 	}
@@ -134,16 +168,19 @@ func (r *Reader) SetPassObserver(f func(ip, ja4, site, kind, id string)) {
 	r.mu.Unlock()
 }
 
-// bumpPass records one line carrying a verified pass (kind set; bvid the
-// plugin's name for it, bv the cookie as logged) into the day's bucket of its
-// address.  site is the bucket's site (OtherSite past the cap), host the
-// $host the cookie is bound to.  Runs on the log reader's goroutine.
-// nil-safe.
-func (r *Reader) bumpPass(site, host, ip, ja4, ua, bv, bvid, kind string, judged bool) {
-	r.bumpPassAt(site, host, ip, ja4, ua, bv, bvid, kind, judged, time.Now())
+// bumpPassAt is bumpPassSaid for a line that said nothing of where it came
+// from.
+func (r *Reader) bumpPassAt(site, host, ip, ja4, ua, bv, bvid, kind string, judged bool, now time.Time) {
+	r.bumpPassSaid(site, host, ip, ja4, ua, bv, bvid, kind, judged, false, now)
 }
 
-func (r *Reader) bumpPassAt(site, host, ip, ja4, ua, bv, bvid, kind string, judged bool, now time.Time) {
+// bumpPassSaid records one line carrying a verified pass (kind set; bvid the
+// plugin's name for it, bv the cookie as logged) into the day's bucket of its
+// address.  site is the bucket's site (OtherSite past the cap), host the
+// $host the cookie is bound to, said what the line's request said of itself
+// (saidByPage), for the observer.  Runs on the log reader's goroutine.
+// nil-safe.
+func (r *Reader) bumpPassSaid(site, host, ip, ja4, ua, bv, bvid, kind string, judged, said bool, now time.Time) {
 	if r == nil || r.d == nil || kind == "" || (bv == "" && bvid == "") || ip == "" {
 		return
 	}
@@ -171,7 +208,7 @@ func (r *Reader) bumpPassAt(site, host, ip, ja4, ua, bv, bvid, kind string, judg
 	// hide such a client from the budget for the rest of the day.
 	fresh, noRoom := r.bumpPassLocked(site, ip, ja4, ua, id, judged, now)
 	if (fresh || noRoom) && verified && observe != nil {
-		observe(ip, ja4, site, kind, name)
+		observe(PassSeen{IP: ip, JA4: ja4, Site: site, Host: host, Kind: kind, ID: name, BV: bv, UA: ua, Said: said})
 	}
 }
 

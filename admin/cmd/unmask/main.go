@@ -773,6 +773,23 @@ func cmdServe(args []string) error {
 		})
 	}
 
+	// The automatic bans' rules (BAN > Auto ban).  Every rule is off until
+	// the settings turn it on, and reads them live: a change on the page
+	// applies to the next thing the rule is told.  The probe rule is fed by
+	// the access log, where there is a reader (below); the others by the
+	// daemon itself -- the calls it refused, the passes it heard of -- and
+	// count with no log at all.  Without a ban list a rule set to ban
+	// observes.  A rule added later is built here.
+	var autoBans autoban.Banner
+	if banMgr != nil {
+		autoBans = banMgr
+	}
+	h.AutoBan = autoban.New(autoBans,
+		autoban.NewProbe4xx(h.AutoBanProbe4xx),
+		autoban.NewProbeAPI(h.AutoBanProbeAPI),
+		autoban.NewPassNoPage(h.AutoBanPassNoPage),
+		autoban.NewPassRate(h.AutoBanPassRate))
+
 	// Wire the ban file's per-source action resolver to live settings so a
 	// honeypot/manual default change reaches the file without restarting the
 	// admin: the ban loop's 60s tick sees the resolver answer otherwise and
@@ -886,15 +903,9 @@ func cmdServe(args []string) error {
 			// (native has no daemon in the request path).  Gated by
 			// CrawlerVerify.Enabled inside the handler; nil-safe.
 			nlog.SetCrawlerObserver(h.ObserveCrawlerForBan)
-			// The automatic bans' rules (BAN > Auto ban) count what the log
-			// says of each request.  Every rule is off until the settings
-			// turn it on, and reads them live: a change on the page applies
-			// to the next line.  A rule added later is built here.
-			var autoBans autoban.Banner
-			if banMgr != nil {
-				autoBans = banMgr
-			}
-			h.AutoBan = autoban.New(autoBans, autoban.NewProbe4xx(h.AutoBanProbe4xx))
+			// The automatic bans' probe rule counts what the log says of
+			// each request (the engine is built above, log or no log).
+			h.AutoBanLog = true
 			nlog.SetRequestObserver(h.AutoBan.Request)
 		}
 	}

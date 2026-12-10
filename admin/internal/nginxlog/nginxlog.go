@@ -111,7 +111,7 @@ type Reader struct {
 	matchPass   func(value, ip, host string) string
 	// observePass hears of a pass an address presents for the first time in
 	// a day (SetPassObserver); nil until set.
-	observePass func(ip, ja4, site, kind, id string)
+	observePass func(PassSeen)
 
 	// letBuckets: what the site answered without a challenge, by reason
 	// (let_through.go); letIPDetail / letPathDetail name the bypass range or
@@ -1481,7 +1481,8 @@ func (r *Reader) onLine(line string) {
 	// The passes behind that reuse: which cookie the line rode on, per
 	// address and day (pass_ip.go).  The host as logged is what the cookie is
 	// bound to; the bucket's site is the one the other tables use.
-	r.bumpPass(site, p.site, p.ip, p.ja4, p.ua, p.bv, p.bvid, p.kind, !p.bypassed)
+	r.bumpPassSaid(site, p.site, p.ip, p.ja4, p.ua, p.bv, p.bvid, p.kind, !p.bypassed,
+		saidByPage(p.sfs, p.rh, p.og), time.Now())
 	// What the site answered without a challenge, and why (let_through.go):
 	// a line whose why= names a reason.
 	r.bumpLet(site, p)

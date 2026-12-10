@@ -356,18 +356,25 @@ func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Ti
 // characters).
 const reasonMax = 255
 
-// probeBanReason is the ban's reason: the count, where, and the paths that
-// fit the column whole -- or, when not one does, the first of them cut short
-// with an ellipsis, so the reason always shows something of what was asked.
+// probeBanReason is the ban's reason: the count, where, and the paths
+// (reasonWith).
 func probeBanReason(n int, window time.Duration, site string, samples []string) string {
 	s := fmt.Sprintf("%d different paths answered 4xx in %d min", n, int(window/time.Minute))
 	if site != "" {
 		s += " on " + site
 	}
+	return reasonWith(s, samples)
+}
+
+// reasonWith is a ban's reason: head, and the samples that fit the column
+// whole -- or, when not one does, the first of them cut short with an
+// ellipsis, so the reason always shows something of what was counted.
+func reasonWith(head string, samples []string) string {
+	s := head
 	used, sep, any := len([]rune(s)), ": ", false
-	for _, path := range samples {
-		if need := len(sep) + len([]rune(path)); used+need <= reasonMax {
-			s, used, sep, any = s+sep+path, used+need, " ", true
+	for _, sample := range samples {
+		if need := len(sep) + len([]rune(sample)); used+need <= reasonMax {
+			s, used, sep, any = s+sep+sample, used+need, " ", true
 		}
 	}
 	if !any && len(samples) > 0 {

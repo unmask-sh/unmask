@@ -1,6 +1,7 @@
 package nginxlog
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -90,8 +91,8 @@ func TestPassCountsByThePluginsName(t *testing.T) {
 		return ""
 	})
 	var heard []string
-	r.SetPassObserver(func(ip, ja4, site, kind, id string) {
-		heard = append(heard, ip+" "+kind+" "+id)
+	r.SetPassObserver(func(p PassSeen) {
+		heard = append(heard, p.IP+" "+p.Kind+" "+p.ID)
 	})
 	now := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
 	const id = "0123456789abcdef"
@@ -273,8 +274,8 @@ func TestPassObserverHearsEachPassOnce(t *testing.T) {
 		return "id-" + value + "@" + ip
 	})
 	var heard []string
-	r.SetPassObserver(func(ip, ja4, site, kind, id string) {
-		heard = append(heard, ip+" "+ja4+" "+site+" "+kind+" "+id)
+	r.SetPassObserver(func(p PassSeen) {
+		heard = append(heard, p.IP+" "+p.JA4+" "+p.Site+" "+p.Kind+" "+p.ID)
 	})
 	now := time.Unix(1_761_700_000, 0)
 	for i := 0; i < 3; i++ {
@@ -320,8 +321,8 @@ func TestPassObserverHearsAPassPastTheBucketBound(t *testing.T) {
 	setPassBounds(t, 1, 100)
 	r, d := passReader(t)
 	var heard []string
-	r.SetPassObserver(func(ip, ja4, site, kind, id string) {
-		heard = append(heard, ip+" "+kind+" "+id)
+	r.SetPassObserver(func(p PassSeen) {
+		heard = append(heard, p.IP+" "+p.Kind+" "+p.ID)
 	})
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	r.bumpPassAt("s1", "s1.example", "203.0.113.9", "t13d_a", "ua", "", "0000000000000001", "pow", true, now)
@@ -357,8 +358,8 @@ func TestPassObserverHearsAPassPastThePassBound(t *testing.T) {
 	setPassBounds(t, 100, 1)
 	r, d := passReader(t)
 	var heard []string
-	r.SetPassObserver(func(ip, ja4, site, kind, id string) {
-		heard = append(heard, ip+" "+kind+" "+id)
+	r.SetPassObserver(func(p PassSeen) {
+		heard = append(heard, p.IP+" "+p.Kind+" "+p.ID)
 	})
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	r.bumpPassAt("s1", "s1.example", "203.0.113.9", "t13d_a", "ua", "", "0000000000000001", "pow", true, now)
@@ -381,5 +382,58 @@ func TestPassObserverHearsAPassPastThePassBound(t *testing.T) {
 	r.flushOnce(true)
 	if got, _ := readPassRow(t, d, "s1"); got.cookies != 1 || got.cnt != 4 {
 		t.Errorf("cookies=%d cnt=%d; want the one pass the table held and all four requests", got.cookies, got.cnt)
+	}
+}
+
+// The observer is told what the line's request said of where it came from:
+// a browser that moves on from the challenge page says a page sent it (a
+// Sec-Fetch-Site of a document's request, a Referer, an Origin), and a
+// program says nothing -- or says "none", as one dressed as a browser does
+// with every request, which is no word of a page.
+func TestPassObserverHearsWhatTheLineSaid(t *testing.T) {
+	for _, c := range []struct {
+		sfs, rh string
+		og      bool
+		want    bool
+	}{
+		{"", "", false, false},
+		{"none", "", false, false},
+		{"same-origin", "", false, true},
+		{"same-site", "", false, true},
+		{"cross-site", "", false, true},
+		{"", "shop.example", false, true},
+		{"none", "shop.example", false, true},
+		{"", "", true, true},
+	} {
+		if got := saidByPage(c.sfs, c.rh, c.og); got != c.want {
+			t.Errorf("saidByPage(%q, %q, %v) = %v, want %v", c.sfs, c.rh, c.og, got, c.want)
+		}
+	}
+
+	// Through the reader, off whole lines: each a first sight of its pass.
+	r := Start("", handoverDB(t))
+	defer r.Close()
+	heard := map[string]bool{}
+	r.SetPassObserver(func(p PassSeen) { heard[p.ID] = p.Said })
+	line := func(id int, sfs, rh, og string) string {
+		return fmt.Sprintf("%d.000 site=shop.example kind=pow fc=0 hp=0 ip=203.0.113.9 ja4=t13d1516h2_8daaf6152771_02713d6af862 hpuri= bp=0 scheme=https cr=- pv=0 sb=0 sfs=%s sfd=document rh=%s bv=1785943030.pow2.1a.0 bvid=%016x mo= mc= why=cookie lp= st=200 bx=0 og=%s ua=Mozilla/5.0",
+			time.Now().Unix(), sfs, rh, id, og)
+	}
+	r.onLine(line(1, "same-origin", "", ""))
+	r.onLine(line(2, "none", "", ""))
+	r.onLine(line(3, "", "", ""))
+	r.onLine(line(4, "", "shop.example", ""))
+	r.onLine(line(5, "", "", "1"))
+	want := map[string]bool{
+		"0000000000000001": true, "0000000000000002": false, "0000000000000003": false,
+		"0000000000000004": true, "0000000000000005": true,
+	}
+	if len(heard) != len(want) {
+		t.Fatalf("heard of %d passes, want %d: %v", len(heard), len(want), heard)
+	}
+	for id, said := range want {
+		if got, ok := heard[id]; !ok || got != said {
+			t.Errorf("pass %s: heard=%v said=%v, want said=%v", id, ok, got, said)
+		}
 	}
 }

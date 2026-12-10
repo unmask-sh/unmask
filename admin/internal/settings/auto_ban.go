@@ -14,6 +14,15 @@ import "fmt"
 type AutoBanConfig struct {
 	// Probe4xx: a client working through paths the site answers 4xx for.
 	Probe4xx AutoBanProbe4xxConfig `yaml:"probe_4xx,omitempty"`
+	// ProbeAPI: a client calling the challenge page's own endpoints the way
+	// no page of it does (AutoBanProbeAPIBounds).
+	ProbeAPI AutoBanCountConfig `yaml:"probe_api,omitempty"`
+	// PassNoPage: a client whose proof-of-work passes arrive with no sign of
+	// the challenge page behind them (AutoBanPassNoPageBounds).
+	PassNoPage AutoBanCountConfig `yaml:"pass_no_page,omitempty"`
+	// PassRate: a client that passes the challenge again and again inside a
+	// short time (AutoBanPassRateBounds).
+	PassRate AutoBanCountConfig `yaml:"pass_rate,omitempty"`
 }
 
 // IsZero lets yaml.v3 honour omitempty: an install that set nothing writes
@@ -210,4 +219,92 @@ func (c AutoBanProbe4xxConfig) Check() error {
 		return fmt.Errorf("auto_ban.probe_4xx.window_minutes must be 1-%d (got %d)", AutoBanProbeMaxWindow, c.WindowMinutes)
 	}
 	return nil
+}
+
+// AutoBanCountConfig: a rule that names a client once it has counted Count
+// of one thing inside WindowMinutes.  What the thing is, is the rule's: a
+// call to the challenge page's endpoints that no page sends (probe_api), a
+// proof-of-work pass with no sign of its page (pass_no_page), a pass of any
+// kind (pass_rate).  The rules of this shape are fed by the daemon itself,
+// from what it answers and what it is shown, rather than by the access log
+// alone (autoban.Counter has what each counts and why).
+type AutoBanCountConfig struct {
+	AutoBanRule `yaml:",inline"`
+	// Count: how many.  0 -> the rule's seed.
+	Count int `yaml:"count,omitempty"`
+	// WindowMinutes: inside how many minutes.  0 -> the rule's seed.
+	WindowMinutes int `yaml:"window_minutes,omitempty"`
+}
+
+// AutoBanCountBounds: the seeds and bounds of one rule of that shape.
+type AutoBanCountBounds struct {
+	SeedCount, MinCount, MaxCount int
+	SeedWindow, MaxWindow         int
+}
+
+// The seeds and bounds of the rules set by an AutoBanCountConfig.
+//
+// probe_api: ten calls in five minutes, the probe rule's own numbers.  A
+// page that works sends none of what is counted; one left open past its
+// tokens' fifteen minutes sends one.
+//
+// pass_no_page: five in ten minutes.  A browser's pass comes with its page's
+// report or with a call only a page's script sends, so a person has none of
+// these to their name; the number is low because the count has nearly
+// nothing innocent in it.
+//
+// pass_rate: thirty in thirty minutes.  One person solves once per site and
+// pass lifetime, so the number is one for the people behind a shared
+// address who happen to arrive together -- and a large office arriving on a
+// Monday morning can reach it, which is why the rule observes first.
+var (
+	AutoBanProbeAPIBounds   = AutoBanCountBounds{SeedCount: 10, MinCount: 3, MaxCount: 500, SeedWindow: 5, MaxWindow: 60}
+	AutoBanPassNoPageBounds = AutoBanCountBounds{SeedCount: 5, MinCount: 2, MaxCount: 500, SeedWindow: 10, MaxWindow: 60}
+	AutoBanPassRateBounds   = AutoBanCountBounds{SeedCount: 30, MinCount: 3, MaxCount: 500, SeedWindow: 30, MaxWindow: 60}
+)
+
+// ResolvedCount / ResolvedWindowMinutes: the stored value, or the rule's
+// seed when unset or out of range.
+func (c AutoBanCountConfig) ResolvedCount(b AutoBanCountBounds) int {
+	if c.Count < b.MinCount || c.Count > b.MaxCount {
+		return b.SeedCount
+	}
+	return c.Count
+}
+
+func (c AutoBanCountConfig) ResolvedWindowMinutes(b AutoBanCountBounds) int {
+	if c.WindowMinutes < 1 || c.WindowMinutes > b.MaxWindow {
+		return b.SeedWindow
+	}
+	return c.WindowMinutes
+}
+
+// Check is AutoBanRule.Check with the rule's two numbers, for the rule named
+// name (its section under auto_ban) with the bounds b.
+func (c AutoBanCountConfig) Check(name string, b AutoBanCountBounds) error {
+	if err := c.AutoBanRule.Check(name); err != nil {
+		return err
+	}
+	if c.Count != 0 && (c.Count < b.MinCount || c.Count > b.MaxCount) {
+		return fmt.Errorf("auto_ban.%s.count must be %d-%d (got %d)", name, b.MinCount, b.MaxCount, c.Count)
+	}
+	if c.WindowMinutes != 0 && (c.WindowMinutes < 1 || c.WindowMinutes > b.MaxWindow) {
+		return fmt.Errorf("auto_ban.%s.window_minutes must be 1-%d (got %d)", name, b.MaxWindow, c.WindowMinutes)
+	}
+	return nil
+}
+
+// Check says what is wrong with any rule's section, nil for nothing: what
+// `unmask doctor` reports of a hand-edited config.yml.
+func (c AutoBanConfig) Check() error {
+	if err := c.Probe4xx.Check(); err != nil {
+		return err
+	}
+	if err := c.ProbeAPI.Check("probe_api", AutoBanProbeAPIBounds); err != nil {
+		return err
+	}
+	if err := c.PassNoPage.Check("pass_no_page", AutoBanPassNoPageBounds); err != nil {
+		return err
+	}
+	return c.PassRate.Check("pass_rate", AutoBanPassRateBounds)
 }

@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/autoban"
 	"github.com/unmask-sh/unmask/admin/internal/cookies"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
@@ -214,7 +215,11 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := h.cfg()
-	if !cfg.Rebind.RebindEnabled() {
+	// With the credential switched off the page calls here all the same,
+	// and its call is still a trace of the pass: the automatic bans' pass
+	// rules are told of it (notePass), and that is all that is done.
+	rebind := cfg.Rebind.RebindEnabled()
+	if !rebind && !h.AutoBan.Running(autoban.PassNoPageID) && !h.AutoBan.Running(autoban.PassRateID) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": 0, "skip": "disabled"})
 		return
 	}
@@ -236,6 +241,23 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	// A fresh entry only: an old pass re-posting here is no solve of this
+	// page.
+	fresh := false
+	if ok && kind != "rebind" {
+		age := time.Now().Unix() - issued
+		fresh = age <= int64(passTraceFresh/time.Second) && age >= -60
+	}
+	if fresh {
+		// What a browser puts on a page's script's POST and a program leaves
+		// off (passSigns, pageMark).
+		h.notePass(passByBVJ, autoban.Client{IP: ip, JA4: safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4"))),
+			Site: site, UA: r.Header.Get("User-Agent")}, passID, kind, pageMark(r))
+	}
+	if !rebind {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": 0, "skip": "disabled"})
+		return
+	}
 	if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "no_valid_bv"})
 		return
@@ -245,9 +267,8 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The solve's record, should the page's own beacon not arrive
-	// (pass_trace.go).  A fresh entry only: an old pass re-posting here is
-	// no solve of this page.
-	if age := time.Now().Unix() - issued; age <= int64(passTraceFresh/time.Second) && age >= -60 {
+	// (pass_trace.go).
+	if fresh {
 		h.recordBVJPass(r, site, key+"|"+entry, kind, passID)
 	}
 	if claims, has := h.validBVJ(r, host, site); has {

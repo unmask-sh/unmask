@@ -11,11 +11,13 @@
 // Auto ban).  A rule added later is a type that implements Rule, a section
 // under auto_ban in the settings and a line where the engine is built.
 //
-// The rules here are fed by the access log (Engine.Request).  One that
-// counts something the log does not carry -- failed CAPTCHA answers, say,
-// which the daemon sees itself -- makes its findings where it counts and
-// hands them to the same handling (Engine.settle): the mode, the refusals,
-// the ban and the record are not the feeding's.
+// A rule is fed one of two ways.  The access log feeds a LogRule every
+// request it reports (Engine.Request).  What the log does not carry -- what
+// the daemon answered a call to the challenge page's endpoints with, which
+// of a pass's traces reached it -- the daemon counts where it sees it and
+// tells a CountRule (Engine.Count).  Either way the same handling follows
+// (Engine.settle): the mode, the refusals, the ban and the record are not
+// the feeding's.
 //
 // The rules of before this package -- the honeypot's ban, the forged
 // crawler's, the pass budget's -- are wired on their own and keep their
@@ -67,13 +69,21 @@ type Finding struct {
 	Reason string
 }
 
-// Rule is one automatic-ban rule.
+// Rule is one automatic-ban rule: what every rule is, however it is fed.  A
+// rule is a LogRule or a CountRule as well, and the engine feeds it by which.
 type Rule interface {
 	// ID names the rule: its section under auto_ban in the settings, and the
 	// source of the bans it places (ban.Entry.Source).
 	ID() string
 	// Policy is the rule's part of the live settings.
 	Policy() Policy
+	// Reset drops what the rule has counted: its settings turned it off.
+	Reset()
+}
+
+// LogRule is a rule the access log feeds.
+type LogRule interface {
+	Rule
 	// Request is told of one request the access log reported -- the client
 	// as the rule's settings take it: with no fingerprint (r.JA4 "") when the
 	// rule goes by the address alone -- and returns a
@@ -83,8 +93,19 @@ type Rule interface {
 	// placed or not.  Called with the engine's lock held, from the log
 	// reader's one goroutine.
 	Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding
-	// Reset drops what the rule has counted: its settings turned it off.
-	Reset()
+}
+
+// CountRule is a rule the daemon feeds itself (Engine.Count): it is told of
+// each thing it counts, for the client the thing is put down to.
+type CountRule interface {
+	Rule
+	// Count is told of one thing for c -- the client as the rule's settings
+	// take it, like a LogRule's request.  item names the thing, so the same
+	// one told twice is one ("" for a thing that is one of its own each
+	// time); sample is what a finding shows of it ("" for nothing).  It
+	// returns a finding on the terms Request does.  Called with the
+	// engine's lock held, from whichever goroutine saw the thing.
+	Count(c Client, item, sample string, banFor time.Duration, now time.Time) *Finding
 }
 
 // The outcomes of a finding.
@@ -140,7 +161,8 @@ type Trip struct {
 
 // RuleStats counts what a rule has done since the daemon started.
 type RuleStats struct {
-	// Seen: the requests the rule was shown while it ran.
+	// Seen: what the rule was shown while it ran -- the access log's
+	// requests for a LogRule, the things told to a CountRule.
 	Seen uint64
 	// Banned / Observed / Refused: the findings, by outcome.
 	Banned   uint64
@@ -180,7 +202,11 @@ const tripsKept = 300
 const tripUAMax = 255
 
 type slot struct {
-	rule    Rule
+	rule Rule
+	// log / count: the rule as the engine feeds it (one of them nil, or both
+	// for a rule that is neither).
+	log     LogRule
+	count   CountRule
 	running bool
 	since   time.Time
 	stats   RuleStats
@@ -208,7 +234,10 @@ type Engine struct {
 func New(bans Banner, rules ...Rule) *Engine {
 	e := &Engine{bans: bans, now: time.Now}
 	for _, r := range rules {
-		e.slots = append(e.slots, &slot{rule: r})
+		s := &slot{rule: r}
+		s.log, _ = r.(LogRule)
+		s.count, _ = r.(CountRule)
+		e.slots = append(e.slots, s)
 	}
 	return e
 }
@@ -219,7 +248,8 @@ type placed struct {
 	reason string
 }
 
-// Request hands one request of the access log to every running rule.  It is
+// Request hands one request of the access log to every running rule the log
+// feeds.  It is
 // the log reader's observer (nginxlog.Reader.SetRequestObserver) and runs on
 // the reader's goroutine: a ban it places is written the way a honeypot's is
 // (ban.Manager bounds the write).
@@ -242,6 +272,9 @@ func (e *Engine) Request(r nginxlog.Request) {
 		e.statused++
 	}
 	for _, s := range e.slots {
+		if s.log == nil {
+			continue
+		}
 		p := s.rule.Policy()
 		if !e.running(s, p, now) {
 			continue
@@ -253,7 +286,7 @@ func (e *Engine) Request(r nginxlog.Request) {
 			q.JA4 = ""
 		}
 		s.stats.Seen++
-		f := s.rule.Request(q, p.BanFor, now)
+		f := s.log.Request(q, p.BanFor, now)
 		if f == nil {
 			continue
 		}
@@ -265,6 +298,85 @@ func (e *Engine) Request(r nginxlog.Request) {
 	}
 	e.mu.Unlock()
 	e.finish(logged, bans)
+}
+
+// Count tells the rule named id of one thing it counts, put down to c: what
+// the daemon saw itself and the access log does not say (CountRule).  item
+// and sample are the rule's (CountRule.Count).  Nothing happens for a rule
+// that is off, or for a name no CountRule of the engine goes by.  A ban it
+// places is written before it returns, on the caller's goroutine, the way
+// the pass budget's is.
+func (e *Engine) Count(id string, c Client, item, sample string) {
+	if e == nil || c.IP == "" {
+		return
+	}
+	c.JA4 = fingerprint(c.JA4) // as in Request: a value that is no fingerprint is none
+	now := e.now()
+	var (
+		logged []Trip
+		bans   []placed
+	)
+	e.mu.Lock()
+	for _, s := range e.slots {
+		if s.count == nil || s.rule.ID() != id {
+			continue
+		}
+		p := s.rule.Policy()
+		if !e.running(s, p, now) {
+			break
+		}
+		if p.Key == settings.AutoBanKeyIP {
+			c.JA4 = ""
+		}
+		s.stats.Seen++
+		if f := s.count.Count(c, item, sample, p.BanFor, now); f != nil {
+			t, b := e.settle(s, p, c, f, now)
+			logged = append(logged, t)
+			if b != nil {
+				bans = append(bans, *b)
+			}
+		}
+		break
+	}
+	e.mu.Unlock()
+	e.finish(logged, bans)
+}
+
+// Running reports whether the rule named id runs (it observes or it bans),
+// and keeps the rule in step with its settings on the way: nothing else
+// tells a rule the daemon feeds that it was switched off, since whoever
+// feeds it asks here first and then has nothing to tell.
+func (e *Engine) Running(id string) bool {
+	if e == nil {
+		return false
+	}
+	now := e.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.slots {
+		if s.rule.ID() == id {
+			return e.running(s, s.rule.Policy(), now)
+		}
+	}
+	return false
+}
+
+// On reports whether the rule named id is set to run, by its settings alone.
+// For a caller on a visitor's path that only decides whether to keep
+// something for the rule: unlike Running it takes no lock, so it does not
+// wait while a finding is being settled, and it leaves the rule's count as
+// it is (the rule's settings are read the way Policy reads them; the rules
+// an engine holds do not change after New).
+func (e *Engine) On(id string) bool {
+	if e == nil {
+		return false
+	}
+	for _, s := range e.slots {
+		if s.rule.ID() == id {
+			return s.rule.Policy().running()
+		}
+	}
+	return false
 }
 
 // running keeps a slot in step with its rule's settings and says whether the
@@ -382,15 +494,27 @@ func (e *Engine) refused(c Client) string {
 // address alone -- on the address as a whole.  A ban on one fingerprint at
 // the address is not a ban on the address: the others there go on, and the
 // ban a rule places for the address covers them.
+//
+// The ban list answers from memory.  Only while it has none (its table could
+// not be read) does it ask the database, and then for no longer than
+// standingWait: the engine asks with its lock held, and the daemon's own
+// requests count through that lock.  No answer in time is taken for no ban,
+// and the ban a rule then places is written over the one that stands.
 func Standing(b Banner, c Client) bool {
 	if b == nil {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), standingWait)
+	defer cancel()
 	if c.JA4 == "" {
-		return b.IsAddressBanned(context.Background(), c.IP)
+		return b.IsAddressBanned(ctx, c.IP)
 	}
-	return b.IsBanned(context.Background(), c.IP, c.JA4)
+	return b.IsBanned(ctx, c.IP, c.JA4)
 }
+
+// standingWait bounds Standing's question to the ban list.  A variable for
+// the tests.
+var standingWait = 2 * time.Second
 
 // Lines is how many requests the log has reported since the daemon started,
 // and how many of them carried a status.

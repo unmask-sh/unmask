@@ -12,6 +12,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -199,7 +200,7 @@ func TestPassBudgetCountsDistinctPasses(t *testing.T) {
 		t.Fatal("the pass has no identity")
 	}
 	for i := 0; i < 10; i++ {
-		h.ObservePass(quiet, ja4, "", "pow", id)
+		h.ObservePass(nginxlog.PassSeen{IP: quiet, JA4: ja4, Site: "", Kind: "pow", ID: id})
 	}
 	if banned(quiet) {
 		t.Error("one pass, reported through two traces, was counted past the budget")
@@ -208,20 +209,20 @@ func TestPassBudgetCountsDistinctPasses(t *testing.T) {
 	// A client that never reports: the log alone.
 	const silent = "198.51.100.62"
 	for i := 1; i <= 3; i++ {
-		h.ObservePass(silent, ja4, "", "pow", fmt.Sprintf("pass-%d", i))
-		h.ObservePass(silent, ja4, "", "pow", fmt.Sprintf("pass-%d", i)) // the same pass again
+		h.ObservePass(nginxlog.PassSeen{IP: silent, JA4: ja4, Site: "", Kind: "pow", ID: fmt.Sprintf("pass-%d", i)})
+		h.ObservePass(nginxlog.PassSeen{IP: silent, JA4: ja4, Site: "", Kind: "pow", ID: fmt.Sprintf("pass-%d", i)}) // the same pass again
 	}
 	if banned(silent) {
 		t.Fatal("banned within the budget")
 	}
-	h.ObservePass(silent, ja4, "", "captcha", "pass-4")
+	h.ObservePass(nginxlog.PassSeen{IP: silent, JA4: ja4, Site: "", Kind: "captcha", ID: "pass-4"})
 	if !banned(silent) {
 		t.Error("a client whose passes the log shows past the budget was not banned")
 	}
 	// A kind the budget does not count.
 	const roaming = "198.51.100.63"
 	for i := 1; i <= 6; i++ {
-		h.ObservePass(roaming, ja4, "", "rebind", fmt.Sprintf("pass-%d", i))
+		h.ObservePass(nginxlog.PassSeen{IP: roaming, JA4: ja4, Site: "", Kind: "rebind", ID: fmt.Sprintf("pass-%d", i)})
 	}
 	if banned(roaming) {
 		t.Error("re-bound passes from the log were counted")

@@ -14,15 +14,18 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// The "Auto ban" tab of the BAN pages: the rules that ban by themselves from
-// what the access log shows (admin/internal/autoban), each with its settings
-// and with what it has banned -- or, while it only observes, would have.
+// The "Auto ban" tab of the BAN pages: the rules that ban by themselves
+// (admin/internal/autoban), each with its settings and with what it has
+// banned -- or, while it only observes, would have.
 //
 // A rule is a block of the page: its mode (off, observe, ban), the numbers
-// of its own, what a ban of its answers with and for how long.  The page is
-// built so that a second rule is a second block: the settings every rule has
-// are read and checked in one place (autoBanRuleForm), and the list of
-// findings under a block is the engine's, by the rule's name.
+// of its own, what a ban of its answers with and for how long.  Every block
+// is drawn by the same template from a view of the rule (autoBanRuleView):
+// the settings every rule has are read and checked in one place
+// (autoBanRuleForm), a rule that counts to a number within a window brings
+// the two as its own (autoBanCountView), and the list of findings under a
+// block is the engine's, by the rule's name.  The words of a block are the
+// catalog's, under the rule's name ("autoban.rule.<id>.*").
 
 // autoBanTripsShown: the findings listed under a rule.
 const autoBanTripsShown = 100
@@ -59,6 +62,33 @@ type autoBanRuleView struct {
 	Trips                           []autoBanTripView
 	// SeedBanMinutes: what the ban's length is when the field is left empty.
 	SeedBanMinutes int
+	// Count: the rule's own numbers, for a rule that counts to a number
+	// within a window; nil for the probe rule, whose fields are its own.
+	Count *autoBanCountView
+}
+
+// autoBanCountView is the two numbers of a rule that counts to a number
+// within a window (settings.AutoBanCountConfig): what is stored, 0 for a
+// field left to its seed, and the bounds the fields and their hints are
+// drawn from.
+type autoBanCountView struct {
+	Count, WindowMinutes int
+	Bounds               settings.AutoBanCountBounds
+}
+
+// autoBanCountSection is the settings section, and the bounds, of the rule
+// named id among the rules that count to a number within a window; nil for
+// any other name.
+func autoBanCountSection(c *settings.AutoBanConfig, id string) (*settings.AutoBanCountConfig, settings.AutoBanCountBounds) {
+	switch id {
+	case autoban.ProbeAPIID:
+		return &c.ProbeAPI, settings.AutoBanProbeAPIBounds
+	case autoban.PassNoPageID:
+		return &c.PassNoPage, settings.AutoBanPassNoPageBounds
+	case autoban.PassRateID:
+		return &c.PassRate, settings.AutoBanPassRateBounds
+	}
+	return nil, settings.AutoBanCountBounds{}
 }
 
 // AutoBanProbe4xx is the probe rule's section of the live settings, read
@@ -66,6 +96,12 @@ type autoBanRuleView struct {
 // (twice when it runs), where SnapshotSettings' copy of the whole struct
 // would be the cost.
 func (h *Handler) AutoBanProbe4xx() settings.AutoBanProbe4xxConfig { return h.cfg().AutoBan.Probe4xx }
+
+// AutoBanProbeAPI, AutoBanPassNoPage and AutoBanPassRate are the same for
+// the rules the daemon itself feeds: each asks on every call it is told of.
+func (h *Handler) AutoBanProbeAPI() settings.AutoBanCountConfig   { return h.cfg().AutoBan.ProbeAPI }
+func (h *Handler) AutoBanPassNoPage() settings.AutoBanCountConfig { return h.cfg().AutoBan.PassNoPage }
+func (h *Handler) AutoBanPassRate() settings.AutoBanCountConfig   { return h.cfg().AutoBan.PassRate }
 
 // AdminAutoBanIndex: GET /admin/auto-ban/{$}.
 func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
@@ -105,6 +141,16 @@ func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	lines, withStatus := h.AutoBan.Lines()
 	probe := cur.AutoBan.Probe4xx
+	// The blocks, in the page's order.  A rule added later is a line here,
+	// its words in the catalog, and a case in the save below.
+	rules := []autoBanRuleView{view(autoban.Probe4xxID, probe.AutoBanRule)}
+	auto := cur.AutoBan
+	for _, id := range []string{autoban.ProbeAPIID, autoban.PassNoPageID, autoban.PassRateID} {
+		sec, bounds := autoBanCountSection(&auto, id)
+		v := view(id, sec.AutoBanRule)
+		v.Count = &autoBanCountView{Count: sec.Count, WindowMinutes: sec.WindowMinutes, Bounds: bounds}
+		rules = append(rules, v)
+	}
 	data := map[string]any{
 		"BanTab":   "auto",
 		"Lang":     i18n.Resolve(r),
@@ -113,20 +159,28 @@ func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
 		"Version":  h.Version,
 		"Saved":    r.URL.Query().Get("saved") != "",
 		"Error":    readFlash(w, r, cur.Server.BasePath, "err"),
-		// NoLog: no access-log reader, so no rule has anything to count.
-		"NoLog": h.AutoBan == nil,
+		// NoLog: no access-log reader.  The probe rule has nothing to
+		// count, and the pass rules see only the passes a client reports.
+		"NoLog": h.AutoBan == nil || !h.AutoBanLog,
 		// NoStatus: lines arrive and none carries a status -- nginx runs a
 		// configuration rendered before the field.
-		"NoStatus":    h.AutoBan != nil && lines > 0 && withStatus == 0,
-		"Probe":       view(autoban.Probe4xxID, probe.AutoBanRule),
-		"ProbeCfg":    probe,
-		"KeyIPAndJA4": settings.AutoBanKeyIPAndJA4,
-		"KeyIP":       settings.AutoBanKeyIP,
+		"NoStatus": h.AutoBan != nil && lines > 0 && withStatus == 0 && probe.Mode != "",
+		// NoMark: the pass rule that reads what a browser says of a page's
+		// requests runs, and no request saying it has reached the daemon
+		// since it started -- the rule counts nothing until one has
+		// (passSigns).
+		"NoMark":       auto.PassNoPage.Mode != "" && !h.passSigns.markSeen(),
+		"PassNoPageID": autoban.PassNoPageID,
+		"Rules":        rules,
+		"ProbeCfg":     probe,
+		"KeyIPAndJA4":  settings.AutoBanKeyIPAndJA4,
+		"KeyIP":        settings.AutoBanKeyIP,
 		"ProbeSeed": map[string]int{
 			"Paths": settings.AutoBanProbeSeedPaths, "Window": settings.AutoBanProbeSeedWindow,
 			"MinPaths": settings.AutoBanProbeMinPaths, "MaxPaths": settings.AutoBanProbeMaxPaths,
-			"MaxWindow": settings.AutoBanProbeMaxWindow, "MaxBanMinutes": settings.AutoBanMaxBanMinutes,
+			"MaxWindow": settings.AutoBanProbeMaxWindow,
 		},
+		"MaxBanMinutes":   settings.AutoBanMaxBanMinutes,
 		"RefusedBypass":   ban.RefusedBypass,
 		"RefusedEgress":   ban.RefusedEgress,
 		"RefusedRelay":    ban.RefusedRelay,
@@ -208,13 +262,17 @@ func (h *Handler) AdminAutoBanSave(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back, http.StatusFound)
 	}
 
-	switch rule := strings.TrimSpace(r.FormValue("rule")); rule {
+	rule := strings.TrimSpace(r.FormValue("rule"))
+	common, err := autoBanRuleForm(r)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	// apply puts the form's section into the settings and says whether that
+	// changed anything.
+	var apply func(cur *settings.Settings) bool
+	switch rule {
 	case autoban.Probe4xxID:
-		common, err := autoBanRuleForm(r)
-		if err != nil {
-			fail(err.Error())
-			return
-		}
 		next := settings.AutoBanProbe4xxConfig{AutoBanRule: common, CountNamedCrawlers: r.FormValue("count_named_crawlers") != ""}
 		if next.Paths, err = formInt(r, "paths", settings.AutoBanProbeMinPaths, settings.AutoBanProbeMaxPaths); err != nil {
 			fail(err.Error())
@@ -224,35 +282,56 @@ func (h *Handler) AdminAutoBanSave(w http.ResponseWriter, r *http.Request) {
 			fail(err.Error())
 			return
 		}
-		var (
-			before     settings.AutoBanProbe4xxConfig
-			beforeYAML string
-		)
-		saved, err := h.mutateSettings(func(cur *settings.Settings) error {
-			before = cur.AutoBan.Probe4xx
-			beforeYAML, _ = auditSnapshotYAML(*cur)
+		apply = func(cur *settings.Settings) bool {
+			changed := cur.AutoBan.Probe4xx != next
 			cur.AutoBan.Probe4xx = next
-			return nil
-		})
-		if err != nil {
+			return changed
+		}
+	case autoban.ProbeAPIID, autoban.PassNoPageID, autoban.PassRateID:
+		_, bounds := autoBanCountSection(&settings.AutoBanConfig{}, rule)
+		next := settings.AutoBanCountConfig{AutoBanRule: common}
+		if next.Count, err = formInt(r, "count", bounds.MinCount, bounds.MaxCount); err != nil {
 			fail(err.Error())
 			return
 		}
-		// The audit row is a settings save's, like every other change to
-		// config.yml made from the admin: the log shows what changed, and the
-		// state before can be put back from there.  The section names the
-		// page and the rule.
-		if h.UserRepo != nil && before != next {
-			name := ""
-			if me, err := h.UserRepo.GetByID(r.Context(), pay.UserID); err == nil {
-				name = me.Username
-			}
-			afterYAML, _ := auditSnapshotYAML(saved)
-			auditWriteSettingsSave(r.Context(), h, pay.UserID, name, "auto_ban@"+rule, beforeYAML, afterYAML)
+		if next.WindowMinutes, err = formInt(r, "window_minutes", 1, bounds.MaxWindow); err != nil {
+			fail(err.Error())
+			return
+		}
+		apply = func(cur *settings.Settings) bool {
+			sec, _ := autoBanCountSection(&cur.AutoBan, rule)
+			changed := *sec != next
+			*sec = next
+			return changed
 		}
 	default:
 		fail(fmt.Sprintf("unknown rule %q", cutRunes(rule, formEchoMax)))
 		return
+	}
+	var (
+		changed    bool
+		beforeYAML string
+	)
+	saved, err := h.mutateSettings(func(cur *settings.Settings) error {
+		beforeYAML, _ = auditSnapshotYAML(*cur)
+		changed = apply(cur)
+		return nil
+	})
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	// The audit row is a settings save's, like every other change to
+	// config.yml made from the admin: the log shows what changed, and the
+	// state before can be put back from there.  The section names the page
+	// and the rule.
+	if h.UserRepo != nil && changed {
+		name := ""
+		if me, err := h.UserRepo.GetByID(r.Context(), pay.UserID); err == nil {
+			name = me.Username
+		}
+		afterYAML, _ := auditSnapshotYAML(saved)
+		auditWriteSettingsSave(r.Context(), h, pay.UserID, name, "auto_ban@"+rule, beforeYAML, afterYAML)
 	}
 	http.Redirect(w, r, back+"?saved=1", http.StatusFound)
 }

@@ -19,19 +19,23 @@
 //	  captcha_secret_base: <random>      # math captcha token HMAC-SHA256 base
 //	  admin_secret: <random>             # admin session / CSRF key; the daemon's own, never rendered into nginx
 //	challenge:
-//	  pow_cookie_valid_seconds: 604800       # 7 days
-//	  captcha_cookie_valid_seconds: 1209600  # 14 days
-//	  debug_rate_limit_per_5min: 20
-//	  challenge_html_path: ""            # empty → use the built-in copy
-//	  challenge_js_path: ""              # ditto; /usr/share/unmask/challenge/
-//	                                     # holds a copy to start from
-//	  challenge_js_inline: false         # true → the script inside the page on
-//	                                     # every serve, not in a file beside it
-//	  challenge_page_gzip: true          # false → the page leaves the daemon
-//	                                     # as it is; nginx compresses it or not
-//	  captcha:
-//	    provider: builtin
-//	    builtin_score_threshold: 0.5     # behavioral pass threshold (builtin only)
+//	  default:                             # every site's values; a site's own
+//	                                       # go under challenge.sites.<host>.
+//	                                       # A key put straight under
+//	                                       # challenge is not read (Load warns)
+//	    pow_cookie_valid_seconds: 604800       # 7 days
+//	    captcha_cookie_valid_seconds: 1209600  # 14 days
+//	    debug_rate_limit_per_5min: 20
+//	    challenge_html_path: ""            # empty → use the built-in copy
+//	    challenge_js_path: ""              # ditto; /usr/share/unmask/challenge/
+//	                                       # holds a copy to start from
+//	    challenge_js_inline: false         # true → the script inside the page on
+//	                                       # every serve, not in a file beside it
+//	    challenge_page_gzip: true          # false → the page leaves the daemon
+//	                                       # as it is; nginx compresses it or not
+//	    captcha:
+//	      provider: builtin
+//	      builtin_score_threshold: 0.5     # behavioral pass threshold (builtin only)
 //	server:
 //	  bind: 127.0.0.1
 //	  port: 9477

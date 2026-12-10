@@ -12,6 +12,12 @@
 // tests: nothing here feeds the log, so the counters the other specs read
 // stay as run.sh seeded them.)  The rule is switched off again at the end.
 //
+// The rules the daemon feeds itself (probe_api, pass_no_page, pass_rate) are
+// blocks of the same page, each with a number and a window of its own: they
+// are there and off with their seeds as hints, one of them is saved and
+// comes back as saved, a number out of its range is refused by name, and
+// the page with every block on it still does not scroll sideways.
+//
 // Env: UI_E2E_BASE, UI_E2E_USER, UI_E2E_PASS, CHROME_BIN, UI_E2E_SHOT_DIR.
 const puppeteer = require('puppeteer-core');
 
@@ -68,9 +74,9 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
   });
   // save sets the fields given and submits the rule's form; raw skips the
   // browser's own check of the numbers, so the daemon's is what answers.
-  const save = async (fields, raw) => {
-    await page.evaluate((fields, raw) => {
-      const form = document.querySelector('section.ab-rule[data-rule="probe_4xx"] form');
+  const saveRule = async (rule, fields, raw) => {
+    await page.evaluate((rule, fields, raw) => {
+      const form = document.querySelector('section.ab-rule[data-rule="' + rule + '"] form');
       for (const [name, value] of Object.entries(fields)) {
         if (name === 'mode') {
           form.querySelector('input[name="mode"][value="' + value + '"]').checked = true;
@@ -79,12 +85,36 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
         }
       }
       if (raw) form.noValidate = true;
-    }, fields, !!raw);
+    }, rule, fields, !!raw);
     await Promise.all([
       page.waitForNavigation({ waitUntil: 'networkidle2' }),
-      page.click('section.ab-rule[data-rule="probe_4xx"] form button[type="submit"]'),
+      page.click('section.ab-rule[data-rule="' + rule + '"] form button[type="submit"]'),
     ]);
   };
+  const save = (fields, raw) => saveRule('probe_4xx', fields, raw);
+  // The block of a rule that counts to a number within a window.
+  const countState = rule => page.evaluate(rule => {
+    const sec = document.querySelector('section.ab-rule[data-rule="' + rule + '"]');
+    const el = n => sec && sec.querySelector('[name="' + n + '"]');
+    const mode = sec ? sec.querySelector('input[name="mode"]:checked') : null;
+    const ids = Array.from(document.querySelectorAll('[id]')).map(e => e.id);
+    return {
+      there: !!sec,
+      mode: sec ? sec.dataset.mode : null,
+      checked: mode ? mode.value : null,
+      name: sec && sec.querySelector('h2') ? sec.querySelector('h2').textContent.trim() : '',
+      count: el('count') ? el('count').value : null,
+      window: el('window_minutes') ? el('window_minutes').value : null,
+      hints: [el('count') ? el('count').placeholder : '', el('window_minutes') ? el('window_minutes').placeholder : ''].join(),
+      ownFields: !!el('paths') || !!el('count_named_crawlers'),
+      stats: !!document.querySelector('#ab-stats-' + rule),
+      badBanner: (document.querySelector('.banner.bad') || {}).textContent || '',
+      // Every label points at a field of its own block: an id used twice on
+      // the page would send a click on one block's label to another's field.
+      dupIds: ids.filter((id, i) => ids.indexOf(id) !== i).join(),
+      pageScrolls: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    };
+  }, rule);
 
   const resp = await page.goto(BASE + '/admin/auto-ban/', { waitUntil: 'networkidle2' });
   ok(resp.status() === 200, `/admin/auto-ban/ status ${resp.status()}`);
@@ -125,6 +155,40 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
   await save({ mode: 'off', paths: '', key: 'ip+ja4' });
   st = await state();
   ok(st.mode === 'off' && st.paths === '' && st.key === 'ip+ja4' && !st.stats, `switched off again: ${JSON.stringify(st)}`);
+
+  // The rules the daemon feeds: there, off, each with the seeds of its own.
+  const seeds = { probe_api: '10,5', pass_no_page: '5,10', pass_rate: '30,30' };
+  for (const [rule, hints] of Object.entries(seeds)) {
+    const cs = await countState(rule);
+    ok(cs.there, `the page has no block for ${rule}`);
+    ok(cs.name.length > 0 && !/autoban\./.test(cs.name), `the block of ${rule} is named "${cs.name}"`);
+    ok(cs.mode === 'off' && cs.checked === 'off', `an install that set nothing shows ${rule} as ${cs.mode} / ${cs.checked}, want off`);
+    ok(cs.count === '' && cs.window === '' && cs.hints === hints, `the fields of an unset ${rule}: "${cs.count}" "${cs.window}", hints ${cs.hints}; want empty with ${hints}`);
+    ok(!cs.ownFields, `the block of ${rule} carries the probe rule's own fields`);
+    ok(!cs.stats, `${rule} is off and shows counts`);
+    ok(cs.dupIds === '', `ids used more than once on the page: ${cs.dupIds}`);
+  }
+  // One of them saved, shown as saved, and no other block moved.
+  await saveRule('pass_rate', { mode: 'observe', count: '40', window_minutes: '15' });
+  let cs = await countState('pass_rate');
+  if (SHOTS) await page.screenshot({ path: SHOTS + '/auto-ban-count-rule.png', fullPage: true });
+  ok(cs.mode === 'observe' && cs.checked === 'observe' && cs.count === '40' && cs.window === '15' && cs.stats,
+     `after saving pass_rate as observe / 40 / 15: ${JSON.stringify(cs)}`);
+  ok(!cs.pageScrolls, 'the page scrolls sideways at 1366 wide with a counting rule running');
+  st = await state();
+  ok(st.mode === 'off' && st.paths === '', `saving pass_rate moved the probe rule: ${JSON.stringify(st)}`);
+  for (const rule of ['probe_api', 'pass_no_page']) {
+    const other = await countState(rule);
+    ok(other.mode === 'off' && other.count === '', `saving pass_rate moved ${rule}: ${JSON.stringify(other)}`);
+  }
+  // A number past the most the rule takes: refused by name, nothing stored.
+  await saveRule('pass_rate', { mode: 'ban', count: '501' }, true);
+  cs = await countState('pass_rate');
+  ok(/count must be a whole number from 3 to 500/.test(cs.badBanner), `a count out of range is answered with "${cs.badBanner}"`);
+  ok(cs.mode === 'observe' && cs.count === '40', `a refused save changed pass_rate: ${JSON.stringify(cs)}`);
+  await saveRule('pass_rate', { mode: 'off', count: '', window_minutes: '' });
+  cs = await countState('pass_rate');
+  ok(cs.mode === 'off' && cs.count === '' && cs.window === '' && !cs.stats, `pass_rate switched off again: ${JSON.stringify(cs)}`);
 
   await browser.close();
   if (fails.length) {

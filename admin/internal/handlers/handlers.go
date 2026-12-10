@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -193,10 +194,13 @@ type Handler struct {
 	CrawlerVerify *crawlerverify.Verifier // optional; nil disables rDNS crawler auth
 	NginxLog      *nginxlog.Reader        // optional, may be nil/empty (access_log_path unset)
 	BanMgr        *ban.Manager            // optional, may be nil (ban_file_path unset)
-	AutoBan       *autoban.Engine         // the automatic bans' rules (BAN > Auto ban); nil without an access-log reader
-	Live          *live.Counter           // optional, may be nil: the dashboard's "right now" strip then stays off
-	RuleHits      *rulehits.Counter       // optional, may be nil: the custom-rules tab then shows no counts
-	RenderWatch   *renderwatch.Watch      // optional, may be nil: no "nginx has not reloaded" notice then
+	AutoBan       *autoban.Engine         // the automatic bans' rules (BAN > Auto ban)
+	// AutoBanLog: the access log feeds the engine.  Without a reader the
+	// rules the log feeds count nothing, and the page says so.
+	AutoBanLog  bool
+	Live        *live.Counter      // optional, may be nil: the dashboard's "right now" strip then stays off
+	RuleHits    *rulehits.Counter  // optional, may be nil: the custom-rules tab then shows no counts
+	RenderWatch *renderwatch.Watch // optional, may be nil: no "nginx has not reloaded" notice then
 	// sigWideHeld: the wide signature form is set and held back, because
 	// nginx's lines say the module in front does not verify it (sigHash);
 	// kept to say so in the log when it changes, not on every pass.
@@ -289,6 +293,10 @@ type Handler struct {
 	// solveBudget counts each client's proof-of-work passes for the pass
 	// budget (pass_budget.go).
 	solveBudget solveBudget
+	// passSigns keeps, for the automatic bans' pass rules, the fresh passes
+	// heard of and whether a sign of the challenge page came with each
+	// (pass_signs.go).
+	passSigns passSigns
 	// usedCT remembers the proof-of-load tokens that already earned a pass,
 	// so one fetch of a challenge earns one pass (captcha.UsedSet).
 	usedCT captcha.UsedSet
@@ -2111,9 +2119,13 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	chHost := requestHost(r)
 	body = bytes.ReplaceAll(body, []byte(issuedAtPlaceholder),
 		[]byte(fmt.Sprintf("/*__ISSUED_AT__*/%d", issued)))
-	powSeedJSON, _ := json.Marshal(cookies.PowSeedH(h.sigHash(), h.cfg().Secret.BVSecret, chIP, chHost, issued))
+	powSeed := cookies.PowSeedH(h.sigHash(), h.cfg().Secret.BVSecret, chIP, chHost, issued)
+	powSeedJSON, _ := json.Marshal(powSeed)
 	body = bytes.ReplaceAll(body, []byte(powSeedPlaceholder),
 		append([]byte(`/*__POW_SEED__*/`), powSeedJSON...))
+	// The pass this seed makes is one whose page went out from here: what
+	// the automatic bans' pass rule asks of a pass the log shows (passSigns).
+	h.servedSeed(powSeed)
 	// ct: a server-issued, time-bound, single-use proof-of-load token for the
 	// CAPTCHA submit, so a forged behavioral score can't be accepted from a
 	// blind POST that never fetched this challenge (captcha.IssueToken).
@@ -3130,8 +3142,25 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	if !pagePOST(w, r) {
 		return
 	}
+	ip := clientIP(r)
+	site := siteFromRequest(r)
+	// An address that has had its fill of refused calls in this window is
+	// answered so whatever it sends next (api_refusals.go).
+	if h.refusalsOver(ip, site, time.Now()) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
+		return
+	}
+	// refused: a refusal on a ground no working page gives the daemon,
+	// counted against the address before it is answered.
+	refused := func(ground string) { h.refusedCall(r, site, apiVerify, ground, true) }
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64*1024))
 	if err != nil {
+		// A body past the size is not the page's: what it collects is
+		// bounded.  A read that broke off is anybody's connection.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			refused("too_large")
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "read"})
 		return
 	}
@@ -3159,11 +3188,11 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		BT string `json:"bt"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
+		refused("invalid_json")
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid_json"})
 		return
 	}
 
-	ip := clientIP(r)
 	// Every refusal from here on is remembered under the page's beacon
 	// token, with the address it went to, for the verify_ng beacon the page
 	// sends next (verifyRefusals): the over-block breaker counts a failure
@@ -3183,7 +3212,6 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	bindKey := bindKeyFor(r) // what the issued _bv is bound to: the address, or a relay's range
 	host := requestHost(r)   // binds the issued _bv to this vhost
 	reqJA4 := safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))
-	site := siteFromRequest(r)
 	// A per-address budget, the question's (CaptchaNew): an address answers
 	// this many times in five minutes, whichever path.  Every other endpoint
 	// the page talks to had one; this one, where a fabricated signal is
@@ -3229,6 +3257,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// the ones the operator picked a provider to replace.
 	if cc := ch.CaptchaProvider; captchaInjectJSON(cc) != "null" {
 		if payload.ProviderToken == "" {
+			refused("provider_required")
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "provider_required", "provider": cc.Provider})
 			return
 		}
@@ -3268,6 +3297,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 
 	if payload.Sig != nil {
 		if payload.Token == "" {
+			refused("no_token")
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "no_token"})
 			return
 		}
@@ -3280,6 +3310,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		// fetch earns one pass.
 		claims, ok := captcha.VerifyToken(payload.Ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds, bindKey, host, reqJA4)
 		if !ok {
+			refused("stale_challenge")
 			writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 			return
 		}
@@ -3353,6 +3384,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		ans = strings.TrimSpace(s)
 	}
 	if ans == "" {
+		refused("invalid")
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid"})
 		return
 	}
@@ -3364,6 +3396,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// success, so each fetch of a question earns one pass.
 	claims, ok := captcha.VerifyToken(payload.Ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds, bindKey, host, reqJA4)
 	if !ok {
+		refused("stale_challenge")
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 		return
 	}
@@ -3445,15 +3478,23 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 // the hunt to show for it.  A per-address budget, the beacon's, bounds the
 // questions one address may draw in five minutes.
 func (h *Handler) CaptchaNew(w http.ResponseWriter, r *http.Request) {
+	site := siteFromRequest(r)
+	// The brake on the answer's refused calls closes this endpoint with it
+	// (api_refusals.go).
+	if h.refusalsOver(clientIP(r), site, time.Now()) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
+		return
+	}
 	ct := r.URL.Query().Get("ct")
 	// For this client: the page's token is bound as its pass will be, and a
-	// question is drawn only for the client the page went to.
+	// question is drawn only for the client the page went to.  A refusal
+	// here is counted nowhere: this is a GET, which an image on anyone's
+	// page has a visitor's browser send (api_refusals.go).
 	if _, ok := captcha.VerifyToken(ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds,
 		bindKeyFor(r), requestHost(r), safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))); !ok {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 		return
 	}
-	site := siteFromRequest(r)
 	limit := h.cfg().Challenge.Resolve(site).DebugRateLimitPer5Min
 	if !h.passTrace.takeQuiet("captcha-new|"+limitAddr(clientIP(r)), limit, time.Now()) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
@@ -3510,6 +3551,13 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	site := siteFromRequest(r)
+	// refused: a body that is not the page's -- no JSON, or a phase no page
+	// reports -- told to the automatic bans (api_refusals.go).  Not counted
+	// against the address: a beacon is not what the brake on refused calls
+	// holds back.  A token that has run out is not told either: a page left
+	// open goes on reporting under the one it has, for as long as a script
+	// beside it goes on throwing.
+	refused := func(ground string) { h.refusedCall(r, site, apiBeacon, ground, false) }
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16*1024))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0})
@@ -3523,12 +3571,14 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keep the raw body too and save it into the payload.
 	if err := json.Unmarshal(body, &p); err != nil || jsonNestsDeeper(body, maxBeaconDepth) {
+		refused("invalid_json")
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid_json"})
 		return
 	}
 	// The phases the page reports, not every phase there is: serve, check
 	// and the rebinds are the daemon's own records (events.IsBeaconPhase).
 	if !events.IsBeaconPhase(p.Phase) {
+		refused("invalid_phase")
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid_phase"})
 		return
 	}
@@ -3563,6 +3613,16 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 	if isPassPhase(p.Phase) {
 		passKey, passKind, passID, passRefused = h.vouchedPass(r, site, now)
 	}
+	ja4 := safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))
+	// The page's report of a pass the request itself proves: a trace of the
+	// pass for the automatic bans' pass rules, whether or not the row is
+	// kept.  A browser marks a script's POST; a report with no mark is a
+	// program's (passSigns, pageMark).
+	marked := pageMark(r)
+	if passKey != "" {
+		h.notePass(passByReport, autoban.Client{IP: ip, JA4: ja4, Site: site, UA: r.Header.Get("User-Agent")},
+			passID, passKind, marked)
+	}
 	kept := passKey != "" && h.passTrace.beaconPass(passKey, now)
 	if !kept && !h.passTrace.take("beacon|"+limitAddr(ip), string(pkt), limit, now) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
@@ -3575,7 +3635,6 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 
 	cookieBV := readCookieMax(r, "_bv", 1024) // wide enough for a full 16-entry "~"-list
 	cookieBR := readCookieMax(r, "_br", 8)
-	ja4 := safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))
 	verdict := h.resolvedVerdictName(ja4) // unmask-derived (not the X-JA4-Verdict header)
 
 	// Save the payload too.  Decode raw JSON into a map (keep every field as-is).
@@ -3597,9 +3656,18 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		delete(raw, "trace")
 		delete(raw, "pass_verified")
 		delete(raw, "pass_refused")
+		// So are the marks of what a request carried (requestMarks).  A
+		// vouched pass's report says so when it came with neither mark a
+		// browser puts on it; with one, as nearly all come, it says nothing.
+		delete(raw, markOrigin)
+		delete(raw, markReferer)
+		delete(raw, markSFS)
 		if passKey != "" {
 			raw["pass_verified"] = 1
 			raw["pass_kind"] = passKind
+			if !marked {
+				raw[markOrigin], raw[markReferer] = 0, 0
+			}
 		}
 		// pass_refused: the request carries a _bv and the daemon verifies
 		// none of it (vouchedPass) -- the pass the page reports is one the

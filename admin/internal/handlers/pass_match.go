@@ -41,6 +41,30 @@ func (h *Handler) MatchPassEntry(value, ip, host string) string {
 	return ""
 }
 
+// matchLoggedPass reads the pass a logged request rode on off the cookie the
+// line carried: its kind ("pow2" for the page-minted one), its identity and
+// when it was issued -- verified the way MatchPassEntry verifies it, for the
+// address or for the relay the address is inside.  The automatic bans' pass
+// rules ask it (noteLoggedPass): the line names the pass, and only the
+// entry says how old it is.
+func (h *Handler) matchLoggedPass(value, ip, host string) (kind, id string, issued int64, ok bool) {
+	cfg := h.cfg()
+	if cfg.Secret.BVSecret == "" || value == "" || len(value) > 1024 {
+		return "", "", 0, false
+	}
+	ch := cfg.Challenge.Resolve(host)
+	pow, captcha, diff := ch.PowCookieValidSecondsResolved(), ch.CaptchaCookieValidSecondsResolved(), ch.ResolvedPowDifficulty()
+	if _, k, pid, at, m := cookies.MatchingEntryID(value, cfg.Secret.BVSecret, ip, host, pow, captcha, diff); m {
+		return k, pid, at, true
+	}
+	if key := relayBindKey(ip); key != "" {
+		if _, k, pid, at, m := cookies.MatchingEntryID(value, cfg.Secret.BVSecret, key, host, pow, captcha, diff); m {
+			return k, pid, at, true
+		}
+	}
+	return "", "", 0, false
+}
+
 // PassIdentity names the pass a logged request rode on the way the plugin's
 // $unmask_bv_id does (cookies.PassID): the signature of a CAPTCHA-form entry,
 // the seed a proof-of-work answers -- so every nonce that answers one seed is

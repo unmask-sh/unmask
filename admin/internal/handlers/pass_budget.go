@@ -15,6 +15,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 )
 
 // solveBudget counts, per client -- an address and a TLS fingerprint -- the
@@ -479,10 +480,13 @@ func (h *Handler) countPass(ip, ja4, site, kind, id string) {
 // the budget's count from what the daemon saw rather than what the client
 // reported.  Once the reader's table of the day is full it reports a pass it
 // has no room to remember on every line that carries it; the budget's own
-// set counts a pass once however often it hears of it.  Runs on the
-// reader's goroutine.
-func (h *Handler) ObservePass(ip, ja4, site, kind, id string) {
-	h.countPass(ip, safeJA4(ja4), site, kind, id)
+// set counts a pass once however often it hears of it.  The automatic bans'
+// pass rules hear of it as well, as the log's trace of the pass
+// (noteLoggedPass).  Runs on the reader's goroutine.
+func (h *Handler) ObservePass(p nginxlog.PassSeen) {
+	ja4 := safeJA4(p.JA4)
+	h.countPass(p.IP, ja4, p.Site, p.Kind, p.ID)
+	h.noteLoggedPass(p, ja4)
 }
 
 // passIDHash folds a pass's identity to the key the budget's set holds; 0

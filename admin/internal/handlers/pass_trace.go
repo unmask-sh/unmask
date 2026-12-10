@@ -161,6 +161,31 @@ func (p *passTrace) takeQuiet(key string, limit int, now time.Time) bool {
 	return true
 }
 
+// over reports whether key has reached limit in the current window, without
+// counting anything: the question a count kept by bump is asked.  A key the
+// window has no room for was never counted, and is not over.
+func (p *passTrace) over(key string, limit int, now time.Time) bool {
+	if limit <= 0 {
+		limit = passTraceDefaultLimit
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.budget == nil || now.Sub(p.budgetSince) > passTraceWindow {
+		return false
+	}
+	return p.budget[key] >= limit
+}
+
+// bump counts one against key in the current window, whatever it stands at:
+// a count that is asked about (over) rather than taken from.
+func (p *passTrace) bump(key string, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.budgetHolds(key, now) {
+		p.budget[key]++
+	}
+}
+
 // drop counts a refused beacon from addr.  The caller holds the lock.
 func (p *passTrace) drop(addr string, now time.Time) {
 	if p.dropped == nil {
@@ -358,8 +383,10 @@ func (h *Handler) recordBVJPass(r *http.Request, site, key, kind, id string) {
 
 // passEvent is the pass row the daemon writes itself, in the beacon's shape
 // so the hunt, the funnels and the advisor read it as one.  The payload's
-// "trace" names the path that wrote it; the page's beacons carry none.  nil
-// when the request names no address.
+// "trace" names the path that wrote it; the page's beacons carry none.  The
+// row says what the request that proved the pass carried of a page's script
+// (requestMarks): it is the one place an operator can read that of a pass
+// whose page reported nothing.  nil when the request names no address.
 func (h *Handler) passEvent(r *http.Request, site string, phase events.Phase, trace string) *events.Event {
 	pkt := events.PackIP(clientIP(r))
 	if pkt == nil {
@@ -380,9 +407,40 @@ func (h *Handler) passEvent(r *http.Request, site string, phase events.Phase, tr
 		Phase:        string(phase),
 		CookieBV:     readCookieMax(r, "_bv", 1024),
 		CookieBR:     readCookieMax(r, "_br", 8),
-		Payload: map[string]any{
+		Payload: requestMarks(r, map[string]any{
 			"trace":         trace,
 			"pass_verified": 1,
-		},
+		}),
 	}
+}
+
+// The daemon's marks for what a request to one of the page's endpoints
+// carried of the headers a browser puts on a page's script's request:
+// req_origin and req_referer are 1 or 0 for the header being there, req_sfs
+// the Sec-Fetch-Site a browser sent ("" for none; anything but the four
+// values a browser sends is none).  They are the daemon's own reading of the
+// request, never the page's word (DebugBeacon drops the keys from a body).
+const (
+	markOrigin  = "req_origin"
+	markReferer = "req_referer"
+	markSFS     = "req_sfs"
+)
+
+// requestMarks writes r's marks into p and returns it.
+func requestMarks(r *http.Request, p map[string]any) map[string]any {
+	has := func(name string) int {
+		if r.Header.Get(name) != "" {
+			return 1
+		}
+		return 0
+	}
+	p[markOrigin], p[markReferer] = has("Origin"), has("Referer")
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	switch sfs {
+	case "none", "same-origin", "same-site", "cross-site":
+	default:
+		sfs = ""
+	}
+	p[markSFS] = sfs
+	return p
 }

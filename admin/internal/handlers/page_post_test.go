@@ -74,10 +74,11 @@ func TestPagePOSTRefusesWhatAnotherSitesPageSends(t *testing.T) {
 }
 
 // The answer's per-address budget is taken once the request's ct has checked
-// out: a request with no page behind it is refused without spending it, so
-// any number of them leave the address's answers alone.  What the budget is
-// for -- answers tried against a page the client did load -- stays bounded
-// (TestVerifyHasAPerAddressBudget).
+// out: a request with no page behind it is refused without spending it.
+// What the budget is for -- answers tried against a page the client did
+// load -- stays bounded (TestVerifyHasAPerAddressBudget), and the refused
+// calls have a count of their own, which this test stays one short of
+// (TestRefusedCallsAreBraked).
 func TestVerifyBudgetIsNotSpentWithoutAValidCT(t *testing.T) {
 	h := newTestHandler(t)
 	const ip = "203.0.113.61"
@@ -86,21 +87,28 @@ func TestVerifyBudgetIsNotSpentWithoutAValidCT(t *testing.T) {
 		limit = passTraceDefaultLimit
 	}
 	stale := []string{"", "x", agedCT("test-base", "203.0.113.99"), agedCT("other-base", ip)}
-	for i := 0; i < limit+2; i++ {
-		rr := postSignal(t, h, ip, stale[i%len(stale)], "", nil)
-		if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "stale_challenge") {
-			t.Fatalf("answer %d under no valid ct: %d %s, want 403 stale_challenge", i+1, rr.Code, rr.Body.String())
+	for i := 0; i < limit-1; i++ {
+		if i%2 == 0 {
+			rr := postSignal(t, h, ip, stale[i%len(stale)], "", nil)
+			if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "stale_challenge") {
+				t.Fatalf("answer %d under no valid ct: %d %s, want 403 stale_challenge", i+1, rr.Code, rr.Body.String())
+			}
+			continue
 		}
-	}
-	// The math path likewise.
-	for i := 0; i < limit+2; i++ {
+		// The math path likewise.
 		res, out := postMath(t, h, ip, map[string]any{"answer": 5, "token": "t", "ct": stale[i%len(stale)], "iv": 3, "dt": 2000})
 		if res.StatusCode != http.StatusForbidden || out["error"] != "stale_challenge" {
 			t.Fatalf("sum %d under no valid ct: %d %v, want 403 stale_challenge", i+1, res.StatusCode, out)
 		}
 	}
-	rr := postSignal(t, h, ip, agedCT("test-base", ip), "", nil)
-	if rr.Code != http.StatusOK || bvKindOf(rr) == "" {
-		t.Fatalf("an answer under the page's own ct after %d stale ones: %d %s, want 200 and a _bv", 2*(limit+2), rr.Code, rr.Body.String())
+	// The budget is whole: every answer it holds is still the address's.
+	for i := 0; i < limit; i++ {
+		_, out := postMath(t, h, ip, map[string]any{"answer": -1, "token": "t", "ct": agedCT("test-base", ip), "iv": 3, "dt": 2000})
+		if out["error"] == "rate_limit" {
+			t.Fatalf("answer %d under a page's own ct, after %d refused ones, met the budget's end", i+1, limit-1)
+		}
+	}
+	if _, out := postMath(t, h, ip, map[string]any{"answer": -1, "token": "t", "ct": agedCT("test-base", ip), "iv": 3, "dt": 2000}); out["error"] != "rate_limit" {
+		t.Fatalf("the answer past the budget: %v, want rate_limit", out)
 	}
 }

@@ -771,6 +771,15 @@
     }
   }
 
+  // staleAnswer: the daemon's refusals that no further answer from this page
+  // gets past, so the page starts over with a fresh one.  provider_required
+  // is the site having been set to a CAPTCHA provider while this page, drawn
+  // before, was open: every answer from it was refused, and the card went on
+  // asking for another.
+  function staleAnswer(err){
+    return err === 'stale_challenge' || err === 'pow_required' || err === 'provider_required';
+  }
+
   function submitClick(){
     document.getElementById('errMsg').style.display='none';
     showCaptchaBusy(t.checking || 'Verifying...');
@@ -801,9 +810,10 @@
       if(res.data.ok===1){
         _bcDebug(bvPhaseForCaptchaPass(), {});
         passAndRedirect();
-      } else if (res.data && (res.data.error === 'stale_challenge' || res.data.error === 'pow_required')) {
-        // The page's token has run out, or the daemon wants the proof-of-work
-        // this page should have solved first.  Not a score to fall back from,
+      } else if (res.data && staleAnswer(res.data.error)) {
+        // The page's token has run out, the daemon wants the proof-of-work
+        // this page should have solved first, or the site has moved to a
+        // CAPTCHA this page does not carry.  Not a score to fall back from,
         // and the fallback's question needs the same token: say so, start over.
         challengeExpired('stale_challenge', { method: 'behavioral', http_status: res.status, error: res.data.error });
       } else {
@@ -1423,6 +1433,12 @@
     document.getElementById('errMsg').style.display='none';
     document.getElementById('mathFallback').style.display='block';
     document.getElementById('captchaDesc').textContent = (t.solveMath || 'Please solve this to continue.');
+    // No answer goes out until a question is on the card: fetchMath turns the
+    // button on when one has come.  It used to be live from the start, and a
+    // number typed under a question that never arrived (the address's budget
+    // was spent, the request failed) was posted with no page token -- a call
+    // the daemon counts as no page's.
+    document.getElementById('submitBtn').disabled = true;
     fetchMath(true);
     document.getElementById('submitBtn').onclick = submitMath;
     // Liveness evidence for the typed answer.  A person entering a number
@@ -1460,6 +1476,10 @@
   }
 
   function submitMath(){
+    // The button is off while there is no question to answer (the first is
+    // on its way, or could not be drawn) and while an answer is on its way.
+    // The Enter key goes by it as well.
+    if (document.getElementById('submitBtn').disabled) return;
     var ans = asciiDigits(document.getElementById('answerInput').value.trim());
     if(!ans || !/^\d+$/.test(ans)) {
       showError(t.enterNum || 'Please enter a number.');
@@ -1481,7 +1501,7 @@
         _bcDebug(bvPhaseForCaptchaPass(), { method:'math', iv:mathInputEvents,
                                            downgraded: res.data.downgraded ? 1 : 0 });
         passAndRedirect();
-      } else if (res.data && (res.data.error === 'stale_challenge' || res.data.error === 'pow_required')) {
+      } else if (res.data && staleAnswer(res.data.error)) {
         challengeExpired('stale_challenge', { method: 'math', http_status: res.status, error: res.data.error });
       } else {
         _bcDebug('verify_ng', { method:'math', http_status: res.status, error: res.data && res.data.error });

@@ -107,3 +107,87 @@ auto_ban:
 		t.Errorf("a valid section: %v", err)
 	}
 }
+
+// The rules that count to a number within a window: a section round-trips,
+// its unset numbers resolve to the rule's own seeds, an untouched rule
+// writes nothing, and a hand-written value out of range is named by Check
+// and resolves to the seed.
+func TestAutoBanCountRulesRoundTripAndResolve(t *testing.T) {
+	got, err := LoadFromYAML(`secret:
+  bv_secret: "0123456789abcdef0123456789abcdef"
+auto_ban:
+  probe_api:
+    mode: ban
+    action: captcha_only
+    count: 15
+  pass_rate:
+    mode: observe
+    key: ip
+    window_minutes: 20
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, rate, none := got.AutoBan.ProbeAPI, got.AutoBan.PassRate, got.AutoBan.PassNoPage
+	if !api.Bans() || api.Action != RateChallengeCaptchaOnly || api.ResolvedCount(AutoBanProbeAPIBounds) != 15 ||
+		api.ResolvedWindowMinutes(AutoBanProbeAPIBounds) != AutoBanProbeAPIBounds.SeedWindow {
+		t.Errorf("probe_api read as %+v", api)
+	}
+	if !rate.Running() || rate.Bans() || rate.Key != AutoBanKeyIP || rate.ResolvedCount(AutoBanPassRateBounds) != AutoBanPassRateBounds.SeedCount ||
+		rate.ResolvedWindowMinutes(AutoBanPassRateBounds) != 20 {
+		t.Errorf("pass_rate read as %+v", rate)
+	}
+	if none != (AutoBanCountConfig{}) || none.Running() {
+		t.Errorf("pass_no_page, which the file does not name, read as %+v", none)
+	}
+	out, err := yaml.Marshal(got.AutoBan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "probe_api:\n    mode: ban\n    action: captcha_only\n    count: 15\npass_rate:\n    mode: observe\n    key: ip\n    window_minutes: 20\n"
+	if string(out) != want {
+		t.Errorf("written as:\n%s\nwant:\n%s", out, want)
+	}
+	if err := got.AutoBan.Check(); err != nil {
+		t.Errorf("a valid auto_ban: %v", err)
+	}
+
+	for name, b := range map[string]AutoBanCountBounds{
+		"probe_api": AutoBanProbeAPIBounds, "pass_no_page": AutoBanPassNoPageBounds, "pass_rate": AutoBanPassRateBounds,
+	} {
+		if b.SeedCount < b.MinCount || b.SeedCount > b.MaxCount || b.SeedWindow < 1 || b.SeedWindow > b.MaxWindow {
+			t.Errorf("%s: the seeds %+v are outside the rule's own bounds", name, b)
+		}
+		for _, c := range []struct {
+			cfg  AutoBanCountConfig
+			says string
+		}{
+			{AutoBanCountConfig{Count: b.MinCount - 1}, "count"},
+			{AutoBanCountConfig{Count: b.MaxCount + 1}, "count"},
+			{AutoBanCountConfig{Count: -3}, "count"},
+			{AutoBanCountConfig{WindowMinutes: b.MaxWindow + 1}, "window_minutes"},
+			{AutoBanCountConfig{WindowMinutes: -1}, "window_minutes"},
+			{AutoBanCountConfig{AutoBanRule: AutoBanRule{Mode: "on"}}, "mode"},
+			{AutoBanCountConfig{AutoBanRule: AutoBanRule{Key: "ja4"}}, "key"},
+		} {
+			err := c.cfg.Check(name, b)
+			if err == nil || !strings.Contains(err.Error(), "auto_ban."+name+"."+c.says) {
+				t.Errorf("%s %+v: Check says %v, want it to name %s", name, c.cfg, err, c.says)
+			}
+			if n := c.cfg.ResolvedCount(b); n < b.MinCount || n > b.MaxCount {
+				t.Errorf("%s %+v resolves to a count of %d", name, c.cfg, n)
+			}
+			if n := c.cfg.ResolvedWindowMinutes(b); n < 1 || n > b.MaxWindow {
+				t.Errorf("%s %+v resolves to a window of %d minutes", name, c.cfg, n)
+			}
+		}
+		if err := (AutoBanCountConfig{Count: b.MinCount, WindowMinutes: b.MaxWindow}).Check(name, b); err != nil {
+			t.Errorf("%s at its bounds: %v", name, err)
+		}
+	}
+	// The whole section's check names the rule a bad value is in.
+	bad := AutoBanConfig{PassNoPage: AutoBanCountConfig{Count: 1}}
+	if err := bad.Check(); err == nil || !strings.Contains(err.Error(), "auto_ban.pass_no_page.count") {
+		t.Errorf("Check of the section says %v", err)
+	}
+}

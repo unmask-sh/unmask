@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -48,7 +49,12 @@ func autoBanPage(t *testing.T) (*Handler, *noBans) {
 	h := &Handler{DB: migratedDB(t), ConfigPath: cfg}
 	h.SetSettings(s)
 	bans := &noBans{}
-	h.AutoBan = autoban.New(bans, autoban.NewProbe4xx(h.AutoBanProbe4xx))
+	h.AutoBan = autoban.New(bans,
+		autoban.NewProbe4xx(h.AutoBanProbe4xx),
+		autoban.NewProbeAPI(h.AutoBanProbeAPI),
+		autoban.NewPassNoPage(h.AutoBanPassNoPage),
+		autoban.NewPassRate(h.AutoBanPassRate))
+	h.AutoBanLog = true
 	return h, bans
 }
 
@@ -257,10 +263,17 @@ func TestAutoBanSaveRefusesWhatItCannotMean(t *testing.T) {
 // loaded the configuration that logs it.
 func TestAutoBanPageSaysWhyNothingIsCounted(t *testing.T) {
 	h, _ := autoBanPage(t)
+	// The engine is there with or without a reader (the rules the daemon
+	// feeds need none); it is the reader the page speaks of.
+	h.AutoBanLog = false
+	if body := autoBanGet(t, h); !strings.Contains(body, `id="ab-no-log"`) {
+		t.Error("with no log reader, the page does not say so")
+	}
+	h.AutoBanLog = true
 	engine := h.AutoBan
 	h.AutoBan = nil
 	if body := autoBanGet(t, h); !strings.Contains(body, `id="ab-no-log"`) {
-		t.Error("with no log reader, the page does not say so")
+		t.Error("with no engine at all, the page does not say that nothing is counted")
 	}
 	h.AutoBan = engine
 	autoBanPost(t, h, url.Values{"rule": {"probe_4xx"}, "mode": {"observe"}})
@@ -327,5 +340,183 @@ func TestAutoBanSaveIsAuditedAsASettingsSave(t *testing.T) {
 	post(form)
 	if after := rows(); after != before {
 		t.Errorf("a save that changed nothing wrote %d audit row(s)", after-before)
+	}
+}
+
+// autoBanForms is the page's forms as a browser would post each, by the
+// rule the form is for.
+func autoBanForms(t *testing.T, h *Handler) map[string]url.Values {
+	t.Helper()
+	out := map[string]url.Values{}
+	for _, f := range parseFormsWhere(autoBanGet(t, h), func(action string) bool {
+		return strings.Contains(action, "/admin/auto-ban/save")
+	}) {
+		v := f.values()
+		out[v.Get("rule")] = v
+	}
+	return out
+}
+
+// The rules the daemon feeds are blocks of the same page.  On an install
+// that set nothing each is off, with its own seeds as the fields' hints, and
+// a block saved as the page shows it changes nothing.  Saved with values,
+// each is stored under its own section and shown again; a number outside
+// the rule's own range is refused by name.  And every word of every block
+// is the catalog's, in both languages: the words are looked up by the
+// rule's name, which no check of the templates reads.
+func TestAutoBanPageHasABlockPerRule(t *testing.T) {
+	h, _ := autoBanPage(t)
+	bounds := map[string]settings.AutoBanCountBounds{
+		autoban.ProbeAPIID: settings.AutoBanProbeAPIBounds, autoban.PassNoPageID: settings.AutoBanPassNoPageBounds,
+		autoban.PassRateID: settings.AutoBanPassRateBounds,
+	}
+	body := autoBanGet(t, h)
+	for id, b := range bounds {
+		for _, want := range []string{
+			fmt.Sprintf(`id="ab-%s" data-rule="%s" data-mode="off"`, id, id),
+			fmt.Sprintf(`id="ab-%s-count" name="count" min="%d" max="%d" value="" placeholder="%d"`, id, b.MinCount, b.MaxCount, b.SeedCount),
+			fmt.Sprintf(`id="ab-%s-window" name="window_minutes" min="1" max="%d" value="" placeholder="%d"`, id, b.MaxWindow, b.SeedWindow),
+			fmt.Sprintf(`id="ab-%s-ban-minutes" name="ban_minutes" min="1" max="43200" value="" placeholder="10"`, id),
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the page lacks %q", want)
+			}
+		}
+		for _, not := range []string{`id="ab-stats-` + id + `"`, `id="ab-trips-` + id + `"`} {
+			if strings.Contains(body, not) {
+				t.Errorf("the block of a rule that is off shows %q", not)
+			}
+		}
+	}
+	if strings.Contains(body, `id="ab-no-mark"`) {
+		t.Error("with the rule off, the page speaks of the Origin header")
+	}
+	// The probe rule's own fields are its block's alone.
+	if n := strings.Count(body, `name="paths"`); n != 1 {
+		t.Errorf("%d fields for the probe rule's paths, want 1", n)
+	}
+	if n := strings.Count(body, `name="count_named_crawlers"`); n != 1 {
+		t.Errorf("%d fields for the probe rule's crawlers, want 1", n)
+	}
+
+	forms := autoBanForms(t, h)
+	if len(forms) != 4 {
+		t.Fatalf("the page has forms for %d rules, want 4", len(forms))
+	}
+	for id, v := range forms {
+		if loc, flash := autoBanPost(t, h, v); loc != "/unmask/admin/auto-ban/?saved=1" || flash != "" {
+			t.Fatalf("%s saved as shown: sent to %q with %q", id, loc, flash)
+		}
+	}
+	if got := h.SnapshotSettings().AutoBan; got != (settings.AutoBanConfig{}) {
+		t.Fatalf("every block saved as the page shows it left %+v", got)
+	}
+
+	want := settings.AutoBanCountConfig{AutoBanRule: settings.AutoBanRule{Mode: settings.AutoBanObserve, Key: settings.AutoBanKeyIP,
+		Action: settings.RateChallengeCaptchaOnly, BanMinutes: 45}, Count: 7, WindowMinutes: 9}
+	for id := range bounds {
+		v := forms[id]
+		for k, val := range map[string]string{"mode": "observe", "count": "7", "window_minutes": "9", "key": "ip", "ban_minutes": "45", "action": "captcha_only"} {
+			v.Set(k, val)
+		}
+		if loc, flash := autoBanPost(t, h, v); loc != "/unmask/admin/auto-ban/?saved=1" || flash != "" {
+			t.Fatalf("%s: saved to %q with %q", id, loc, flash)
+		}
+	}
+	got := h.SnapshotSettings().AutoBan
+	if got.ProbeAPI != want || got.PassNoPage != want || got.PassRate != want || got.Probe4xx != (settings.AutoBanProbe4xxConfig{}) {
+		t.Fatalf("stored %+v", got)
+	}
+	if disk, err := settings.Load(h.ConfigPath); err != nil || disk.AutoBan != got {
+		t.Fatalf("on disk: %+v (%v)", disk.AutoBan, err)
+	}
+	body = autoBanGet(t, h)
+	for id := range bounds {
+		for _, want := range []string{
+			fmt.Sprintf(`id="ab-%s" data-rule="%s" data-mode="observe"`, id, id),
+			fmt.Sprintf(`id="ab-%s-count" name="count"`, id), `value="7" placeholder=`, `value="9" placeholder=`, `value="45" placeholder="10"`,
+			`id="ab-stats-` + id + `"`, `id="ab-none-` + id + `"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the page of the saved rule %s lacks %q", id, want)
+			}
+		}
+	}
+	// The page rule runs and no request has carried an Origin: it says so.
+	if !strings.Contains(body, `id="ab-no-mark"`) {
+		t.Error("the page does not say that the rule is waiting for an Origin header")
+	}
+	// Shown and saved again, nothing moves.
+	for _, v := range autoBanForms(t, h) {
+		autoBanPost(t, h, v)
+	}
+	if again := h.SnapshotSettings().AutoBan; again != got {
+		t.Fatalf("saved as shown, the rules moved from %+v to %+v", got, again)
+	}
+
+	// A number outside the rule's own range: refused by name, nothing stored.
+	for id, b := range bounds {
+		for field, bad := range map[string][]string{
+			"count":          {fmt.Sprint(b.MinCount - 1), fmt.Sprint(b.MaxCount + 1), "many"},
+			"window_minutes": {"0", fmt.Sprint(b.MaxWindow + 1)},
+		} {
+			for _, val := range bad {
+				v := autoBanForms(t, h)[id]
+				v.Set(field, val)
+				loc, flash := autoBanPost(t, h, v)
+				if loc != "/unmask/admin/auto-ban/" || !strings.Contains(flash, field+" must be a whole number from ") {
+					t.Errorf("%s with %s=%s: sent to %q saying %q", id, field, val, loc, flash)
+				}
+			}
+		}
+	}
+	if again := h.SnapshotSettings().AutoBan; again != got {
+		t.Fatalf("a refused form changed the rules to %+v", again)
+	}
+
+	// Off again with the numbers emptied: an untouched rule writes no key.
+	for id := range bounds {
+		autoBanPost(t, h, url.Values{"rule": {id}, "mode": {"off"}})
+	}
+	if got := h.SnapshotSettings().AutoBan; got != (settings.AutoBanConfig{}) {
+		t.Errorf("switched off with nothing else set: %+v", got)
+	}
+}
+
+// Every word of the page is in the catalog in both languages, with a
+// finding listed under each rule: the blocks look their words up by the
+// rule's name ("autoban.rule.<id>.…"), and a key that is missing is drawn
+// as itself.
+func TestAutoBanPageShowsNoCatalogKey(t *testing.T) {
+	h, _ := autoBanPage(t)
+	for _, id := range []string{autoban.Probe4xxID, autoban.ProbeAPIID, autoban.PassNoPageID, autoban.PassRateID} {
+		autoBanPost(t, h, url.Values{"rule": {id}, "mode": {"observe"}})
+	}
+	scan(h, "203.0.113.5", 12)
+	c := autoban.Client{IP: "203.0.113.6", JA4: signJA4, Site: "shop.example.com", UA: "script/1.0"}
+	for i := 0; i < 40; i++ {
+		h.AutoBan.Count(autoban.ProbeAPIID, c, "", "verify:invalid_json")
+		h.AutoBan.Count(autoban.PassNoPageID, c, fmt.Sprintf("pass-%d", i), passBareBVJ)
+		h.AutoBan.Count(autoban.PassRateID, c, fmt.Sprintf("pass-%d", i), "pow")
+	}
+	key := regexp.MustCompile(`autoban\.[a-z0-9_.]+`)
+	for _, lang := range []string{"en", "ja"} {
+		req := asRole(httptest.NewRequest(http.MethodGet, "/unmask/admin/auto-ban/", nil), "admin")
+		req.Header.Set("Accept-Language", lang)
+		req.AddCookie(&http.Cookie{Name: "unmask_lang", Value: lang})
+		rr := httptest.NewRecorder()
+		h.AdminAutoBanIndex(rr, req)
+		body := rr.Body.String()
+		if lang == "ja" && !strings.Contains(body, "自動 BAN") {
+			t.Fatal("the page was not drawn in Japanese")
+		}
+		for _, id := range []string{autoban.Probe4xxID, autoban.ProbeAPIID, autoban.PassNoPageID, autoban.PassRateID} {
+			if !strings.Contains(body, `id="ab-trips-`+id+`"`) {
+				t.Errorf("%s: no finding listed under %s", lang, id)
+			}
+		}
+		if found := key.FindAllString(body, -1); len(found) != 0 {
+			t.Errorf("%s: the page shows catalog keys in place of words: %v", lang, found)
+		}
 	}
 }

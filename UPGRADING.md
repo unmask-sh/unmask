@@ -47,7 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.62** | -- | Signed out once | 2 removed | 0056 |
+| **0.1.62** | -- | Signed out once | 2 removed; 3 new, optional | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
 | **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
 | **0.1.59** | Restart | -- | 2 new, optional | 0052, 0053 |
@@ -107,11 +107,34 @@ render.
   the first few addresses -- in the generic webhook payload, the event
   `ban_summary`.  A consumer of the generic payload that counts
   `ban_created` events should add the `count` of `ban_summary`.
+- **Challenge endpoints: refused answers are counted.**  The CAPTCHA's answer
+  endpoint (`/unmask/api/verify`) refused a call with no page behind it -- a
+  body that is not the page's JSON, a page token that is missing, forged, run
+  out or another client's -- however often it was sent.  Those refusals are
+  now counted per address, to the challenge's per-address limit (Settings >
+  Challenge, "Debug payload rate";
+  `challenge.default.debug_rate_limit_per_5min`, 20 unless set): an address
+  that reaches it is answered 429 by the answer endpoint and by the question
+  endpoint (`/unmask/api/captcha/new`), whatever it sends, until the
+  five-minute window is over.  A page that works sends no such call, and what
+  another site's page can have a visitor's browser send is not counted.
+  Nothing to configure; a script of your own that probes the answer endpoint
+  meets the 429.
 - **Settings keys.**  `nginx.trust_forwarded_site` and `window_sec` (in
   `rate_limit.default`, the `rate_limit.zones` rows and
   `rate_limit.ip_limit` / `ja4_limit` / `ipja4_limit`) were read by
   forward-auth alone.  Both are ignored and named at startup; delete them
   from config.yml to silence the warning.
+  Three are new and optional: `auto_ban.probe_api`, `auto_ban.pass_no_page`
+  and `auto_ban.pass_rate`, the rules BAN > Auto ban gains in this release.
+  They count what the daemon sees itself, with or without the access log:
+  calls to the challenge page's endpoints that no page sends; proof-of-work
+  passes that come with no sign of the page having run in a browser (no
+  request carrying the `Origin` header a browser puts on the page's own
+  posts); and new passes earned in a short time.  Each takes `mode`, `key`,
+  `action`, `ban_minutes`, `count` and `window_minutes`, and is off until
+  its `mode` is set (`observe` lists whom it would have banned, `ban`
+  bans): an install that sets nothing bans nobody this way.
 - **Schema.**  0056, the session stamp per account.  An account that
   exists at the upgrade gets its stamp at its first sign-in; while a schema
   update or a compaction holds the database's writes, that sign-in is asked

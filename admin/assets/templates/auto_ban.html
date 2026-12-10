@@ -106,17 +106,21 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
   {{ if .Saved }}<div class="banner ok">{{ t .Lang "autoban.saved" }}</div>{{ end }}
   {{ if .Error }}<div class="banner bad">{{ .Error }}</div>{{ end }}
   {{ if .NoLog }}<div class="banner bad" id="ab-no-log">{{ t .Lang "autoban.no_log" }}</div>{{ end }}
-  {{ if and .NoStatus (ne .Probe.Rule.Mode "") }}<div class="banner bad" id="ab-no-status">{{ t .Lang "autoban.no_status" }}</div>{{ end }}
+  {{ if .NoStatus }}<div class="banner bad" id="ab-no-status">{{ t .Lang "autoban.no_status" }}</div>{{ end }}
 
-  {{/* probe_4xx.  A rule is a block: its name and mode, what it looks for,
-       its form, and what it found.  The next rule is the next block. */}}
-  {{ with .Probe }}
+  {{/* A rule is a block: its name and mode, what it looks for, its form,
+       and what it found.  Every block is drawn here from the rule's view;
+       the words are the catalog's, under the rule's name.  The probe rule's
+       numbers are its own fields; a rule that counts to a number within a
+       window (.Count) has the two. */}}
+  {{ range .Rules }}
   <section class="ab-rule" id="ab-{{ .ID }}" data-rule="{{ .ID }}" data-mode="{{ if .Rule.Mode }}{{ .Rule.Mode }}{{ else }}off{{ end }}">
     <h2>
-      {{ t $.Lang "autoban.rule.probe_4xx.name" }}
+      {{ t $.Lang (printf "autoban.rule.%s.name" .ID) }}
       <span class="ab-mode {{ if .Rule.Mode }}{{ .Rule.Mode }}{{ else }}off{{ end }}">{{ t $.Lang (printf "autoban.mode.%s" (or .Rule.Mode "off")) }}</span>
     </h2>
-    <p class="ab-desc">{{ t $.Lang "autoban.rule.probe_4xx.desc" }}</p>
+    <p class="ab-desc">{{ t $.Lang (printf "autoban.rule.%s.desc" .ID) }}</p>
+    {{ if and $.NoMark (eq .ID $.PassNoPageID) }}<div class="banner bad" id="ab-no-mark">{{ t $.Lang "autoban.no_mark" }}</div>{{ end }}
 
     <form method="POST" action="{{ $.BasePath }}/admin/auto-ban/save" class="ab-form">
       <input type="hidden" name="rule" value="{{ .ID }}">
@@ -129,44 +133,57 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
       </span>
       <p class="ab-note">{{ t $.Lang "autoban.mode_help" }}</p>
 
-      <label for="ab-paths">{{ t $.Lang "autoban.probe.paths" }}</label>
+      {{ if .Count }}
+      <label for="ab-{{ .ID }}-count">{{ t $.Lang (printf "autoban.rule.%s.count" .ID) }}</label>
       <span class="ab-field">
-        <input type="number" id="ab-paths" name="paths" min="{{ $.ProbeSeed.MinPaths }}" max="{{ $.ProbeSeed.MaxPaths }}" value="{{ if $.ProbeCfg.Paths }}{{ $.ProbeCfg.Paths }}{{ end }}" placeholder="{{ $.ProbeSeed.Paths }}">
-        <label for="ab-window" class="ab-unit">{{ t $.Lang "autoban.probe.window" }}</label>
-        <input type="number" id="ab-window" name="window_minutes" min="1" max="{{ $.ProbeSeed.MaxWindow }}" value="{{ if $.ProbeCfg.WindowMinutes }}{{ $.ProbeCfg.WindowMinutes }}{{ end }}" placeholder="{{ $.ProbeSeed.Window }}">
+        <input type="number" id="ab-{{ .ID }}-count" name="count" min="{{ .Count.Bounds.MinCount }}" max="{{ .Count.Bounds.MaxCount }}" value="{{ if .Count.Count }}{{ .Count.Count }}{{ end }}" placeholder="{{ .Count.Bounds.SeedCount }}">
+        <label for="ab-{{ .ID }}-window" class="ab-unit">{{ t $.Lang (printf "autoban.rule.%s.window" .ID) }}</label>
+        <input type="number" id="ab-{{ .ID }}-window" name="window_minutes" min="1" max="{{ .Count.Bounds.MaxWindow }}" value="{{ if .Count.WindowMinutes }}{{ .Count.WindowMinutes }}{{ end }}" placeholder="{{ .Count.Bounds.SeedWindow }}">
+        <span class="ab-unit">{{ t $.Lang "autoban.probe.window_unit" }}</span>
+      </span>
+      <p class="ab-note">{{ t $.Lang (printf "autoban.rule.%s.count_help" .ID) }}</p>
+      {{ else }}
+      <label for="ab-{{ .ID }}-paths">{{ t $.Lang "autoban.probe.paths" }}</label>
+      <span class="ab-field">
+        <input type="number" id="ab-{{ .ID }}-paths" name="paths" min="{{ $.ProbeSeed.MinPaths }}" max="{{ $.ProbeSeed.MaxPaths }}" value="{{ if $.ProbeCfg.Paths }}{{ $.ProbeCfg.Paths }}{{ end }}" placeholder="{{ $.ProbeSeed.Paths }}">
+        <label for="ab-{{ .ID }}-window" class="ab-unit">{{ t $.Lang "autoban.probe.window" }}</label>
+        <input type="number" id="ab-{{ .ID }}-window" name="window_minutes" min="1" max="{{ $.ProbeSeed.MaxWindow }}" value="{{ if $.ProbeCfg.WindowMinutes }}{{ $.ProbeCfg.WindowMinutes }}{{ end }}" placeholder="{{ $.ProbeSeed.Window }}">
         <span class="ab-unit">{{ t $.Lang "autoban.probe.window_unit" }}</span>
       </span>
       <p class="ab-note">{{ t $.Lang "autoban.probe.paths_help" }}</p>
+      {{ end }}
 
-      <label for="ab-key">{{ t $.Lang "autoban.key" }}</label>
+      <label for="ab-{{ .ID }}-key">{{ t $.Lang "autoban.key" }}</label>
       <span class="ab-field">
-        <select id="ab-key" name="key">
+        <select id="ab-{{ .ID }}-key" name="key">
           <option value="{{ $.KeyIPAndJA4 }}"{{ if ne .Rule.Key $.KeyIP }} selected{{ end }}>{{ t $.Lang "autoban.key.ip_ja4" }}</option>
           <option value="{{ $.KeyIP }}"{{ if eq .Rule.Key $.KeyIP }} selected{{ end }}>{{ t $.Lang "autoban.key.ip" }}</option>
         </select>
       </span>
       <p class="ab-note">{{ t $.Lang "autoban.key_help" }}</p>
 
-      <label for="ab-ban-minutes">{{ t $.Lang "autoban.ban_minutes" }}</label>
+      <label for="ab-{{ .ID }}-ban-minutes">{{ t $.Lang "autoban.ban_minutes" }}</label>
       <span class="ab-field">
-        <input type="number" id="ab-ban-minutes" name="ban_minutes" min="1" max="{{ $.ProbeSeed.MaxBanMinutes }}" value="{{ if .Rule.BanMinutes }}{{ .Rule.BanMinutes }}{{ end }}" placeholder="{{ .SeedBanMinutes }}">
+        <input type="number" id="ab-{{ .ID }}-ban-minutes" name="ban_minutes" min="1" max="{{ $.MaxBanMinutes }}" value="{{ if .Rule.BanMinutes }}{{ .Rule.BanMinutes }}{{ end }}" placeholder="{{ .SeedBanMinutes }}">
         <span class="ab-unit">{{ t $.Lang "autoban.minutes" }}</span>
       </span>
 
-      <label for="ab-action">{{ t $.Lang "autoban.action" }}</label>
+      <label for="ab-{{ .ID }}-action">{{ t $.Lang "autoban.action" }}</label>
       <span class="ab-field">
-        <select id="ab-action" name="action">
+        <select id="ab-{{ .ID }}-action" name="action">
           <option value="deny"{{ if ne .Rule.Action "captcha_only" }} selected{{ end }}>{{ t $.Lang "autoban.action.deny" }}</option>
           <option value="captcha_only"{{ if eq .Rule.Action "captcha_only" }} selected{{ end }}>{{ t $.Lang "autoban.action.captcha_only" }}</option>
         </select>
       </span>
       <p class="ab-note">{{ t $.Lang "autoban.action_help" }}</p>
 
+      {{ if not .Count }}
       <span class="ab-label">{{ t $.Lang "autoban.probe.named" }}</span>
       <span class="ab-field">
         <label class="ab-radio"><input type="checkbox" name="count_named_crawlers" value="1"{{ if $.ProbeCfg.CountNamedCrawlers }} checked{{ end }}> {{ t $.Lang "autoban.probe.count_named" }}</label>
       </span>
       <p class="ab-note">{{ t $.Lang "autoban.probe.count_named_help" }}</p>
+      {{ end }}
 
       <span></span>
       <span class="ab-actions"><button type="submit" class="btn">{{ t $.Lang "autoban.save" }}</button></span>
@@ -175,10 +192,11 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
     {{ if .Rule.Mode }}
     <p class="ab-stats" id="ab-stats-{{ .ID }}">
       {{ if .SinceTS }}{{ t $.Lang "autoban.since" }} <time class="js-datetime js-datetime-short" data-ts="{{ .SinceTS }}"></time>: {{ end }}
-      {{ safeHTML (tf $.Lang "autoban.stats" (comma .Seen) (comma .Banned) (comma .Observed) (comma .Refused)) }}
+      {{ safeHTML (tf $.Lang (printf "autoban.rule.%s.stats" .ID) (comma .Seen) (comma .Banned) (comma .Observed) (comma .Refused)) }}
     </p>
     {{ end }}
     {{ if .Trips }}
+    {{ $rule := .ID }}
     <div class="let-scroll">
     <table class="let" id="ab-trips-{{ .ID }}">
       <thead>
@@ -186,7 +204,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
           <th>{{ t $.Lang "autoban.col.when" }}</th>
           <th>{{ t $.Lang "autoban.col.address" }}</th>
           <th>{{ t $.Lang "autoban.col.counted" }}</th>
-          <th>{{ t $.Lang "autoban.col.paths" }}</th>
+          <th>{{ t $.Lang (printf "autoban.rule.%s.col_samples" .ID) }}</th>
           <th>{{ t $.Lang "autoban.col.outcome" }}</th>
         </tr>
       </thead>
@@ -199,7 +217,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
             {{ if .ASNOrg }}<br><span class="clamp-v origin cellpop">{{ .ASNOrg }}{{ if .Country }} ({{ .Country }}){{ end }}</span>{{ end }}
             {{ if .UA }}<br><span class="clamp-v origin cellpop" data-full-value="{{ .UA }}">{{ .UA }}</span>{{ end }}
           </td>
-          <td>{{ tf $.Lang "autoban.counted_n" .Count .WindowMin }}{{ if .Site }}<br><span class="clamp-v cp-site cellpop" data-full-value="{{ .Site }}">{{ .Site }}</span>{{ end }}</td>
+          <td>{{ tf $.Lang (printf "autoban.rule.%s.counted_n" $rule) .Count .WindowMin }}{{ if .Site }}<br><span class="clamp-v cp-site cellpop" data-full-value="{{ .Site }}">{{ .Site }}</span>{{ end }}</td>
           <td class="paths">{{ range .Samples }}<code class="cellpop" data-full-value="{{ . }}">{{ . }}</code>{{ end }}</td>
           <td>
             {{ if eq .Outcome "banned" }}<span class="ab-outcome banned">{{ tf $.Lang "autoban.outcome.banned" .BanMin }}</span>

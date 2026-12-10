@@ -111,7 +111,7 @@ func cmdDoctor(args []string) error {
 	// The automatic bans' settings (BAN > Auto ban): a value written by hand
 	// that the form would refuse resolves to its default, or to a rule that
 	// is off, without a word -- said here.
-	if err := s.AutoBan.Probe4xx.Check(); err != nil {
+	if err := s.AutoBan.Check(); err != nil {
 		addWarn("auto ban", err.Error()+"; the default is used in its place, and a mode that is not one leaves the rule off")
 	}
 
