@@ -12,18 +12,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.62-rc1] - 2026-12-10 (testing build)
 
 ### Added
+
 - (2026-12-10) **A module for nginx 1.30.9.**  nginx released 1.30.9 on 9 December, with six security fixes. nginx loads a module only for its exact version, so the plugin package now carries the module built for 1.30.9 beside those for 1.30.0 to 1.30.8; a host that moved first starts nginx without the module until it takes this package.
 
 ### Removed
+
 - (2026-12-09) **forward-auth is removed: what it checked now passes.**  The daemon no longer decides anything for nginx's `auth_request` or Apache's `mod_lua` hook: it lets every such request through, with no challenge, ban or rate limit, while the dashboard shows a notice and `unmask doctor` reports an error.  The packaged include files and `unmask-web-apache` stay until a later release.  Move to the nginx module or the gateway container (see UPGRADING).
 
 ### Fixed
+
 - (2026-12-09) **A bypass list the daemon could not write is no longer silent.**  nginx's module goes on with the bypass list it read last, so when a new one could not be written, a range taken out of the settings was still let through, and only a log line said so.  The admin now shows a bar on every page, and `unmask doctor` compares the file with the settings.
 
 ### Security
+
 - (2026-12-10) **The container image runs nginx 1.30.9.**  It ran 1.30.8. nginx 1.30.9 fixes six flaws. One is in the way of the gateway's own TLS listener: a worker process could crash when a TLSv1.3 connection went idle with a write still pending (CVE-2026-141128); the others need features its default configuration does not use. With the host packages nginx is your own, and its update is yours to take.
 
 - (2026-12-09) **An admin session holds only with the database that issued it.**  Sessions named their account by number, so daemons sharing `admin_secret` but not a database took each other's sessions for their own account of that number, and a sign-out reached one database only.  Sessions now carry a random stamp that must match the account's, renewed by a sign-out, a password change or a suspension.  Everyone signs in again once.
