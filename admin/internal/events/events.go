@@ -245,6 +245,13 @@ func InsertAsync(d *db.DB, e *Event) {
 	if OnInsert != nil {
 		OnInsert(e)
 	}
+	enqueue(d, e)
+}
+
+// enqueue is InsertAsync past the notice: the row goes to the flusher, or,
+// where none runs, to a goroutine that writes it.  For a caller that has
+// given the notice already (InsertWithin).
+func enqueue(d *db.DB, e *Event) {
 	if f := globalFlusher.Load(); f != nil {
 		f.Submit(e)
 		return
@@ -748,6 +755,72 @@ func insertDirect(ctx context.Context, d *db.DB, e *Event) error {
 	}
 	written.add(writtenKeyOf(e), 1)
 	return nil
+}
+
+// InsertWithin writes one row now when the database takes it within the
+// given time, and leaves it with the flusher when it does not: the row is
+// written a moment later, at the time it carries.  It reports whether the
+// row was written directly.
+//
+// For a writer on a visitor's request (the challenge page's beacon) that
+// wants its row readable at once and must not wait for it.  Against another
+// writer's lock -- a prune chunk, the hourly aggregate, a backlog being
+// written -- Insert waits out SQLite's busy timeout, five seconds, with one
+// of the pool's few connections in hand.  Beacons arriving meanwhile each
+// waited for a connection and then for their own five seconds, one after
+// the other: in a test, eight sent together behind a held lock were answered
+// after 11 to 54 seconds, and whatever else needed a connection waited with
+// them.  The rows went to the flusher at the end of that wait all the same.
+//
+// The notice (OnInsert) is given once, whichever way the row goes; Insert
+// followed by InsertAsync gave it twice.  While the writes are held
+// (db.HoldWrites) the direct write is not tried: the lock is another
+// process's for minutes, and the flusher keeps the rows until it is free.
+//
+// On SQLite the direct write does not end with ctx: within bounds it, and a
+// statement nothing interrupts has either written the row or not, so a row
+// is neither lost to a client that hung up meanwhile nor written twice.
+// MariaDB's writers do not wait on one another this way; there the write is
+// Insert's, and a row whose statement ended with ctx is let go, since it
+// may have been written.
+func InsertWithin(ctx context.Context, d *db.DB, e *Event, within time.Duration) bool {
+	if d == nil || e == nil {
+		return false
+	}
+	scrubOwnAdminURLs(e)
+	if e.OccurredAt.IsZero() {
+		e.OccurredAt = time.Now().UTC()
+	}
+	if OnInsert != nil {
+		OnInsert(e)
+	}
+	if d.WritesHeld() {
+		enqueue(d, e)
+		return false
+	}
+	if d.Driver != db.DriverSQLite {
+		err := insertDirect(ctx, d, e)
+		if err != nil && ctx.Err() == nil {
+			enqueue(d, e)
+		}
+		return err == nil
+	}
+	args := prepareInsertArgs(e)
+	if args == nil {
+		return false // a row no writer takes (insertDirect, the flusher's insertArgs)
+	}
+	if _, err := d.ExecWithin(context.WithoutCancel(ctx), within, insertStmt, args...); err != nil {
+		// A lock that outlasted the wait, or no connection free in time, is
+		// the case this is for, and the flusher reports what it cannot
+		// write.  Anything else is worth a line here.
+		if !db.IsTransientWriteErr(err) && !errors.Is(err, context.DeadlineExceeded) {
+			log.Printf("unmask_event insert failed: %v", err)
+		}
+		enqueue(d, e)
+		return false
+	}
+	written.add(writtenKeyOf(e), 1)
+	return true
 }
 
 // Row is one row produced by tail / SSE.  Distinct from Event used for Insert

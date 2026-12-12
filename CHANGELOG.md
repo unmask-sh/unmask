@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+
+- (2026-12-12) **The challenge page's beacon no longer waits out a busy database.**  On SQLite, a beacon that met another write's lock waited up to five seconds holding a connection, and those behind it waited their turn.  A beacon now gives the write 0.3 seconds, then leaves its row to the batch writer.  The row is kept when the visitor leaves meanwhile, and the live strip counts it once.
+
 ## [0.1.62-rc2] - 2026-12-11 (testing build)
 
 ### Added

@@ -549,7 +549,7 @@ func open(s settings.DB, maintenance bool) (*DB, error) {
 		dsn := s.SQLitePath +
 			"?_pragma=journal_mode(WAL)" +
 			"&_pragma=synchronous(NORMAL)" +
-			"&_pragma=busy_timeout(5000)" +
+			fmt.Sprintf("&_pragma=busy_timeout(%d)", sqliteBusyTimeout.Milliseconds()) +
 			// negative cache_size = KiB of page cache (positive would be a page count)
 			fmt.Sprintf("&_pragma=cache_size(-%d)", perConn/1024) +
 			tempStore +

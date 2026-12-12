@@ -3545,6 +3545,14 @@ func jsonNestsDeeper(b []byte, max int) bool {
 	return false
 }
 
+// beaconInsertWithin is how long the challenge page's beacon waits for the
+// database to take its row before the row is left with the flusher.  The
+// page does not wait for the answer, but the daemon did: against another
+// writer's lock, the busy timeout for every beacon, each with a connection
+// of the pool in hand (events.InsertWithin).  An automatic ban's write is
+// bounded the same way (ban.autoBanWriteWithin).
+const beaconInsertWithin = 300 * time.Millisecond
+
 // DebugBeacon: POST {base}/api/debug — JS inside the challenge HTML sends phase beacons here.
 func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 	if !pagePOST(w, r) {
@@ -3706,11 +3714,12 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Direct insert so the row is there when the challenge page's next
-	// request looks it up; when the write lock is taken past the busy
-	// timeout (a prune chunk, the hourly aggregate) the row goes to the
-	// batcher instead, which retains it and retries -- a lost beacon used to
-	// be the only trace that a visitor passed.
+	// Written now, so that the row is there for whoever looks next (the
+	// hunt, the live tail, a lookup by reference), but not waited for: when
+	// another writer has the lock (a prune chunk, the hourly aggregate) the
+	// row is left with the flusher within beaconInsertWithin, which keeps it
+	// and writes it when it can -- a lost beacon used to be the only trace
+	// that a visitor passed.
 	beacon := &events.Event{
 		Site:         site,
 		Host:         h.HostID,
@@ -3728,15 +3737,7 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		CookieBR:     cookieBR,
 		Payload:      raw,
 	}
-	// While a schema update holds the write lock the direct insert is not
-	// tried at all: it would keep the visitor's browser waiting for the whole
-	// busy timeout before falling back, on every beacon, for as long as the
-	// index build runs.  The batcher keeps the row until the lock is free.
-	if h.DB.WritesHeld() {
-		events.InsertAsync(h.DB, beacon)
-	} else if err := events.Insert(r.Context(), h.DB, beacon); err != nil && r.Context().Err() == nil {
-		events.InsertAsync(h.DB, beacon)
-	}
+	events.InsertWithin(r.Context(), h.DB, beacon, beaconInsertWithin)
 	if kept {
 		h.countPass(ip, ja4, site, passKind, passID) // the pass budget's count, once per pass
 	}
