@@ -18,6 +18,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-12) **The challenge page's beacon no longer waits out a busy database.**  On SQLite, a beacon that met another write's lock waited up to five seconds holding a connection, and those behind it waited their turn.  A beacon now gives the write 0.3 seconds, then leaves its row to the batch writer.  The row is kept when the visitor leaves meanwhile, and the live strip counts it once.
 
+### Security
+
+- (2026-12-12) **Go 1.27.5 in the released binaries.**  0.1.57 to 0.1.61 were built with Go 1.27.4, whose JSON decoder and form parser can spend memory and CPU out of proportion to a crafted input (GO-2026-7037, -7038, -7039); three more concern its HTTP client and trailers.  Challenge routes reach only the JSON decoder, on bodies capped at 64 KiB; only admin pages parse forms.  go.mod names Go 1.27.5 and x/net 0.64.
+
 ## [0.1.62-rc2] - 2026-12-11 (testing build)
 
 ### Added

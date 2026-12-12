@@ -22,9 +22,9 @@ Keep both tables in step with it when a dependency changes.
 | github.com/glebarez/sqlite | v1.11.0 | MIT |
 | github.com/go-sql-driver/mysql | v1.10.0 | MPL-2.0 |
 | github.com/oschwald/maxminddb-golang | v1.13.1 | ISC |
-| golang.org/x/crypto | v0.55.0 | BSD-3-Clause |
-| golang.org/x/net | v0.57.0 | BSD-3-Clause |
-| golang.org/x/term | v0.45.0 | BSD-3-Clause |
+| golang.org/x/crypto | v0.60.0 | BSD-3-Clause |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause |
+| golang.org/x/term | v0.48.0 | BSD-3-Clause |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT + Apache-2.0 |
 | gorm.io/driver/mysql | v1.6.0 | MIT |
 | gorm.io/gorm | v1.31.2 | MIT |
@@ -53,8 +53,8 @@ modernc.org/sqlite's driver, so the fork's own code is not compiled in.
 | github.com/mattn/go-isatty | v0.0.24 | MIT |
 | github.com/ncruces/go-strftime | v1.0.0 | MIT |
 | github.com/remyoudompheng/bigfft | (commit 24d4a6f, 2023-01-29) | BSD-3-Clause |
-| golang.org/x/sys | v0.48.0 | BSD-3-Clause |
-| golang.org/x/text | v0.41.0 | BSD-3-Clause |
+| golang.org/x/sys | v0.50.0 | BSD-3-Clause |
+| golang.org/x/text | v0.44.0 | BSD-3-Clause |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause |
 | modernc.org/memory | v1.12.1 | BSD-3-Clause |
 
