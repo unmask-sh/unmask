@@ -22,31 +22,27 @@ package logsafe
 
 import "strings"
 
-// String returns s with every control character escaped.
+// escaper holds each control character and its escape as a literal pair.
+// They are spelled out rather than built in a loop because CodeQL's
+// go/log-injection query counts a strings.Replacer as a sanitizer only when
+// it can read "\n" or "\r" among the strings the replacer was made with;
+// one it cannot read leaves every log line downstream of it flagged.
+var escaper = strings.NewReplacer(
+	"\n", `\n`, "\r", `\r`, "\t", `\t`,
+	"\x00", `\x00`, "\x01", `\x01`, "\x02", `\x02`, "\x03", `\x03`,
+	"\x04", `\x04`, "\x05", `\x05`, "\x06", `\x06`, "\x07", `\x07`,
+	"\x08", `\x08`, "\x0b", `\x0b`, "\x0c", `\x0c`, "\x0e", `\x0e`,
+	"\x0f", `\x0f`, "\x10", `\x10`, "\x11", `\x11`, "\x12", `\x12`,
+	"\x13", `\x13`, "\x14", `\x14`, "\x15", `\x15`, "\x16", `\x16`,
+	"\x17", `\x17`, "\x18", `\x18`, "\x19", `\x19`, "\x1a", `\x1a`,
+	"\x1b", `\x1b`, "\x1c", `\x1c`, "\x1d", `\x1d`, "\x1e", `\x1e`,
+	"\x1f", `\x1f`, "\x7f", `\x7f`,
+)
+
+// String returns s with every control character escaped.  A string with
+// none comes back as it is, without a copy.
 func String(s string) string {
-	if !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s) + 8)
-	for _, r := range s {
-		switch {
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			b.WriteString(`\x`)
-			const hex = "0123456789abcdef"
-			b.WriteByte(hex[(r>>4)&0xf])
-			b.WriteByte(hex[r&0xf])
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return escaper.Replace(s)
 }
 
 // Strings applies String across a slice, for the %v of a host / allowlist.

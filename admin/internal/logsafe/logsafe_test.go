@@ -1,6 +1,10 @@
 package logsafe
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"unsafe"
+)
 
 func TestString(t *testing.T) {
 	for in, want := range map[string]string{
@@ -25,5 +29,44 @@ func TestStrings(t *testing.T) {
 	}
 	if got := Strings(nil); len(got) != 0 {
 		t.Fatalf("Strings(nil): %q", got)
+	}
+}
+
+// TestStringEveryControl walks the whole ASCII range, so a pair missing from
+// escaper's table, or a typo in one, shows up as the byte it lets through.
+func TestStringEveryControl(t *testing.T) {
+	for c := 0; c < 0x80; c++ {
+		in := string(rune(c))
+		want := in
+		switch {
+		case c == '\n':
+			want = `\n`
+		case c == '\r':
+			want = `\r`
+		case c == '\t':
+			want = `\t`
+		case c < 0x20 || c == 0x7f:
+			want = fmt.Sprintf(`\x%02x`, c)
+		}
+		if got := String(in); got != want {
+			t.Errorf("String(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestStringLeavesTheRestAlone: the escape is per byte, and only the control
+// bytes change.  Bytes that are not valid UTF-8 pass through as they came,
+// and a value with nothing to escape is returned itself, not a copy.
+func TestStringLeavesTheRestAlone(t *testing.T) {
+	if got, want := String("\xff/x\n"), "\xff/x\\n"; got != want {
+		t.Errorf("String = %q, want %q", got, want)
+	}
+	clean := "203.0.113.9 example.com /path?q=1 日本語"
+	got := String(clean)
+	if got != clean {
+		t.Fatalf("String(%q) = %q", clean, got)
+	}
+	if unsafe.StringData(got) != unsafe.StringData(clean) {
+		t.Error("String copied a value that had nothing to escape")
 	}
 }
