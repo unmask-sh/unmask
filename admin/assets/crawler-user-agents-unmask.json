@@ -64,5 +64,25 @@
       "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 (compatible; OAI-AdsBot/1.0; +https://openai.com/adsbot)"
     ],
     "addition_date": "2026/12/03"
+  },
+  {
+    "pattern": "Qwantbot",
+    "tags": ["search-engine"],
+    "url": "https://help.qwant.com/bot/",
+    "description": "Qwant's search crawler under its current name; the upstream list knows only the older Qwantify",
+    "instances": [
+      "Mozilla/5.0 (compatible; Qwantbot/1.0; +https://help.qwant.com/bot/)"
+    ],
+    "addition_date": "2026/12/14"
+  },
+  {
+    "pattern": "HatchFeed",
+    "tags": ["social-preview"],
+    "url": "https://agent.meta.ai",
+    "description": "A link-preview fetcher whose user agent names agent.meta.ai",
+    "instances": [
+      "HatchFeed/1.0 (+https://agent.meta.ai; link preview)"
+    ],
+    "addition_date": "2026/12/14"
   }
 ]

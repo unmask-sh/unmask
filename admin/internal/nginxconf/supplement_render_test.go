@@ -11,9 +11,14 @@ import "testing"
 // kept challenging them.
 func TestSupplementPreviewBotsRenderIntoWhitelist(t *testing.T) {
 	conf := renderHTTPInc(t, nil)
-	for _, pat := range []string{`ChatWork LinkPreview`, `WebexTeams`, `NotionEmbedder`, `Mattermost-Bot`, `Cardyb`} {
+	for _, pat := range []string{`ChatWork LinkPreview`, `WebexTeams`, `NotionEmbedder`, `Mattermost-Bot`, `Cardyb`, `HatchFeed`} {
 		if !containsPattern(conf, pat) {
 			t.Errorf("%s is not in the rendered whitelist: native mode would challenge its link previews", pat)
 		}
+	}
+	// The supplement carries a search engine's crawler as well, and it has to
+	// reach the same whitelist.
+	if !containsPattern(conf, `Qwantbot`) {
+		t.Error("Qwantbot is not in the rendered whitelist: native mode would challenge the crawler")
 	}
 }

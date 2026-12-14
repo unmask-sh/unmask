@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Added
+
+- (2026-12-14) **Qwantbot and HatchFeed pass by name.**  Qwant's search crawler now calls itself Qwantbot, while the crawler list carries only its older name, Qwantify, so it got the challenge page.  HatchFeed, a link-preview fetcher whose user agent names agent.meta.ai, was missing too.  Both join the supplement, Qwantbot with the search engines and HatchFeed with the link previews, and each can be switched off per pattern like any other.
+
 ## [0.1.62-rc3] - 2026-12-13 (testing build)
 
 ### Fixed

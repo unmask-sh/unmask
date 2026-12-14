@@ -29,7 +29,8 @@ func decodeCrawlers(t *testing.T, raw []byte) []crawlerEntry {
 // server fetches its own previews, so there is no vendor range to verify by,
 // and its UA stands on the same footing as upstream's Mastodon entry.
 // Cardyb is Bluesky's link-card fetcher: a post linking a protected page got
-// the challenge page for its card.
+// the challenge page for its card.  HatchFeed says "link preview" in its UA
+// and names agent.meta.ai, and was challenged like the others.
 func TestCrawlerSupplementMerged(t *testing.T) {
 	merged := decodeCrawlers(t, CrawlerUserAgentsJSON)
 	upstream := decodeCrawlers(t, upstreamCrawlerUAJSON)
@@ -44,7 +45,7 @@ func TestCrawlerSupplementMerged(t *testing.T) {
 		have[e.Pattern] = e.Tags
 	}
 	// The supplement must reach the merged list...
-	for _, want := range []string{"ChatWork LinkPreview", "WebexTeams", "NotionEmbedder", "Mattermost-Bot", "Cardyb"} {
+	for _, want := range []string{"ChatWork LinkPreview", "WebexTeams", "NotionEmbedder", "Mattermost-Bot", "Cardyb", "HatchFeed"} {
 		tags, ok := have[want]
 		if !ok {
 			t.Errorf("%q missing from the shipped crawler list", want)
@@ -60,6 +61,11 @@ func TestCrawlerSupplementMerged(t *testing.T) {
 	// to ChatGPT, and sits where upstream puts AdsBot-Google.
 	if tags := have["OAI-AdsBot"]; len(tags) != 1 || tags[0] != "advertising" {
 		t.Errorf("OAI-AdsBot tags = %v, want [advertising]", tags)
+	}
+	// Qwantbot is a search engine's crawler that upstream knows only by its
+	// older name, Qwantify: it goes in with the search engines.
+	if tags := have["Qwantbot"]; len(tags) != 1 || tags[0] != "search-engine" {
+		t.Errorf("Qwantbot tags = %v, want [search-engine]", tags)
 	}
 	// ...without disturbing upstream.
 	if _, ok := have["Googlebot\\/"]; !ok {
