@@ -47,7 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.62** | -- | Signed out once | 2 removed; 3 new, optional | 0056 |
+| **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
 | **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
 | **0.1.59** | Restart | -- | 2 new, optional | 0052, 0053 |
@@ -88,6 +88,13 @@ render.
     container in front of the server
     (<https://unmask.sh/install/#gateway>), then remove the
     `LuaHookAccessChecker` lines and reload Apache.
+- **nginx: reload.**  The rendered configuration names two more crawlers
+  that pass by name, Qwantbot and HatchFeed.  Until nginx reloads, the admin
+  says "nginx is still running the previous configuration", and those two
+  get the challenge as before.  The module did not change, but the plugin
+  now carries one for nginx 1.30.9 (released on 9 December), which the
+  earlier plugin lacked: a host whose nginx moved to 1.30.9 before this
+  release has run without the module, and loads it with a restart of nginx.
 - **Sign-in.**  Every operator signs in again once after the upgrade.
   Each account now has a random session stamp (schema update 0056), which
   the admin session carries where it carried the account's session
