@@ -12,51 +12,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.62] - 2026-12-15
 
 ### Added
-
 - (2026-12-14) **Qwantbot and HatchFeed pass by name.**  Qwant's search crawler now calls itself Qwantbot, while the crawler list carries only its older name, Qwantify, so it got the challenge page.  HatchFeed, a link-preview fetcher whose user agent names agent.meta.ai, was missing too.  Both join the supplement, Qwantbot with the search engines and HatchFeed with the link previews, and each can be switched off per pattern like any other.
-
-## [0.1.62-rc3] - 2026-12-13 (testing build)
-
-### Fixed
-
-- (2026-12-12) **The challenge page's beacon no longer waits out a busy database.**  On SQLite, a beacon that met another write's lock waited up to five seconds holding a connection, and those behind it waited their turn.  A beacon now gives the write 0.3 seconds, then leaves its row to the batch writer.  The row is kept when the visitor leaves meanwhile, and the live strip counts it once.
-
-### Security
-
-- (2026-12-12) **Go 1.27.5 in the released binaries.**  0.1.57 to 0.1.61 were built with Go 1.27.4, whose JSON decoder and form parser can spend memory and CPU out of proportion to a crafted input (GO-2026-7037, -7038, -7039); three more concern its HTTP client and trailers.  Challenge routes reach only the JSON decoder, on bodies capped at 64 KiB; only admin pages parse forms.  go.mod names Go 1.27.5 and x/net 0.64.
-
-## [0.1.62-rc2] - 2026-12-11 (testing build)
-
-### Added
 
 - (2026-12-11) **Auto ban: three rules the daemon feeds itself.**  BAN > Auto ban gains rules that need no access log: an address calling the challenge page's endpoints as no page does, one passing the proof-of-work with no sign of the page having run in a browser, and one earning many new passes in a short time.  Each is off until set, and has an observe mode.
 
-### Changed
-
-- (2026-12-11) **The CAPTCHA's answer endpoint counts the calls it refuses.**  A call with no page behind it -- a body that is not the page's, a page token that is missing, forged or run out -- was refused however often it came.  Once an address's refused calls reach the challenge's per-address limit, the answer and question endpoints answer it 429 until the five-minute window ends.
-
-### Fixed
-
-- (2026-12-11) **Challenge page: no answer goes out under a question that never arrived.**  When the arithmetic fallback could not draw its question (the address's budget was spent, the request failed), the OK button posted what was typed.  It now stays off until a question is on the card.  A page left open while the site was switched to a CAPTCHA provider starts over at its first refused answer.
-
-## [0.1.62-rc1] - 2026-12-10 (testing build)
-
-### Added
-
 - (2026-12-10) **A module for nginx 1.30.9.**  nginx released 1.30.9 on 9 December, with six security fixes. nginx loads a module only for its exact version, so the plugin package now carries the module built for 1.30.9 beside those for 1.30.0 to 1.30.8; a host that moved first starts nginx without the module until it takes this package.
 
-### Removed
+### Changed
+- (2026-12-11) **The CAPTCHA's answer endpoint counts the calls it refuses.**  A call with no page behind it -- a body that is not the page's, a page token that is missing, forged or run out -- was refused however often it came.  Once an address's refused calls reach the challenge's per-address limit, the answer and question endpoints answer it 429 until the five-minute window ends.
 
+### Removed
 - (2026-12-09) **forward-auth is removed: what it checked now passes.**  The daemon no longer decides anything for nginx's `auth_request` or Apache's `mod_lua` hook: it lets every such request through, with no challenge, ban or rate limit, while the dashboard shows a notice and `unmask doctor` reports an error.  The packaged include files and `unmask-web-apache` stay until a later release.  Move to the nginx module or the gateway container (see UPGRADING).
 
 ### Fixed
+- (2026-12-12) **The challenge page's beacon no longer waits out a busy database.**  On SQLite, a beacon that met another write's lock waited up to five seconds holding a connection, and those behind it waited their turn.  A beacon now gives the write 0.3 seconds, then leaves its row to the batch writer.  The row is kept when the visitor leaves meanwhile, and the live strip counts it once.
+
+- (2026-12-11) **Challenge page: no answer goes out under a question that never arrived.**  When the arithmetic fallback could not draw its question (the address's budget was spent, the request failed), the OK button posted what was typed.  It now stays off until a question is on the card.  A page left open while the site was switched to a CAPTCHA provider starts over at its first refused answer.
 
 - (2026-12-09) **A bypass list the daemon could not write is no longer silent.**  nginx's module goes on with the bypass list it read last, so when a new one could not be written, a range taken out of the settings was still let through, and only a log line said so.  The admin now shows a bar on every page, and `unmask doctor` compares the file with the settings.
 
 ### Security
+- (2026-12-12) **Go 1.27.5 in the released binaries.**  0.1.57 to 0.1.61 were built with Go 1.27.4, whose JSON decoder and form parser can spend memory and CPU out of proportion to a crafted input (GO-2026-7037, -7038, -7039); three more concern its HTTP client and trailers.  Challenge routes reach only the JSON decoder, on bodies capped at 64 KiB; only admin pages parse forms.  go.mod names Go 1.27.5 and x/net 0.64.
 
 - (2026-12-10) **The container image runs nginx 1.30.9.**  It ran 1.30.8. nginx 1.30.9 fixes six flaws. One is in the way of the gateway's own TLS listener: a worker process could crash when a TLSv1.3 connection went idle with a write still pending (CVE-2026-141128); the others need features its default configuration does not use. With the host packages nginx is your own, and its update is yours to take.
 

@@ -1,6 +1,11 @@
 {
-  "latest": "0.1.61",
+  "latest": "0.1.62",
   "releases": [
+    {
+      "version": "0.1.62",
+      "date": "2026-12-15",
+      "notes": "0.1.62 removes forward-auth. A site still protected through nginx's auth_request or Apache's mod_lua hook is no longer protected once it upgrades: the daemon lets every such request through, with no challenge, ban or rate limit, while the dashboard shows a notice and `unmask doctor` reports an error. Move to the nginx module or the gateway container before upgrading; UPGRADING.md says how. The plugin carries a module for nginx 1.30.9 (9 December, six security fixes), and the container image runs it. A host whose nginx moved to 1.30.9 first has run without the module: restart nginx there after the upgrade. The binaries are built with Go 1.27.5. BAN > Auto ban gains three rules that need no access log -- an address calling the challenge page's endpoints as no page does, one passing the proof-of-work with no sign of the page having run in a browser, and one earning many new passes in a short time; each is off until set and has an observe mode. The CAPTCHA's answer endpoint counts the calls it refuses and answers 429 once an address reaches the per-address limit, the arithmetic fallback no longer posts an answer to a question that never arrived, and the challenge page's beacon no longer waits out a busy SQLite database. An admin session holds only with the database that issued it, so every operator signs in again once. Ban notifications send an hour's first five bans one by one and the rest as one summary. The ban candidates page keeps only the top few paths and user agents, four in-memory tables give up a tenth when full instead of everything, and a bypass list the daemon could not write now puts a bar on every admin page. Qwantbot and HatchFeed pass by name once nginx is reloaded: reload it after the upgrade, or restart it on the 1.30.9 hosts above. UPGRADING.md lists the rest."
+    },
     {
       "version": "0.1.61",
       "date": "2026-12-08",
