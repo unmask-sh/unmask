@@ -12,9 +12,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.63-rc1] - 2026-12-17 (testing build)
 
 ### Fixed
+
 - (2026-12-16) **aaPanel's Update for nginx goes through.**  The panel tests a new nginx on the configuration in use before replacing the old one, and the module built for the old version failed that test.  unmask now keeps its module out of that test and places the matching one afterwards; the running nginx stays protected.  Update unmask before nginx: with no module for the new version, the panel still stops there.
 
 ## [0.1.62] - 2026-12-15
