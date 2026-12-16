@@ -58,16 +58,23 @@ func FailsafeState(dir string) (active bool, reason string, since time.Time) {
 	if err != nil {
 		return false, "", time.Time{}
 	}
-	b, err := os.ReadFile(p)
-	if err == nil {
-		for _, ln := range strings.Split(string(b), "\n") {
-			if v, ok := strings.CutPrefix(ln, "reason:"); ok {
-				reason = strings.TrimSpace(v)
-				break
-			}
+	reason, _ = failsafeMarkerLine(p, "reason:")
+	return true, reason, fi.ModTime()
+}
+
+// failsafeMarkerLine returns what the marker at path says after key, on the
+// first line that begins with it, and whether there is one.
+func failsafeMarkerLine(path, key string) (value string, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(ln, key); ok {
+			return strings.TrimSpace(v), true
 		}
 	}
-	return true, reason, fi.ModTime()
+	return "", false
 }
 
 // FailsafeInert reports whether the marker that applies to dir says more
@@ -86,16 +93,40 @@ func FailsafeInert(dir string) bool {
 	if !ok {
 		return false
 	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return false
+	_, inert := failsafeMarkerLine(p, "inert:")
+	return inert
+}
+
+// failsafeBuildingMax is how long a marker's `building:` line is taken at
+// its word.  place-module waits an hour at the most for a build to end and
+// places the module again; a line older than this was left by a run that was
+// cut short, and what it hides -- the module is out -- has to be said.
+const failsafeBuildingMax = 90 * time.Minute
+
+// FailsafeBuilding reports whether the marker that applies to dir is there
+// for a build of nginx that is still going on, and the directory it runs in.
+//
+// A hosting panel that updates nginx compiles the new version beside the one
+// in use and tests it with the configuration in use before it replaces the
+// binary.  For that test place-module takes the module out of the
+// configuration on disk, and puts it back when the build is over (its
+// build_watch).  The nginx that runs has the module and the configuration
+// loaded all the while: protection is on, and a reload is the one thing that
+// would end it.  So while this holds, the marker is no alarm, and the render
+// nginx "has not loaded yet" is not one to load.  When nginx was reloaded in
+// that time after all, place-module takes the line out of the marker, and
+// the marker is the alarm it always is.
+func FailsafeBuilding(dir string) (src string, building bool) {
+	p, ok := failsafeMarkerPath(dir)
+	if !ok {
+		return "", false
 	}
-	for _, ln := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(ln, "inert:") {
-			return true
-		}
+	fi, err := os.Stat(p)
+	if err != nil || time.Since(fi.ModTime()) > failsafeBuildingMax {
+		return "", false
 	}
-	return false
+	src, ok = failsafeMarkerLine(p, "building:")
+	return src, ok && src != ""
 }
 
 // ReloadNeededMarker is written beside the rendered files by every render

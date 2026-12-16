@@ -4,7 +4,7 @@
 # fails, a reload through systemctl (nginx -s reload without systemd) when it
 # passes, no second reload within ten minutes, no reload -- a journal line
 # asking for a restart -- while the master maps a replaced shared library,
-# and never a restart.
+# none while another nginx is being built, and never a restart.
 #
 # The script is run for real against a throwaway directory, with a PATH that
 # holds recording stand-ins for nginx, systemctl and logger, and a file in
@@ -137,6 +137,26 @@ else
     check "no nginx: no reload" 0 "$(reloads)"
     check "no nginx: one journal line" 1 "$(called '^logger')"
 fi
+rm -rf "$T"
+
+# --- 8. another nginx is being built: the configuration on disk is for its test
+new_root 0 1
+echo "0123456789ab" > "$T/nginx/.reload-needed"
+printf 'reason: x\ninert: x\nbuilding: /opt/nginx/src\n' > "$T/nginx/.native-failsafe"
+check "a build: exit 0" 0 "$(run)"
+check "a build: no reload" 0 "$(reloads)"
+check "a build: nginx -t not run" 0 "$(called '^nginx -t')"
+check "a build: one journal line" 1 "$(called '^logger')"
+check "a build: the flag is left" 1 "$([ -f "$T/nginx/.reload-needed" ] && echo 1 || echo 0)"
+# A marker nobody took away: the build is long over.
+touch -d "@$(( $(date +%s) - 5460 ))" "$T/nginx/.native-failsafe"
+check "a build's marker of 91 minutes ago: reloaded" "0 1" "$(run) $(reloads)"
+rm -rf "$T"
+# The fail-safe's own marker does not hold a reload back.
+new_root 0 1
+echo "0123456789ab" > "$T/nginx/.reload-needed"
+printf 'reason: x\ninert: x\n' > "$T/nginx/.native-failsafe"
+check "the fail-safe's marker: reloaded" "0 1" "$(run) $(reloads)"
 rm -rf "$T"
 
 # --- the stamp is not written through a link --------------------------------

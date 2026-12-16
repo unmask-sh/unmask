@@ -1,0 +1,25 @@
+# Shipped by unmask-plugin-nginx; started by unmask-nginx-build.path, which
+# place-module.sh writes for an nginx built from source (a distribution's
+# nginx has no such unit and never starts this).
+#
+# Another nginx is being compiled under that nginx's prefix: a hosting panel
+# updating it.  aaPanel tests the new build with the configuration in use,
+# and gives the update up when that fails -- as it does on a module placed
+# for the version in use.  So unmask takes its module out of the
+# configuration on disk for as long as the build lasts, and places it again
+# when it is over, for the nginx that is there then.  The nginx that is
+# running is not touched: it keeps the module it has loaded.
+#
+# Runs until the build is over (an hour at the most), not once: nginx may be
+# started meanwhile, which puts the module back.  Started again when it is
+# killed -- a compiler next to it can use up the memory -- since what it has
+# taken out is its to put back.
+[Unit]
+Description=unmask: step aside while an nginx is being built
+Documentation=https://github.com/unmask-sh/unmask
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /usr/share/unmask/plugin/place-module.sh --nginx-building
+Restart=on-failure
+RestartSec=5s

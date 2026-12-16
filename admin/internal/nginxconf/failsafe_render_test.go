@@ -519,3 +519,53 @@ func TestInertLineInThePackageDirCountsToo(t *testing.T) {
 		t.Errorf("server.inc is not inert with the marker in the package dir:\n%s", left)
 	}
 }
+
+// The marker's `building:` line: the module is out for the test of a build,
+// not because it failed.  Taken at its word for as long as place-module waits
+// for a build, and from the package's dir as well as from the render's own.
+func TestFailsafeBuilding(t *testing.T) {
+	building := "native wiring stripped by place-module fail-safe\nreason: an nginx is being built\ninert: x\nbuilding: /opt/nginx/src\n"
+	put := func(dir, body string, age time.Duration) {
+		t.Helper()
+		p := filepath.Join(dir, FailsafeMarker)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, body string
+		age        time.Duration
+		src        string
+		building   bool
+	}{
+		{"a build", building, time.Minute, "/opt/nginx/src", true},
+		{"a build of an hour", building, time.Hour, "/opt/nginx/src", true},
+		{"a marker nobody took away", building, 91 * time.Minute, "", false},
+		{"the fail-safe's own marker", "reason: no bundled module\ninert: x\n", time.Minute, "", false},
+		{"a line that names nothing", "reason: x\nbuilding:\n", time.Minute, "", false},
+	} {
+		dir := t.TempDir()
+		put(dir, c.body, c.age)
+		if src, ok := FailsafeBuilding(dir); src != c.src || ok != c.building {
+			t.Errorf("%s: got %q %v, want %q %v", c.name, src, ok, c.src, c.building)
+		}
+		if !FailsafeActive(dir) {
+			t.Errorf("%s: the marker no longer makes the render leave the module out", c.name)
+		}
+	}
+	dir := t.TempDir()
+	if _, ok := FailsafeBuilding(dir); ok {
+		t.Error("no marker: a build")
+	}
+	old := FailsafePackageDir
+	t.Cleanup(func() { FailsafePackageDir = old })
+	FailsafePackageDir = t.TempDir()
+	put(FailsafePackageDir, building, time.Minute)
+	if src, ok := FailsafeBuilding(dir); !ok || src != "/opt/nginx/src" {
+		t.Errorf("the marker in the package's dir: got %q %v", src, ok)
+	}
+}

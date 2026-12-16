@@ -14,6 +14,10 @@
 #   - Nothing unless <output_dir>/.reload-needed exists.  The daemon writes
 #     that file (one line, the render id) when a render changed a file, and
 #     removes it once nginx logs under the new id.
+#   - Nothing while another nginx is being built under the prefix of the one
+#     in use (a hosting panel's update): the configuration on disk is then
+#     the one for that build's test, without unmask, and a reload would put
+#     it into effect.  The full one is rendered again when the build is over.
 #   - Nothing when the last reload from here was less than ten minutes ago:
 #     the next run picks it up.
 #   - Nothing, but a journal line asking for a restart, while the nginx
@@ -85,8 +89,24 @@ replaced_libraries() {
     grep '(deleted)' "$maps" 2>/dev/null | awk '$6 ~ /\.so(\.|$)/ {print $6}' | sed 's|.*/||' | sort -u
 }
 
+# building: 0 while place-module.sh has the module out for the test of a build
+# (the `building:` line of its marker; see build_watch there).  A marker older
+# than ninety minutes is not one any more: the build is waited for an hour.
+building() {
+    for m in "$NGINX_DIR/.native-failsafe" /var/lib/unmask/nginx/.native-failsafe; do
+        grep '^building:' "$m" >/dev/null 2>&1 || continue
+        [ -n "$(find "$m" -mmin -90 2>/dev/null)" ] && return 0
+    done
+    return 1
+}
+
 [ -f "$FLAG" ] || exit 0
 render_id=$(head -n 1 "$FLAG" 2>/dev/null | tr -cd '0-9a-f')
+
+if building; then
+    say "render $render_id is waiting; another nginx is being built and the configuration on disk is the one for its test: not reloaded, next run"
+    exit 0
+fi
 
 # Recently reloaded from here: wait for the next run.  The flag stays for
 # it -- the daemon removes it when nginx logs the new render id.

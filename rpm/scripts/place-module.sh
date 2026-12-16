@@ -52,6 +52,11 @@
 #                     went: take the module out and render the include files
 #                     with nothing in them (see go_inert).  Run by the watch,
 #                     unmask-nginx-binary.path.
+#   --nginx-building  another nginx is being compiled under the prefix of an
+#                     nginx built from source: the same, for as long as that
+#                     lasts, and the run above when it is over (see
+#                     build_watch).  Run by the second watch,
+#                     unmask-nginx-build.path.
 
 PLUGIN_BASE=/usr/share/unmask/plugin
 SO_NAME=ngx_http_unmask_module.so
@@ -297,11 +302,18 @@ nginx_bin_real() {
 # nginx_bin_id <file>: what tells one build from another.
 nginx_bin_id() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
+# nginx_bin_now: the nginx on PATH, the way the note names a build.  Nothing
+# when there is none.
+nginx_bin_now() {
+    _bw=$(nginx_bin_real) || return 0
+    echo "$(nginx_bin_id "$_bw")  $_bw"
+}
+
 # nginx_bin_note: note the build the module is now in place for.  Written the
 # way the other note is (wired_record): beside it, then renamed.
 nginx_bin_note() {
-    _bn_bin=$(nginx_bin_real) || return 0
-    _bn_new="$(nginx_bin_id "$_bn_bin")  $_bn_bin"
+    _bn_new=$(nginx_bin_now)
+    [ -n "$_bn_new" ] || return 0
     [ "$(cat "$NGINX_BIN_NOTE" 2>/dev/null)" = "$_bn_new" ] && return 0
     mkdir -p "${NGINX_BIN_NOTE%/*}" 2>/dev/null || return 0
     _bn_tmp="$NGINX_BIN_NOTE.tmp.$$"
@@ -335,23 +347,174 @@ includes_note() {
 
 # nginx_bin_same: 0 when the nginx on PATH is the build the note names.
 nginx_bin_same() {
-    _bs_bin=$(nginx_bin_real) || return 1
     _bs_was=$(cat "$NGINX_BIN_NOTE" 2>/dev/null)
-    [ -n "$_bs_was" ] && [ "$(nginx_bin_id "$_bs_bin")  $_bs_bin" = "$_bs_was" ]
+    [ -n "$_bs_was" ] && [ "$(nginx_bin_now)" = "$_bs_was" ]
 }
 
-# watch_unit_write: the path unit for this nginx's binary, where there is a
-# systemd to run it -- written, and switched on, only when it would differ
-# from the one there (this runs before every nginx start, where the file is
-# as a rule the same and nothing is done).  Switched on from here and not
-# only from the package's postinstall: the nginx may be installed after the
-# plugin, or be one the plugin refused and that was then built again, and
-# the first run to see it is the one inside the start of nginx's service.
-# Nothing waits on nginx there: the path unit has no ordering against it.
+# ---- the build that is tested before it replaces the one in use ----
+# aaPanel's Update goes the other way round.  It compiles the new version in
+# <prefix>/src, runs that build's `nginx -t` on the configuration in use as
+# soon as it is linked, and only then stops nginx and replaces its binary.
+# On a module placed for the version in use the test fails ("version 1030007
+# instead of 1030009") and the panel gives the update up, with nothing for
+# the watch above to see: the binary it looks at never changed.
+#
+# So a second watch waits for the first object file such a build compiles
+# (nginx_build_object).  nginx's Makefile gets to it when OpenSSL is done,
+# which is most of the time a build takes, and links once the last of some
+# two hundred is: some seconds later on a fast machine, a minute or more on a
+# small one, and taking the module out needs one or two.  It stays out until
+# the build is over, and the ordinary run then places it for the nginx that
+# is there -- the new one, or the one from before when the build failed
+# (build_watch).
+#
+# Not for a build the module could not be placed for afterwards: a version
+# this plugin has none for, or one configured without what the nginx in use
+# has and the module needs (nginx_build_refused).  The test stops such an
+# update as it always did, with the nginx in use and its protection as they
+# are; stepping aside would let it through and leave the sites without
+# unmask, and whoever clicked Update is looking at the panel, not at the
+# admin's alarm.
+#
+# The nginx that is running notices nothing of it: it keeps the module and
+# the configuration it has loaded, and only a reload in that time would read
+# the empty files.  The marker tells the two apart.  With its `building:`
+# line the daemon raises no alarm and asks for no reload, and the reload
+# timer waits; once nginx has loaded the empty files the line goes, and what
+# is left is the fail-safe's marker like any other.
+BUILD_WATCH_UNIT=/etc/systemd/system/unmask-nginx-build.path
+PROC_DIR=/proc
+BUILD_POLL=1            # seconds between two looks at the build
+BUILD_WAIT_MAX=3600     # and how many of them it is given
+
+# nginx_build_object: the file that says a build has come to nginx itself,
+# for a build under this nginx's own prefix.
+nginx_build_object() {
+    _bo=$(_nl_nginx_v | tr ' ' '\n' | sed -n 's|^--prefix=||p' | head -1)
+    [ -n "$_bo" ] || _bo=/usr/local/nginx
+    # The directory itself where a link leads to it (/www on a disk of its
+    # own): the processes that work in it are found by that name.
+    _bo_l=$(readlink -f "$_bo" 2>/dev/null)
+    echo "${_bo_l:-$_bo}/src/objs/src/core/nginx.o"
+}
+
+# nginx_source_version <dir>: the version of the nginx source in it.
+nginx_source_version() {
+    sed -n 's/^#define[[:space:]]*NGINX_VERSION[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$1/src/core/nginx.h" 2>/dev/null | head -1
+}
+
+# nginx_build_refused <dir>: why the module could not be placed for the build
+# in it, and what to do about it, a line each; nothing when it could, or when
+# the source does not say.  nginx's configure has left both answers there by
+# the time anything is compiled.  An option the nginx in use does without is
+# none to ask of the next one: that nginx takes the module as it is.
+nginx_build_refused() {
+    _bx_ver=$(nginx_source_version "$1")
+    if [ -n "$_bx_ver" ] && ! ls "$PLUGIN_BASE"/*/"${SO_NAME%.so}-$_bx_ver.so" >/dev/null 2>&1; then
+        echo "this plugin has no module for nginx $_bx_ver"
+        echo "Update unmask-plugin-nginx first, then nginx."
+        return 0
+    fi
+    _bx_new=$(sed -n 's/^#define NGX_CONFIGURE //p' "$1/objs/ngx_auto_config.h" 2>/dev/null | head -1)
+    [ -n "$_bx_new" ] || return 0
+    _bx_now=$(_nl_nginx_v)
+    for _bx_o in --with-compat --with-http_realip_module; do
+        case "$_bx_new" in *"$_bx_o"*) continue ;; esac
+        case "$_bx_now" in *"$_bx_o"*) ;; *) continue ;; esac
+        echo "it is configured without $_bx_o, which the nginx in use has and unmask needs"
+        echo "Add $_bx_o to its configure line (in a hosting panel, to the modules it compiles nginx with) and build it again."
+        return 0
+    done
+}
+
+# proc_links <cwd|exe> <path>: the processes whose link of that name leads to
+# <path> -- to it or, for a directory, into it -- one number per line.  A
+# file or directory that is gone by now ("(deleted)") is not the one there.
+proc_links() {
+    ls -ln "$PROC_DIR"/[0-9]*/"$1" 2>/dev/null | awk -v d="$2" '
+        {
+            i = index($0, " -> ")
+            to = substr($0, i + 4)
+            if (i == 0 || to ~ / [(]deleted[)]$/) next
+            if (to != d && index(to, d "/") != 1) next
+            n = split(substr($0, 1, i - 1), w, "/")
+            print w[n - 1]
+        }'
+}
+
+# proc_args <pid>: its command line, an argument a line.
+proc_args() { { tr '\0' '\n' < "$PROC_DIR/$1/cmdline"; } 2>/dev/null; }
+
+# build_running <dir>: 0 while somebody is at work in <dir>.  The panel's
+# script is from the first step to the last: it changes into the directory to
+# configure, and make, the test and the restart are run from there.  Two kinds
+# of process are not: a shell with nothing to run (no script, no -c), which is
+# somebody's terminal, and an nginx that was started from there.
+build_running() {
+    for _br_p in $(proc_links cwd "$1"); do
+        proc_args "$_br_p" | awk '
+            NR == 1 {
+                if ($0 ~ /^nginx: /) exit
+                sub(/^-/, ""); sub(/.*\//, "")
+                if ($0 ~ /^[a-z]*sh$/) next
+                run = 1; exit
+            }
+            $0 != "" && ($0 !~ /^-/ || $0 ~ /^-[a-zA-Z]*c/) { run = 1; exit }
+            END { exit !run }' && return 0
+    done
+    return 1
+}
+
+# nginx_runs_module <binary>: whether the nginx that runs from that file has
+# the module loaded -- 0 yes, 1 no, 2 none runs (or it cannot be told).  Its
+# master maps the module's file for as long as the configuration it runs on
+# names it, and is called "master process" once it has read that.
+nginx_runs_module() {
+    [ -n "$1" ] || return 2
+    for _nr_p in $(proc_links exe "$1"); do
+        case "$(proc_args "$_nr_p")" in
+            "nginx: master process"*) ;;
+            *) continue ;;
+        esac
+        case "$(cat "$PROC_DIR/$_nr_p/maps" 2>/dev/null)" in
+            "") ;;                      # not to be read
+            *"/${SO_NAME%.so}"*) return 0 ;;    # under a name of the operator's as well
+            *) return 1 ;;
+        esac
+    done
+    return 2
+}
+
+# nginx_bin_stat: the binary's directory entry.  It changes whenever another
+# build is put there, and costs nothing to look at.
+nginx_bin_stat() {
+    _bt=$(nginx_bin_real) || return 0
+    ls -lin "$_bt" 2>/dev/null
+}
+
+# watch_put <unit file> <its text>: write the unit; 1 when it is there like
+# that already, or cannot be written.
+watch_put() {
+    [ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 1
+    printf '%s\n' "$2" > "$1" 2>/dev/null || return 1
+    chmod 0644 "$1" 2>/dev/null
+    return 0
+}
+
+# watch_unit_write: the path units for this nginx -- one for its binary, one
+# for a build under its prefix -- where there is a systemd to run them.  Each
+# is written, and switched on, only when it would differ from the one there
+# (this runs before every nginx start, where the files are as a rule the same
+# and nothing is done).  Switched on from here and not only from the
+# package's postinstall: the nginx may be installed after the plugin, or be
+# one the plugin refused and that was then built again, and the first run to
+# see it is the one inside the start of nginx's service.  Nothing waits on
+# nginx there: the path units have no ordering against it.
 watch_unit_write() {
     [ -d "$SYSTEMD_RUN_DIR" ] || return 0
     _wu_bin=$(nginx_bin_real) || return 0
-    _wu_new="# Written by unmask-plugin-nginx (place-module.sh) for an nginx built from
+    _wu_units=""
+    if watch_put "$WATCH_UNIT" "# Written by unmask-plugin-nginx (place-module.sh) for an nginx built from
 # source, and removed with the package.  When that nginx's binary changes or
 # goes -- a rebuild, a hosting panel installing another version -- unmask
 # takes its module out and renders its include files empty, so that the next
@@ -365,21 +528,43 @@ PathChanged=$_wu_bin
 Unit=unmask-nginx-binary.service
 
 [Install]
-WantedBy=multi-user.target"
-    [ "$(cat "$WATCH_UNIT" 2>/dev/null)" = "$_wu_new" ] && return 0
-    printf '%s\n' "$_wu_new" > "$WATCH_UNIT" 2>/dev/null || return 0
-    chmod 0644 "$WATCH_UNIT" 2>/dev/null
-    echo "  watch on $_wu_bin: $WATCH_UNIT"
-    if command -v systemctl >/dev/null 2>&1; then
-        systemctl daemon-reload >/dev/null 2>&1 || true
-        systemctl enable unmask-nginx-binary.path >/dev/null 2>&1 || true
-        systemctl --no-block restart unmask-nginx-binary.path >/dev/null 2>&1 || true
+WantedBy=multi-user.target"; then
+        echo "  watch on $_wu_bin: $WATCH_UNIT"
+        _wu_units=unmask-nginx-binary.path
     fi
+    _wu_obj=$(nginx_build_object)
+    if watch_put "$BUILD_WATCH_UNIT" "# Written by unmask-plugin-nginx (place-module.sh) for an nginx built from
+# source, and removed with the package.  A hosting panel that updates nginx
+# compiles the new version under the same prefix and tests it with the
+# configuration in use before it replaces the binary.  The file named here is
+# the first that build compiles of nginx itself: when it appears, unmask
+# takes its module out of the configuration on disk until the build is over.
+# The nginx that is running keeps what it has loaded.  See place-module.sh.
+[Unit]
+Description=unmask: watch for a build of nginx under the prefix of the one in use
+
+[Path]
+PathChanged=$_wu_obj
+Unit=unmask-nginx-build.service
+
+[Install]
+WantedBy=multi-user.target"; then
+        echo "  watch for a build in ${_wu_obj%/objs/*}: $BUILD_WATCH_UNIT"
+        _wu_units="$_wu_units unmask-nginx-build.path"
+    fi
+    [ -n "$_wu_units" ] && command -v systemctl >/dev/null 2>&1 || return 0
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    for _wu_u in $_wu_units; do
+        systemctl enable "$_wu_u" >/dev/null 2>&1 || true
+        systemctl --no-block restart "$_wu_u" >/dev/null 2>&1 || true
+    done
 }
 
-# _pm_marker <reason> [inert]: leave the fail-safe's marker.  With a second
-# argument it also says that nginx does not read unmask's http directory: the
-# render then puts nothing into the files a server block includes.
+# _pm_marker <reason> [inert] [<build dir>]: leave the fail-safe's marker.
+# With a second argument it also says that nginx does not read unmask's http
+# directory: the render then puts nothing into the files a server block
+# includes.  With a third, that an nginx is being built there and the one
+# that runs still has the module loaded (build_watch).
 _pm_marker() {
     _pm_dir=$(dirname "$FAILSAFE_MARKER")
     mkdir -p "$_pm_dir" 2>/dev/null
@@ -390,6 +575,7 @@ _pm_marker() {
     if { echo "native wiring stripped by place-module fail-safe ($(date 2>/dev/null))"
          [ -n "${1:-}" ] && echo "reason: $1"
          [ -n "${2:-}" ] && echo "inert: nginx does not read unmask's http directory; server.inc and protect.inc carry no directive"
+         [ -n "${3:-}" ] && echo "building: $3"
          true
        } > "$_pm_tmp" 2>/dev/null && chmod 0644 "$_pm_tmp" 2>/dev/null && mv -f "$_pm_tmp" "$FAILSAFE_MARKER" 2>/dev/null; then
         return 0
@@ -398,6 +584,13 @@ _pm_marker() {
     return 0
 }
 _pm_marker_inert() { grep '^inert:' "$FAILSAFE_MARKER" >/dev/null 2>&1; }
+_pm_marker_building() { grep '^building:' "$FAILSAFE_MARKER" >/dev/null 2>&1; }
+
+# _pm_out: 0 when go_inert has been here, and nothing was put back since.
+_pm_out() {
+    [ -e "$FAILSAFE_MARKER" ] && _pm_marker_inert &&
+        [ ! -e "$OWN_SO_DIR/$SO_NAME" ] && [ ! -e "$OWN_MAIN_DIR/$LOAD_CONF" ]
+}
 
 # Whether a self-built nginx reads unmask's part of its configuration: the
 # two include lines (own_includes_missing), or wiring of the operator's own
@@ -434,18 +627,20 @@ _pm_own_wiring() {
     [ -e "$OWN_SO_DIR/$SO_NAME" ] || [ -e "$OWN_MAIN_DIR/$LOAD_CONF" ] || [ -L "$OWN_HTTP_DIR/00-unmask.conf" ]
 }
 
-# go_inert <reason>: take the module out and render what the server blocks
-# include with nothing in it.  nginx -- whichever build, with whichever
-# nginx.conf -- then loads its configuration as if unmask were not installed.
+# go_inert <reason> [<build dir>]: take the module out and render what the
+# server blocks include with nothing in it.  nginx -- whichever build, with
+# whichever nginx.conf -- then loads its configuration as if unmask were not
+# installed.
 #
 # Answers as the render did: when `unmask render-nginx` could not run (no
 # binary, a database it cannot reach) the files are as they were, and the
 # caller says so.  What was noted of this nginx's include lines for doctor
-# goes too: the next nginx.conf is another file.
+# goes too: the next nginx.conf is another file.  (Not while a build lasts:
+# that one is for the nginx.conf in use.)
 go_inert() {
     _pm_strip_module
-    _pm_marker "$1" inert
-    rm -f "$INCLUDES_NOTE" 2>/dev/null
+    _pm_marker "$1" inert "${2:-}"
+    [ -n "${2:-}" ] || rm -f "$INCLUDES_NOTE" 2>/dev/null
     _pm_render
 }
 # go_inert_say: what the caller prints after it.
@@ -459,6 +654,134 @@ go_inert_say() {
         echo "  A server block that includes them may stop the next build from loading its configuration -- run"
         echo "    unmask render-nginx"
         echo "  once it can (see its error), or take the include lines out of the server blocks until then."
+    fi
+}
+
+# build_watch: the run for a build under this nginx's prefix
+# (--nginx-building).  Takes the module out, keeps it out while the build
+# lasts, and ends in the ordinary run.  Holds the lock only while it takes it
+# out: nginx's service may be started meanwhile, with the ordinary run before
+# it.
+build_watch() {
+    _nb_obj=$(sed -n 's/^PathChanged=//p' "$BUILD_WATCH_UNIT" 2>/dev/null | head -1)
+    _nb_dir=${_nb_obj%/objs/src/core/nginx.o}
+    _nb_was=$(nginx_bin_now)
+    _nb_bin=${_nb_was#*  }
+    # No build: the watch sees the file go as well, when the directory is
+    # cleared, and nobody may be at work in it.  Or one that is in place
+    # already, with nothing left to make way for.  A run that was cut short
+    # has left its marker; what it began ends here.
+    if [ -z "$_nb_obj" ] || [ ! -e "$_nb_obj" ] || ! build_running "$_nb_dir" ||
+       { [ -n "$_nb_was" ] && cmp -s "$_nb_dir/objs/nginx" "$_nb_bin"; }; then
+        ! _pm_marker_building || sh "$0"
+        return 0
+    fi
+    _nb_ver=$(nginx_source_version "$_nb_dir")
+    echo "unmask-plugin-nginx: an nginx${_nb_ver:+ $_nb_ver} is being built in $_nb_dir."
+    # One the module could not be placed for (above): nothing is taken out.
+    _nb_why=$(nginx_build_refused "$_nb_dir")
+    if [ -n "$_nb_why" ]; then
+        echo "  Nothing is changed for it: $(printf '%s\n' "$_nb_why" | head -1)."
+        echo "  A panel that tests the new build with the configuration in use stops there (\"version N instead of M\")"
+        echo "  and keeps the nginx that runs, with unmask."
+        echo "  $(printf '%s\n' "$_nb_why" | tail -1)"
+        ! _pm_marker_building || sh "$0"
+        return 0
+    fi
+    _nb_stat=$(nginx_bin_stat)
+    _nb_new=""          # another build is in place
+    _nb_outs=0          # how often this run has taken the module out
+    _nb_hold=0          # looks since it was found put back
+    _nb_had=""          # the nginx that runs has the module loaded
+    _nb_idle=0          # looks since somebody was at work
+    _nb_t=0
+    while [ "$_nb_t" -lt "$BUILD_WAIT_MAX" ] && [ "$_nb_idle" -lt 2 ]; do
+        if [ -z "$_nb_new" ] && [ "$(nginx_bin_stat)" != "$_nb_stat" ] && [ "$(nginx_bin_now)" != "$_nb_was" ]; then
+            _nb_new=1
+            echo "unmask-plugin-nginx: the new build is in place; what is wired from here on is for that one."
+        fi
+        [ -n "$_nb_new" ] || build_watch_look
+        sleep "$BUILD_POLL"
+        _nb_t=$((_nb_t + 1))
+        if build_running "$_nb_dir"; then _nb_idle=0; else _nb_idle=$((_nb_idle + 1)); fi
+    done
+    if [ "$_nb_idle" -lt 2 ]; then
+        echo "unmask-plugin-nginx: the build in $_nb_dir has not ended; it is not waited for any longer."
+    else
+        echo "unmask-plugin-nginx: the build in $_nb_dir is over."
+    fi
+    sh "$0"
+    # What that run could not put back is out for another reason than a build
+    # from here on, and that is an alarm.
+    ! _pm_marker_building ||
+        _pm_marker "the module was taken out for a build of nginx and could not be put back after it; run: sh $PLUGIN_BASE/place-module.sh" inert
+    if [ -z "$_nb_new" ]; then
+        nginx_runs_module "$_nb_bin"
+        if [ $? = 1 ]; then
+            echo "unmask-plugin-nginx: the nginx that runs has loaded its configuration without the module:"
+            echo "  reload it (nginx -t, then systemctl reload nginx), or it goes on WITHOUT unmask."
+        fi
+    fi
+    return 0
+}
+# build_watch_look: one look while the binary in use is the one from before.
+build_watch_look() {
+    nginx_runs_module "$_nb_bin"
+    _nb_run=$?
+    if ! _pm_out || { [ "$_nb_outs" = 0 ] && _pm_marker_building; }; then
+        # Not out yet (or a run that was cut short had begun it).  Or put
+        # back since: nginx's service is being started, and the ordinary run
+        # comes before it -- then not again before that nginx has read its
+        # configuration, ten looks at the most when it does not come up.
+        if [ "$_nb_outs" -gt 0 ] && [ "$_nb_run" != 0 ] && [ "$_nb_hold" -lt 10 ]; then
+            _nb_hold=$((_nb_hold + 1))
+            return
+        fi
+        [ "$_nb_outs" -lt 20 ] || return 0      # it does not stay out: let be
+        _nb_outs=$((_nb_outs + 1))
+        _nb_hold=0
+        (
+            _pm_lock
+            # Unless the one that had the lock was placing it for the new build.
+            [ "$(nginx_bin_stat)" = "$_nb_stat" ] || exit 0
+            # Where nginx runs without the module already (the fail-safe has
+            # it out, or it was not started again since the install) the sites
+            # are without unmask, build or no build: that marker is an alarm.
+            if [ "$_nb_run" = 1 ]; then
+                go_inert "nginx runs without unmask, and another one is being built in $_nb_dir; the module is placed again when that is over"
+            else
+                go_inert "an nginx is being built in $_nb_dir; the module is placed again when that is over" "$_nb_dir"
+            fi
+            build_watch_say $? "$_nb_run"
+        )
+    elif [ "$_nb_run" = 1 ] && [ -n "$_nb_had" ]; then
+        # Reloaded in between: what nginx runs on now is without unmask.
+        # The marker says so from here on -- the alarm is the daemon's.
+        _nb_had=""
+        (
+            _pm_lock
+            ! _pm_out || _pm_marker "nginx was reloaded while another one is being built in $_nb_dir; it runs without unmask until it is reloaded or started again after that" inert
+        )
+        echo "unmask-plugin-nginx: nginx was reloaded while the module is out: it runs WITHOUT unmask for now."
+    fi
+    [ "$_nb_run" != 0 ] || _nb_had=1
+}
+# build_watch_say <what go_inert answered> <what nginx_runs_module did>: what
+# it prints after taking the module out.
+build_watch_say() {
+    if [ "$1" = 0 ]; then
+        echo "  The module is out of the configuration on disk, and unmask's include files carry nothing, so the new"
+        echo "  build's nginx -t passes with them.  When the build is over the module is placed for the nginx that is there."
+        if [ "$2" = 1 ]; then
+            echo "  The nginx that is running has no unmask module loaded: it runs WITHOUT unmask, as it did before."
+        else
+            echo "  The nginx that is running keeps the module and the configuration it has loaded."
+        fi
+    else
+        echo "  The module is out, but 'unmask render-nginx' could not run: unmask's include files are as they were,"
+        echo "  and the new build's nginx -t may fail on them.  Run"
+        echo "    unmask render-nginx"
+        echo "  to see why."
     fi
 }
 
@@ -831,6 +1154,25 @@ disable_unmask_module() {
     fi
 }
 
+# _pm_full_again: the module is wired, so the full configuration takes the
+# place of the one without it.  The marker goes first: it is what the render
+# asks.  Where it was there for a build (build_watch) nobody has been told
+# that anything is out, so when the render cannot run and the files are still
+# the empty ones, it comes back as the fail-safe's.
+_pm_full_again() {
+    _fa_build=""
+    ! _pm_marker_building || _fa_build=1
+    rm -f "$FAILSAFE_MARKER" 2>/dev/null
+    _pm_render && return 0
+    if [ -n "$_fa_build" ] && ! grep '^[[:space:]]*unmask_bv_secret[[:space:]]' /var/lib/unmask/nginx/http.inc >/dev/null 2>&1; then
+        _pm_marker "the configuration could not be rendered again after a build of nginx ('unmask render-nginx' says why); run: sh $PLUGIN_BASE/place-module.sh" inert
+        echo "  WARNING: 'unmask render-nginx' failed -- what is on disk is still without unmask.  Once it works, run"
+        echo "    sh $PLUGIN_BASE/place-module.sh"
+    else
+        echo "  WARNING: 'unmask render-nginx' failed -- run it by hand, then nginx -t."
+    fi
+}
+
 # verify_or_disable: run `nginx -t` and, if it fails *because of unmask*, take
 # the module out (disable_unmask_module) so nginx still starts.  A failure whose
 # error does NOT reference unmask is a pre-existing host config error -- leave
@@ -852,9 +1194,8 @@ verify_or_disable() {
     if err=$(_pm_nginx_t); then
         if [ -e "$FAILSAFE_MARKER" ]; then
             if _pm_module_wired && _pm_scope_included; then
-                rm -f "$FAILSAFE_MARKER" 2>/dev/null
                 echo "  fail-safe cleared: nginx -t passes with the module wired; rendering the full configuration again."
-                _pm_render || echo "  WARNING: 'unmask render-nginx' failed -- run it by hand, then nginx -t."
+                _pm_full_again
                 if ! err=$(_pm_nginx_t); then
                     if unmask_error "$err"; then
                         echo "  !! nginx -t fails on the full configuration -- taking the module out again (fail-safe):"
@@ -885,8 +1226,23 @@ verify_or_disable() {
     else
         echo "  nginx -t failed, but the error does NOT reference unmask (= pre-existing host config error). Leaving unmask in place:"
         printf '%s\n' "$err" | sed 's/^/       /'
+        # It was out for a build only (build_watch), which may have failed on
+        # this very error: back to what was there before it.
+        if _pm_marker_building && _pm_module_wired && _pm_scope_included; then
+            echo "  The module was out for a build of nginx: rendering the full configuration again."
+            _pm_full_again
+        fi
     fi
 }
+
+# --nginx-building: the second watch saw a build of nginx come to its first
+# object file (unmask-nginx-build.path).  Ahead of the lock, which it must
+# not hold for as long as it runs.
+if [ "${1:-}" = "--nginx-building" ]; then
+    SELFBUILT_NGINX=1
+    build_watch
+    exit 0
+fi
 
 # One run at a time (not when the unit test reads the functions).
 [ -n "${PLACE_MODULE_TEST:-}" ] || _pm_lock
@@ -900,9 +1256,7 @@ if [ "${1:-}" = "--nginx-changed" ]; then
     if nginx_bin_same; then
         exit 0
     fi
-    if [ -e "$FAILSAFE_MARKER" ] && _pm_marker_inert && [ ! -e "$OWN_SO_DIR/$SO_NAME" ] && [ ! -e "$OWN_MAIN_DIR/$LOAD_CONF" ]; then
-        exit 0      # out already
-    fi
+    _pm_out && exit 0      # out already
     if _nc_bin=$(nginx_bin_real); then
         _nc_why="the nginx binary changed ($_nc_bin is not the build the module was placed for)"
     else
@@ -1643,7 +1997,8 @@ if [ "$SELFBUILT_NGINX" = 1 ]; then
         echo "  3. When this nginx is built again -- another version, other options, by hand or by a panel --"
         echo "     unmask takes its module out the moment the binary changes (unmask-nginx-binary.path), so the new"
         echo "     build loads its configuration; the module for that build is placed before nginx's service starts."
-        echo "     Started some other way, run   sh $PLUGIN_BASE/place-module.sh   once it is built."
+        echo "     A panel that tests the new build before it replaces this one finds the module out as well"
+        echo "     (unmask-nginx-build.path).  Started some other way, run   sh $PLUGIN_BASE/place-module.sh   once it is built."
     else
         echo "  3. When this nginx is built again -- another version, other options -- run"
         echo "       sh $PLUGIN_BASE/place-module.sh"

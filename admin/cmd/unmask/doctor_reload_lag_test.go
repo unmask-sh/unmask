@@ -208,3 +208,44 @@ func TestCheckNginxReloadLagFromTheAccessLog(t *testing.T) {
 		t.Errorf("fresh per the access log: want OK naming %s, got ok=%v warn=%v", cur, ok, warn)
 	}
 }
+
+// A configuration that was changed and changed back -- a setting, or the
+// render for a build of nginx that came to nothing -- is written after the
+// workers started and is what they run on all the same.  Their own log lines
+// say so, and the check goes by them.
+func TestCheckNginxReloadLagChangedAndBack(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(conf, []byte("http {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := settings.Settings{}
+	s.Nginx.OutputDir = dir
+	s.Nginx.ConfPath = conf
+	if err := nginxconf.Render(s, dir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	cur, written := nginxconf.RenderIDOnDisk(dir)
+	loaded := written.Add(-time.Hour)
+	fakeProcWorkers(t, loaded.Add(-time.Hour).Unix(), []time.Time{loaded})
+	run := func() (ok, warn []string) {
+		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { warn = append(warn, m) })
+		return
+	}
+	// No line since the files were written: all there is to go by is when.
+	w := renderwatch.New(func() string { return dir })
+	w.Saw(cur, written.Add(-time.Minute))
+	if err := w.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, warn := run(); len(ok) != 0 || len(warn) != 1 {
+		t.Errorf("no line since the write: ok=%v warn=%v", ok, warn)
+	}
+	w.Saw(cur, written.Add(time.Minute))
+	if err := w.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, warn := run(); len(warn) != 0 || len(ok) != 1 || !strings.Contains(ok[0], cur) {
+		t.Errorf("nginx logs the render on disk: ok=%v warn=%v", ok, warn)
+	}
+}

@@ -58,7 +58,12 @@ func (h *Handler) failsafeTick(ctx context.Context) {
 }
 
 // noticeFailsafe writes the row for a change in the fail-safe marker in dir.
+// A marker that is there for a build (nginxconf.FailsafeBuilding) is none:
+// nginx runs on with the module, and the marker goes when the build is over.
 func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
+	if _, building := nginxconf.FailsafeBuilding(dir); building {
+		return
+	}
 	active, reason, since := nginxconf.FailsafeState(dir)
 	h.failsafe.mu.Lock()
 	known, prev := h.failsafe.known, h.failsafe.active

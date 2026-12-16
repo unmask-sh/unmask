@@ -788,6 +788,26 @@ check "a second run finds nothing to remove" 0 "$(says 'removed')"
 check "a second run ends well" 0 "$RC"
 rm -rf "$T"
 
+# --- the watches on a self-built nginx go with the package ----------------------
+# The placer writes two path units for an nginx built from source
+# (place-module-selfbuilt_test.sh).  The one for a build goes first, and what
+# it started is stopped: an nginx may be being built right then, and that run
+# would place the module again when the build ends.
+new_root debian
+install_all
+mkdir -p "$T/run/systemd/system" "$T/etc/systemd/system"
+for w in unmask-nginx-binary unmask-nginx-build; do echo "[Path]" > "$T/etc/systemd/system/$w.path"; done
+plugin_prerm remove
+check "the watches: the removal ends well" 0 "$RC"
+check "the watches: both units are gone" "gone gone" "$(there "$T/etc/systemd/system/unmask-nginx-binary.path") $(there "$T/etc/systemd/system/unmask-nginx-build.path")"
+check "the watches: the build's is off, and its run stopped, ahead of the other" \
+      "disable --now unmask-nginx-build.path|stop unmask-nginx-build.service|disable --now unmask-nginx-binary.path|" \
+      "$(sed -n 's/^systemctl //p' "$T/calls.log" | grep -v '^daemon-reload' | tr '\n' '|')"
+check "the watches: both are named" "1 1" "$(says "removed the watch on the nginx binary") $(says "removed the watch for a build of nginx")"
+plugin_prerm remove
+check "the watches: a second run asks systemd for nothing" 0 "$(grep -c '^systemctl' "$T/calls.log")"
+rm -rf "$T"
+
 # --- the placer does not create http.inc through a link ---------------------------
 # The rendered files' directory is the unmask user's.  A dangling link left
 # at http.inc had the placer -- root, before every nginx start -- create the

@@ -43,9 +43,10 @@ fi
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     systemctl daemon-reload 2>/dev/null || true
     # An nginx built from source: the placer wrote a watch on its binary
-    # (unmask-nginx-binary.path) and switched it on.  Again here, after the
-    # reload above has read this version's service for it: an upgrade may
-    # have changed that file.
+    # (unmask-nginx-binary.path) and one for a build under its prefix
+    # (unmask-nginx-build.path), and switched them on.  Again here, after
+    # the reload above has read this version's services for them: an upgrade
+    # may have changed those files.
     WATCH=/etc/systemd/system/unmask-nginx-binary.path
     if [ -f "$WATCH" ]; then
         systemctl enable unmask-nginx-binary.path >/dev/null 2>&1 || true
@@ -53,6 +54,10 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
             echo "unmask-plugin-nginx: watching $(sed -n 's/^PathChanged=//p' "$WATCH") -- when that nginx is built again, unmask"
             echo "  steps out of its way until the module is placed for the new build (unmask-nginx-binary.path)."
         fi
+    fi
+    if [ -f /etc/systemd/system/unmask-nginx-build.path ]; then
+        systemctl enable unmask-nginx-build.path >/dev/null 2>&1 || true
+        systemctl restart unmask-nginx-build.path 2>/dev/null || true
     fi
 else
     # Non-systemd hosts have no nginx unit to order a re-pick before

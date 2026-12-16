@@ -175,10 +175,71 @@ func TestMetricsStateGauges(t *testing.T) {
 	}
 	want(scrape(), "unmask_native_failsafe_active 1", "unmask_nginx_config_stale 1", "unmask_ban_file_worker_readable 0")
 
+	// While an nginx is being built neither is on: the one that runs has the
+	// module, and the render on disk is not one to load.
+	if err := os.WriteFile(filepath.Join(dir, nginxconf.FailsafeMarker), []byte("reason: test\ninert: x\nbuilding: /opt/nginx/src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want(scrape(), "unmask_native_failsafe_active 0", "unmask_nginx_config_stale 0")
+	if err := os.WriteFile(filepath.Join(dir, nginxconf.FailsafeMarker), []byte("reason: test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want(scrape(), "unmask_native_failsafe_active 1", "unmask_nginx_config_stale 1")
+
 	if !nginxconf.ClearReloadNeeded(dir, "0123456789ab") {
 		t.Fatal("the reload marker was not cleared")
 	}
 	want(scrape(), "unmask_nginx_config_stale 0")
+}
+
+// A marker that is there for a build of nginx is no alarm: the nginx that
+// runs has the module, and the marker goes when the build is over.  When it
+// stays without the line -- nginx was reloaded in between, or the new build
+// is one the plugin has no module for -- it is the alarm it always is.
+func TestFailsafeWatchIsSilentDuringABuild(t *testing.T) {
+	dir := t.TempDir()
+	h := failsafeHandler(t, dir)
+	ctx := context.Background()
+	marker := filepath.Join(dir, nginxconf.FailsafeMarker)
+	put := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(marker, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	building := "reason: an nginx is being built in /opt/nginx/src\ninert: x\nbuilding: /opt/nginx/src\n"
+
+	// The daemon's first look falls into a build.
+	put(building)
+	h.failsafeTick(ctx)
+	if rows := failsafeRows(t, h); len(rows) != 0 {
+		t.Fatalf("a build at the first look got %d row(s): %+v", len(rows), rows)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	h.failsafeTick(ctx)
+	// One comes and goes while it runs.
+	put(building)
+	h.failsafeTick(ctx)
+	h.failsafeTick(ctx)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	h.failsafeTick(ctx)
+	if rows := failsafeRows(t, h); len(rows) != 0 {
+		t.Fatalf("a build that came and went got %d row(s): %+v", len(rows), rows)
+	}
+	// And one after which the module stays out.
+	put(building)
+	h.failsafeTick(ctx)
+	put("reason: no bundled module for host nginx 1.99.0\ninert: x\n")
+	h.failsafeTick(ctx)
+	rows := failsafeRows(t, h)
+	if len(rows) != 1 || !rows[0].Bool("active") || rows[0].Severity != notice.SeverityCrit ||
+		rows[0].Str("reason") != "no bundled module for host nginx 1.99.0" {
+		t.Fatalf("the module staying out after a build: %+v", rows)
+	}
 }
 
 // The marker appearing is also the webhook's and the mail's business: the

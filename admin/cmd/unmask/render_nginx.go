@@ -151,7 +151,14 @@ func cmdRenderNginx(args []string) error {
 	}
 	// The plugin's fail-safe marker makes this the degraded render (no
 	// module): say so, since the files look complete and nginx loads them.
-	if nginxconf.FailsafeActive(dst) {
+	src, building := nginxconf.FailsafeBuilding(dst)
+	if building {
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintf(os.Stderr, "NOTE: another nginx is being built in %s.  For that build's nginx -t the plugin has\n", src)
+		fmt.Fprintln(os.Stderr, "      its module out of the configuration on disk, and this render leaves it out too.  Do not")
+		fmt.Fprintln(os.Stderr, "      reload nginx now: the one that runs still has the module, and would lose it.  The full")
+		fmt.Fprintln(os.Stderr, "      configuration is rendered again when the build is over.")
+	} else if nginxconf.FailsafeActive(dst) {
 		fmt.Fprintln(os.Stderr, "")
 		fmt.Fprintf(os.Stderr, "NOTE: %s/%s is present: the plugin's fail-safe stripped the nginx module, so this\n", dst, nginxconf.FailsafeMarker)
 		fmt.Fprintln(os.Stderr, "      render leaves the module out (nginx starts, the admin UI is reachable, protection is OFF).")
@@ -176,6 +183,9 @@ func cmdRenderNginx(args []string) error {
 			}
 		}
 		return nil
+	}
+	if building {
+		return nil // nothing to apply before the build is over
 	}
 	fmt.Fprintln(os.Stderr, "To apply:  sudo nginx -s reload")
 	// Lowering the PoW difficulty is the one config change that BREAKS the site

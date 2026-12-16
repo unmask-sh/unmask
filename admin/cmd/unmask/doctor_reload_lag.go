@@ -129,6 +129,9 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 	if dir == "" {
 		return
 	}
+	if _, building := nginxconf.FailsafeBuilding(dir); building {
+		return // not a render to load: checkNativeFailsafe says what it is for
+	}
 	rendered := lastSubstantiveRender(dir)
 	if rendered.IsZero() {
 		return // no marker (never rendered, or last rendered by an older build)
@@ -154,6 +157,16 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 	}
 	// A render finishing in the same second as a reload must not flap.
 	if rendered.After(loaded.Add(2 * time.Second)) {
+		// Written since, and still what nginx runs on: changed and changed
+		// back, by the operator, or for a build of nginx that came to nothing
+		// (place-module's build_watch).  The moment cannot tell; the render
+		// id in nginx's own log lines can.
+		if st, ok := renderStateFromLog(dir); ok && st.Fresh() {
+			addOK("nginx reload freshness", fmt.Sprintf(
+				"nginx's access log names the current render %s (last line %s)",
+				st.Current, st.LastCurrent.Local().Format("2006-01-02 15:04:05")))
+			return
+		}
 		addWarn("nginx running on an older render", fmt.Sprintf(
 			"the rendered config last CHANGED %s; nginx last loaded its config %s. "+
 				"Those changes are written but NOT live "+
@@ -173,15 +186,10 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 // configuration was written, or an http.inc from before render ids -- and the
 // caller then says it cannot tell.
 func reloadLagFromLog(dir string, addOK, addWarn func(t, m string)) bool {
-	cur, written := nginxconf.RenderIDOnDisk(dir)
-	if cur == "" {
+	st, ok := renderStateFromLog(dir)
+	if !ok {
 		return false
 	}
-	seen, err := renderwatch.LoadSeen(dir)
-	if err != nil {
-		return false
-	}
-	st := renderwatch.Evaluate(cur, written, seen)
 	switch {
 	case st.Pending:
 		running := "an id from before render ids"
@@ -193,13 +201,27 @@ func reloadLagFromLog(dir string, addOK, addWarn func(t, m string)) bool {
 				"Those changes are written but NOT live "+
 				"(saving in the admin UI renders and deliberately does not reload). "+
 				"Apply with: nginx -t && reload (systemd: systemctl reload nginx / SysVinit: service nginx reload).",
-			written.Format("2006-01-02 15:04:05"), cur, running, st.LastStale.Local().Format("2006-01-02 15:04:05")))
+			st.Written.Format("2006-01-02 15:04:05"), st.Current, running, st.LastStale.Local().Format("2006-01-02 15:04:05")))
 		return true
 	case st.Fresh():
 		addOK("nginx reload freshness", fmt.Sprintf(
 			"nginx's access log names the current render %s (last line %s)",
-			cur, st.LastCurrent.Local().Format("2006-01-02 15:04:05")))
+			st.Current, st.LastCurrent.Local().Format("2006-01-02 15:04:05")))
 		return true
 	}
 	return false
+}
+
+// renderStateFromLog: the configuration on disk against the render ids the
+// daemon saw in nginx's log lines; false when there is nothing to compare.
+func renderStateFromLog(dir string) (renderwatch.State, bool) {
+	cur, written := nginxconf.RenderIDOnDisk(dir)
+	if cur == "" {
+		return renderwatch.State{}, false
+	}
+	seen, err := renderwatch.LoadSeen(dir)
+	if err != nil {
+		return renderwatch.State{}, false
+	}
+	return renderwatch.Evaluate(cur, written, seen), true
 }

@@ -44,7 +44,10 @@ type ReloadNotice struct {
 }
 
 // reloadNotice: nil unless the render watch says nginx logs an older
-// configuration than the one written.
+// configuration than the one written.  Nil as well while an nginx is being
+// built and the configuration on disk is the one for its test
+// (nginxconf.FailsafeBuilding): a reload would put that one into effect, and
+// the full one is written again when the build is over.
 func (h *Handler) reloadNotice(lang i18n.Lang) *ReloadNotice {
 	if h == nil || h.RenderWatch == nil {
 		return nil
@@ -53,6 +56,9 @@ func (h *Handler) reloadNotice(lang i18n.Lang) *ReloadNotice {
 	// render left is removed, once nginx is seen running the render.
 	st := h.RenderWatch.Settle()
 	if !st.Pending && !st.ModulePending {
+		return nil
+	}
+	if _, building := nginxconf.FailsafeBuilding(h.renderOutDir()); building {
 		return nil
 	}
 	g := h.cfg().Gateway

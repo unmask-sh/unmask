@@ -608,7 +608,7 @@ func cmdDoctor(args []string) error {
 	checkRealIP(conn, s, addOK, addWarn, addErr)
 	checkRealIPFrom(s, addOK, addWarn)
 	checkForwardAuthRemoved(s, addWarn, addErr)
-	checkNativeFailsafe(s.Nginx.OutputDir, addErr)
+	checkNativeFailsafe(s.Nginx.OutputDir, addWarn, addErr)
 	checkNginxConfTest(addOK, addWarn, addErr)
 	checkSelfBuiltNginx(addOK, addWarn)
 	checkNginxStaleLibs(addWarn)
@@ -1486,10 +1486,21 @@ func nginxErrLine(out string) string {
 // module wired, and renders the full configuration again; its presence means
 // the module is still out now.  The marker counts from the render dir and
 // from the package dir place-module writes to (nginxconf.FailsafeState).
-func checkNativeFailsafe(outputDir string, addErr func(t, m string)) {
+// A marker that is there for a build of nginx is a warning of its own: the
+// nginx that runs has the module, and a reload is what would take it away.
+func checkNativeFailsafe(outputDir string, addWarn, addErr func(t, m string)) {
 	dir := strings.TrimSpace(outputDir)
 	if dir == "" {
 		dir = nginxconf.FailsafePackageDir
+	}
+	if src, building := nginxconf.FailsafeBuilding(dir); building {
+		_, _, since := nginxconf.FailsafeState(dir)
+		addWarn("nginx is being built", fmt.Sprintf("another nginx is being built in %s, and the plugin has taken its module out of the configuration on disk for that build's nginx -t (since %s). "+
+			"The nginx that runs keeps the module and the configuration it has loaded: protection is on. "+
+			"Do not reload nginx now -- it would load the configuration without the module. "+
+			"When the build is over the module and the full configuration are put back without your doing anything.",
+			src, since.Format("2006-01-02 15:04:05")))
+		return
 	}
 	active, reason, since := nginxconf.FailsafeState(dir)
 	if !active {

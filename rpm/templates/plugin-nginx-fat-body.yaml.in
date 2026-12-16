@@ -112,6 +112,14 @@ contents:
     dst: /usr/lib/systemd/system/unmask-nginx-binary.service
     file_info:
       mode: 0644
+  # And what the second watch starts, unmask-nginx-build.path (written by the
+  # placer as well): another nginx is being compiled under the same prefix,
+  # by a panel that tests it with the configuration in use before it replaces
+  # the binary.  The module is kept out of that test.
+  - src: ./unmask-nginx-build.service
+    dst: /usr/lib/systemd/system/unmask-nginx-build.service
+    file_info:
+      mode: 0644
   # The license and the notices, as in the main package (the module is built
   # from this project's C source; THIRD-PARTY-NOTICES.md has its section).
   - src: ../LICENSE

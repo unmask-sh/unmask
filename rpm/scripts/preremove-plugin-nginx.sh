@@ -453,23 +453,34 @@ nginx_t_report() {
 }
 # <<< leftover <<<
 
-# ---- 0. the watch on a self-built nginx's binary ----
-# place-module.sh writes it for an nginx built from source and the
-# postinstall enables it; its service goes with the package's files.  And the
-# placer's notes -- the build the module was placed for, what that nginx's
-# configuration included -- which sit beside the module's home on a read-only
-# /usr (removed below, when it is empty).
+# ---- 0. the watches on a self-built nginx ----
+# place-module.sh writes them for an nginx built from source -- one on its
+# binary, one for a build under its prefix -- and the postinstall enables
+# them; their services go with the package's files.  And the placer's notes
+# -- the build the module was placed for, what that nginx's configuration
+# included -- which sit beside the module's home on a read-only /usr (removed
+# below, when it is empty).
+#
+# The build's goes first, with its service: while an nginx is being built
+# that one is at work, and would place the module again when it ends.
 WATCH_UNIT=/etc/systemd/system/unmask-nginx-binary.path
-if [ -f "$WATCH_UNIT" ]; then
+BUILD_WATCH_UNIT=/etc/systemd/system/unmask-nginx-build.path
+for _wu in "$BUILD_WATCH_UNIT" "$WATCH_UNIT"; do
+    [ -f "$_wu" ] || continue
     if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-        systemctl disable --now unmask-nginx-binary.path >/dev/null 2>&1 || true
+        systemctl disable --now "${_wu##*/}" >/dev/null 2>&1 || true
+        [ "$_wu" = "$BUILD_WATCH_UNIT" ] && systemctl stop unmask-nginx-build.service >/dev/null 2>&1
     fi
-    rm -f "$WATCH_UNIT"
+    rm -f "$_wu"
     if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
         systemctl daemon-reload 2>/dev/null || true
     fi
-    echo "unmask-plugin-nginx: removed the watch on the nginx binary ($WATCH_UNIT)"
-fi
+    if [ "$_wu" = "$WATCH_UNIT" ]; then
+        echo "unmask-plugin-nginx: removed the watch on the nginx binary ($_wu)"
+    else
+        echo "unmask-plugin-nginx: removed the watch for a build of nginx ($_wu)"
+    fi
+done
 rm -f "$FALLBACK_SO_DIR/.nginx-binary" "$FALLBACK_SO_DIR/.nginx-includes" 2>/dev/null
 
 # ---- 1. the module and its load_module ----

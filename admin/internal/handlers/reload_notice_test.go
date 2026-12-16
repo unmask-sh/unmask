@@ -146,3 +146,28 @@ func TestNoReloadNoticeWithoutEvidence(t *testing.T) {
 		t.Error("a reload notice with no render watch")
 	}
 }
+
+// While an nginx is being built the configuration on disk is the one for its
+// test, without the module (nginxconf.FailsafeBuilding): the pages do not ask
+// for the reload that would put it into effect.  Once the build is over they
+// ask again, when nginx is still behind.
+func TestReloadNoticeWaitsForABuild(t *testing.T) {
+	h, _, written := reloadHandler(t)
+	h.RenderWatch.Saw("", written.Add(2*time.Minute))
+	if h.reloadNotice("en") == nil {
+		t.Fatal("no notice although nginx logs an older configuration")
+	}
+	marker := filepath.Join(h.cfg().Nginx.OutputDir, nginxconf.FailsafeMarker)
+	if err := os.WriteFile(marker, []byte("reason: x\ninert: x\nbuilding: /opt/nginx/src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.reloadNotice("en"); n != nil {
+		t.Errorf("a reload is asked for during a build: %+v", n)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if h.reloadNotice("en") == nil {
+		t.Error("no notice after the build, with nginx still behind")
+	}
+}

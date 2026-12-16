@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // The plugin's fail-safe marker is an error in the doctor (protection is
@@ -15,7 +17,8 @@ func TestDoctorNativeFailsafeIsAnError(t *testing.T) {
 	dir := t.TempDir()
 	run := func() []string {
 		var errs []string
-		checkNativeFailsafe(dir, func(_, m string) { errs = append(errs, m) })
+		checkNativeFailsafe(dir, func(_, m string) { t.Errorf("a warning: %s", m) },
+			func(_, m string) { errs = append(errs, m) })
 		return errs
 	}
 	if errs := run(); len(errs) != 0 {
@@ -27,5 +30,45 @@ func TestDoctorNativeFailsafeIsAnError(t *testing.T) {
 	errs := run()
 	if len(errs) != 1 || !strings.Contains(errs[0], "no bundled module for host nginx 1.99.0") || !strings.Contains(errs[0], "place-module.sh") {
 		t.Errorf("marker: %v", errs)
+	}
+}
+
+// A marker that is there for a build of nginx is a warning, not an error: the
+// nginx that runs has the module, and the one thing to say is not to reload it
+// now.  The check for a render nginx has not loaded leaves it at that.
+func TestDoctorDuringABuildOfNginx(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, nginxconf.FailsafeMarker)
+	if err := os.WriteFile(marker, []byte("reason: an nginx is being built\ninert: x\nbuilding: /opt/nginx/src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var warns []string
+	checkNativeFailsafe(dir, func(_, m string) { warns = append(warns, m) },
+		func(_, m string) { t.Errorf("an error during a build: %s", m) })
+	if len(warns) != 1 || !strings.Contains(warns[0], "/opt/nginx/src") || !strings.Contains(warns[0], "Do not reload nginx now") ||
+		!strings.Contains(warns[0], "protection is on") {
+		t.Errorf("during a build: %v", warns)
+	}
+
+	// The render for the build's test, newer than what nginx has loaded.
+	if err := os.WriteFile(filepath.Join(dir, nginxconf.SubstantiveRenderMarker), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := time.Now().Add(-time.Hour)
+	fakeProcWorkers(t, loaded.Add(-time.Hour).Unix(), []time.Time{loaded})
+	s := settings.Settings{}
+	s.Nginx.OutputDir = dir
+	lag := func() (warns []string) {
+		checkNginxReloadLag(s, func(_, _ string) {}, func(_, m string) { warns = append(warns, m) })
+		return
+	}
+	if w := lag(); len(w) != 0 {
+		t.Errorf("a reload is asked for during a build: %v", w)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if w := lag(); len(w) != 1 {
+		t.Errorf("after the build, nginx behind the render: %v", w)
 	}
 }
