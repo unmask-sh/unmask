@@ -2,7 +2,6 @@ package settings
 
 import (
 	"regexp"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -165,18 +164,5 @@ var relocatedKeyRE = regexp.MustCompile(
 //
 // Goes away with the rest of this file.
 func withoutRelocatedAppearanceKeys(msg string) string {
-	lines := strings.Split(msg, "\n")
-	kept := make([]string, 0, len(lines))
-	for _, ln := range lines {
-		if relocatedKeyRE.MatchString(ln) {
-			continue
-		}
-		kept = append(kept, ln)
-	}
-	// A bare "yaml: unmarshal errors:" header with every detail line filtered
-	// out is noise, not a finding.
-	if len(kept) == 1 && strings.HasSuffix(strings.TrimSpace(kept[0]), "unmarshal errors:") {
-		return ""
-	}
-	return strings.Join(kept, "\n")
+	return withoutProbeLines(msg, relocatedKeyRE)
 }

@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+
+- (2026-12-19) **A removed setting is reported once.**  A config that still carried a key a release removed, such as `window_sec` from forward-auth or `challenge_targets.all`, logged it twice at startup: once by the line that says what the key did and why its loss changes nothing, and once more as an unknown key, "ignored, defaults used".  The second line is gone; a misspelt key still gets it.
+
 ## [0.1.63-rc1] - 2026-12-17 (testing build)
 
 ### Fixed

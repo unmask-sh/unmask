@@ -5211,7 +5211,7 @@ func Load(path string) (Settings, error) {
 		probeDec.KnownFields(true)
 		var probe Settings
 		if perr := probeDec.Decode(&probe); perr != nil {
-			if msg := withoutRelocatedAppearanceKeys(perr.Error()); msg != "" {
+			if msg := withoutKeysWarnedElsewhere(withoutRelocatedAppearanceKeys(perr.Error())); msg != "" {
 				log.Printf("unmask: config %s has unrecognized or misplaced keys (ignored, defaults used): %s", resolved, msg)
 			}
 		}
