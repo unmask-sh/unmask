@@ -17,10 +17,22 @@ import (
 
 // forwardAuthRemovedIn is the release that removed forward-auth.  Its
 // endpoint stays only for the module's credential detours and answers pass
-// to everything else, and the packaged files stay a while so that a
-// configuration including them still loads: a web server still wired the old
-// way keeps running and lets every request through.
+// to everything else: a web server still wired the old way lets every
+// request through.
 const forwardAuthRemovedIn = "0.1.62"
+
+// forwardAuthFilesRemovedIn is the release that stopped shipping what
+// forward-auth was wired with: unmask-web-nginx's two include files and the
+// whole of unmask-web-apache.  Where the upgrade took them away, an nginx
+// that includes them no longer loads its configuration, and an Apache hook
+// that names the Lua file fails its site's requests.
+const forwardAuthFilesRemovedIn = "0.1.63"
+
+// pathGone reports a path that is not on this host.  A variable, for tests.
+var pathGone = func(p string) bool {
+	_, err := os.Stat(p)
+	return os.IsNotExist(err)
+}
 
 // forwardAuthFiles lists the files of an `nginx -T` dump that wire
 // forward-auth: an `auth_request /_unmask/check;`, or an include of the
@@ -64,6 +76,35 @@ func fileCallsForwardAuth(body string) bool {
 	return false
 }
 
+// forwardAuthIncludesGone lists the forward-auth files the dump's includes
+// name (outside a comment) that are not on this host, each once.  nginx
+// refuses a configuration whose include names a missing file; a pattern
+// that matches nothing it accepts, so a glob is not listed.
+func forwardAuthIncludesGone(dump string) []string {
+	_, bodies := dumpFiles(dump)
+	seen := map[string]bool{}
+	var out []string
+	for _, body := range bodies {
+		for _, ln := range strings.Split(body, "\n") {
+			f := strings.Fields(ln)
+			for i, w := range f {
+				if strings.HasPrefix(w, "#") || i+1 >= len(f) {
+					break
+				}
+				arg := strings.Trim(strings.TrimSuffix(f[i+1], ";"), `"'`)
+				if w != "include" || !isForwardAuthInclude(arg) || strings.ContainsAny(arg, "*?[") || seen[arg] {
+					continue
+				}
+				seen[arg] = true
+				if pathGone(arg) {
+					out = append(out, arg)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // isForwardAuthInclude: an include of what the packages installed for
 // forward-auth.
 func isForwardAuthInclude(p string) bool {
@@ -91,9 +132,11 @@ var apacheWebConfs = []string{
 // LuaHookAccessChecker that names unmask: the line that hands each request
 // to the daemon the forward-auth way.  A best-effort line scan of the .conf
 // files (doctor cannot parse vhost blocks); comment lines are skipped, so the
-// snippet's commented example does not count.
-func apacheHookFiles() []string {
-	var out []string
+// snippet's commented example does not count.  gone lists the Lua files those
+// lines name that are not on this host, each once: the link
+// unmask-web-apache installed goes with the package.
+func apacheHookFiles() (out, gone []string) {
+	seen := map[string]bool{}
 	for _, root := range apacheConfRoots {
 		if st, err := os.Stat(root); err != nil || !st.IsDir() {
 			continue
@@ -125,13 +168,20 @@ func apacheHookFiles() []string {
 				}
 				if strings.Contains(t, "LuaHookAccessChecker") && strings.Contains(t, "unmask") {
 					out = append(out, p)
+					if f := strings.Fields(t); len(f) > 1 && f[0] == "LuaHookAccessChecker" {
+						lua := strings.Trim(f[1], `"'`)
+						if !seen[lua] && pathGone(lua) {
+							gone = append(gone, lua)
+						}
+						seen[lua] = true
+					}
 					break
 				}
 			}
 			return nil
 		})
 	}
-	return out
+	return out, gone
 }
 
 // apachePackageInstalled names the package manager that reports
@@ -169,10 +219,19 @@ var apachePackageInstalled = func() string {
 // Apache package without the hook protects nothing either, and is a warning.
 // An install of the module hears nothing.
 func checkForwardAuthRemoved(s settings.Settings, addWarn, addErr func(t, m string)) {
-	nginxFiles := forwardAuthFiles(nginxDumpRealIP(s))
-	apacheFiles := apacheHookFiles()
+	dump := nginxDumpRealIP(s)
+	nginxFiles := forwardAuthFiles(dump)
+	apacheFiles, luaGone := apacheHookFiles()
 	if len(nginxFiles)+len(apacheFiles) > 0 {
-		var where, fix []string
+		var where, broken, fix []string
+		if gone := forwardAuthIncludesGone(dump); len(nginxFiles) > 0 && len(gone) > 0 {
+			broken = append(broken, fmt.Sprintf("nginx no longer loads that configuration: it includes %s, which went with unmask %s, so nginx -t fails, and with it the next reload or restart of nginx.",
+				strings.Join(gone, ", "), forwardAuthFilesRemovedIn))
+		}
+		if len(apacheFiles) > 0 && len(luaGone) > 0 {
+			broken = append(broken, fmt.Sprintf("Apache fails every request of a site whose hook names %s, which went with the unmask-web-apache package in unmask %s.",
+				strings.Join(luaGone, ", "), forwardAuthFilesRemovedIn))
+		}
 		if len(nginxFiles) > 0 {
 			dir := strings.TrimSpace(s.Nginx.OutputDir)
 			if dir == "" {
@@ -185,9 +244,12 @@ func checkForwardAuthRemoved(s settings.Settings, addWarn, addErr func(t, m stri
 			where = append(where, "Apache: LuaHookAccessChecker in "+strings.Join(apacheFiles, ", "))
 			fix = append(fix, "Put the gateway container in front of Apache (https://unmask.sh/install/#gateway), or serve the site from an nginx with the unmask module, then remove the LuaHookAccessChecker lines.")
 		}
-		addErr("forward-auth", fmt.Sprintf(
-			"forward-auth was removed in unmask %s, and this host still sends requests to it (%s): the daemon now answers pass to every one, so nothing that configuration guards is checked. %s UPGRADING.md has the steps.",
-			forwardAuthRemovedIn, strings.Join(where, "; "), strings.Join(fix, " ")))
+		msg := fmt.Sprintf("forward-auth was removed in unmask %s, and this host still sends requests to it (%s): the daemon now answers pass to every one, so nothing that configuration guards is checked.",
+			forwardAuthRemovedIn, strings.Join(where, "; "))
+		if len(broken) > 0 {
+			msg += " " + strings.Join(broken, " ")
+		}
+		addErr("forward-auth", msg+" "+strings.Join(fix, " ")+" UPGRADING.md has the steps.")
 		return
 	}
 	var left []string
