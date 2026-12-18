@@ -20,6 +20,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-19) **A crawler is no longer challenged from its vendor's addresses when range data goes stale.**  Past 30 days without fresh range data, unmask stops checking crawler names against the vendor ranges it enabled by itself.  Since 0.1.58 those ranges left the bypass list before the names passed again, which took an nginx reload.  The ranges now stay, and the Bypass IPs tab labels the row "auto (verification paused)".
+
 - (2026-12-19) **A removed setting is reported once.**  A config that still carried a key a release removed, such as `window_sec` from forward-auth or `challenge_targets.all`, logged it twice at startup: once by the line that says what the key did and why its loss changes nothing, and once more as an unknown key, "ignored, defaults used".  The second line is gone; a misspelt key still gets it.
 
 ## [0.1.63-rc1] - 2026-12-17 (testing build)

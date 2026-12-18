@@ -270,11 +270,13 @@ func cmdDoctor(args []string) error {
 	// say loudly when it is standing down.  The operator who leaves the
 	// feature on believes vendors they pass by UA are being address-verified;
 	// a stale snapshot silently returns those vendors to name-only rescue,
-	// which is exactly the state this feature exists to end.
+	// which is exactly the state this feature exists to end.  The derived
+	// presets' addresses pass throughout; what the line reports as gone is
+	// the check of the names against them.
 	if s.Nginx.BypassIPAutoFromUAEnabled() {
 		if ids, dataAt, suspended := nginxconf.AutoBypassSuspended(s.Nginx); suspended {
 			addWarn("auto range verification", fmt.Sprintf(
-				"suspended: address data is %d days old (ceiling %d) — %d preset(s) fall back to name-only UA rescue: %s. Run `unmask update-iprange` (or -file with an out-of-band copy) and re-render.",
+				"suspended: address data is %d days old (ceiling %d) — the crawlers of %d preset(s) pass by name from any address again, as well as from the presets' ranges: %s. Run `unmask update-iprange` (or -file with an out-of-band copy) and re-render.",
 				int(time.Since(dataAt).Hours()/24), int(nginxconf.AutoBypassMaxSnapshotAge.Hours()/24),
 				len(ids), strings.Join(ids, ", ")))
 		} else if auto := nginxconf.AutoBypassPresetIDs(s.Nginx); len(auto) > 0 {

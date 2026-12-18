@@ -1011,8 +1011,9 @@ type Nginx struct {
 	// time (nginxconf.EffectiveBypassIPPresets) so the operator's saved list
 	// stays exactly what they wrote.  Guarded by snapshot freshness: with no
 	// address data newer than the staleness ceiling the derivation stops
-	// adding presets (a stale range list must never demote a genuine crawler
-	// from "passes by name" to "challenged").  nil / unset = ON.
+	// holding the names to the presets it derived (a stale range list must
+	// never demote a genuine crawler from "passes by name" to "challenged");
+	// their addresses keep passing.  nil / unset = ON.
 	BypassIPAutoFromUA *bool `yaml:"bypass_ip_auto_from_ua,omitempty"`
 	// SyncInsecureTLS: let the iprange hub pull skip transport certificate
 	// verification -- for hosts whose CA bundle cannot verify the hub

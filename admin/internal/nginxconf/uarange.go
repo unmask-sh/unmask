@@ -132,19 +132,22 @@ var UARangePresets = map[string][]string{
 	`Amazonbot`: {"amazonbot"},
 }
 
-// RangePresetsActive reports whether every preset backing pattern is enabled —
-// i.e. the vendor's published ranges are actually wired into geo $is_bypass_ip
-// right now.  False for patterns with no published range.
+// RangePresetsActive reports whether every preset backing pattern is enabled
+// and fit to hold the name to — i.e. the vendor's published ranges are wired
+// into geo $is_bypass_ip right now, and recent enough to tell who is not the
+// vendor.  False for patterns with no published range.
 func RangePresetsActive(n settings.Nginx, pattern string) bool {
 	ids := UARangePresets[pattern]
 	if len(ids) == 0 {
 		return false
 	}
-	// The effective list, not the saved one: an auto-derived preset
-	// (autobypass.go) is wired into the geo block / matcher exactly like an
-	// explicit one, so the UA resolution must see it too -- that flip from
-	// name-rescue to address-verification is the point of deriving it.
-	eff := EffectiveBypassIPPresets(n)
+	// Not the saved list alone: an auto-derived preset (autobypass.go) is
+	// wired into the geo block / matcher exactly like an explicit one, so the
+	// UA resolution must see it too -- that flip from name-rescue to
+	// address-verification is the point of deriving it.  Nor the whole
+	// effective list: a derived preset whose data has aged out keeps passing
+	// its addresses, and stops deciding who may carry the name.
+	eff := rangeVerifyingPresets(n)
 	enabled := make(map[string]bool, len(eff))
 	for _, id := range eff {
 		enabled[id] = true

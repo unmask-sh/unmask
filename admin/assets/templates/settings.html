@@ -1803,7 +1803,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
           <td>
             {{ .Label }}
             {{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}
-            {{ if .AutoEnabled }}<span class="added auto-bp" title="{{ tf $.Lang "settings.bypass.preset.auto_tooltip" .AutoNames }}">{{ t $.Lang "settings.bypass.preset.auto_badge" }}</span>{{ end }}
+            {{ if .AutoPaused }}<span class="added auto-bp" title="{{ tf $.Lang "settings.bypass.preset.auto_paused_tooltip" .AutoMaxDays .AutoNames }}">{{ t $.Lang "settings.bypass.preset.auto_paused_badge" }}</span>{{ else if .AutoEnabled }}<span class="added auto-bp" title="{{ tf $.Lang "settings.bypass.preset.auto_tooltip" .AutoNames }}">{{ t $.Lang "settings.bypass.preset.auto_badge" }}</span>{{ end }}
             {{ if .AutoExcluded }}<span class="added auto-bp" title="{{ t $.Lang "settings.bypass.preset.auto_excluded_tooltip" }}">{{ t $.Lang "settings.bypass.preset.auto_excluded_badge" }}</span>{{ end }}
             {{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}
           </td>

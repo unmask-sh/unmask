@@ -95,15 +95,33 @@ func TestOAIAdsBotPassesFromOpenAIsAddresses(t *testing.T) {
 		t.Error("the advertising group set to normal checks: the crawler is still passed, by address or by name")
 	}
 
-	// Address data past the ceiling: the rule derives nothing from it, and
-	// the name is what passes -- the crawler is not challenged for the
-	// install's old data.
+	// Address data past the ceiling: the name passes again -- the crawler is
+	// not challenged for the install's old data -- and the addresses stay.
+	// The module takes the address list from this render at once and nginx
+	// takes the names at its next reload; until then it runs the names of
+	// the render before, where this one is not among them.  A render that
+	// dropped the addresses here had the crawler challenged, from OpenAI's
+	// own addresses, for as long as that reload took to come.
 	conf, runtime = renderGate(t, AutoBypassMaxSnapshotAge+time.Hour, before)
 	if !strings.Contains(block(t, conf, plainUAMap), `"~*OAI-AdsBot" 1;`) {
-		t.Error("stale address data: the name is not on the plain UA list, and nothing passes the crawler")
+		t.Error("stale address data: the name is not on the plain UA list")
 	}
-	if strings.Contains(runtime, g.Prefixes()[0]) {
-		t.Error("stale address data: the list was derived all the same")
+	for _, pfx := range g.Prefixes() {
+		if !strings.Contains("\n"+runtime, "\n"+pfx+"\n") {
+			t.Errorf("stale address data: the run-time bypass list lost %s, with the name still off the list nginx has loaded", pfx)
+		}
+		if !strings.Contains(block(t, conf, bypassGeo), "    "+pfx+" 1;") {
+			t.Errorf("stale address data: the static bypass geo lost %s", pfx)
+		}
+	}
+	n.BypassIPEnabledPresets = append([]string(nil), saved...)
+	if !NewChallengeBypassMatcher(n).Match(inside) {
+		t.Errorf("stale address data: the daemon no longer counts %s as bypassed, and nginx does", inside)
+	}
+	for _, ua := range []string{documented, seen} {
+		if RangeVerifiedUAMatch(n, ua) {
+			t.Errorf("stale address data: %q is still a name checked by address", ua)
+		}
 	}
 }
 

@@ -18,13 +18,16 @@
 //
 // Guardrails, in order of importance:
 //
-//   - Freshness: the derivation refuses to act on stale address data
-//     (AutoBypassMaxSnapshotAge).  Flipping a vendor from name-pass to
-//     address-verification with an outdated range list would challenge the
-//     genuine crawler -- the one accident this whole subsystem exists to
-//     prevent.  A host that cannot sync keeps its build-time snapshot, whose
-//     vintage snapshot-meta.json records; when that ages out the derivation
-//     stops and doctor says why.
+//   - Freshness: a name is held to the addresses only while the address
+//     data is fresh (AutoBypassMaxSnapshotAge).  Judging a sender by an
+//     outdated range list would challenge the genuine crawler that arrives
+//     from a range its vendor has added since -- the one accident this whole
+//     subsystem exists to prevent.  A host that cannot sync keeps its
+//     build-time snapshot, whose vintage snapshot-meta.json records; when
+//     that ages out the names pass as names again and doctor says why.  The
+//     derived presets' addresses keep passing all the while: withdrawing
+//     them with the check is what challenged the genuine crawler
+//     (AutoBypassPresetIDs).
 //   - Blocked vendors stay blocked: intent is read from the UA resolution
 //     inputs (group mode + per-pattern disable), so a vendor the operator
 //     challenges (group black / pattern disabled) is never granted an address
@@ -49,10 +52,10 @@ import (
 )
 
 // AutoBypassMaxSnapshotAge: the staleness ceiling past which the derivation
-// stops enabling presets.  30 days holds the observed vendor cadence with
-// room (OpenAI shipped 76 new ChatGPT-User prefixes in one August update;
-// an install whose data is a month old must not be the one deciding that a
-// crawler outside its list is an impostor).
+// stops holding names to the presets it derived.  30 days holds the observed
+// vendor cadence with room (OpenAI shipped 76 new ChatGPT-User prefixes in
+// one August update; an install whose data is a month old must not be the
+// one deciding that a crawler outside its list is an impostor).
 const AutoBypassMaxSnapshotAge = 30 * 24 * time.Hour
 
 // patternCategory: upstream crawler pattern -> primary rescue category, built
@@ -166,8 +169,8 @@ func SnapshotDataAt() time.Time {
 	return best
 }
 
-// snapshotFreshEnough is the derivation's freshness gate, split out so tests
-// can pin the boundary.
+// snapshotFreshEnough is the freshness gate on holding a name to addresses,
+// split out so tests can pin the boundary.
 func snapshotFreshEnough(dataAt, now time.Time) bool {
 	if dataAt.IsZero() {
 		return false
@@ -175,29 +178,45 @@ func snapshotFreshEnough(dataAt, now time.Time) bool {
 	return now.Sub(dataAt) <= AutoBypassMaxSnapshotAge
 }
 
-// AutoBypassPresetIDs returns the presets the auto-from-UA rule enables for
-// this config, mapped to the UA patterns that justify each one (the UI and
-// doctor name them).  Empty when the feature is off, the snapshot is stale,
-// or no vendor qualifies.
 // snapshotDataAtFn is a test seam: derivation tests pin the data vintage
 // instead of inheriting the embed's real age (which would make the suite
 // start failing by itself 30 days after every embed refresh).
 var snapshotDataAtFn = SnapshotDataAt
 
+// AutoBypassPresetIDs returns the presets the auto-from-UA rule derives for
+// this config, mapped to the UA patterns that justify each one (the UI and
+// doctor name them).  Empty when the feature is off, when no vendor
+// qualifies, or when the address data carries no date at all -- no release
+// ships such data; the test suites pin it to keep the rule out of tests of
+// other things.
+//
+// The age of dated data is not asked here.  A derived preset's addresses
+// pass for as long as the vendor's names do (EffectiveBypassIPPresets); what
+// stale data takes away is the other half, holding those names to the
+// addresses (rangeVerifyingPresets, AutoBypassSuspended).  The halves reach
+// nginx by different roads: the module reads the address list at run time,
+// while the names are in the configuration nginx loads.  When the rule
+// withdrew both at the ceiling, the addresses went with the render and the
+// names came back only with the next reload, and the vendor's own crawler
+// was challenged in between -- by the rule written to keep it from being
+// challenged.  With the addresses kept, neither order of the two can
+// challenge it: before the reload its addresses pass, after it its name
+// does as well.
 func AutoBypassPresetIDs(n settings.Nginx) map[string][]string {
 	if !n.BypassIPAutoFromUAEnabled() {
 		return nil
 	}
-	if !snapshotFreshEnough(snapshotDataAtFn(), time.Now()) {
+	if snapshotDataAtFn().IsZero() {
 		return nil
 	}
 	return autoBypassPresetIDsUngated(n)
 }
 
 // AutoBypassSuspended reports whether the derivation is switched on and has
-// vendors it WOULD enable, but is standing down because the address data is
-// past the staleness ceiling.  Doctor surfaces this: the operator believes
-// name-to-address verification is on, and silence would hide that it is not.
+// vendors whose names it WOULD hold to their addresses, but is standing down
+// because the address data is past the staleness ceiling.  Doctor and the
+// settings page surface this: the operator believes name-to-address
+// verification is on, and silence would hide that it is not.
 func AutoBypassSuspended(n settings.Nginx) (ids []string, dataAt time.Time, suspended bool) {
 	if !n.BypassIPAutoFromUAEnabled() {
 		return nil, time.Time{}, false
@@ -217,8 +236,9 @@ func AutoBypassSuspended(n settings.Nginx) (ids []string, dataAt time.Time, susp
 	return ids, dataAt, true
 }
 
-// autoBypassPresetIDsUngated is the intent resolution alone (no freshness
-// gate); AutoBypassPresetIDs and AutoBypassSuspended share it.
+// autoBypassPresetIDsUngated is the intent resolution alone (neither the
+// switch nor the data's date asked); AutoBypassPresetIDs and
+// AutoBypassSuspended share it.
 func autoBypassPresetIDsUngated(n settings.Nginx) map[string][]string {
 	explicit := map[string]bool{}
 	for _, id := range n.BypassIPEnabledPresets {
@@ -305,10 +325,12 @@ func AutoBypassCandidateIDs() map[string]bool {
 	return out
 }
 
-// EffectiveBypassIPPresets is the preset list every consumer enforces: the
-// operator's explicit list plus the auto-derived ones.  Explicit order is
-// preserved (it is the saved order); derived IDs follow, sorted, so renders
-// stay byte-stable across runs.
+// EffectiveBypassIPPresets is the preset list whose addresses pass, the one
+// every consumer of the address list enforces: the operator's explicit list
+// plus the auto-derived ones.  Explicit order is preserved (it is the saved
+// order); derived IDs follow, sorted, so renders stay byte-stable across
+// runs.  Whether a name is also held to these addresses is a narrower
+// question (rangeVerifyingPresets).
 func EffectiveBypassIPPresets(n settings.Nginx) []string {
 	auto := AutoBypassPresetIDs(n)
 	if len(auto) == 0 {
@@ -322,4 +344,16 @@ func EffectiveBypassIPPresets(n settings.Nginx) []string {
 	}
 	sort.Strings(ids)
 	return append(out, ids...)
+}
+
+// rangeVerifyingPresets is the preset list a name is held to
+// (RangePresetsActive): the operator's own, and the derived ones while the
+// address data is fresh enough to judge a sender by.  Past the ceiling a
+// derived preset still passes its addresses and no longer vouches for who
+// may carry the name.
+func rangeVerifyingPresets(n settings.Nginx) []string {
+	if snapshotFreshEnough(snapshotDataAtFn(), time.Now()) {
+		return EffectiveBypassIPPresets(n)
+	}
+	return n.BypassIPEnabledPresets
 }

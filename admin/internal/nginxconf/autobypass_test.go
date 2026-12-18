@@ -116,7 +116,12 @@ func TestAutoBypassExplicitAndExcluded(t *testing.T) {
 	}
 }
 
-// The kill switch and the freshness gate both stop the derivation cold.
+// The kill switch stops the derivation cold.  Address data past the ceiling
+// stops half of it: the names are no longer held to the addresses, and the
+// addresses stay.  nginx takes the two at different moments -- the module
+// reads the address list as it changes, the names arrive with the next
+// reload -- so a ceiling that withdrew the addresses as well left the
+// vendor's own crawler with neither pass until that reload.
 func TestAutoBypassGates(t *testing.T) {
 	off := false
 	n := nginxWithSearchBots(settings.SearchBotsConfig{})
@@ -127,13 +132,38 @@ func TestAutoBypassGates(t *testing.T) {
 	}
 
 	n2 := nginxWithSearchBots(settings.SearchBotsConfig{})
+	pinFreshSnapshot(t, time.Hour)
+	fresh := EffectiveBypassIPPresets(n2)
+	if len(fresh) == 0 || !RangeVerifiedUA(n2)[`[cC]laude[bB]ot`] {
+		t.Fatalf("fresh data: nothing derived, or the name is not held to it (presets=%v)", fresh)
+	}
+
 	pinFreshSnapshot(t, AutoBypassMaxSnapshotAge+time.Hour)
-	if auto := AutoBypassPresetIDs(n2); len(auto) != 0 {
-		t.Fatalf("stale snapshot but derived: %v", auto)
+	if got := EffectiveBypassIPPresets(n2); strings.Join(got, ",") != strings.Join(fresh, ",") {
+		t.Fatalf("data past the ceiling changed whose addresses pass:\n got %v\nwant %v", got, fresh)
+	}
+	if held := RangeVerifiedUA(n2); len(held) != 0 {
+		t.Fatalf("data past the ceiling still holds names to it: %v", held)
 	}
 	ids, _, suspended := AutoBypassSuspended(n2)
-	if !suspended || len(ids) == 0 {
-		t.Fatalf("stale snapshot not reported as suspended (ids=%v suspended=%v)", ids, suspended)
+	if !suspended || len(ids) != len(fresh) {
+		t.Fatalf("data past the ceiling not reported as suspended for every derived preset (ids=%v suspended=%v)", ids, suspended)
+	}
+
+	// An explicit preset is the operator's own decision: its names stay held
+	// to it whatever the data's age, and the derived ones beside it do not.
+	n3 := nginxWithSearchBots(settings.SearchBotsConfig{})
+	n3.BypassIPEnabledPresets = []string{"claude"}
+	held := RangeVerifiedUA(n3)
+	if !held[`[cC]laude[bB]ot`] || held[`GPTBot`] {
+		t.Fatalf("data past the ceiling: held = %v, want the explicit preset's names and no derived one's", held)
+	}
+
+	// Data with no date at all derives nothing.
+	restore := SetSnapshotDataAtForTests(func() time.Time { return time.Time{} })
+	defer restore()
+	if auto := AutoBypassPresetIDs(n2); len(auto) != 0 {
+		t.Fatalf("undated data but derived: %v", auto)
 	}
 }
 
