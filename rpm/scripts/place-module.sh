@@ -1074,12 +1074,11 @@ conf $2"
 # unmask_error <nginx -t output>: 0 when the failure is about OUR OWN wiring
 # artifacts: the module itself (ngx_http_unmask...), our autoload/symlink confs
 # (00-unmask*, 50-mod-unmask) and the render output (/var/lib/unmask/nginx/).
-# A bare "unmask" match is too broad: an OPERATOR conf that includes a shipped
-# forward-auth snippet (/etc/unmask/forward-auth/server.inc, per the web-nginx
-# install instructions) mentions an unmask path too -- and when that file is
-# transiently absent (mid-transaction on a reinstall: this runs from the plugin
-# postinstall BEFORE web-nginx lays its files down), the broad match stripped a
-# perfectly healthy native module.  Stripping can never fix those errors anyway
+# A bare "unmask" match is too broad: an OPERATOR conf that includes the
+# forward-auth snippet (/etc/unmask/forward-auth/server.inc, which web-nginx
+# shipped until 0.1.62) mentions an unmask path too -- and when that file is
+# absent (mid-transaction on a reinstall, or for good since 0.1.63 stopped
+# shipping it), the broad match stripped a perfectly healthy native module.  Stripping can never fix those errors anyway
 # (we don't touch operator vhosts), so leave them to the operator / the rest of
 # the transaction.
 unmask_error() {

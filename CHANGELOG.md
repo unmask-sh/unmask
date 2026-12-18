@@ -14,6 +14,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+
+- (2026-12-19) **forward-auth's files are gone from the packages.**  0.1.62 removed forward-auth; this release drops its files: the includes in `/etc/unmask/forward-auth/`, the snippets in `/usr/share/unmask/snippets/`, and `unmask-web-apache`, which the `unmask` package takes off the host (on Alpine, `apk del unmask-web-apache` first).  An nginx still including the files no longer loads its configuration, and an Apache site still naming the hook answers 500: `unmask doctor` names the files, UPGRADING the steps.
+
 ### Fixed
 
 - (2026-12-19) **A removed setting is reported once.**  A config that still carried a key a release removed, such as `window_sec` from forward-auth or `challenge_targets.all`, logged it twice at startup: once by the line that says what the key did and why its loss changes nothing, and once more as an unknown key, "ignored, defaults used".  The second line is gone; a misspelt key still gets it.

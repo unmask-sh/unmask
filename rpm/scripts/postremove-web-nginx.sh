@@ -317,7 +317,8 @@ if [ "$do_report" = 1 ]; then
     # the data-is-kept rule leaves on disk -- but the upstream and the maps
     # they name were in the links removed above, so nginx stops at them.
     #
-    # The forward-auth snippets are this package's, and always named.  The
+    # The forward-auth snippets -- this package's until 0.1.62, and still on
+    # disk where dpkg kept them -- are always named.  The
     # module's server.inc / protect.inc are named by whichever package takes
     # http.inc out of nginx: this one when the link was still there, and
     # unmask-plugin-nginx when it went first (its preremove removes the link

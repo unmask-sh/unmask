@@ -243,8 +243,8 @@ if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [
         # The admin listens on localhost:9477.  External access is intended
         # to go through a web server at https://host/unmask/admin/setup/.
         # That's why the user is expected to install `unmask-web-nginx` next.
-        # unmask-web-apache, offered here until 0.1.61, is forward-auth,
-        # which 0.1.62 removed.
+        # unmask-web-apache, offered here until 0.1.61, was forward-auth for
+        # Apache: 0.1.62 removed forward-auth, and 0.1.63 the package.
         host=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo your-host)
         echo ""
         echo "================================================================"

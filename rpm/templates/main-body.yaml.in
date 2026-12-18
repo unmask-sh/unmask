@@ -1,9 +1,8 @@
 # main-body.yaml.in — package-specific body for `unmask` (= the main package).
 #
 # Prepend common.yaml.in + signing.yaml.in via the Makefile before handing to
-# nfpm.  The result is a complete yml describing the admin binary, the bundled
-# integration snippets for every supported HTTP server, init scripts and the
-# per-format preinstall overrides.
+# nfpm.  The result is a complete yml describing the admin binary, init
+# scripts and the per-format preinstall overrides.
 #
 # multi-arch build:
 #   UNMASK_ARCH=amd64 UNMASK_VERSION=0.1.0 make package-main
@@ -15,30 +14,12 @@ description: |
   and verification, nginx configuration rendering, ban list, statistics.
   Install it with unmask-plugin-nginx (the nginx dynamic module, where the
   JA4 fingerprint comes from) and unmask-web-nginx (the nginx snippets);
-  that is the recommended setup.  The forward-auth snippets bundled under
-  /usr/share/unmask/snippets/ (nginx auth_request, Apache mod_lua) are kept
-  only for configurations that still name them: forward-auth was removed in
-  unmask 0.1.62, every request through them is let through unchecked, and a
-  later release removes them.
+  that is the recommended setup.
 
 contents:
   # admin server
   - src: ../dist/unmask-linux-${UNMASK_ARCH}
     dst: /usr/sbin/unmask
-    file_info:
-      mode: 0755
-
-  # forward-auth mode snippets (= one per HTTP server).  forward-auth was
-  # removed in 0.1.62; these stay until the release that drops
-  # unmask-web-apache, whose /etc symlinks point at two of them.
-  - src: ../snippets/nginx-forward-auth.conf
-    dst: /usr/share/unmask/snippets/nginx-forward-auth.conf
-  - src: ../snippets/apache-forward-auth.conf
-    dst: /usr/share/unmask/snippets/apache-forward-auth.conf
-  - src: ../snippets/apache-unmask.lua
-    dst: /usr/share/unmask/snippets/apache-unmask.lua
-  - src: ../snippets/apache-unmask-auth.sh
-    dst: /usr/share/unmask/snippets/apache-unmask-auth.sh
     file_info:
       mode: 0755
 
@@ -160,8 +141,32 @@ scripts:
 # - apk: busybox addgroup/adduser.  shadow-utils is absent on alpine, so the
 #        top-level useradd/groupadd would fail.  That would skip post-install
 #        and leave /etc/init.d/unmask without a symlink.
+#
+# unmask-web-apache was forward-auth for Apache, removed in 0.1.62; 0.1.62
+# still built it with the same files so that its exact `unmask` pin would
+# not stop an upgrade.  This package now takes it off the host: rpm through
+# Obsoletes (nfpm's replaces), which dnf and yum act on in the upgrade
+# itself, and Debian through Breaks with Replaces, which `apt full-upgrade`
+# or `apt install unmask` acts on (`apt upgrade` holds the set back, as it
+# does for any upgrade that removes a package).  Both are unversioned: the
+# 0.1.63 testing builds shipped it too.  apk has neither, and refuses the
+# upgrade while the package is installed: an Alpine host runs `apk del
+# unmask-web-apache` first (UPGRADING.md), which leaves the
+# /etc/apache2/unmask.lua link behind, pointing at nothing.
+# What goes with it: the conf that proxied /unmask/ through httpd, and the
+# /etc/httpd/unmask.lua (or /etc/apache2/unmask.lua) link that a
+# LuaHookAccessChecker line names -- a line left behind fails each request
+# of its vhost, which `unmask doctor` reports as an error.
 overrides:
+  rpm:
+    replaces:
+      - unmask-web-apache
   deb:
+    replaces:
+      - unmask-web-apache
+    deb:
+      breaks:
+        - unmask-web-apache
     scripts:
       preinstall: ./scripts/preinstall-main-deb.sh
   apk:

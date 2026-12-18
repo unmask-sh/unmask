@@ -316,12 +316,13 @@ rm -rf "$T"
 
 # --- the files of nginx's configuration that still use forward-auth --------------
 # forward-auth was removed in 0.1.62: the daemon lets every request through a
-# configuration that still hands it its requests, and the include files stay,
-# unchanged, so that such a configuration loads.  Every install and upgrade
-# names the files nginx reads that use it -- an include of the files under
-# /etc/unmask/forward-auth/, or an auth_request of the snippet's own -- and
-# nothing else: not a comment, not a file nginx does not read, not the two
-# packaged files themselves.
+# configuration that still hands it its requests.  0.1.63 stopped shipping the
+# include files, so such a configuration stops loading once the upgrade has
+# removed them.  Every install and upgrade names the files nginx reads that use
+# it -- an include of the files under /etc/unmask/forward-auth/, or an
+# auth_request of the snippet's own -- and nothing else: not a comment, not a
+# file nginx does not read, not the two packaged files themselves, which dpkg
+# keeps until a purge (stand-ins below).
 fa_named() { # the paths the warning lists, without $T
     sed -n '/WARNING -- forward-auth was removed/,/^  [^ ]/p' "$T/out" | sed -n 's/^    //p' |
         sed "s|$T||g" | tr '\n' ' ' | sed 's/ $//'
@@ -329,7 +330,8 @@ fa_named() { # the paths the warning lists, without $T
 new_root Permissive "" 252
 N="$T/etc/nginx"
 mkdir -p "$T/etc/unmask/forward-auth" "$N/sites" "$N/sites-available"
-cp "$DIR/../conf/forward-auth/server.inc" "$DIR/../conf/forward-auth/protect.inc" "$T/etc/unmask/forward-auth/"
+echo "location = /_unmask/check { internal; proxy_pass http://unmask_daemon/unmask/api/check; }" > "$T/etc/unmask/forward-auth/server.inc"
+echo "auth_request /_unmask/check;" > "$T/etc/unmask/forward-auth/protect.inc"
 { echo "events { }"; echo "http {"
   echo "    include $N/conf.d/*.conf;"
   echo "    include sites/*.conf;"                  # relative: read against nginx.conf's directory
@@ -355,9 +357,9 @@ check "forward-auth: the script ends well" 0 "$rc"
 check "forward-auth: the warning, once" 1 "$(grep -c 'unmask-web-nginx: WARNING -- forward-auth was removed in unmask 0.1.62' "$T/out")"
 check "forward-auth: named, what nginx reads that uses it -- and nothing else" \
       "/etc/nginx/conf.d/fa.conf /etc/nginx/sites/snippet.conf" "$(fa_named)"
-fa_said() { sed -n '/WARNING -- forward-auth/,/will not load/p' "$T/out" | grep -c -e "$1"; }
-check "forward-auth: it says what that means and where to go" "1 1" \
-      "$(fa_said 'now let through unchecked') $(fa_said 'https://unmask.sh/install/')"
+fa_said() { sed -n '/WARNING -- forward-auth/,/UPGRADING.md has/p' "$T/out" | grep -c -e "$1"; }
+check "forward-auth: it says what that means and where to go" "1 1 1" \
+      "$(fa_said 'let through unchecked') $(fa_said 'https://unmask.sh/install/') $(fa_said 'nginx -t fails')"
 check "forward-auth: before the setup banner, which still follows" "1 1" \
       "$(grep -c 'WARNING -- forward-auth' "$T/out") $(sed -n '/WARNING -- forward-auth/,$p' "$T/out" | grep -c 'unmask — initial setup')"
 # A file or nginx.conf it cannot read: no error, no word, and the script ends

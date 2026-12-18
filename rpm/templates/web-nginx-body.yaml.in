@@ -8,21 +8,18 @@
 #
 # What it wires is for the native module (= JA4 capture + .so module):
 # install unmask-plugin-nginx beside this package, and its postinstall places
-# the `load_module` line.  forward-auth was removed in 0.1.62: the daemon
-# answers its check with a pass for every request.  Its two include files are
-# still shipped, unchanged, so that an nginx that includes them keeps loading
-# its configuration; the postinstall names the files of nginx's configuration
-# that still use them, and a later release removes them.
+# the `load_module` line.  forward-auth was removed in 0.1.62, and its two
+# include files (/etc/unmask/forward-auth/{server,protect}.inc) left this
+# package in 0.1.63: rpm and apk delete them in the upgrade (an edited one
+# stays, as .rpmsave on rpm and in place on apk), and dpkg keeps them as
+# obsolete conffiles until a purge.  The postinstall names the files of
+# nginx's configuration that still include them.
 
 description: |
   nginx web integration for unmask (conf.d snippets).
   Wires nginx to the daemon: the upstream, and the includes that carry the
   /unmask/ locations (admin UI, setup wizard, challenge page) for the
-  native module (install unmask-plugin-nginx).  The forward-auth include
-  files under /etc/unmask/forward-auth/ are kept only so that an nginx that
-  still includes them loads its configuration: forward-auth was removed in
-  unmask 0.1.62, every request through them is let through unchecked, and a
-  later release removes them.
+  native module (install unmask-plugin-nginx).
   After install, add the server.inc include to your server block, reload
   nginx and open https://your-host/unmask/admin/setup/.
 
@@ -35,20 +32,6 @@ suggests:
   - nginx
 
 contents:
-  # forward-auth mode (removed in 0.1.62; these two stay byte for byte until
-  # the release that drops them, see the head of this file): server-scope
-  # snippet (= the /unmask/* location set)
-  - src: ./conf/forward-auth/server.inc
-    dst: /etc/unmask/forward-auth/server.inc
-    type: config|noreplace
-    file_info:
-      mode: 0644
-  # forward-auth mode: location-scope protection trigger (= nginx auth_request directive)
-  - src: ./conf/forward-auth/protect.inc
-    dst: /etc/unmask/forward-auth/protect.inc
-    type: config|noreplace
-    file_info:
-      mode: 0644
   # The nginx reload timer -- OPT-IN.  unmask never reloads a running nginx on
   # its own; an operator who wants the reload automated runs
   # `systemctl enable --now unmask-nginx-reload.timer`.  Shipped disabled and

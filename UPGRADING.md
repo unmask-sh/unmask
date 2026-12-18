@@ -47,6 +47,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
+| **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
 | **0.1.60** | Restart | -- | 1 new, optional | 0054, 0055 (MariaDB) |
@@ -62,6 +63,30 @@ render.
 | **0.1.50** | Reload | -- | -- | -- |
 
 ## Details
+
+### 0.1.63
+
+- **forward-auth's files are gone from the packages.**  0.1.62 removed
+  forward-auth; this release stops shipping what it was wired with.  Take
+  the forward-auth lines out first, as the 0.1.62 section says: `unmask
+  doctor` reports any it still finds, as an error.
+  - `unmask-web-nginx` no longer carries `/etc/unmask/forward-auth/server.inc`
+    and `protect.inc`.  rpm and apk delete them in the upgrade (an edited one
+    stays: as `.rpmsave` with rpm, in place with apk); dpkg keeps them until
+    the package is purged.  An nginx that still includes a deleted one goes
+    on running, but fails `nginx -t`, and so its next reload or restart.  The
+    package output names the files that include them.
+  - `unmask-web-apache` is no longer built, and the `unmask` package takes it
+    off: dnf and yum in the upgrade itself; apt with `apt full-upgrade` or
+    `apt install unmask`, as `apt upgrade` holds the unmask packages back;
+    apk refuses the upgrade while it is installed, so run `apk del
+    unmask-web-apache` first.  Its conf that served `/unmask/` through httpd
+    goes with it, and so does the `/etc/httpd/unmask.lua` link
+    (`/etc/apache2/unmask.lua` on Debian; on Alpine the link stays, pointing
+    at nothing).  Apache answers 500 to every request of a site whose
+    `LuaHookAccessChecker` line still names it.
+  - The forward-auth snippets in `/usr/share/unmask/snippets/` are gone from
+    the `unmask` package.
 
 ### 0.1.62
 

@@ -258,14 +258,13 @@ command -v nginx >/dev/null 2>&1 || HAVE_NGINX=0
 # what an earlier run wired is taken out again, and the last lines say why.
 NGINX_LACKS=$(nginx_missing)
 
-# upstream auto-load.  Forward-auth mode's server.inc does `proxy_pass
-# http://unmask_daemon;`, so that upstream must exist in http {} scope.  Native
-# mode defines its own `upstream unmask` inside the rendered http.inc; for
-# forward-auth (no plugin, no http.inc) `unmask render-nginx` renders
-# `upstream unmask_daemon` to /var/lib/unmask/nginx/upstream.conf and tracks
-# server.bind / port there.  Write a default-port block here too so the upstream
-# resolves before the first render (install order / pre-setup); render overwrites
-# it on the first settings save.
+# upstream auto-load.  server.inc does `proxy_pass http://unmask_daemon;`, so
+# that upstream must exist in http {} scope, and http.inc carries none:
+# `unmask render-nginx` renders `upstream unmask_daemon` to
+# /var/lib/unmask/nginx/upstream.conf and tracks server.bind / port there.
+# Write a default-port block here too so the upstream resolves before the first
+# render (install order / pre-setup); render overwrites it on the first
+# settings save.
 # put_own <file>: make <file> what stdin holds, a regular file of mode 0644.
 #
 # Written to a new file beside it and renamed over the name, never written
@@ -339,13 +338,14 @@ elif [ -L "$UPSTREAM_LINK" ] || [ ! -e "$UPSTREAM_LINK" ]; then
     echo "unmask-web-nginx: symlinked $UPSTREAM_LINK -> $UPSTREAM_SRC"
 fi
 
-# forward-auth LB-trust gate.  forward-auth/server.inc forwards X-Client-JA4 =
-# $unmask_fa_ja4, which `unmask render-nginx` fills from nginx.trusted_lb_presets
-# (the JA4 is honored only from a trusted LB source IP).  Lay down a no-op
-# default (always "") so the variable resolves and `nginx -t` passes before the
-# first render; render overwrites it on the first settings save.  Wired in BOTH
-# modes -- it is plugin-var-free, and a hybrid native+forward-auth vhost needs it
-# too.
+# forward-auth LB-trust gate.  It defines $unmask_fa_ja4, which `unmask
+# render-nginx` fills from nginx.trusted_lb_presets (the JA4 honoured only from
+# a trusted LB source IP), for the forward-auth server.inc that 0.1.63 stopped
+# shipping.  It is still rendered and linked: the gateway image's nginx.conf
+# includes it, and so may a configuration that lists its includes by name.
+# Lay down a no-op default (always "") so the variable resolves and `nginx -t`
+# passes before the first render; render overwrites it on the first settings
+# save.  It is plugin-var-free, so it loads with or without the module.
 #
 # Load-order note: this file carries `geo`/`map` blocks, and nginx pins
 # map_hash_bucket_size the moment it parses the FIRST map/geo block -- after which
@@ -590,18 +590,22 @@ fi
 
 # forward-auth was removed in 0.1.62: the daemon answers its check with a pass
 # for every request, so a server that still hands its requests to it is served
-# unprotected.  This package keeps its two include files, unchanged, so that
-# such a configuration still loads; a later release removes them.  Every
-# install and upgrade that finds forward-auth in nginx's configuration names
-# the files -- this output is where an operator who did not read the upgrade
-# notes meets the removal -- and says nothing when it finds none.
+# unprotected.  0.1.63 stopped shipping its two include files: rpm and apk
+# delete them in the upgrade, after this script has run (an edited one stays,
+# as .rpmsave on rpm and in place on apk), and dpkg keeps them as obsolete
+# conffiles until a purge.  Where they are gone, a configuration that includes them no longer
+# loads: the running nginx goes on, and its next reload or restart fails.
+# Every install and upgrade that finds forward-auth in nginx's configuration
+# names the files -- this output is where an operator who did not read the
+# upgrade notes meets the removal -- and says nothing when it finds none.
 #
 # forward_auth_files: the files nginx reads (nginx_conf_files) with a line,
 # comments aside, that includes a file under /etc/unmask/forward-auth/, or that
-# is an `auth_request /_unmask/check;` of its own (a copy of the snippet in
-# /usr/share/unmask/snippets/).  One path per line.  The two packaged files are
-# not named: the line to change is the one that includes them.  Every step ends
-# well (`|| :`), so the scan cannot stop the script, even under `sh -e`.
+# is an `auth_request /_unmask/check;` of its own (a copy of the snippet that
+# /usr/share/unmask/snippets/ held until 0.1.62).  One path per line.  The two
+# files this package shipped until 0.1.62 are not named: the line to change is
+# the one that includes them.  Every step ends well (`|| :`), so the scan
+# cannot stop the script, even under `sh -e`.
 forward_auth_files() {
     _fa_files=$(nginx_conf_files | sort -u | grep -v -e '^/etc/unmask/forward-auth/' -e '^/var/lib/unmask/' || :)
     [ -n "$_fa_files" ] || return 0
@@ -618,11 +622,12 @@ if [ -n "$FA_FILES" ]; then
     echo ""
     echo "unmask-web-nginx: WARNING -- forward-auth was removed in unmask 0.1.62, and nginx still uses it in:"
     printf '%s\n' "$FA_FILES" | sed 's/^/    /'
-    echo "  Every request it checked is now let through unchecked: no challenge, no ban, no rate limit."
-    echo "  -> move to the nginx module or the gateway container (https://unmask.sh/install/), take the"
-    echo "     forward-auth lines out of the files above, then nginx -t and restart nginx."
-    echo "     UPGRADING.md has the steps.  A later release removes /etc/unmask/forward-auth/, and nginx"
-    echo "     will not load a configuration that still includes it."
+    echo "  Every request it checked has been let through unchecked since 0.1.62.  This package no longer"
+    echo "  ships /etc/unmask/forward-auth/: once the upgrade has removed it (dpkg keeps it until a purge),"
+    echo "  nginx -t fails on the files above, and so does the next reload or restart of nginx."
+    echo "  -> take the forward-auth lines out of the files above, move to the nginx module or the gateway"
+    echo "     container (https://unmask.sh/install/), then nginx -t and restart nginx.  UPGRADING.md has"
+    echo "     the steps."
 fi
 
 # setup wizard URL + token hint (= the main package creates .setup-token on first install).

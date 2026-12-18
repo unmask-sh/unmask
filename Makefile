@@ -119,7 +119,7 @@ SOURCE_DATE_EPOCH := $(shell git log -1 --pretty=%ct 2>/dev/null || echo 0)
 endif
 export SOURCE_DATE_EPOCH
 
-.PHONY: build build-all build-admin build-module build-module-multi build-module-multi-openssl11 build-module-multi-openssl10 build-module-multi-glibc212 build-module-multi-all build-demo package package-all package-rpm package-deb package-apk package-plugin-nginx package-plugin-nginx-rpm package-plugin-nginx-deb package-plugin-nginx-apk package-plugin-nginx-fat package-web-nginx package-web-apache release docker docker-buildx test e2e e2e-demo e2e-docker e2e-docker-down e2e-docker-socket e2e-docker-mariadb e2e-lifecycle distro-check vet fmt clean release-clean help repo repo-apk
+.PHONY: build build-all build-admin build-module build-module-multi build-module-multi-openssl11 build-module-multi-openssl10 build-module-multi-glibc212 build-module-multi-all build-demo package package-all package-rpm package-deb package-apk package-plugin-nginx package-plugin-nginx-rpm package-plugin-nginx-deb package-plugin-nginx-apk package-plugin-nginx-fat package-web-nginx release docker docker-buildx test e2e e2e-demo e2e-docker e2e-docker-down e2e-docker-socket e2e-docker-mariadb e2e-lifecycle distro-check vet fmt clean release-clean help repo repo-apk
 
 help:
 	@printf "unmask Makefile targets:\n\n"
@@ -637,7 +637,7 @@ NFPM_TPL = rpm/templates
 
 # _nfpm_yaml — assemble one yml from the templates.
 #   $(1) kind            (= main / plugin-nginx / plugin-nginx-fat / release /
-#                          web-nginx / web-apache)
+#                          web-nginx)
 #   $(2) PACKAGE_NAME    (= unmask / unmask-plugin-nginx / unmask-release / ...)
 #   $(3) PACKAGE_ARCH    (= $(GOARCH) for binaries, "all" for unmask-release)
 #   $(4) PACKAGE_VENDOR  (= "unmask" for product packages, "unmask project" for release)
@@ -842,12 +842,6 @@ package-web-nginx:
 	$(call _nfpm_web,nginx,deb)
 	$(call _nfpm_web,nginx,apk)
 
-## package-web-apache - generate the Apache conf.d snippet as rpm/deb/apk
-package-web-apache:
-	$(call _nfpm_web,apache,rpm)
-	$(call _nfpm_web,apache,deb)
-	$(call _nfpm_web,apache,apk)
-
 ## package-all   - generate rpm/deb/apk for both amd64 and arm64 in one run
 # Note: cross-compiling the nginx module (arm64 host != build host) requires
 # a GCC cross toolchain (aarch64-linux-gnu-gcc).  Without it, only the admin
@@ -933,9 +927,7 @@ release: release-clean
 	# Built per-arch (the contents are identical text, but rpm/deb/apk
 	# resolvers only install arch-matching packages).
 	$(MAKE) package-web-nginx UNMASK_VERSION=$(UNMASK_VERSION) GOARCH=amd64
-	$(MAKE) package-web-apache UNMASK_VERSION=$(UNMASK_VERSION) GOARCH=amd64
 	$(MAKE) package-web-nginx UNMASK_VERSION=$(UNMASK_VERSION) GOARCH=arm64
-	$(MAKE) package-web-apache UNMASK_VERSION=$(UNMASK_VERSION) GOARCH=arm64
 	$(MAKE) package-release UNMASK_VERSION=$(UNMASK_VERSION)
 	# Completeness gate: refuse to call a partial set a release.  Every
 	# package family the docs / repo advertise must exist in dist/ -- and the
@@ -943,7 +935,7 @@ release: release-clean
 	# checksums are emitted.
 	@echo ">>> asserting the full artifact set in $(DIST)/ (family x format x arch)"
 	@cd $(DIST) && fail=0; \
-	for fam in unmask-plugin-nginx unmask-web-nginx unmask-web-apache; do \
+	for fam in unmask-plugin-nginx unmask-web-nginx; do \
 		for spec in x86_64.rpm aarch64.rpm amd64.deb arm64.deb x86_64.apk aarch64.apk; do \
 			ls $$fam*$(UNMASK_VERSION)*$$spec >/dev/null 2>&1 || { echo "!! release set incomplete: no $$fam ($$spec) at $(UNMASK_VERSION) in dist/"; fail=1; }; \
 		done; \

@@ -21,7 +21,7 @@
 #
 # Local release procedure (= after the tag is pushed and this workflow is green):
 #
-#   make package-all       # admin + plugin-nginx-fat + web-{nginx,apache}
+#   make package-all       # admin + plugin-nginx-fat + web-nginx
 #   gh release download v0.X.Y --pattern 'unmask-linux-*' --dir ci-bin
 #   (cd ci-bin && sha256sum unmask-linux-*) | sed 's| ci-bin/| dist/|' | sha256sum -c
 #                          # the local build and the workflow's are the same
@@ -328,7 +328,6 @@ jobs:
             - `unmask` (rpm / deb / apk) — the daemon: binary + service unit + config skeleton
             - `unmask-plugin-nginx` (rpm / deb / apk) — the nginx dynamic module bundle (${{ steps.plugin.outputs.count }} nginx versions, ${{ steps.plugin.outputs.first }} to ${{ steps.plugin.outputs.last }}, each loaded only by exactly that version; OpenSSL 1.0 / 1.1 / 3 builds on x86_64, 1.1 / 3 on arm64)
             - `unmask-web-nginx` (rpm / deb / apk) — the nginx snippets: the daemon's upstream and the includes for the module
-            - `unmask-web-apache` (rpm / deb / apk) — a transitional package: forward-auth was removed in 0.1.62, and a later release drops it
             - `unmask-release` (rpm / deb / apk) — the repository definition and public keys
             - `unmask-linux-{amd64,arm64}` — raw Go binary (= no system integration)
             - `unmask-${{ steps.meta.outputs.version }}.cdx.{json,xml}` — SBOM (CycloneDX)
