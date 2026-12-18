@@ -8,12 +8,14 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// The chain-mode hint in the query (?chm=) used to be honoured on a direct
-// hit of the public challenge route, so a visitor could pick the chain they
-// were served -- never below what the gate requires, but lighter than the
-// posture -- and the chain the serve recorded with it.  It is taken only from
-// a request nginx routed here from another URI.
-func TestChmHintOnlyFromAnInternalRoute(t *testing.T) {
+// The chain-mode hint in the query (?chm=) came from forward-auth's
+// server.inc, which routed a request here with the mode its check had
+// chosen.  It was honoured on a direct hit of the public route before 0.1.54,
+// so a visitor could pick a lighter chain than the posture; then only on a
+// request nginx routed from another URI; and since 0.1.63, which stopped
+// shipping that server.inc, not at all.  A leftover copy that still sends it
+// gets the chain the posture gives.
+func TestChmHintIgnored(t *testing.T) {
 	h := newTestHandler(t)
 	cur := h.snapshotSettings()
 	cur.Server.BasePath = "/unmask"
@@ -31,13 +33,9 @@ func TestChmHintOnlyFromAnInternalRoute(t *testing.T) {
 		h.ServeChallenge(rr, req)
 		return chModeFromChallengeHTML(rr.Body.String())
 	}
-	if got := serve(""); got != settings.RateChallengePoWOnly {
-		t.Errorf("a direct hit with ?chm=captcha_only was served %q, want the posture's pow_only", got)
-	}
-	if got := serve("/unmask/challenge/?chm=captcha_only"); got != settings.RateChallengePoWOnly {
-		t.Errorf("a direct hit through the proxy was served %q, want the posture's pow_only", got)
-	}
-	if got := serve("/account/settings"); got != settings.RateChallengeCaptchaOnly {
-		t.Errorf("a request routed from a page was served %q, want the hint's captcha_only", got)
+	for _, orig := range []string{"", "/unmask/challenge/?chm=captcha_only", "/account/settings"} {
+		if got := serve(orig); got != settings.RateChallengePoWOnly {
+			t.Errorf("?chm=captcha_only (X-Original-URI %q) was served %q, want the posture's pow_only", orig, got)
+		}
 	}
 }

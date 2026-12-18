@@ -1911,8 +1911,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	//      UA-blacklist match) uses challenge_targets.default_action, with a
 	//      fall-back to the rate-limit default so existing installs that
 	//      don't yet have default_action set continue to behave as before.
-	//   3) ?chm= from a wrapper's internal route.
-	//   4) ?_force= debug override (via /unmask/force-pow / -captcha).
+	//   3) ?_force= debug override (via /unmask/force-pow / -captcha).
 	// The over-block breaker's pass-through (over_block_breaker.auto_passthrough,
 	// while tripped): short-circuit the challenge, issue a signed _bv and bounce
 	// the visitor to the original URL without showing PoW / CAPTCHA.  A cookie

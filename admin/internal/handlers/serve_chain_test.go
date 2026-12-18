@@ -112,14 +112,14 @@ func TestServeChainOrder(t *testing.T) {
 			in:      serveChainInputs{forceReason: "protected", ppMode: "captcha"}, want: captcha,
 		},
 		{
-			name:    "?chm= is taken when nginx says the request came from a page",
+			name:    "?chm= (forward-auth's hint, gone with its server.inc in 0.1.63) is not taken, even from a page",
 			target:  "/unmask/challenge/?chm=" + captcha,
 			ua:      chainTestChrome,
 			headers: map[string]string{"X-Original-URI": "/article/1"},
-			in:      serveChainInputs{forceReason: "none"}, want: captcha,
+			in:      serveChainInputs{forceReason: "none"}, want: pow,
 		},
 		{
-			name:   "and ignored on a direct hit, where the query is the visitor's own",
+			name:   "nor on a direct hit, where the query is the visitor's own",
 			target: "/unmask/challenge/?chm=" + captcha,
 			ua:     chainTestChrome,
 			in:     serveChainInputs{forceReason: "none"}, want: pow,

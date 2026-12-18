@@ -39,10 +39,9 @@ type serveChainInputs struct {
 //  4. the stale-browser, header-integrity and UA-TLS tiers, none of which
 //     softens a deny;
 //  5. a custom rule's action (never softening a deny, never a deny itself);
-//  6. ?chm= from a wrapper's internal route;
-//  7. the backstop: a request the gate will ask a CAPTCHA-grade pass of gets
+//  6. the backstop: a request the gate will ask a CAPTCHA-grade pass of gets
 //     a chain that ends in a CAPTCHA;
-//  8. ?_force= on a test route, which wins over all of it.
+//  7. ?_force= on a test route, which wins over all of it.
 //
 // It reads the request and the settings and writes nothing.
 func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
@@ -236,16 +235,6 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// deny ever reaches here anyway).
 	if a := strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")); a != "" && chMode != settings.RateChallengeDeny && settings.IsValidRateChallengeMode(a) && a != settings.RateChallengeDeny {
 		chMode = a
-	}
-	// ?chm=: the chain-mode hint a wrapper's internal route may carry.  It
-	// is taken only when nginx says the request came here from another URI
-	// (X-Original-URI, set by the proxy and not the client's to forge, names
-	// a page rather than this route).  On a direct hit of the public route
-	// the query is the visitor's own: they could not get below what the
-	// gate requires -- the backstop below holds that -- but they could pick
-	// a lighter chain than the posture, and the record's ch_mode with it.
-	if cm := strings.TrimSpace(r.URL.Query().Get("chm")); cm != "" && settings.IsValidRateChallengeMode(cm) && banProbedOrigPath(r, h.basePath()) != "" {
-		chMode = cm
 	}
 	// Never serve a chain that cannot mint what the gate will demand.
 	//
