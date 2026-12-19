@@ -12,7 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.63-rc3] - 2026-12-19 (testing build)
+
+### Since rc2
+
+- The "auto (verification paused)" label rc2 put on the Bypass IPs tab is gone: range data no longer expires.
 
 ### Changed
 
