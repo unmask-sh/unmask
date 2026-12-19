@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,8 +55,9 @@ func TestDoctorNamesFreshFilesFromAnOldDocument(t *testing.T) {
 	off := false
 	var s settings.Settings
 	s.Nginx.BypassIPEnabledPresets = []string{"google-common", "google-special", "google-user-triggered"}
-	// The presets are named above; what the auto-from-UA rule would add
-	// depends on how old the built-in snapshot is on the day the test runs.
+	// The presets are named above, and the counts below are theirs: the
+	// auto-from-UA rule would add the presets it derives to them
+	// (TestDoctorOldRangesCountWhatTheRuleDerived).
 	s.Nginx.BypassIPAutoFromUA = &off
 	if len(nginxconf.RangeVerifiedUA(s.Nginx)) == 0 {
 		t.Fatal("no crawler UA pattern is range-verified under these settings: the check would say nothing")
@@ -159,5 +161,43 @@ func TestDoctorNamesFreshFilesFromAnOldDocument(t *testing.T) {
 	checkCrawlerRanges(quiet, dir, later, func(string, string) { lines++ }, func(string, string) { lines++ })
 	if lines != 0 {
 		t.Errorf("with range verification off the check gave %d lines", lines)
+	}
+}
+
+// Old range data stays in use, and the warning about it is what an operator
+// has to go by: it counts the names the auto-from-UA rule holds to their
+// vendor's ranges, and says what the age costs.  Until 0.1.63 the rule stood
+// down past 30 days, so those names left the count at the age the warning
+// starts at.
+func TestDoctorOldRangesCountWhatTheRuleDerived(t *testing.T) {
+	dir := t.TempDir()
+	nginxconf.SetOverrideDir(dir)
+	t.Cleanup(func() { nginxconf.SetOverrideDir(""); nginxconf.Reload() })
+	nginxconf.Reload()
+	t.Cleanup(nginxconf.SetSnapshotDataAtForTests(func() time.Time { return time.Now().Add(-60 * 24 * time.Hour) }))
+
+	// No preset of the operator's own: every held name is one the rule
+	// derived a preset for.
+	var s settings.Settings
+	s.Nginx.SyncDisabled = true
+	held := nginxconf.RangeVerifiedUA(s.Nginx)
+	if len(held) == 0 {
+		t.Fatal("address data sixty days old: no name is held to a derived preset")
+	}
+	relying := len(held) + len(nginxconf.RangeGatesConfigured(s.Nginx))
+
+	var oks, warns []string
+	checkCrawlerRanges(s, dir, time.Now().Add(60*24*time.Hour),
+		func(title, m string) { oks = append(oks, m) },
+		func(title, m string) { warns = append(warns, m) })
+	if len(oks) != 0 || len(warns) != 1 {
+		t.Fatalf("want one warning: ok %q, warn %q", oks, warns)
+	}
+	want := strconv.Itoa(relying) + " crawler UA pattern(s) rely on it"
+	if !strings.Contains(warns[0], "more than 30 days old") || !strings.Contains(warns[0], want) {
+		t.Errorf("the warning does not count the %d names held to derived presets: %q", relying, warns[0])
+	}
+	if !strings.Contains(warns[0], rangesStaleMeans) {
+		t.Errorf("the warning does not say what old data costs: %q", warns[0])
 	}
 }

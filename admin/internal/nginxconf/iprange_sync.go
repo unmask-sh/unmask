@@ -636,10 +636,9 @@ func (s *Sync) ingest(body []byte, from, sigState string) (int, error) {
 		return 0, fmt.Errorf("no group matched hub doc")
 	}
 
-	// Date the snapshot.  AutoBypassPresetIDs refuses to derive from data
-	// older than its ceiling, and this file is what tells it (and doctor)
-	// how old the data is.  The document's own generatedAt when it parses,
-	// else the moment of this write.
+	// Date the snapshot.  This file is what tells doctor how old the data
+	// is, and the next pull what a rollback would be.  The document's own
+	// generatedAt when it parses, else the moment of this write.
 	stamp := time.Now().UTC()
 	if t, err := time.Parse(time.RFC3339, doc.GeneratedAt); err == nil {
 		stamp = t

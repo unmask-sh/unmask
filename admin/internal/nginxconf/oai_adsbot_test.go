@@ -55,7 +55,7 @@ func TestOAIAdsBotPassesFromOpenAIsAddresses(t *testing.T) {
 	saved := []string{"google-common", "bing", "openai-gptbot", "openai-searchbot", "openai-chatgpt-user"}
 	before := func(s *settings.Settings) { s.Nginx.BypassIPEnabledPresets = append([]string(nil), saved...) }
 
-	pinFreshSnapshot(t, time.Hour)
+	pinDataAge(t, time.Hour)
 	n := nginxWithSearchBots(settings.SearchBotsConfig{})
 	n.BypassIPEnabledPresets = append([]string(nil), saved...)
 	if _, ok := AutoBypassPresetIDs(n)["openai-adsbot"]; !ok {
@@ -95,32 +95,32 @@ func TestOAIAdsBotPassesFromOpenAIsAddresses(t *testing.T) {
 		t.Error("the advertising group set to normal checks: the crawler is still passed, by address or by name")
 	}
 
-	// Address data past the ceiling: the name passes again -- the crawler is
-	// not challenged for the install's old data -- and the addresses stay.
-	// The module takes the address list from this render at once and nginx
-	// takes the names at its next reload; until then it runs the names of
-	// the render before, where this one is not among them.  A render that
-	// dropped the addresses here had the crawler challenged, from OpenAI's
-	// own addresses, for as long as that reload took to come.
-	conf, runtime = renderGate(t, AutoBypassMaxSnapshotAge+time.Hour, before)
-	if !strings.Contains(block(t, conf, plainUAMap), `"~*OAI-AdsBot" 1;`) {
-		t.Error("stale address data: the name is not on the plain UA list")
+	// Address data of any age renders the same: the addresses pass, and the
+	// name stays off the list of names that pass from anywhere.  Until
+	// 0.1.63 the rule stood down past 30 days.  The name then passed from
+	// any address again; and since the module takes the address list from a
+	// render at once while nginx takes the names at its next reload, the
+	// addresses left before the name came back, and the crawler was
+	// challenged from OpenAI's own addresses in between.
+	conf, runtime = renderGate(t, 400*24*time.Hour, before)
+	if strings.Contains(block(t, conf, plainUAMap), "OAI-AdsBot") {
+		t.Error("year-old address data: the name is back on the plain UA list, and passes from any address")
 	}
 	for _, pfx := range g.Prefixes() {
 		if !strings.Contains("\n"+runtime, "\n"+pfx+"\n") {
-			t.Errorf("stale address data: the run-time bypass list lost %s, with the name still off the list nginx has loaded", pfx)
+			t.Errorf("year-old address data: the run-time bypass list lost %s", pfx)
 		}
 		if !strings.Contains(block(t, conf, bypassGeo), "    "+pfx+" 1;") {
-			t.Errorf("stale address data: the static bypass geo lost %s", pfx)
+			t.Errorf("year-old address data: the static bypass geo lost %s", pfx)
 		}
 	}
-	n.BypassIPEnabledPresets = append([]string(nil), saved...)
+	pinDataAge(t, 400*24*time.Hour)
 	if !NewChallengeBypassMatcher(n).Match(inside) {
-		t.Errorf("stale address data: the daemon no longer counts %s as bypassed, and nginx does", inside)
+		t.Errorf("year-old address data: the daemon no longer counts %s as bypassed, and nginx does", inside)
 	}
 	for _, ua := range []string{documented, seen} {
-		if RangeVerifiedUAMatch(n, ua) {
-			t.Errorf("stale address data: %q is still a name checked by address", ua)
+		if !RangeVerifiedUAMatch(n, ua) {
+			t.Errorf("year-old address data: %q is no longer a name checked by address", ua)
 		}
 	}
 }

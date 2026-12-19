@@ -1009,11 +1009,9 @@ type Nginx struct {
 	// visitors whose fate changes are impostors wearing the name.  The
 	// derived set is never written back to this file: it is computed at read
 	// time (nginxconf.EffectiveBypassIPPresets) so the operator's saved list
-	// stays exactly what they wrote.  Guarded by snapshot freshness: with no
-	// address data newer than the staleness ceiling the derivation stops
-	// holding the names to the presets it derived (a stale range list must
-	// never demote a genuine crawler from "passes by name" to "challenged");
-	// their addresses keep passing.  nil / unset = ON.
+	// stays exactly what they wrote.  The age of the address data is not
+	// asked: a derived preset behaves as one the operator enabled, and doctor
+	// warns once the data is more than 30 days old.  nil / unset = ON.
 	BypassIPAutoFromUA *bool `yaml:"bypass_ip_auto_from_ua,omitempty"`
 	// SyncInsecureTLS: let the iprange hub pull skip transport certificate
 	// verification -- for hosts whose CA bundle cannot verify the hub
@@ -1041,8 +1039,9 @@ type Nginx struct {
 	// call out.  What is already here stays in use: the snapshot and the
 	// baselines each release ships, or the copies pulled before.  A manual
 	// sync from the settings page and `unmask update-iprange -file` still
-	// work, and doctor warns as the range data ages (address verification
-	// stands down past its staleness ceiling).  Toggled from the About tab.
+	// work, and doctor warns as the range data ages (it stays in use: a
+	// crawler from an address its vendor added since is judged like any other
+	// client).  Toggled from the About tab.
 	SyncDisabled bool `yaml:"sync_disabled,omitempty"`
 	// BypassIPAutoExcluded: preset IDs the operator explicitly opted OUT of
 	// the auto-from-UA derivation (= unchecked an auto-enabled row in the
@@ -1561,8 +1560,7 @@ type GeoConfig struct {
 
 // BypassIPAutoFromUAEnabled reports whether the auto-from-UA preset
 // derivation is on.  Unset means ON: the feature only ever narrows a pass
-// the operator already grants (name -> verified address), and the stale-
-// snapshot guard keeps it from acting on data it cannot trust.
+// the operator already grants (name -> verified address).
 func (n Nginx) BypassIPAutoFromUAEnabled() bool {
 	return n.BypassIPAutoFromUA == nil || *n.BypassIPAutoFromUA
 }

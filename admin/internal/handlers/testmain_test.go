@@ -15,8 +15,9 @@ import (
 )
 
 // Same rationale as nginxconf's TestMain: the auto-from-UA bypass derivation
-// must not ride the embedded snapshot's real age inside tests.  Handlers
-// render and match through nginxconf, so the pin applies here too.
+// and the names held to their vendor's addresses stay out of tests of other
+// things.  Handlers render and match through nginxconf, so the pin applies
+// here too.
 func TestMain(m *testing.M) {
 	// The handlers log through the standard logger, and under test they log
 	// what they would in production: a rollup table the fixture never

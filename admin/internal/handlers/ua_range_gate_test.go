@@ -18,8 +18,8 @@ var upstreamLabelsRe = regexp.MustCompile(`(?s)<script[^>]*class="upstream-row-l
 
 // The UA-filter row of a name held to its vendor's addresses
 // (nginxconf/uagate.go) says whose addresses, and is green while the gate is
-// in force: the policy on, the name passed, the address data fresh.  It is
-// not the range badge -- no preset passes these addresses.
+// in force: the policy on, the name passed.  It is not the range badge -- no
+// preset passes these addresses.
 func TestUAFilterRowSaysANameIsAddressChecked(t *testing.T) {
 	uaTab := func(t *testing.T, age time.Duration, mutate func(*settings.Settings)) string {
 		t.Helper()
@@ -84,12 +84,16 @@ func TestUAFilterRowSaysANameIsAddressChecked(t *testing.T) {
 		}
 	}
 
+	// Year-old address data leaves the gate in force, and the badge green.
+	if row, _ := upstreamRow(t, uaTab(t, 400*24*time.Hour, nil), `DatadogSynthetics`); row["gv"] != "Datadog" || row["ga"] != true {
+		t.Errorf("year-old address data: the badge must stay green: %v", row)
+	}
+
 	// Out of force the badge stays, grey: the row is still one a gate knows.
 	for name, c := range map[string]struct {
 		age    time.Duration
 		mutate func(*settings.Settings)
 	}{
-		"stale address data": {nginxconf.AutoBypassMaxSnapshotAge + time.Hour, nil},
 		"the policy off": {time.Hour, func(s *settings.Settings) {
 			s.Nginx.SearchBots.RequireRangeVerification = settings.BoolPtr(false)
 		}},

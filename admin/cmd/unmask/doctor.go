@@ -266,20 +266,11 @@ func cmdDoctor(args []string) error {
 		}
 	}
 
-	// 2e. auto address-verification (autobypass.go): say what it derived, and
-	// say loudly when it is standing down.  The operator who leaves the
-	// feature on believes vendors they pass by UA are being address-verified;
-	// a stale snapshot silently returns those vendors to name-only rescue,
-	// which is exactly the state this feature exists to end.  The derived
-	// presets' addresses pass throughout; what the line reports as gone is
-	// the check of the names against them.
+	// 2e. auto address-verification (autobypass.go): say what it derived.
+	// How old the address data is, the crawler IP ranges line says
+	// (checkCrawlerRanges); the derivation goes on whatever its age.
 	if s.Nginx.BypassIPAutoFromUAEnabled() {
-		if ids, dataAt, suspended := nginxconf.AutoBypassSuspended(s.Nginx); suspended {
-			addWarn("auto range verification", fmt.Sprintf(
-				"suspended: address data is %d days old (ceiling %d) — the crawlers of %d preset(s) pass by name from any address again, as well as from the presets' ranges: %s. Run `unmask update-iprange` (or -file with an out-of-band copy) and re-render.",
-				int(time.Since(dataAt).Hours()/24), int(nginxconf.AutoBypassMaxSnapshotAge.Hours()/24),
-				len(ids), strings.Join(ids, ", ")))
-		} else if auto := nginxconf.AutoBypassPresetIDs(s.Nginx); len(auto) > 0 {
+		if auto := nginxconf.AutoBypassPresetIDs(s.Nginx); len(auto) > 0 {
 			ids := make([]string, 0, len(auto))
 			for id := range auto {
 				ids = append(ids, id)
@@ -291,16 +282,10 @@ func cmdDoctor(args []string) error {
 		}
 	}
 
-	// 2f. names held to their vendor's addresses (uagate.go): the same two
-	// things.  A gate that stands down returns its name to passing from any
-	// address, which is the state it exists to end.  The gate is in the
-	// configuration rendered for the nginx module, and the line says so.
-	if gates, dataAt, suspended := nginxconf.RangeGateSuspended(s.Nginx); suspended {
-		addWarn("address-checked names", fmt.Sprintf(
-			"suspended: address data is %d days old (ceiling %d) — %s pass(es) from any address again, as any named bot does. Run `unmask update-iprange` (or -file with an out-of-band copy) and re-render.",
-			int(time.Since(dataAt).Hours()/24), int(nginxconf.AutoBypassMaxSnapshotAge.Hours()/24),
-			strings.Join(rangeGateNames(gates), ", ")))
-	} else if gates := nginxconf.RangeGatedUA(s.Nginx); len(gates) > 0 {
+	// 2f. names held to their vendor's addresses (uagate.go), likewise.  The
+	// gate is in the configuration rendered for the nginx module, and the
+	// line says so.
+	if gates := nginxconf.RangeGatedUA(s.Nginx); len(gates) > 0 {
 		addOK("address-checked names", fmt.Sprintf(
 			"the rendered nginx configuration passes %d name(s) only from the addresses their vendor publishes: %s",
 			len(gates), strings.Join(rangeGateNames(gates), ", ")))

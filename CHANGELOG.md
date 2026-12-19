@@ -14,6 +14,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- (2026-12-19) **Crawler range data no longer expires.**  Once the range data was more than 30 days old, unmask stopped checking crawler names against the vendor ranges it had enabled by itself, and `DatadogSynthetics` against Datadog's addresses: those names passed from any address.  The check now goes on with the data it has, as it always did for a range preset you enabled yourself.  `unmask doctor` warns at 30 days as before, and says what the age costs: a crawler arriving from an address its vendor added after the data was assembled is checked like any other visitor.  See UPGRADING if your install does not pull range data.
+
 ### Fixed
 
 - (2026-12-19) **An upgrade no longer asks for an nginx restart when the module did not change.**  The package compared the new module with the installed one with `cmp`, which minimal images such as the AlmaLinux and Rocky Linux containers leave out: there every upgrade replaced the module with an identical file and said to restart nginx.  It now falls back to `sha256sum`.  And `unmask-plugin-nginx` no longer prints "a NEW plugin .so needs a RESTART" after every upgrade: the lines above it already say whether the module changed.
@@ -26,7 +30,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- (2026-12-19) **A crawler is no longer challenged from its vendor's addresses when range data goes stale.**  Past 30 days without fresh range data, unmask stops checking crawler names against the vendor ranges it enabled by itself.  Since 0.1.58 those ranges left the bypass list before the names passed again, which took an nginx reload.  The ranges now stay, and the Bypass IPs tab labels the row "auto (verification paused)".
+- (2026-12-19) **A crawler is no longer challenged from its vendor's addresses when range data goes stale.**  Past 30 days without fresh range data, unmask stopped checking crawler names against the vendor ranges it enabled by itself.  Since 0.1.58 those ranges left the bypass list before the names passed again, which took an nginx reload.  The ranges now stay.
 
 - (2026-12-19) **A removed setting is reported once.**  A config that still carried a key a release removed, such as `window_sec` from forward-auth or `challenge_targets.all`, logged it twice at startup: once by the line that says what the key did and why its loss changes nothing, and once more as an unknown key, "ignored, defaults used".  The second line is gone; a misspelt key still gets it.
 

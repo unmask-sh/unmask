@@ -253,7 +253,7 @@ func TestDegradedRenderDefinesEveryVariable(t *testing.T) {
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			if freshData[name] {
-				pinFreshSnapshot(t, time.Hour)
+				pinDataAge(t, time.Hour)
 			}
 			_, files := renderFiles(t, true, variants[name])
 			if freshData[name] && !strings.Contains(files["http.inc"], "\ngeo $remote_addr $unmask_gated_net {\n") {

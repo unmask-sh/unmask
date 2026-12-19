@@ -13,15 +13,14 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
-// A preset the UA policy derived stays on when its address data ages past
-// the ceiling: the addresses still pass, and only the check of the name
-// against them stands down (nginxconf/autobypass.go).  The row has to say
-// so.  Unchecked, it would show as off a list nginx is passing; under the
-// badge of a fresh row, it would promise that a sender wearing the name from
-// elsewhere is challenged, and that sender passes.  And saving the page as it
-// stands must leave the row the rule's: neither the operator's own choice,
-// which would hold the name to the old addresses again, nor an opt-out.
-func TestAutoPresetRowPastTheCeiling(t *testing.T) {
+// A preset the UA policy derived is the same row however old its address
+// data: checked, the rule's, under the badge that says the names are checked
+// against it -- and they are (nginxconf/autobypass.go).  Until 0.1.63 the
+// rule stood down past 30 days, and the row went unchecked (to 0.1.62) or
+// under a badge of its own (the 0.1.63 release candidates).  Saving the page
+// as it stands leaves the row the rule's: neither the operator's own choice
+// nor an opt-out.
+func TestAutoPresetRowOnOldAddressData(t *testing.T) {
 	const id = "openai-adsbot"
 	h := ruleTestHandler(t)
 	// The version an install has seen: a preset newer than it is a row
@@ -65,29 +64,22 @@ func TestAutoPresetRowPastTheCeiling(t *testing.T) {
 		marker = `<input type="hidden" name="bypass_preset_auto" value="` + id + `">`
 	)
 	verified := i18n.T(i18n.LangEN, "settings.bypass.preset.auto_badge")
-	paused := i18n.T(i18n.LangEN, "settings.bypass.preset.auto_paused_badge")
 
 	pin(time.Hour)
 	fresh := row(renderTab(t, h, "bypass-ips", user.RoleSuperadmin, "en"))
-	if !strings.Contains(fresh, box) || !strings.Contains(fresh, marker) || !strings.Contains(fresh, ">"+verified+"<") || strings.Contains(fresh, paused) {
+	if !strings.Contains(fresh, box) || !strings.Contains(fresh, marker) || !strings.Contains(fresh, ">"+verified+"<") {
 		t.Fatalf("fresh address data: the row is not a derived one under the badge of the check:\n%s", fresh)
 	}
 
-	pin(nginxconf.AutoBypassMaxSnapshotAge + time.Hour)
+	pin(400 * 24 * time.Hour)
 	page := renderTab(t, h, "bypass-ips", user.RoleSuperadmin, "en")
-	stale := row(page)
-	if !strings.Contains(stale, box) || !strings.Contains(stale, marker) {
-		t.Errorf("address data past the ceiling: the row is not checked as a derived one, and its addresses pass:\n%s", stale)
+	if old := row(page); old != fresh {
+		t.Errorf("year-old address data: the row is not the one fresh data draws.\n got: %s\nwant: %s", old, fresh)
 	}
-	if !strings.Contains(stale, ">"+paused+"<") || strings.Contains(stale, ">"+verified+"<") {
-		t.Errorf("address data past the ceiling: the row does not say the check is paused, or still says it is made:\n%s", stale)
-	}
-	if !strings.Contains(stale, "more than 30 days old") || !strings.Contains(stale, "OAI-AdsBot") {
-		t.Errorf("address data past the ceiling: the row's hint lacks the age the check stops at, or the crawler it covers:\n%s", stale)
-	}
-	ja := row(renderTab(t, h, "bypass-ips", user.RoleSuperadmin, "ja"))
-	if !strings.Contains(ja, ">"+i18n.T(i18n.LangJA, "settings.bypass.preset.auto_paused_badge")+"<") || !strings.Contains(ja, "30 日より古い") {
-		t.Errorf("address data past the ceiling: the Japanese row does not say the check is paused:\n%s", ja)
+	for _, lang := range []string{"en", "ja"} {
+		if body := renderTab(t, h, "bypass-ips", user.RoleSuperadmin, lang); strings.Contains(body, "auto_paused") {
+			t.Errorf("%s: the page names a translation key that is gone", lang)
+		}
 	}
 
 	// The save of what the page shows.
@@ -128,5 +120,10 @@ func TestAutoPresetRowPastTheCeiling(t *testing.T) {
 				t.Errorf("after the save, %s of the %s list no longer passes", p, id)
 			}
 		}
+	}
+	// And the name is still held to those addresses.
+	const ua = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-AdsBot/1.0; +https://openai.com/adsbot"
+	if !nginxconf.RangeVerifiedUAMatch(saved.Nginx, ua) {
+		t.Error("year-old address data: OAI-AdsBot is no longer a name checked by address")
 	}
 }

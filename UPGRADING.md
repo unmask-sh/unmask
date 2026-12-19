@@ -87,6 +87,18 @@ render.
     `LuaHookAccessChecker` line still names it.
   - The forward-auth snippets in `/usr/share/unmask/snippets/` are gone from
     the `unmask` package.
+- **Crawler range data no longer expires.**  Once the range data was more
+  than 30 days old, unmask stopped checking crawler names against the vendor
+  ranges it had switched on from the crawler policy, and `DatadogSynthetics`
+  against Datadog's addresses: those names passed from any address again.
+  The check now goes on with the data it has, as it always did for a range
+  preset you enabled yourself.  Nothing changes on an install whose daily
+  pull works.  One that does not pull (`sync_disabled`, or a hub it cannot
+  reach) keeps checking against what it has, and a crawler that arrives from
+  an address its vendor added since then is checked like any other visitor:
+  take a current copy now and then, with a newer release or `unmask
+  update-iprange -file`.  `unmask doctor` warns once the data is more than
+  30 days old, as before.
 
 ### 0.1.62
 
@@ -724,7 +736,8 @@ render.
     (`unmask update-iprange -file`) takes a current copy at least that
     often.  Past 30 days the range presets unmask switched on by itself
     from the crawler policy stand down, as before, and those crawlers are
-    passed by their name.
+    passed by their name (until 0.1.63, which keeps checking: see its
+    section).
   - a MariaDB on another host reached without TLS, which is the default:
     the database password and every event row cross the network as they
     are.  Set `db.mysql_tls` in `config.yml` (`true`, the path of the CA's

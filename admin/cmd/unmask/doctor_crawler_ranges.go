@@ -13,8 +13,14 @@ import (
 )
 
 // crawlerRangesStaleAfter: how old the crawler range data may be before
-// doctor says so.
+// doctor says so.  Nothing else happens at that age: the data stays in use
+// (nginxconf/autobypass.go), and this warning is what tells the operator
+// that a vendor's newer addresses are missing from it.
 const crawlerRangesStaleAfter = 30 * 24 * time.Hour
+
+// rangesStaleMeans: what old range data costs, the same in every warning
+// below.
+const rangesStaleMeans = "a crawler arriving from an address its vendor added since then is checked like any other client"
 
 // checkCrawlerRanges: crawler IP-range freshness.  Range-verified crawler
 // UAs (uarange.go) are rescued by their vendor's published IP ranges instead
@@ -86,8 +92,8 @@ func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, a
 				days(at)))
 		} else {
 			addWarn("crawler IP ranges", fmt.Sprintf(
-				"scheduled pulls are off (sync_disabled) and the range data in use is more than %d days old — %d crawler UA pattern(s) rely on it. Import a copy with `unmask update-iprange -file`, upgrade to a newer release, or switch the pulls back on (About tab).",
-				int(staleAfter.Hours()/24), relying))
+				"scheduled pulls are off (sync_disabled) and the range data in use is more than %d days old — %d crawler UA pattern(s) rely on it, and %s. Import a copy with `unmask update-iprange -file`, upgrade to a newer release, or switch the pulls back on (About tab).",
+				int(staleAfter.Hours()/24), relying, rangesStaleMeans))
 		}
 	case len(missing) > 0:
 		addWarn("crawler IP ranges", fmt.Sprintf(
@@ -95,8 +101,8 @@ func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, a
 			relying, strings.Join(missing, ", ")))
 	case now.Sub(oldest) > staleAfter:
 		addWarn("crawler IP ranges", fmt.Sprintf(
-			"synced range files are stale (oldest: %s, %d days) — %d crawler UA pattern(s) rely on them. Check the daemon's iprange sync against %s.",
-			oldestID, days(oldest), relying, hub))
+			"synced range files are stale (oldest: %s, %d days) — %d crawler UA pattern(s) rely on them, and %s. Check the daemon's iprange sync against %s.",
+			oldestID, days(oldest), relying, rangesStaleMeans, hub))
 	default:
 		// The files were written lately.  What they were written from may
 		// still be old (see above).  The data in use is the synced copy or
@@ -105,8 +111,8 @@ func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, a
 		docAt, dataAt := nginxconf.SyncedDocumentAt(), nginxconf.SnapshotDataAt()
 		if !docAt.IsZero() && now.Sub(docAt) > staleAfter && now.Sub(dataAt) > staleAfter {
 			addWarn("crawler IP ranges", fmt.Sprintf(
-				"the range files were written %d day(s) ago, but from a document generated %d days ago — the pull keeps being handed an old copy, and %d crawler UA pattern(s) rely on it. Check what answers at %s (a mirror or a cache in between), or import a current copy with `unmask update-iprange -file`.",
-				days(oldest), days(docAt), relying, hub))
+				"the range files were written %d day(s) ago, but from a document generated %d days ago — the pull keeps being handed an old copy, %d crawler UA pattern(s) rely on it, and %s. Check what answers at %s (a mirror or a cache in between), or import a current copy with `unmask update-iprange -file`.",
+				days(oldest), days(docAt), relying, rangesStaleMeans, hub))
 			return
 		}
 		addOK("crawler IP ranges", fmt.Sprintf(

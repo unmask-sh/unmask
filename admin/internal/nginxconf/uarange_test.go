@@ -199,7 +199,7 @@ func TestBadgeIsGreyWhilePresetsAreStillNewGated(t *testing.T) {
 // that wrote "googlebot" was a crawler to the one and unverified to the
 // other, and walked out of the trap unbanned.  Every pattern compiles.
 func TestRangeVerifiedUAMatchReadsANameAsNginxDoes(t *testing.T) {
-	pinFreshSnapshot(t, time.Hour)
+	pinDataAge(t, time.Hour)
 	var n settings.Nginx
 	for _, ua := range []string{
 		"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",

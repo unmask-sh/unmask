@@ -312,7 +312,7 @@ func everyPresetOn(s *settings.Settings) {
 func nginxTestRender(t *testing.T, bin string, c acceptCase) (string, error) {
 	t.Helper()
 	if c.freshRanges {
-		pinFreshSnapshot(t, time.Hour)
+		pinDataAge(t, time.Hour)
 	}
 	dir := t.TempDir()
 	y := "secret:\n  bv_secret: \"0123456789abcdef0123456789abcdef\"\nnginx_log:\n  enabled: false\n" + c.yaml

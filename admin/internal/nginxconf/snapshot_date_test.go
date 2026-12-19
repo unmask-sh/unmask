@@ -42,8 +42,7 @@ func datedRangeDoc(t *testing.T, generatedAt time.Time) string {
 // The synced range data is as old as the document it was taken from, not as
 // old as the write that put it on disk.  A pull rewrites the files, and the
 // newest file's date used to count as well: a document three months old,
-// served again every day, kept the data "fresh", so the ceiling on what the
-// auto-from-UA rule derives from never applied and doctor never warned.
+// served again every day, kept the data "fresh", and doctor never warned.
 func TestSyncedDataIsAsOldAsItsDocument(t *testing.T) {
 	dir := t.TempDir()
 	SetOverrideDir(dir)
@@ -66,9 +65,6 @@ func TestSyncedDataIsAsOldAsItsDocument(t *testing.T) {
 		t.Errorf("the synced copy is dated %s, want the document's own date %s (the files were written just now)",
 			at.UTC().Format(time.RFC3339), old.UTC().Format(time.RFC3339))
 	}
-	if snapshotFreshEnough(at, now) {
-		t.Error("a document 90 days old, pulled just now, counts as fresh enough to derive from")
-	}
 	if d := SyncedDocumentAt().Sub(old); d < -time.Second || d > time.Second {
 		t.Errorf("SyncedDocumentAt = %s, want the document's date", SyncedDocumentAt().UTC().Format(time.RFC3339))
 	}
@@ -78,7 +74,7 @@ func TestSyncedDataIsAsOldAsItsDocument(t *testing.T) {
 	if err := s.PullFromFile(datedRangeDoc(t, recent)); err != nil {
 		t.Fatalf("a current document: %v", err)
 	}
-	if at := overrideDataAt(dir); !snapshotFreshEnough(at, now) || at.Sub(recent) > time.Second || recent.Sub(at) > time.Second {
+	if at := overrideDataAt(dir); at.Sub(recent) > time.Second || recent.Sub(at) > time.Second {
 		t.Errorf("after a current document the synced copy is dated %s, want %s", at.UTC().Format(time.RFC3339), recent.UTC().Format(time.RFC3339))
 	}
 

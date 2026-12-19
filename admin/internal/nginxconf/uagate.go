@@ -31,7 +31,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -58,11 +57,10 @@ var UARangeGates = []UARangeGate{
 	{Pattern: `DatadogSynthetics`, Token: "datadog", Groups: []string{"datadog-synthetics"}, Vendor: "Datadog"},
 }
 
-// RangeGatesConfigured: the gates this configuration asks for, whatever the
-// age of the address data -- the standing policy is on, the UA filter passes
-// the name (a name set to normal checks or stopped has no rescue to narrow),
-// and every list the name is held to is loaded.  Doctor reads it: these are
-// the lists whose age matters.
+// RangeGatesConfigured: the gates this configuration asks for -- the
+// standing policy is on, the UA filter passes the name (a name set to normal
+// checks or stopped has no rescue to narrow), and every list the name is
+// held to is loaded.  Doctor reads it: these are lists whose age matters.
 func RangeGatesConfigured(n settings.Nginx) []UARangeGate {
 	sb := n.SearchBots
 	if !sb.RangeVerificationRequired() {
@@ -88,28 +86,18 @@ func RangeGatesConfigured(n settings.Nginx) []UARangeGate {
 	return out
 }
 
-// RangeGatedUA: the gates in force.  They stand down on address data past
-// the ceiling the auto-from-UA rule keeps (AutoBypassMaxSnapshotAge), for the
-// reason it gives: an install judging a genuine sender by a months-old list
-// challenges the vendor's newest addresses.  The name then passes as it did
-// before the gate, and doctor says so (RangeGateSuspended).
+// RangeGatedUA: the gates in force -- the ones configured, on address data
+// that carries a date (addressDataDated).  Its age is not asked, as for the
+// range presets (autobypass.go): a list that has stopped refreshing misses
+// the addresses its vendor added since, and a request with the name from one
+// of those is judged like any other client until the list catches up.
+// Doctor warns once the data is more than 30 days old.  Until 0.1.63 the
+// gates stood down past 30 days, and the name passed from any address again.
 func RangeGatedUA(n settings.Nginx) []UARangeGate {
-	if !snapshotFreshEnough(snapshotDataAtFn(), time.Now()) {
+	if !addressDataDated() {
 		return nil
 	}
 	return RangeGatesConfigured(n)
-}
-
-// RangeGateSuspended reports the gates this configuration asks for that are
-// standing down because the address data is past the ceiling, and that
-// data's date.
-func RangeGateSuspended(n settings.Nginx) (gates []UARangeGate, dataAt time.Time, suspended bool) {
-	dataAt = snapshotDataAtFn()
-	if snapshotFreshEnough(dataAt, time.Now()) {
-		return nil, dataAt, false
-	}
-	gates = RangeGatesConfigured(n)
-	return gates, dataAt, len(gates) > 0
 }
 
 // RangeGateFor: the gate that knows pattern, or nil.

@@ -460,14 +460,8 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 	// Auto-derived presets (autobypass.go): shown checked with a badge naming
 	// the crawlers whose UA-pass justified them, so the row explains itself.
 	// An excluded row shows its own badge -- an unchecked box with a recorded
-	// reason reads differently from one nobody ever touched.  Address data
-	// past the ceiling leaves a derived row on -- its addresses still pass --
-	// with the names no longer held to it, and the badge says which of the
-	// two the row is: one that read "verified" then would tell the operator
-	// that impostors are challenged while they pass.
+	// reason reads differently from one nobody ever touched.
 	autoBP := nginxconf.AutoBypassPresetIDs(cur)
-	_, _, autoPaused := nginxconf.AutoBypassSuspended(cur)
-	autoMaxDays := int(nginxconf.AutoBypassMaxSnapshotAge.Hours() / 24)
 	excludedBP := toSet(cur.BypassIPAutoExcluded)
 	bypassPresetGroups := make([]map[string]any, 0, len(nginxconf.BypassIPGroups))
 	for i := range nginxconf.BypassIPGroups {
@@ -488,8 +482,6 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 			"Source":       g.Source,
 			"Enabled":      enabled,
 			"AutoEnabled":  len(autoNames) > 0,
-			"AutoPaused":   autoPaused && len(autoNames) > 0,
-			"AutoMaxDays":  autoMaxDays,
 			"AutoNames":    strings.Join(autoNames, ", "),
 			"AutoExcluded": excludedBP[g.ID],
 			"AddedIn":      g.AddedIn,

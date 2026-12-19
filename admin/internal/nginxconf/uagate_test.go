@@ -91,16 +91,13 @@ func gateNames(gates []UARangeGate) string {
 }
 
 // A gate is in force while the standing policy is on, the UA filter passes
-// the name, and the address data is no older than the ceiling.  Out of force
-// the name is any named bot's again, and a stale-data stand-down is reported.
+// the name, and the address data carries a date, whatever its age.  Out of
+// force the name is any named bot's again.
 func TestRangeGateInForce(t *testing.T) {
-	pinFreshSnapshot(t, time.Hour)
+	pinDataAge(t, time.Hour)
 	var n settings.Nginx
 	if got := gateNames(RangeGatedUA(n)); got != "DatadogSynthetics" {
 		t.Fatalf("default settings, fresh data: gates in force = %q, want DatadogSynthetics", got)
-	}
-	if _, _, suspended := RangeGateSuspended(n); suspended {
-		t.Error("fresh data reported as a stand-down")
 	}
 	cat := patternCategories()["DatadogSynthetics"]
 
@@ -136,21 +133,24 @@ func TestRangeGateInForce(t *testing.T) {
 		t.Errorf("the group stopped and the name passed on its own: gates in force = %q", got)
 	}
 
-	// Past the ceiling the gate stands down, and says so.
-	pinFreshSnapshot(t, AutoBypassMaxSnapshotAge+time.Hour)
+	// Old data does not take the gate out of force.  Until 0.1.63 it did
+	// past 30 days, and the name passed from any address again.
+	for _, days := range []int{31, 400} {
+		pinDataAge(t, time.Duration(days)*24*time.Hour)
+		if got := gateNames(RangeGatedUA(n)); got != "DatadogSynthetics" {
+			t.Errorf("data %d days old: gates in force = %q, want DatadogSynthetics", days, got)
+		}
+	}
+	// Data with no date -- what the test suites pin -- puts none in force,
+	// and leaves what is configured readable: doctor reads it for the lists
+	// to watch.
+	restore := SetSnapshotDataAtForTests(func() time.Time { return time.Time{} })
+	defer restore()
 	if got := gateNames(RangeGatedUA(n)); got != "" {
-		t.Errorf("stale data: gates in force = %q, want none", got)
-	}
-	gates, _, suspended := RangeGateSuspended(n)
-	if !suspended || gateNames(gates) != "DatadogSynthetics" {
-		t.Errorf("stale data: suspended = %v, gates %q", suspended, gateNames(gates))
-	}
-	// Nothing asked for, nothing standing down.
-	if _, _, suspended := RangeGateSuspended(policyOff); suspended {
-		t.Error("the policy off, stale data: reported as a stand-down")
+		t.Errorf("undated data: gates in force = %q, want none", got)
 	}
 	if got := gateNames(RangeGatesConfigured(n)); got != "DatadogSynthetics" {
-		t.Errorf("RangeGatesConfigured on stale data = %q: doctor reads it for the lists to watch", got)
+		t.Errorf("RangeGatesConfigured on undated data = %q, want DatadogSynthetics", got)
 	}
 }
 
@@ -158,7 +158,7 @@ func TestRangeGateInForce(t *testing.T) {
 // run-time bypass list.
 func renderGate(t *testing.T, age time.Duration, mutate func(*settings.Settings)) (httpInc, bypass string) {
 	t.Helper()
-	pinFreshSnapshot(t, age)
+	pinDataAge(t, age)
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "nginx.conf")
 	if err := os.WriteFile(conf, []byte("http {\n}\n"), 0o644); err != nil {
@@ -249,6 +249,14 @@ func TestRangeGateRender(t *testing.T) {
 		t.Error("UptimeRobot left the plain UA list")
 	}
 
+	// Year-old address data renders the same gate, block for block.
+	old, _ := renderGate(t, 400*24*time.Hour, nil)
+	for _, opener := range []string{plainUAMap, gatedUAMap, gatedGeo, gatedPair, namedMap} {
+		if block(t, old, opener) != block(t, conf, opener) {
+			t.Errorf("year-old address data renders another %q", opener)
+		}
+	}
+
 	// The operator's own row for the name is theirs: it stays on the plain
 	// list, and the name passes from any address again -- the way back for
 	// an install whose tests come from addresses it cannot list.
@@ -260,30 +268,22 @@ func TestRangeGateRender(t *testing.T) {
 	}
 }
 
-// Out of force -- stale data, the policy off -- the render is the one from
-// before the gate: the name on the plain list, none of the gate's blocks.
+// Out of force -- the policy off -- the render is the one from before the
+// gate: the name on the plain list, none of the gate's blocks.
 func TestRangeGateRenderOutOfForce(t *testing.T) {
 	off := false
-	for name, c := range map[string]struct {
-		age    time.Duration
-		mutate func(*settings.Settings)
-	}{
-		"stale data":     {AutoBypassMaxSnapshotAge + time.Hour, nil},
-		"the policy off": {time.Hour, func(s *settings.Settings) { s.Nginx.SearchBots.RequireRangeVerification = &off }},
-	} {
-		conf, _ := renderGate(t, c.age, c.mutate)
-		if !strings.Contains(block(t, conf, plainUAMap), `"~*DatadogSynthetics" 1;`) {
-			t.Errorf("%s: the name is not on the plain UA list", name)
-		}
-		for _, v := range []string{"$unmask_gated_ua", "$unmask_gated_net", "$unmask_gated_name", "$unmask_search_bot_named"} {
-			if strings.Contains(conf, v) {
-				t.Errorf("%s: the render names %s", name, v)
-			}
+	conf, _ := renderGate(t, time.Hour, func(s *settings.Settings) { s.Nginx.SearchBots.RequireRangeVerification = &off })
+	if !strings.Contains(block(t, conf, plainUAMap), `"~*DatadogSynthetics" 1;`) {
+		t.Error("the policy off: the name is not on the plain UA list")
+	}
+	for _, v := range []string{"$unmask_gated_ua", "$unmask_gated_net", "$unmask_gated_name", "$unmask_search_bot_named"} {
+		if strings.Contains(conf, v) {
+			t.Errorf("the policy off: the render names %s", v)
 		}
 	}
 
 	// The name set to normal checks is on neither list: nothing passes it.
-	conf, _ := renderGate(t, time.Hour, func(s *settings.Settings) {
+	conf, _ = renderGate(t, time.Hour, func(s *settings.Settings) {
 		s.Nginx.SearchBots.UpstreamPatternMode = map[string]string{"DatadogSynthetics": classify.GroupModeNone}
 	})
 	if strings.Contains(conf, "DatadogSynthetics") {
@@ -322,7 +322,7 @@ func TestRangeGateIsNoBypass(t *testing.T) {
 			t.Fatal("the default preset list bypasses the vendor's addresses")
 		}
 	}
-	pinFreshSnapshot(t, time.Hour)
+	pinDataAge(t, time.Hour)
 	var n settings.Nginx
 	n.BypassIPEnabledPresets = shipped
 	for _, id := range EffectiveBypassIPPresets(n) {
@@ -358,7 +358,7 @@ func TestRangeGateIsNoBypass(t *testing.T) {
 
 // RangeGateOffAddress: the name from outside its vendor's addresses.
 func TestRangeGateOffAddress(t *testing.T) {
-	pinFreshSnapshot(t, time.Hour)
+	pinDataAge(t, time.Hour)
 	var n settings.Nginx
 	grp := bypassIPGroupByID("datadog-synthetics")
 	var in4, in6 string
@@ -401,10 +401,16 @@ func TestRangeGateOffAddress(t *testing.T) {
 			t.Errorf("RangeGateOffAddress(%q, %q) = %v, want %v", c.ua, c.ip, got, c.off)
 		}
 	}
+	// Year-old data holds the name as fresh data does.
+	pinDataAge(t, 400*24*time.Hour)
+	if !RangeGateHolds(n, dd) || !RangeGateOffAddress(n, dd, "203.0.113.9") || RangeGateOffAddress(n, dd, in4) {
+		t.Error("year-old data: the name is no longer held to its vendor's addresses")
+	}
 	// Out of force nothing is held, so nothing is off its address.
-	pinFreshSnapshot(t, AutoBypassMaxSnapshotAge+time.Hour)
+	off := false
+	n.SearchBots.RequireRangeVerification = &off
 	if RangeGateHolds(n, dd) || RangeGateOffAddress(n, dd, "203.0.113.9") {
-		t.Error("stale data: the name is still held")
+		t.Error("the policy off: the name is still held")
 	}
 }
 
@@ -413,7 +419,7 @@ func TestRangeGateOffAddress(t *testing.T) {
 // time (TestBypassOnlyChangeNeedsNoReload).  The render id moves, the reload
 // marker is raised, and the record behind the notice names the block.
 func TestRangeGateListChangeNeedsAReload(t *testing.T) {
-	pinFreshSnapshot(t, time.Hour)
+	pinDataAge(t, time.Hour)
 	s, outDir, _ := bypassRenderSettings(t)
 	if err := Render(s, outDir, "test"); err != nil {
 		t.Fatal(err)
