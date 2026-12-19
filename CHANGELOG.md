@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+
+- (2026-12-19) **An upgrade no longer asks for an nginx restart when the module did not change.**  The package compared the new module with the installed one with `cmp`, which minimal images such as the AlmaLinux and Rocky Linux containers leave out: there every upgrade replaced the module with an identical file and said to restart nginx.  It now falls back to `sha256sum`.  And `unmask-plugin-nginx` no longer prints "a NEW plugin .so needs a RESTART" after every upgrade: the lines above it already say whether the module changed.
+
 ## [0.1.63-rc2] - 2026-12-19 (testing build)
 
 ### Removed

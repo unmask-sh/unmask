@@ -153,8 +153,15 @@ http=$(curl -s -o /tmp/resp.html -w '%{http_code}' -m 5 -A "$UA_BOT" "http://127
 echo "### scenario 2: upgrade v$V1 -> v$V2 ###"
 SECRETS_BEFORE=$(grep -E 'bv_secret:|captcha_secret_base:|^[[:space:]]*driver:' /etc/unmask/config.yml 2>/dev/null | sort)
 TOK_BEFORE=$(cat /var/lib/unmask/.setup-token 2>/dev/null || echo "")
+SO_INODE_BEFORE=$(stat -c %i "$SO" 2>/dev/null)
 pkg_install "$V2" >/tmp/i2.log 2>&1 \
     && ok "upgrade to v$V2 (package manager exit 0)" || ng "upgrade to v$V2" "$(tail -3 /tmp/i2.log | tr '\n' ' ')"
+# Both versions bundle the same modules: the upgrade leaves the file where it
+# is, so nginx needs no restart for it.  The AlmaLinux image has no cmp.
+SO_INODE_AFTER=$(stat -c %i "$SO" 2>/dev/null || echo none)
+[ -n "$SO_INODE_BEFORE" ] && [ "$SO_INODE_AFTER" = "$SO_INODE_BEFORE" ] \
+    && ok "the upgrade leaves the unchanged module in place (same inode)" \
+    || ng "the unchanged module left in place" "inode $SO_INODE_BEFORE -> $SO_INODE_AFTER"
 SECRETS_AFTER=$(grep -E 'bv_secret:|captcha_secret_base:|^[[:space:]]*driver:' /etc/unmask/config.yml 2>/dev/null | sort)
 [ -n "$SECRETS_BEFORE" ] && [ "$SECRETS_AFTER" = "$SECRETS_BEFORE" ] && ok "secrets and DB driver kept across the upgrade" || ng "secrets and DB driver kept"
 TOK_AFTER=$(cat /var/lib/unmask/.setup-token 2>/dev/null || echo "")

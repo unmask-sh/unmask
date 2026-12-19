@@ -302,6 +302,21 @@ nginx_bin_real() {
 # nginx_bin_id <file>: what tells one build from another.
 nginx_bin_id() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
+# same_bytes <a> <b>: 0 when the two files hold the same bytes.  cmp comes
+# with diffutils, which a minimal image leaves out (the AlmaLinux and Rocky
+# container images do); there every upgrade replaced a module that had not
+# changed and asked for an nginx restart.  sha256sum stands in for it.  A
+# file that cannot be read is never the same as another.
+same_bytes() {
+    if command -v cmp >/dev/null 2>&1; then
+        cmp -s "$1" "$2"
+        return
+    fi
+    _sb_a=$(nginx_bin_id "$1")
+    _sb_b=$(nginx_bin_id "$2")
+    [ -n "$_sb_a" ] && [ "$_sb_a" = "$_sb_b" ]
+}
+
 # nginx_bin_now: the nginx on PATH, the way the note names a build.  Nothing
 # when there is none.
 nginx_bin_now() {
@@ -672,7 +687,7 @@ build_watch() {
     # already, with nothing left to make way for.  A run that was cut short
     # has left its marker; what it began ends here.
     if [ -z "$_nb_obj" ] || [ ! -e "$_nb_obj" ] || ! build_running "$_nb_dir" ||
-       { [ -n "$_nb_was" ] && cmp -s "$_nb_dir/objs/nginx" "$_nb_bin"; }; then
+       { [ -n "$_nb_was" ] && same_bytes "$_nb_dir/objs/nginx" "$_nb_bin"; }; then
         ! _pm_marker_building || sh "$0"
         return 0
     fi
@@ -1431,7 +1446,7 @@ install_so() {
 # than the admin), and those should not touch nginx.
 so_in_place() {
     for _sp_dir in "$2" "$3"; do
-        if [ -f "$_sp_dir/$SO_NAME" ] && cmp -s "$1" "$_sp_dir/$SO_NAME"; then
+        if [ -f "$_sp_dir/$SO_NAME" ] && same_bytes "$1" "$_sp_dir/$SO_NAME"; then
             echo "$_sp_dir/$SO_NAME"
             return 0
         fi

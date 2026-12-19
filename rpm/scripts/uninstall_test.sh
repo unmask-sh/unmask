@@ -573,6 +573,28 @@ check "a link planted at the note's name is not written through" keep "$(cat "$T
 check "...it is replaced by the note" "no 1" "$([ -L "$WIRED" ] && echo yes || echo no) $(grep -cx "so $MP/$SO" "$WIRED")"
 rm -rf "$T"
 
+# An upgrade that did not change the module leaves the file where it is and
+# says nginx needs nothing for it; one that did says to restart.  A host
+# without cmp -- diffutils, which a minimal image leaves out -- compares by
+# sha256sum, and gets the same answers.
+for cmp_there in yes no; do
+    new_root rhel
+    if [ "$cmp_there" = no ]; then
+        rm -f "$T/tools/cmp"
+        for c in sha256sum cut; do ln -s "$(command -v "$c")" "$T/tools/$c"; done
+    fi
+    plugin_install
+    ino=$(inode "$MP/$SO")
+    run postinstall-plugin-nginx-fat.sh 2
+    check "the same module again (cmp: $cmp_there): the file is left where it is" "$ino" "$(inode "$MP/$SO")"
+    check "the same module again (cmp: $cmp_there): said to need nothing, no restart asked" "1 0" "$(says 'module unchanged') $(says 'restart nginx')"
+    printf 'MODULE-FOR-1.26.3-NEXT' > "$PLUG/openssl3/ngx_http_unmask_module-1.26.3.so"
+    run postinstall-plugin-nginx-fat.sh 2
+    check "a new module (cmp: $cmp_there): it replaces the old one" MODULE-FOR-1.26.3-NEXT "$(cat "$MP/$SO")"
+    check "a new module (cmp: $cmp_there): said to need a restart" 1 "$(says 'restart nginx (a reload keeps the old module)')"
+    rm -rf "$T"
+done
+
 # --- only what the package put there goes ---------------------------------------
 # A load_module the operator wrote in nginx.conf, naming the modules path (the
 # line the documentation once had them add).  The placer leaves it to them, and

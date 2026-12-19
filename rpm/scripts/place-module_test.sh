@@ -148,6 +148,22 @@ check "the replacement is a new inode (nginx restart territory)" "new" "$r"
 so_in_place "$T/src.so" "$T/empty1" "$T/empty2" >/dev/null; rc=$?
 check "so_in_place with no module installed" "1" "$rc"
 
+# --- case 6b: a host without cmp ---
+# cmp comes with diffutils, which minimal images leave out (AlmaLinux's
+# container image).  There so_in_place compares by sha256sum: an identical
+# module stays where it is, a changed one is still reported as changed.
+mkdir -p "$T/nocmp" "$T/live2"
+for t in sha256sum cut; do ln -s "$(command -v "$t")" "$T/nocmp/$t"; done
+check "the stand-in PATH has no cmp" "no" "$(PATH="$T/nocmp"; command -v cmp >/dev/null 2>&1 && echo yes || echo no)"
+printf 'SOBYTES' > "$T/live2/$SO_NAME"
+ino_before=$(stat -c %i "$T/live2/$SO_NAME")
+got=$(PATH="$T/nocmp"; so_in_place "$T/src.so" "$T/live2" "$T/nowhere"); rc=$?
+check "without cmp: the identical module is found" "0 $T/live2/$SO_NAME" "$rc $got"
+check "without cmp: and its inode is left alone" "$ino_before" "$(stat -c %i "$T/live2/$SO_NAME")"
+printf 'OLDBYTES' > "$T/live2/$SO_NAME"
+(PATH="$T/nocmp"; so_in_place "$T/src.so" "$T/live2" "$T/nowhere" >/dev/null); rc=$?
+check "without cmp: a changed module is reported as changed" "1" "$rc"
+
 # --- case 7: the fail-safe, in and out (hooks overridden: nothing on the host is touched) ---
 # The marker drives `unmask render-nginx`: while it exists the render is the
 # degraded one (no module), and http.inc stays linked so a vhost that includes
