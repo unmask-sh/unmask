@@ -12,35 +12,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [0.1.63-rc3] - 2026-12-19 (testing build)
-
-### Since rc2
-
-- The "auto (verification paused)" label rc2 put on the Bypass IPs tab is gone: range data no longer expires.
+## [0.1.63] - 2026-12-20
 
 ### Changed
-
 - (2026-12-19) **Crawler range data no longer expires.**  Once the range data was more than 30 days old, unmask stopped checking crawler names against the vendor ranges it had enabled by itself, and `DatadogSynthetics` against Datadog's addresses: those names passed from any address.  The check now goes on with the data it has, as it always did for a range preset you enabled yourself.  `unmask doctor` warns at 30 days as before, and says what the age costs: a crawler arriving from an address its vendor added after the data was assembled is checked like any other visitor.  See UPGRADING if your install does not pull range data.
 
-### Fixed
-
-- (2026-12-19) **An upgrade no longer asks for an nginx restart when the module did not change.**  The package compared the new module with the installed one with `cmp`, which minimal images such as the AlmaLinux and Rocky Linux containers leave out: there every upgrade replaced the module with an identical file and said to restart nginx.  It now falls back to `sha256sum`.  And `unmask-plugin-nginx` no longer prints "a NEW plugin .so needs a RESTART" after every upgrade: the lines above it already say whether the module changed.
-
-## [0.1.63-rc2] - 2026-12-19 (testing build)
-
 ### Removed
-
 - (2026-12-19) **forward-auth's files are gone from the packages.**  0.1.62 removed forward-auth; this release drops its files: the includes in `/etc/unmask/forward-auth/`, the snippets in `/usr/share/unmask/snippets/`, and `unmask-web-apache`, which the `unmask` package takes off the host (on Alpine, `apk del unmask-web-apache` first).  An nginx still including the files no longer loads its configuration, and an Apache site still naming the hook answers 500: `unmask doctor` names the files, UPGRADING the steps.
 
 ### Fixed
+- (2026-12-19) **An upgrade no longer asks for an nginx restart when the module did not change.**  The package compared the new module with the installed one with `cmp`, which minimal images such as the AlmaLinux and Rocky Linux containers leave out: there every upgrade replaced the module with an identical file and said to restart nginx.  It now falls back to `sha256sum`.  And `unmask-plugin-nginx` no longer prints "a NEW plugin .so needs a RESTART" after every upgrade: the lines above it already say whether the module changed.
 
 - (2026-12-19) **A crawler is no longer challenged from its vendor's addresses when range data goes stale.**  Past 30 days without fresh range data, unmask stopped checking crawler names against the vendor ranges it enabled by itself.  Since 0.1.58 those ranges left the bypass list before the names passed again, which took an nginx reload.  The ranges now stay.
 
 - (2026-12-19) **A removed setting is reported once.**  A config that still carried a key a release removed, such as `window_sec` from forward-auth or `challenge_targets.all`, logged it twice at startup: once by the line that says what the key did and why its loss changes nothing, and once more as an unknown key, "ignored, defaults used".  The second line is gone; a misspelt key still gets it.
-
-## [0.1.63-rc1] - 2026-12-17 (testing build)
-
-### Fixed
 
 - (2026-12-16) **aaPanel's Update for nginx goes through.**  The panel tests a new nginx on the configuration in use before replacing the old one, and the module built for the old version failed that test.  unmask now keeps its module out of that test and places the matching one afterwards; the running nginx stays protected.  Update unmask before nginx: with no module for the new version, the panel still stops there.
 

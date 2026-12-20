@@ -1,6 +1,11 @@
 {
-  "latest": "0.1.62",
+  "latest": "0.1.63",
   "releases": [
+    {
+      "version": "0.1.63",
+      "date": "2026-12-20",
+      "notes": "0.1.63 drops the files forward-auth was wired with. 0.1.62 removed forward-auth; this release takes its includes out of `/etc/unmask/forward-auth/` and its snippets out of `/usr/share/unmask/snippets/`, and the `unmask` package takes `unmask-web-apache` off the host (on Alpine, run `apk del unmask-web-apache` first). An nginx that still includes a deleted file fails its next reload or restart, and an Apache site that still names the hook answers 500: take those lines out before upgrading. `unmask doctor` names them, and UPGRADING.md has the steps. aaPanel's Update for nginx now goes through; update unmask before nginx. Crawler range data no longer expires. Once it was 30 days old, unmask stopped checking crawler names against the vendor ranges it had enabled by itself, and `DatadogSynthetics` against Datadog's addresses, so those names passed from any address; and from 0.1.58 to 0.1.62 the ranges left the bypass list first, so real crawlers were challenged from their own addresses until nginx reloaded. The check now goes on with the data it has, and `unmask doctor` still warns at 30 days. On a host without `cmp`, such as the AlmaLinux and Rocky Linux container images, an upgrade no longer replaces an unchanged module and asks for an nginx restart. A setting a release removed is logged once at startup, not twice. The module is the one 0.1.62 shipped, so nginx needs no restart."
+    },
     {
       "version": "0.1.62",
       "date": "2026-12-15",
