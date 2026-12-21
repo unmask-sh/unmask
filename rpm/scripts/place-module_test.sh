@@ -164,6 +164,33 @@ printf 'OLDBYTES' > "$T/live2/$SO_NAME"
 (PATH="$T/nocmp"; so_in_place "$T/src.so" "$T/live2" "$T/nowhere" >/dev/null); rc=$?
 check "without cmp: a changed module is reported as changed" "1" "$rc"
 
+# --- case 6c: the command that restarts nginx, by the host's init system ---
+# The closing lines ask for a restart when the module file changed, and named
+# systemctl on every host: Alpine and CentOS 6 have none.  PATH holds only the
+# stand-ins, so what the host running this test has does not come into it.
+init_host() { # <name> <command>...: a PATH with these commands and no others
+    mkdir -p "$T/init/$1"
+    _ih=$1; shift
+    for _c in "$@"; do printf '#!/bin/sh\n' > "$T/init/$_ih/$_c"; chmod +x "$T/init/$_ih/$_c"; done
+}
+restart_cmd() { # <name> <systemd run dir>
+    (PATH="$T/init/$1"; SYSTEMD_RUN_DIR=$2; nginx_restart_cmd)
+}
+mkdir -p "$T/run-systemd"
+init_host systemd systemctl service
+check "systemd running: systemctl" "systemctl restart nginx" "$(restart_cmd systemd "$T/run-systemd")"
+check "systemd installed but not what runs the host: service" "service nginx restart" "$(restart_cmd systemd "$T/no-such-dir")"
+init_host openrc rc-service
+check "OpenRC: rc-service" "rc-service nginx restart" "$(restart_cmd openrc "$T/no-such-dir")"
+init_host openrc-and-service rc-service service
+check "OpenRC with a service command beside it: rc-service" "rc-service nginx restart" "$(restart_cmd openrc-and-service "$T/no-such-dir")"
+init_host sysvinit service chkconfig
+check "SysVinit: service" "service nginx restart" "$(restart_cmd sysvinit "$T/no-such-dir")"
+init_host bare
+check "no init system at all: no command is named" "" "$(restart_cmd bare "$T/no-such-dir")"
+init_host dir-only service
+check "systemd's directory without a systemctl: service" "service nginx restart" "$(restart_cmd dir-only "$T/run-systemd")"
+
 # --- case 7: the fail-safe, in and out (hooks overridden: nothing on the host is touched) ---
 # The marker drives `unmask render-nginx`: while it exists the render is the
 # degraded one (no module), and http.inc stays linked so a vhost that includes

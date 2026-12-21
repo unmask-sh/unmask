@@ -276,6 +276,22 @@ SYSTEMD_RUN_DIR=/run/systemd/system
 # is starting.
 PM_LOCK=/run/unmask-place-module.lock
 
+# nginx_restart_cmd: the command that restarts a distribution's nginx on this
+# host, for the line that asks for it when the module file changed -- or
+# nothing where there is no telling (a container without an init system).
+# That line named systemctl on every host: on Alpine (OpenRC) and on CentOS 6
+# (SysVinit) too, where there is none.  The order is the one the unmask
+# package's own postinstall goes by.
+nginx_restart_cmd() {
+    if [ -d "$SYSTEMD_RUN_DIR" ] && command -v systemctl >/dev/null 2>&1; then
+        echo "systemctl restart nginx"
+    elif command -v rc-service >/dev/null 2>&1; then
+        echo "rc-service nginx restart"
+    elif command -v service >/dev/null 2>&1; then
+        echo "service nginx restart"
+    fi
+}
+
 _pm_lock() {
     command -v flock >/dev/null 2>&1 || return 0
     # Asked in a subshell first: a redirection that fails on `exec` itself
@@ -1999,7 +2015,12 @@ elif [ "$SELFBUILT_NGINX" = 1 ]; then
 else
     # nginx loads a module only at startup: a reload keeps running the old one.
     echo "  2. The module file changed: restart nginx (a reload keeps the old module) --"
-    echo "       nginx -t && systemctl restart nginx"
+    _ns_restart=$(nginx_restart_cmd)
+    if [ -n "$_ns_restart" ]; then
+        echo "       nginx -t && $_ns_restart"
+    else
+        echo "       nginx -t, and then the way nginx is started on this host."
+    fi
 fi
 if [ "$SELFBUILT_NGINX" = 1 ]; then
     # nginx loads a module built for exactly its own version and options.  A
