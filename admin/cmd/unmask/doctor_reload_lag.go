@@ -94,31 +94,76 @@ func procStartTime(pid int, btime int64) time.Time {
 	return time.Unix(btime+ticks/100, 0)
 }
 
+// procInChildPIDNS: pid runs in a PID namespace below this process's own --
+// a container on this host, whose processes the host's /proc lists with the
+// host's own.  /proc/<pid>/status says so in NSpid (Linux 4.1): one id for a
+// process in the reader's namespace, and one more for each namespace below
+// it.  false where the line is missing (an older kernel) or the file cannot
+// be read: nothing says the process is anywhere else.
+func procInChildPIDNS(pid int) bool {
+	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "status"))
+	if err != nil {
+		return false
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		if rest, ok := strings.CutPrefix(ln, "NSpid:"); ok {
+			return len(strings.Fields(rest)) > 1
+		}
+	}
+	return false
+}
+
 // nginxLastReload: when the running nginx last read its config = the newest
 // worker's start.  ok=false when no worker can be inspected -- not running,
 // or /proc unreadable -- and callers must stay silent then, not report fresh.
+//
+// Which processes are this nginx's workers took two corrections: either kind
+// of process, started after a render, read as the reload, and the check
+// called an nginx current that still ran the configuration from before.
+//
+//   - A worker's command line IS "nginx: worker process" (nginx rewrites its
+//     own), from the first byte.  A process that only names the phrase among
+//     its arguments -- the shell of a monitoring `pgrep -f`, a `watch` on a
+//     `ps | grep` -- counted as one.
+//   - The workers of an nginx in a container on the same host are in the
+//     host's /proc too, and they are not this nginx.  They are left out while
+//     the host has a worker of its own.  Where every worker is in a namespace
+//     below -- nginx in a container and unmask beside it on the host, or a
+//     unit that gives nginx its own -- they are all there is to go by, and
+//     count as they did.
 func nginxLastReload() (time.Time, bool) {
 	ents, err := os.ReadDir(procRoot)
 	if err != nil {
 		return time.Time{}, false
 	}
 	btime := procBootTime()
-	var newest time.Time
-	found := false
+	var newest, newestOwn time.Time
+	found, foundOwn := false, false
 	for _, e := range ents {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil {
 			continue
 		}
-		if !strings.Contains(procCmdline(pid), "nginx: worker process") {
+		if !strings.HasPrefix(procCmdline(pid), "nginx: worker process") {
 			continue
 		}
-		if st := procStartTime(pid, btime); !st.IsZero() {
-			found = true
-			if st.After(newest) {
-				newest = st
+		st := procStartTime(pid, btime)
+		if st.IsZero() {
+			continue
+		}
+		found = true
+		if st.After(newest) {
+			newest = st
+		}
+		if !procInChildPIDNS(pid) {
+			foundOwn = true
+			if st.After(newestOwn) {
+				newestOwn = st
 			}
 		}
+	}
+	if foundOwn {
+		return newestOwn, true
 	}
 	return newest, found
 }

@@ -377,3 +377,121 @@ func TestRenderWaitsForReloadAgainstNginxOwnLogLines(t *testing.T) {
 		t.Fatal("its own lines name the configuration on disk: nothing to apply")
 	}
 }
+
+// workerNSpid gives the fake worker at index i (fakeProcWorkers numbers them
+// from pid 1000) a /proc/<pid>/status with this NSpid line: one id for a
+// process in the reader's PID namespace, two for one in a container.  An
+// empty line writes a status without it, as a kernel before 4.1 does.
+func workerNSpid(t *testing.T, i int, nspid string) {
+	t.Helper()
+	body := "Name:\tnginx\nUmask:\t0022\nState:\tS (sleeping)\n"
+	if nspid != "" {
+		body += "NSpid:\t" + nspid + "\n"
+	}
+	body += "Threads:\t1\n"
+	if err := os.WriteFile(filepath.Join(procRoot, fmt.Sprint(1000+i), "status"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The host's /proc lists the processes of its containers with its own, and
+// the workers of an nginx in one of them are not this nginx.  One started
+// after a render read as the reload: doctor called the running configuration
+// current, and render-nginx would have said "Nothing to apply", over a
+// render that still waited.
+func TestNginxLastReloadCountsThisNginxOnly(t *testing.T) {
+	btime := time.Date(2026, 8, 6, 0, 0, 0, 0, time.Local).Unix()
+	own := time.Date(2026, 8, 6, 11, 17, 21, 0, time.Local)
+	other := own.Add(2 * time.Hour)
+
+	t.Run("a worker of the host's own, and a container's started later", func(t *testing.T) {
+		fakeProcWorkers(t, btime, []time.Time{own, other})
+		workerNSpid(t, 0, "1000")
+		workerNSpid(t, 1, "1001\t7")
+		if got, ok := nginxLastReload(); !ok || !got.Equal(own) {
+			t.Fatalf("nginxLastReload = %v, %v; want the host's own worker (%v)", got, ok, own)
+		}
+		// The render came between the two: it waits.
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "http.inc"), []byte("# rendered"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(dir, nginxconf.SubstantiveRenderMarker)
+		if err := os.WriteFile(marker, []byte("2026-08-06T00:00:00Z\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rendered := own.Add(time.Hour)
+		if err := os.Chtimes(marker, rendered, rendered); err != nil {
+			t.Fatal(err)
+		}
+		s := settings.Settings{}
+		s.Nginx.OutputDir = dir
+		var ok, warn []string
+		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(tl, _ string) { warn = append(warn, tl) })
+		if len(ok) != 0 || len(warn) != 1 || warn[0] != reloadLagStaleTitle {
+			t.Fatalf("a render after the host's last reload: want the older-render warning, got ok=%v warn=%v", ok, warn)
+		}
+		if waiting, known := renderWaitsForReload(s); !waiting || !known {
+			t.Fatalf("renderWaitsForReload = waiting %v, known %v; want waiting", waiting, known)
+		}
+		if nothingToApply(false, s) {
+			t.Fatal("the reload is still to be named")
+		}
+	})
+	t.Run("several of the host's own: the newest of them", func(t *testing.T) {
+		fakeProcWorkers(t, btime, []time.Time{own.Add(-time.Hour), own, other})
+		workerNSpid(t, 0, "1000")
+		workerNSpid(t, 1, "1001")
+		workerNSpid(t, 2, "1002\t31\t4")
+		if got, ok := nginxLastReload(); !ok || !got.Equal(own) {
+			t.Fatalf("nginxLastReload = %v, %v; want %v", got, ok, own)
+		}
+	})
+	t.Run("every worker in a namespace below: they are all there is", func(t *testing.T) {
+		fakeProcWorkers(t, btime, []time.Time{own, other})
+		workerNSpid(t, 0, "1000\t5")
+		workerNSpid(t, 1, "1001\t7")
+		if got, ok := nginxLastReload(); !ok || !got.Equal(other) {
+			t.Fatalf("nginxLastReload = %v, %v; want the newest of them (%v)", got, ok, other)
+		}
+	})
+	t.Run("a process that only names the phrase in its arguments is no worker", func(t *testing.T) {
+		// The shell of a monitoring check, and a watch on a ps: both carry
+		// "nginx: worker process" in their arguments, and both started after
+		// the host's nginx last read its configuration.
+		fakeProcWorkers(t, btime, []time.Time{own, other, other.Add(time.Minute)})
+		for i, argv := range [][]string{
+			1: {"/bin/sh", "-c", "pgrep -f 'nginx: worker process' | wc -l"},
+			2: {"watch", "-n1", "ps aux | grep 'nginx: worker process'"},
+		} {
+			if argv == nil {
+				continue
+			}
+			p := filepath.Join(procRoot, fmt.Sprint(1000+i), "cmdline")
+			if err := os.WriteFile(p, []byte(strings.Join(argv, "\x00")+"\x00"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, ok := nginxLastReload(); !ok || !got.Equal(own) {
+			t.Fatalf("nginxLastReload = %v, %v; want the one real worker (%v)", got, ok, own)
+		}
+	})
+	t.Run("a worker that is shutting down is a worker", func(t *testing.T) {
+		fakeProcWorkers(t, btime, []time.Time{own})
+		p := filepath.Join(procRoot, "1000", "cmdline")
+		if err := os.WriteFile(p, []byte("nginx: worker process is shutting down\x00\x00\x00"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := nginxLastReload(); !ok || !got.Equal(own) {
+			t.Fatalf("nginxLastReload = %v, %v; want %v", got, ok, own)
+		}
+	})
+	t.Run("a kernel that does not say: every worker counts, as before", func(t *testing.T) {
+		fakeProcWorkers(t, btime, []time.Time{own, other})
+		workerNSpid(t, 0, "")
+		// the second has no status file at all
+		if got, ok := nginxLastReload(); !ok || !got.Equal(other) {
+			t.Fatalf("nginxLastReload = %v, %v; want the newest of all (%v)", got, ok, other)
+		}
+	})
+}

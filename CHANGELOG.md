@@ -23,6 +23,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-22) **The restart the plugin asks for names a command your host has.**  When the module file changed, unmask-plugin-nginx said `nginx -t && systemctl restart nginx` on every host.  It now says `rc-service nginx restart` on OpenRC (Alpine) and `service nginx restart` on SysVinit (CentOS 6).
 
+- (2026-12-22) **`unmask doctor` no longer takes another nginx for yours.**  The reload check goes by when the newest nginx worker on the host started.  The workers of an nginx in a container on the same host counted too, and so did any process that named "nginx: worker process" in its arguments; one started after a settings change read as the reload, and doctor called the running configuration current.  Both are now left out.
+
 - (2026-12-22) **The Community Bans introduction names the right default action.**  Settings > Community Bans said a match gets `captcha_only` by default; the default is, and was, `pow_then_captcha`.
 
 ## [0.1.63] - 2026-12-20
