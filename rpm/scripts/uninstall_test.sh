@@ -706,19 +706,45 @@ site_without_includes
 check "with the includes out, nginx loads" ok "$(ngx_t)"
 rm -rf "$T"
 
-# The plugin first, and everything in order: it says so and names the restart.
+# The plugin first, and everything in order: it says so and names the restart
+# -- the command of the host's init system (systemd runs this one).
 new_root debian
 install_all
 site_without_includes
+mkdir -p "$T/run/systemd/system"
 plugin_prerm remove
 check "nothing left behind: nginx -t passes" 1 "$(says "unmask-plugin-nginx: 'nginx -t' passes.")"
-check "nothing left behind: the restart is the operator's, and named" 1 "$(says 'sudo systemctl restart nginx')"
+check "nothing left behind: the restart is the operator's, and named" 1 "$(says '    sudo systemctl restart nginx')"
 check "nothing left behind: no line is named for removal" 0 "$(says 'Remove these lines')"
 # dpkg calls the postremove for the remove and again for the purge.
 web_postrm remove
 check "deb remove: unmask-web-nginx reports" 1 "$(says "unmask-web-nginx: 'nginx -t' passes.")"
+check "deb remove: the restart it names is systemd's" 1 "$(says 'removed as well:  sudo systemctl restart nginx)')"
 web_postrm purge
 check "deb purge after it: nothing is said twice" "" "$(cat "$T/out")"
+rm -rf "$T"
+
+# The same removal where systemd does not run the host: OpenRC (Alpine) has
+# rc-service, and a container with no init system has nothing to name.
+# Those lines named systemctl on every host.
+new_root alpine
+install_all
+site_without_includes
+printf '#!/bin/sh\necho "rc-service $*" >> "%s/calls.log"\n' "$T" > "$T/stub/rc-service"
+chmod +x "$T/stub/rc-service"
+plugin_prerm 0
+check "OpenRC: the restart named is rc-service's" "1 0" "$(says '    sudo rc-service nginx restart') $(says 'systemctl')"
+web_postrm 0
+check "OpenRC: unmask-web-nginx names it too" "1 0" "$(says 'removed as well:  sudo rc-service nginx restart)') $(says 'systemctl')"
+check "OpenRC: and nothing was restarted" 0 "$(grep -c '^rc-service' "$T/calls.log")"
+rm -rf "$T"
+new_root rhel
+install_all
+site_without_includes
+plugin_prerm 0
+check "no init system: no command, the way is named" "1 0" "$(says '    the way nginx is started on this host.') $(says 'sudo systemctl')"
+web_postrm 0
+check "no init system: unmask-web-nginx names no command either" "1 0" "$(says '(a restart instead, if unmask-plugin-nginx was removed as well)') $(says 'sudo systemctl')"
 rm -rf "$T"
 
 # The forward-auth snippets are unmask-web-nginx's: it names an include of

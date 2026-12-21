@@ -170,6 +170,22 @@ own_includes_say() {
     echo "  then  nginx -t  and restart nginx (a reload does not load a module)."
     echo "  Both lines can stay when unmask is removed: nginx reads them as nothing then."
 }
+# service_restart_cmd <service>: the command that restarts <service> on this
+# host, for a line that asks the operator for a restart -- systemctl where
+# systemd runs the host, rc-service where there is OpenRC (Alpine), service
+# where there is that (SysVinit: CentOS 6) -- or nothing where there is no
+# telling (a container with no init system).  Those lines named systemctl
+# on every host.  _NL_SYSTEMD_DIR is what a test points elsewhere.
+_NL_SYSTEMD_DIR=/run/systemd/system
+service_restart_cmd() {
+    if [ -d "$_NL_SYSTEMD_DIR" ] && command -v systemctl >/dev/null 2>&1; then
+        echo "systemctl restart $1"
+    elif command -v rc-service >/dev/null 2>&1; then
+        echo "rc-service $1 restart"
+    elif command -v service >/dev/null 2>&1; then
+        echo "service $1 restart"
+    fi
+}
 # <<< nginx-layout <<<
 
 # The configuration whose includes are read below: a distribution's, or that
@@ -339,7 +355,12 @@ if [ "$do_report" = 1 ]; then
             # Do NOT reload/restart nginx here -- touching the running web
             # server is the operator's call, as in the postinstall.
             echo "  → nginx was NOT reloaded.  Apply when you choose:  sudo nginx -s reload"
-            echo "    (a restart instead, if unmask-plugin-nginx was removed as well:  sudo systemctl restart nginx)"
+            _pw_restart=$(service_restart_cmd nginx)
+            if [ -n "$_pw_restart" ]; then
+                echo "    (a restart instead, if unmask-plugin-nginx was removed as well:  sudo $_pw_restart)"
+            else
+                echo "    (a restart instead, if unmask-plugin-nginx was removed as well)"
+            fi
         fi
     fi
 fi

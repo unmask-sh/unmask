@@ -209,6 +209,36 @@ check "nginx_missing: an nginx that answers nothing is not judged" "" "$(nginx_m
 v 'sh: nginx: Permission denied'
 check "nginx_missing: nor one that cannot be asked" "" "$(nginx_missing)"
 
+# service_restart_cmd: the command a line that asks for a restart names, by
+# the host's init system.  Those lines named systemctl on every host: Alpine
+# and CentOS 6 have none.  PATH holds only the stand-ins, so what the host
+# running this test has does not come into it.
+init_host() { # <name> <command>...: a PATH with these commands and no others
+    mkdir -p "$T/init/$1"
+    _ih=$1; shift
+    for _c in "$@"; do printf '#!/bin/sh\n' > "$T/init/$_ih/$_c"; chmod +x "$T/init/$_ih/$_c"; done
+}
+restart_cmd() { # <name> <systemd run dir> [<service>]
+    (PATH="$T/init/$1"; _NL_SYSTEMD_DIR=$2; service_restart_cmd "${3:-nginx}")
+}
+mkdir -p "$T/run-systemd"
+init_host systemd systemctl service
+check "restart: systemd running: systemctl" "systemctl restart nginx" "$(restart_cmd systemd "$T/run-systemd")"
+check "restart: the service named is the one asked for" "systemctl restart unmask" "$(restart_cmd systemd "$T/run-systemd" unmask)"
+check "restart: systemd installed but not what runs the host: service" "service nginx restart" "$(restart_cmd systemd "$T/no-such-dir")"
+init_host openrc rc-service
+check "restart: OpenRC: rc-service" "rc-service nginx restart" "$(restart_cmd openrc "$T/no-such-dir")"
+check "restart: OpenRC, for unmask" "rc-service unmask restart" "$(restart_cmd openrc "$T/no-such-dir" unmask)"
+init_host openrc-and-service rc-service service
+check "restart: OpenRC with a service command beside it: rc-service" "rc-service nginx restart" "$(restart_cmd openrc-and-service "$T/no-such-dir")"
+init_host sysvinit service chkconfig
+check "restart: SysVinit: service" "service nginx restart" "$(restart_cmd sysvinit "$T/no-such-dir")"
+init_host bare
+check "restart: no init system at all: no command is named" "" "$(restart_cmd bare "$T/no-such-dir")"
+init_host dir-only service
+check "restart: systemd's directory without a systemctl: service" "service nginx restart" "$(restart_cmd dir-only "$T/run-systemd")"
+check "restart: the block's own default is systemd's directory" /run/systemd/system "$_NL_SYSTEMD_DIR"
+
 echo "----"
 [ "$fails" -eq 0 ] && echo "nginx-layout_test: all passed" || echo "nginx-layout_test: $fails FAILED"
 exit "$fails"

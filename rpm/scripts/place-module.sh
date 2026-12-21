@@ -194,6 +194,22 @@ own_includes_say() {
     echo "  then  nginx -t  and restart nginx (a reload does not load a module)."
     echo "  Both lines can stay when unmask is removed: nginx reads them as nothing then."
 }
+# service_restart_cmd <service>: the command that restarts <service> on this
+# host, for a line that asks the operator for a restart -- systemctl where
+# systemd runs the host, rc-service where there is OpenRC (Alpine), service
+# where there is that (SysVinit: CentOS 6) -- or nothing where there is no
+# telling (a container with no init system).  Those lines named systemctl
+# on every host.  _NL_SYSTEMD_DIR is what a test points elsewhere.
+_NL_SYSTEMD_DIR=/run/systemd/system
+service_restart_cmd() {
+    if [ -d "$_NL_SYSTEMD_DIR" ] && command -v systemctl >/dev/null 2>&1; then
+        echo "systemctl restart $1"
+    elif command -v rc-service >/dev/null 2>&1; then
+        echo "rc-service $1 restart"
+    elif command -v service >/dev/null 2>&1; then
+        echo "service $1 restart"
+    fi
+}
 # <<< nginx-layout <<<
 
 # The configuration this run reads -- and, where it is a distribution's,
@@ -275,22 +291,6 @@ SYSTEMD_RUN_DIR=/run/systemd/system
 # One run of this script at a time: the watch can fire while nginx's service
 # is starting.
 PM_LOCK=/run/unmask-place-module.lock
-
-# nginx_restart_cmd: the command that restarts a distribution's nginx on this
-# host, for the line that asks for it when the module file changed -- or
-# nothing where there is no telling (a container without an init system).
-# That line named systemctl on every host: on Alpine (OpenRC) and on CentOS 6
-# (SysVinit) too, where there is none.  The order is the one the unmask
-# package's own postinstall goes by.
-nginx_restart_cmd() {
-    if [ -d "$SYSTEMD_RUN_DIR" ] && command -v systemctl >/dev/null 2>&1; then
-        echo "systemctl restart nginx"
-    elif command -v rc-service >/dev/null 2>&1; then
-        echo "rc-service nginx restart"
-    elif command -v service >/dev/null 2>&1; then
-        echo "service nginx restart"
-    fi
-}
 
 _pm_lock() {
     command -v flock >/dev/null 2>&1 || return 0
@@ -2015,7 +2015,7 @@ elif [ "$SELFBUILT_NGINX" = 1 ]; then
 else
     # nginx loads a module only at startup: a reload keeps running the old one.
     echo "  2. The module file changed: restart nginx (a reload keeps the old module) --"
-    _ns_restart=$(nginx_restart_cmd)
+    _ns_restart=$(service_restart_cmd nginx)
     if [ -n "$_ns_restart" ]; then
         echo "       nginx -t && $_ns_restart"
     else

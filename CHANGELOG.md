@@ -21,7 +21,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-22) **The first-install banner names your package manager.**  It said `sudo dnf install unmask-web-nginx` on every host; it now says `apt install` on Debian and Ubuntu, `apk add` on Alpine, and `yum install` on an rpm host without dnf.
 
-- (2026-12-22) **The restart the plugin asks for names a command your host has.**  When the module file changed, unmask-plugin-nginx said `nginx -t && systemctl restart nginx` on every host.  It now says `rc-service nginx restart` on OpenRC (Alpine) and `service nginx restart` on SysVinit (CentOS 6).
+- (2026-12-22) **A restart the packages ask for names a command your host has.**  The line after a module change, the lines after a removal and the setup banner named `systemctl` on every host.  They now name `rc-service` on OpenRC (Alpine) and `service` on SysVinit (CentOS 6).
 
 - (2026-12-22) **`unmask doctor` no longer takes another nginx for yours.**  The reload check goes by when the newest nginx worker on the host started.  The workers of an nginx in a container on the same host counted too, and so did any process that named "nginx: worker process" in its arguments; one started after a settings change read as the reload, and doctor called the running configuration current.  Both are now left out.
 

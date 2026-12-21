@@ -80,6 +80,7 @@ new_root() {
             -e "s|/etc/systemd/system|$T/etc/systemd/system|g" \
             -e "s|/run/unmask|$T/run/unmask|g" \
             -e "s|/run/nginx|$T/run/nginx|g" \
+            -e "s|/run/systemd/system|$T/run/systemd/system|g" \
             -e "s|/usr/share/unmask|$T/usr/share/unmask|g" \
             -e "s|/lib/apk|$T/lib/apk|g" \
             -e "s|:/usr/local/sbin:/usr/local/bin|:$T/usr/local/sbin:$T/usr/local/bin|" \
@@ -195,6 +196,23 @@ check "an upgrade after the setup: the script still ends well" 0 "$(grep -c 'ngi
 printf 'legacytoken\n' > "$T/etc/unmask/.setup-token"
 post 2
 check "a token at the pre-0.1.9 path: the banner, with it" 1 "$(grep -c 'Setup token:       legacytoken' "$T/out")"
+rm -rf "$T"
+
+# The banner's [2] asks for a restart of unmask: the command of the host's
+# init system.  It named systemctl on every host.  (The stand-in systemctl is
+# always on PATH; systemd runs the host only where its directory is.)
+new_root Permissive "" 252
+printf 'f00dfacecafe\n' > "$T/var/lib/unmask/.setup-token"
+mkdir -p "$T/run/systemd/system"
+post 1
+check "the banner where systemd runs the host: systemctl" 1 "$(grep -c '^        sudo systemctl restart unmask$' "$T/out")"
+rm -rf "$T/run/systemd/system"
+stub rc-service
+post 1
+check "the banner on OpenRC: rc-service" "1 0" "$(grep -c '^        sudo rc-service unmask restart$' "$T/out") $(grep -c 'systemctl restart' "$T/out")"
+rm -f "$T/stub/rc-service"
+post 1
+check "the banner with no init system: no command, the way is named" "1 0" "$(grep -c '^        then restart unmask, the way it was started on this host$' "$T/out") $(grep -c 'sudo [a-z-]* *[a-z]* *restart' "$T/out")"
 rm -rf "$T"
 
 # --- what the script says nginx is left to do -----------------------------------
