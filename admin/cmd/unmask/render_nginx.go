@@ -35,6 +35,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/cdn"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 func cmdRenderNginx(args []string) error {
@@ -143,7 +144,8 @@ func cmdRenderNginx(args []string) error {
 	// render overwrites it, so the warning below can compare the two.
 	prevDiff := renderedPowDifficulty(filepath.Join(dst, "http.inc"))
 
-	if err := nginxconf.RenderFor(s, *outDir, Version, nginxconf.RenderCause{Kind: nginxconf.RenderByCLI}); err != nil {
+	changed, err := nginxconf.RenderForChange(s, *outDir, Version, nginxconf.RenderCause{Kind: nginxconf.RenderByCLI})
+	if err != nil {
 		return err
 	}
 	for _, name := range renderedFiles {
@@ -187,7 +189,19 @@ func cmdRenderNginx(args []string) error {
 	if building {
 		return nil // nothing to apply before the build is over
 	}
-	fmt.Fprintln(os.Stderr, "To apply:  sudo nginx -s reload")
+	// What is left for nginx to do.  A render that changed a file waits for a
+	// reload.  One that changed nothing waits for none, unless an earlier
+	// render still does -- read the way doctor reads it (the newest worker's
+	// start against the last render that changed a file).  Where that cannot
+	// be read (nginx not running, a first render), the reload is named, as it
+	// was after every render: a package upgrade runs this command from its
+	// postinstall, and one that changed nothing told the operator to reload
+	// nginx each time.
+	if nothingToApply(changed, s) {
+		fmt.Fprintln(os.Stderr, "Nothing to apply: no file changed, and nginx has loaded this configuration.")
+	} else {
+		fmt.Fprintln(os.Stderr, "To apply:  sudo nginx -s reload")
+	}
 	// Lowering the PoW difficulty is the one config change that BREAKS the site
 	// until the reload lands, and it does so silently.  The daemon starts
 	// serving easier puzzles the moment it restarts, while the native plugin
@@ -227,6 +241,16 @@ func cmdRenderNginx(args []string) error {
 		fmt.Fprintln(os.Stderr, "             sudo systemctl restart nginx")
 	}
 	return nil
+}
+
+// nothingToApply: the render changed no file, and nginx is known to run on
+// the configuration it left on disk.
+func nothingToApply(changed bool, s settings.Settings) bool {
+	if changed {
+		return false
+	}
+	waiting, known := renderWaitsForReload(s)
+	return known && !waiting
 }
 
 // renderedPowDifficulty reads the unmask_bv_pow_difficulty directive out of an

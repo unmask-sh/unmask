@@ -123,6 +123,26 @@ func nginxLastReload() (time.Time, bool) {
 	return newest, found
 }
 
+// reloadLagStaleTitle is the title of checkNginxReloadLag's verdict that nginx
+// runs on an older render -- the one renderWaitsForReload reads it by.
+const reloadLagStaleTitle = "nginx running on an older render"
+
+// renderWaitsForReload: whether nginx has yet to load the configuration
+// rendered into s's output directory, by checkNginxReloadLag's verdict.
+// known is false where the check cannot tell -- no render marker, no nginx
+// worker to see, a /proc that hides other processes and no log line to go
+// by -- and a caller then says what it would have said without asking.
+func renderWaitsForReload(s settings.Settings) (waiting, known bool) {
+	checkNginxReloadLag(s,
+		func(_, _ string) { known = true },
+		func(title, _ string) {
+			if title == reloadLagStaleTitle {
+				waiting, known = true, true
+			}
+		})
+	return waiting, known
+}
+
 // checkNginxReloadLag: WARN when the rendered conf postdates the last reload.
 func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) {
 	dir := strings.TrimSpace(s.Nginx.OutputDir)
@@ -167,7 +187,7 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 				st.Current, st.LastCurrent.Local().Format("2006-01-02 15:04:05")))
 			return
 		}
-		addWarn("nginx running on an older render", fmt.Sprintf(
+		addWarn(reloadLagStaleTitle, fmt.Sprintf(
 			"the rendered config last CHANGED %s; nginx last loaded its config %s. "+
 				"Those changes are written but NOT live "+
 				"(saving in the admin UI renders and deliberately does not reload). "+
@@ -196,7 +216,7 @@ func reloadLagFromLog(dir string, addOK, addWarn func(t, m string)) bool {
 		if st.Running != "" {
 			running = st.Running
 		}
-		addWarn("nginx running on an older render", fmt.Sprintf(
+		addWarn(reloadLagStaleTitle, fmt.Sprintf(
 			"the rendered config last CHANGED %s (render %s); nginx's access log still names %s (last line %s). "+
 				"Those changes are written but NOT live "+
 				"(saving in the admin UI renders and deliberately does not reload). "+

@@ -197,6 +197,103 @@ post 2
 check "a token at the pre-0.1.9 path: the banner, with it" 1 "$(grep -c 'Setup token:       legacytoken' "$T/out")"
 rm -rf "$T"
 
+# --- what the script says nginx is left to do -----------------------------------
+# It reloads nothing and restarts nothing.  It names the reload when its run
+# changed what nginx reads -- nginx's own dump of its configuration (nginx -T),
+# before and after -- and when that cannot be had.  A restart is the module's
+# matter, and unmask-plugin-nginx's to ask for: its placer knows whether the
+# module file changed.  The lines used to read "apply when you choose: sudo
+# nginx -s reload (config), or sudo service nginx restart (REQUIRED to load a
+# new plugin .so)" on every install and upgrade, most of which change nothing
+# nginx reads and no module; and "symlinked" came each time, for links that
+# had been there since the install.
+#
+# reading_nginx: an nginx that writes its configuration out -- nginx.conf and
+# what conf.d holds, the way a distribution's nginx.conf includes it -- and the
+# cksum the script takes of that.
+reading_nginx() {
+    stub nginx "case \"\$1\" in
+    -V) echo 'configure arguments: --conf-path=$T/etc/nginx/nginx.conf --modules-path=$T/modules --with-http_realip_module' >&2 ;;
+    -T) for f in $T/etc/nginx/nginx.conf $T/etc/nginx/conf.d/*.conf; do
+            [ -f \"\$f\" ] && { echo \"# configuration file \$f:\"; cat \"\$f\"; }
+        done ;;
+esac
+exit 0"
+    ln -s "$(command -v cksum)" "$T/tools/cksum"
+}
+said()      { grep -c "$1" "$T/out"; }
+RELOAD_LINE='apply when you choose:  sudo nginx -s reload$'
+UNCHANGED_LINE="^unmask-web-nginx: 'nginx -t' OK -- this run changed nothing nginx reads; nginx NOT touched\\.\$"
+IN_PLACE_LINE="nginx integration in place, 'nginx -t' OK -- nginx NOT reloaded\\.\$"
+
+new_root Permissive "" 252
+reading_nginx
+post 1
+check "an install: the links are made, and said" "2 yes yes" \
+      "$(said '^unmask-web-nginx: symlinked ') $([ -L "$T/etc/nginx/conf.d/00-unmask-upstream.conf" ] && echo yes || echo no) $([ -L "$T/etc/nginx/conf.d/zz-unmask-fa-lbtrust.conf" ] && echo yes || echo no)"
+check "an install: the reload is named, for when the operator chooses" "1 1 0" \
+      "$(said "$IN_PLACE_LINE") $(said "$RELOAD_LINE") $(said "$UNCHANGED_LINE")"
+check "an install: no restart is asked for" "0 0" "$(said 'REQUIRED') $(grep -ci 'restart' "$T/out")"
+check "an install: nginx is not reloaded" 0 "$(called '^nginx -s|^systemctl .*nginx')"
+
+# The upgrade that changes nothing nginx reads: nothing to apply, and said so.
+post 2
+check "an upgrade that changes nothing: the script says so, and names no reload" "1 0 0" \
+      "$(said "$UNCHANGED_LINE") $(said "$RELOAD_LINE") $(said "$IN_PLACE_LINE")"
+check "an upgrade that changes nothing: no link is reported as made" 0 "$(said 'symlinked')"
+check "an upgrade that changes nothing: no restart is asked for" "0 0" "$(said 'REQUIRED') $(grep -ci 'restart' "$T/out")"
+check "an upgrade that changes nothing: nginx is not reloaded" 0 "$(called '^nginx -s|^systemctl .*nginx')"
+# nginx -T is nginx -t with the configuration written out: asked before and
+# after, and the test is not run a third time by itself.
+check "an upgrade that changes nothing: nginx is asked twice, for what it reads" "2 0" "$(called '^nginx -T$') $(called '^nginx -t$')"
+
+# An upgrade that has a link to make again: that one is said, and the reload.
+rm -f "$T/etc/nginx/conf.d/00-unmask-upstream.conf"
+post 2
+check "an upgrade that wires a link again: the link is said, and only that one" "1 1" \
+      "$(said '^unmask-web-nginx: symlinked .*/00-unmask-upstream.conf -> ') $(said 'symlinked')"
+check "an upgrade that wires a link again: the reload is named" "1 1 0" \
+      "$(said "$IN_PLACE_LINE") $(said "$RELOAD_LINE") $(said "$UNCHANGED_LINE")"
+# A link left by an install before the files moved to /var/lib/unmask/nginx
+# is pointed at where they are now.
+ln -sfn "$T/etc/unmask/upstream.conf" "$T/etc/nginx/conf.d/00-unmask-upstream.conf"
+post 2
+check "a link to the old place: pointed at the new one, said, and the reload named" "$T/var/lib/unmask/nginx/upstream.conf 1 1" \
+      "$(readlink "$T/etc/nginx/conf.d/00-unmask-upstream.conf") $(said '^unmask-web-nginx: symlinked .*/00-unmask-upstream.conf -> ') $(said "$RELOAD_LINE")"
+
+# With unmask-plugin-nginx installed, the line says whose word a restart is --
+# under a reload that is named, and not where there is nothing to apply.
+mkdir -p "$T/usr/share/unmask/plugin"
+printf '#!/bin/sh\nexit 0\n' > "$T/usr/share/unmask/plugin/place-module.sh"
+ln -s "$(command -v sh)" "$T/tools/sh"
+post 2
+check "with the plugin package, nothing changed: no word about a restart" "1 0 0" \
+      "$(said "$UNCHANGED_LINE") $(said 'a restart instead') $(grep -ci 'restart' "$T/out")"
+rm -f "$T/etc/nginx/conf.d/zz-unmask-fa-lbtrust.conf"
+post 2
+check "with the plugin package, a link made again: a restart is the placer's to ask for, and is not required here" "1 1 0" \
+      "$(said "$RELOAD_LINE") $(said 'a restart instead, where unmask-plugin-nginx says its module file changed') $(said 'REQUIRED')"
+rm -rf "$T"
+
+# Where nginx cannot say what it reads, the script cannot tell that nothing
+# changed, and names the reload as it always did.
+#   - no cksum on the host, the harness's own state:
+new_root Permissive "" 252
+post 1
+post 2
+check "no cksum: an upgrade names the reload" "1 1 0" "$(said "$IN_PLACE_LINE") $(said "$RELOAD_LINE") $(said "$UNCHANGED_LINE")"
+check "no cksum: no restart is asked for" "0 0" "$(said 'REQUIRED') $(grep -ci 'restart' "$T/out")"
+rm -rf "$T"
+#   - an nginx that writes nothing out (one that did not load its
+#     configuration, or one from before nginx -T): the test alone decides.
+new_root Permissive "" 252
+ln -s "$(command -v cksum)" "$T/tools/cksum"
+post 1
+post 2
+check "nginx writes nothing out: an upgrade names the reload" "1 1 0" "$(said "$IN_PLACE_LINE") $(said "$RELOAD_LINE") $(said "$UNCHANGED_LINE")"
+check "nginx writes nothing out: the test is run by itself" 1 "$(called '^nginx -t$')"
+rm -rf "$T"
+
 # --- the banner names the include that works on this host ----------------------
 # Without the module: the native module is what to install, and the gateway
 # container is what the banner names for an nginx that cannot load one.  The
@@ -271,7 +368,7 @@ post 2; rc=$?
 check "no realip module: the script ends well" 0 "$rc"
 check "no realip module: what was wired is taken out" "no no no" "$([ -e "$T/etc/nginx/conf.d/00-unmask-upstream.conf" ] && echo yes || echo no) $([ -e "$T/etc/nginx/conf.d/zz-unmask-fa-lbtrust.conf" ] && echo yes || echo no) $([ -e "$T/etc/nginx/conf.d/00-unmask.conf" ] && echo yes || echo no)"
 check "no realip module: it says which option the nginx lacks" 1 "$(grep -c 'built without --with-http_realip_module' "$T/out")"
-check "no realip module: nothing calls the configuration ready" 0 "$(grep -c "config rendered, 'nginx -t' OK" "$T/out")"
+check "no realip module: nothing calls the configuration ready" 0 "$(grep -c "'nginx -t' OK" "$T/out")"
 check "no realip module: the banner says what [1] waits for" 1 "$(grep -c 'cannot read unmask.s files yet' "$T/out")"
 rm -rf "$T"
 # With an nginx, the banner says nothing of the kind.

@@ -249,3 +249,71 @@ func TestCheckNginxReloadLagChangedAndBack(t *testing.T) {
 		t.Errorf("nginx logs the render on disk: ok=%v warn=%v", ok, warn)
 	}
 }
+
+// render-nginx names the reload after a render that changed nothing only
+// where one is still waiting, or where it cannot tell: it reads
+// checkNginxReloadLag's verdict through renderWaitsForReload.  A package
+// upgrade runs that command from its postinstall, and "To apply: sudo nginx
+// -s reload" after every one of them told the operator to reload an nginx
+// that already ran the configuration on disk.
+func TestRenderWaitsForReload(t *testing.T) {
+	btime := time.Date(2026, 8, 6, 0, 0, 0, 0, time.Local).Unix()
+	loaded := time.Date(2026, 8, 6, 11, 17, 21, 0, time.Local)
+	// A render directory whose last change is at marker (none when zero).
+	renderDir := func(marker time.Time) settings.Settings {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "http.inc"), []byte("# rendered"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !marker.IsZero() {
+			p := filepath.Join(dir, nginxconf.SubstantiveRenderMarker)
+			if err := os.WriteFile(p, []byte("2026-08-06T00:00:00Z\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(p, marker, marker); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := settings.Settings{}
+		s.Nginx.OutputDir = dir
+		return s
+	}
+	cases := []struct {
+		name    string
+		workers []time.Time
+		pid1    bool // pid 1 visible: with no worker, nginx is not running
+		marker  time.Time
+		waiting bool
+		known   bool
+	}{
+		{"nginx reloaded after the last change", []time.Time{loaded}, true, loaded.Add(-10 * time.Minute), false, true},
+		{"a change still waits for its reload", []time.Time{loaded}, true, loaded.Add(time.Hour), true, true},
+		{"no marker: nothing a render is known to have changed", []time.Time{loaded}, true, time.Time{}, false, false},
+		{"nginx is not running", nil, true, loaded.Add(-10 * time.Minute), false, false},
+		{"other processes hidden, and no log line to go by", nil, false, loaded.Add(-10 * time.Minute), false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fakeProcWorkers(t, btime, c.workers)
+			if c.pid1 {
+				if err := os.MkdirAll(filepath.Join(procRoot, "1"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := renderDir(c.marker)
+			waiting, known := renderWaitsForReload(s)
+			if waiting != c.waiting || known != c.known {
+				t.Fatalf("renderWaitsForReload = waiting %v, known %v; want waiting %v, known %v",
+					waiting, known, c.waiting, c.known)
+			}
+			// Nothing to apply only for a render that changed nothing, on an
+			// nginx known to run what is on disk.
+			if got, want := nothingToApply(false, s), c.known && !c.waiting; got != want {
+				t.Fatalf("nothingToApply(unchanged) = %v, want %v", got, want)
+			}
+			if nothingToApply(true, s) {
+				t.Fatal("a render that changed a file always has something to apply")
+			}
+		})
+	}
+}

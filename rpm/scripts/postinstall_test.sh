@@ -330,11 +330,64 @@ rm -rf "$T"
 
 run_case systemd 0 "" 2
 check "nothing waiting: nothing about it is printed" 0 "$(grep -c 'database update' "$T/out")"
-check "nothing waiting: the run still ends on the usual last line" 1 "$(tail -3 "$T/out" | grep -c 'systemctl reload nginx')"
+check "nothing waiting: the run still ends on the usual last line" "unmask: install complete (init: systemd)." "$(grep -v '^$' "$T/out" | tail -1)"
 rm -rf "$T"
 
 run_case sysvinit 0 "$NOTICE" 2
 check "SysVinit: the notice is the last thing printed" "$NOTICE" "$(grep -v '^$' "$T/out" | tail -1)"
+rm -rf "$T"
+
+# --- the steps for the nginx side, while the setup is still to be done --------
+# "next steps (= on the nginx side) ... 4. nginx -t && systemctl reload nginx"
+# and "after saving, run systemctl reload nginx to apply" are for an install
+# that is being set up: the setup token is there until the wizard has been
+# completed.  They used to end every upgrade too -- under a render that had
+# just said whether anything was left for nginx to apply, on a host whose
+# nginx had been wired since the install.
+steps()  { echo "$(grep -c 'next steps (= on the nginx side)' "$T/out") $(grep -c '^    4\. nginx -t && ' "$T/out") $(grep -c 'after saving, run ' "$T/out")"; }
+ending() { grep -v '^$' "$T/out" | tail -1; }
+
+run_case systemd 0 "" 1
+check "rpm fresh install: the steps for the nginx side" "1 1 1" "$(steps)"
+check "rpm fresh install: the reload is systemd's" 1 "$(grep -c '^    4\. nginx -t && systemctl reload nginx$' "$T/out")"
+rm -rf "$T"
+
+run_case systemd 0 "" 2
+check "rpm upgrade of an install that is set up: no steps" "0 0 0" "$(steps)"
+check "rpm upgrade of an install that is set up: nothing asks for a reload or a restart of nginx" 0 "$(grep -ciE 'reload|restart' "$T/out")"
+check "rpm upgrade of an install that is set up: it still says it is done" "unmask: install complete (init: systemd)." "$(ending)"
+rm -rf "$T"
+
+# An upgrade in the middle of the setup: the token of the first install is
+# still there, and so are the steps.
+PRE_HOOK='printf "f00dfacecafe\n" > "$T/var/lib/unmask/.setup-token"' run_case systemd 0 "" 2
+check "rpm upgrade before the setup is done: the steps" "1 1 1" "$(steps)"
+check "rpm upgrade before the setup is done: the token is not made again" "f00dfacecafe" "$(cat "$T/var/lib/unmask/.setup-token")"
+rm -rf "$T"
+# ...at the place an install before 0.1.9 left it, too.
+PRE_HOOK='printf "0ldt0ken\n" > "$T/etc/unmask/.setup-token"' run_case systemd 0 "" 2
+check "rpm upgrade, a token at the pre-0.1.9 path: the steps" "1 1 1" "$(steps)"
+rm -rf "$T"
+
+run_case systemd 0 "" configure
+check "deb fresh install: the steps" "1 1 1" "$(steps)"
+rm -rf "$T"
+run_case systemd 0 "" configure 0.1.47-1
+check "deb upgrade of an install that is set up: no steps" "0 0 0" "$(steps)"
+rm -rf "$T"
+
+run_case sysvinit 0 "" 1
+check "SysVinit fresh install: the steps, with its own reload" "1 1 1 1" "$(steps) $(grep -c '^    4\. nginx -t && service nginx reload$' "$T/out")"
+rm -rf "$T"
+run_case sysvinit 0 "" 2
+check "SysVinit upgrade of an install that is set up: no steps" "0 0 0" "$(steps)"
+check "SysVinit upgrade of an install that is set up: it still says it is done" "unmask: install complete (init: sysvinit)." "$(ending)"
+rm -rf "$T"
+
+# apk cannot tell an upgrade from an install (it is given a token each time
+# there is none), so the steps come with both there.
+run_case openrc 1 "" 0.1.48-r1
+check "apk: the steps (an install and an upgrade look the same)" "1 1 0" "$(steps)"
 rm -rf "$T"
 
 # --- root follows no symbolic link the unmask user could have left -----------

@@ -263,6 +263,14 @@ if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [
         echo ""
     fi
 fi
+# SETUP_PENDING=1: the setup wizard is still to be run -- the token is there
+# until it has been, and a new install has just been given one.  Read here,
+# before the daemon is restarted below: it clears a token that outlived the
+# setup.  The steps for the nginx side, at the end, go by it.
+SETUP_PENDING=0
+if [ -f "$TOKEN_FILE" ] || [ -f /etc/unmask/.setup-token ]; then
+    SETUP_PENDING=1
+fi
 
 # Note: schema migration is unified to run as the **DB step of the install
 # wizard** on a new install, and as the daemon's own pass when it starts on
@@ -537,29 +545,36 @@ if [ "${UNMASK_AUTO_INSTALL_MMDB:-0}" = "1" ]; then
 fi
 
 echo "unmask: install complete (init: ${INIT_KIND:-unknown})."
-echo "  next steps (= on the nginx side):"
-echo "    1. install unmask-plugin-nginx: its postinstall places the 'load_module' line in nginx.conf, or says where to add it"
-echo "    2. add 'include /var/lib/unmask/nginx/http.inc;'    inside the http {} block"
-if nginx_is_packaged; then
-    echo "       (= the unmask-web-nginx package auto-symlinks this as /etc/nginx/conf.d/00-unmask.conf)"
-else
-    echo "       (= with an nginx built from source, the unmask-web-nginx package links it into"
-    echo "          $OWN_HTTP_DIR, which nginx.conf includes once -- that package names the line)"
-fi
-echo "    3. add 'include /var/lib/unmask/nginx/server.inc;'  inside protected server {} blocks"
-if [ "$INIT_KIND" = "systemd" ]; then
-    echo "    4. nginx -t && systemctl reload nginx"
-elif [ "$INIT_KIND" = "sysvinit" ]; then
-    echo "    4. nginx -t && service nginx reload"
-else
-    echo "    4. nginx -t && reload nginx (= the service-management command depends on the environment)"
-fi
-echo ""
-echo "  edit configuration from the web UI:  https://<your-host>/unmask/admin/settings/"
-if [ "$INIT_KIND" = "systemd" ]; then
-    echo "  after saving, run  systemctl reload nginx  to apply (= unmask itself does not need a restart)."
-elif [ "$INIT_KIND" = "sysvinit" ]; then
-    echo "  after saving, run  service nginx reload  to apply (= unmask itself does not need a restart)."
+# The steps for the nginx side are for an install that is still being set up
+# (SETUP_PENDING: the same test unmask-web-nginx's banner goes by).  They used
+# to follow every upgrade too: "4. nginx -t && systemctl reload nginx", a few
+# lines under a render that had just said whether anything was left to apply,
+# on a host whose nginx had been wired for months.
+if [ "$SETUP_PENDING" = 1 ]; then
+    echo "  next steps (= on the nginx side):"
+    echo "    1. install unmask-plugin-nginx: its postinstall places the 'load_module' line in nginx.conf, or says where to add it"
+    echo "    2. add 'include /var/lib/unmask/nginx/http.inc;'    inside the http {} block"
+    if nginx_is_packaged; then
+        echo "       (= the unmask-web-nginx package auto-symlinks this as /etc/nginx/conf.d/00-unmask.conf)"
+    else
+        echo "       (= with an nginx built from source, the unmask-web-nginx package links it into"
+        echo "          $OWN_HTTP_DIR, which nginx.conf includes once -- that package names the line)"
+    fi
+    echo "    3. add 'include /var/lib/unmask/nginx/server.inc;'  inside protected server {} blocks"
+    if [ "$INIT_KIND" = "systemd" ]; then
+        echo "    4. nginx -t && systemctl reload nginx"
+    elif [ "$INIT_KIND" = "sysvinit" ]; then
+        echo "    4. nginx -t && service nginx reload"
+    else
+        echo "    4. nginx -t && reload nginx (= the service-management command depends on the environment)"
+    fi
+    echo ""
+    echo "  edit configuration from the web UI:  https://<your-host>/unmask/admin/settings/"
+    if [ "$INIT_KIND" = "systemd" ]; then
+        echo "  after saving, run  systemctl reload nginx  to apply (= unmask itself does not need a restart)."
+    elif [ "$INIT_KIND" = "sysvinit" ]; then
+        echo "  after saving, run  service nginx reload  to apply (= unmask itself does not need a restart)."
+    fi
 fi
 
 # Last, so that it is what is on the screen when the upgrade returns.

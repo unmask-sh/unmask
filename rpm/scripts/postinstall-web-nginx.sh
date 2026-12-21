@@ -9,7 +9,8 @@
 #         (= JA4 maps / log_format etc.  native-mode only.  In environments
 #            without the plugin, the target is not rendered but nginx -t still
 #            passes; include only emits a warning.)
-#   2. Validate syntax with nginx -t and attempt reload
+#   2. Validate syntax with nginx -t, and say whether this run left anything
+#      for nginx to apply (nginx itself is never reloaded from here)
 #   3. Print the setup wizard URL + token
 
 echo "unmask-web-nginx: installing nginx integration..."
@@ -258,6 +259,24 @@ command -v nginx >/dev/null 2>&1 || HAVE_NGINX=0
 # what an earlier run wired is taken out again, and the last lines say why.
 NGINX_LACKS=$(nginx_missing)
 
+# nginx_reads: a checksum of everything nginx would load at this moment --
+# nginx.conf and every file it includes, as `nginx -T` writes them out -- or
+# nothing where that cannot be had: no nginx, a configuration it does not
+# load, no cksum.  Read before this script wires anything and again once it
+# has: the same twice, and this run changed nothing nginx reads, so it has no
+# reload to name.  Only ever the checksum: what nginx writes out holds the
+# module's secret.
+nginx_reads() {
+    command -v nginx >/dev/null 2>&1 || return 0
+    command -v cksum >/dev/null 2>&1 || return 0
+    _nr=$(_nl_nginx_dump | cksum 2>/dev/null) || :
+    case "$_nr" in
+        ''|*' 0') return 0 ;;   # nothing written out: nginx -T did not pass
+    esac
+    printf '%s\n' "$_nr"
+}
+READS_BEFORE=$(nginx_reads)
+
 # upstream auto-load.  server.inc does `proxy_pass http://unmask_daemon;`, so
 # that upstream must exist in http {} scope, and http.inc carries none:
 # `unmask render-nginx` renders `upstream unmask_daemon` to
@@ -330,12 +349,16 @@ UPSTREAM_LINK=$NGINX_INCDIR/00-unmask-upstream.conf
 # (Re)point our symlink at the current source -- this also migrates an older
 # install whose link still points at /etc/unmask/upstream.conf to the
 # /var/lib/unmask/nginx location.  Created if absent; a real file an operator
-# dropped in (not a symlink) is left untouched.
+# dropped in (not a symlink) is left untouched.  A link that already names the
+# source is left as it is, and nothing is said: "symlinked" used to come on
+# every upgrade, for a link that had been there since the install.
 if [ -n "$NGINX_LACKS" ]; then
     [ -L "$UPSTREAM_LINK" ] && rm -f "$UPSTREAM_LINK"
 elif [ -L "$UPSTREAM_LINK" ] || [ ! -e "$UPSTREAM_LINK" ]; then
-    ln -sf "$UPSTREAM_SRC" "$UPSTREAM_LINK"
-    echo "unmask-web-nginx: symlinked $UPSTREAM_LINK -> $UPSTREAM_SRC"
+    if [ "$(readlink "$UPSTREAM_LINK" 2>/dev/null)" != "$UPSTREAM_SRC" ]; then
+        ln -sf "$UPSTREAM_SRC" "$UPSTREAM_LINK"
+        echo "unmask-web-nginx: symlinked $UPSTREAM_LINK -> $UPSTREAM_SRC"
+    fi
 fi
 
 # forward-auth LB-trust gate.  It defines $unmask_fa_ja4, which `unmask
@@ -371,8 +394,10 @@ FA_GATE_LINK=$NGINX_INCDIR/zz-unmask-fa-lbtrust.conf
 if [ -n "$NGINX_LACKS" ]; then
     [ -L "$FA_GATE_LINK" ] && rm -f "$FA_GATE_LINK"
 elif [ -L "$FA_GATE_LINK" ] || [ ! -e "$FA_GATE_LINK" ]; then
-    ln -sf "$FA_GATE_SRC" "$FA_GATE_LINK"
-    echo "unmask-web-nginx: symlinked $FA_GATE_LINK -> $FA_GATE_SRC"
+    if [ "$(readlink "$FA_GATE_LINK" 2>/dev/null)" != "$FA_GATE_SRC" ]; then
+        ln -sf "$FA_GATE_SRC" "$FA_GATE_LINK"
+        echo "unmask-web-nginx: symlinked $FA_GATE_LINK -> $FA_GATE_SRC"
+    fi
 fi
 
 # JA4 maps auto-load -- NATIVE mode only.  http.inc emits C-module directives
@@ -555,6 +580,10 @@ if command -v nginx >/dev/null 2>&1; then
     # their own wiring, so whichever lands last leaves the correct state.  No-op
     # in forward-auth mode (no picker shipped).
     [ -f /usr/share/unmask/plugin/place-module.sh ] && sh /usr/share/unmask/plugin/place-module.sh --verify
+    # What nginx would load now, to hold against READS_BEFORE.  nginx -T is
+    # nginx -t with the configuration written out: an answer from it is a test
+    # that passed, and the test is run by itself only where there is none.
+    READS_AFTER=$(nginx_reads)
     if [ -n "$NGINX_LACKS" ]; then
         echo "unmask-web-nginx: this nginx was built without --with-http_realip_module, which unmask's"
         echo "  include files need (they read \$realip_remote_addr): nothing is wired into it."
@@ -565,13 +594,37 @@ if command -v nginx >/dev/null 2>&1; then
         else
             echo "  Then install this package again."
         fi
-    elif nginx -t >/dev/null 2>&1; then
+    elif [ -n "$READS_AFTER" ] || nginx -t >/dev/null 2>&1; then
         # Do NOT reload/restart nginx here -- touching the running web server is
-        # the operator's call (predictable blast radius).  We render + validate
-        # the config only; the operator applies it when they choose.
-        echo "unmask-web-nginx: config rendered, 'nginx -t' OK -- nginx NOT reloaded."
-        echo "  → apply when you choose:  sudo nginx -s reload  (config), or"
-        echo "    sudo service nginx restart  (REQUIRED to load a new plugin .so)."
+        # the operator's call (predictable blast radius).  This script wires
+        # and validates only; the operator applies it when they choose.
+        #
+        # And only what there is to apply is named.  These lines used to read
+        # "config rendered ... apply when you choose: sudo nginx -s reload
+        # (config), or sudo service nginx restart  (REQUIRED to load a new
+        # plugin .so)" on every install and upgrade: an upgrade that changed
+        # nothing nginx reads, and no module -- most of them -- was told that
+        # a restart was required.
+        #   - The reload is for what this run changed in what nginx reads
+        #     (READS_BEFORE against READS_AFTER).  Where the two cannot be
+        #     had, it is named as before.  A run that changed nothing says
+        #     that and no more: on a new install the plugin package may have
+        #     wired every link a moment earlier, and the nginx that runs has
+        #     loaded none of it -- which is that package's line to say.
+        #   - Whether nginx needs a restart for the module is the placer's to
+        #     say (unmask-plugin-nginx, in the same transaction): a module
+        #     file that changed needs one, and an identical one needs nothing.
+        #   - What `unmask render-nginx` rendered is the unmask package's to
+        #     say, and it does ("To apply" or "Nothing to apply").
+        if [ -n "$READS_BEFORE" ] && [ "$READS_AFTER" = "$READS_BEFORE" ]; then
+            echo "unmask-web-nginx: 'nginx -t' OK -- this run changed nothing nginx reads; nginx NOT touched."
+        else
+            echo "unmask-web-nginx: nginx integration in place, 'nginx -t' OK -- nginx NOT reloaded."
+            echo "  → apply when you choose:  sudo nginx -s reload"
+            if [ -f /usr/share/unmask/plugin/place-module.sh ]; then
+                echo "    (a restart instead, where unmask-plugin-nginx says its module file changed)."
+            fi
+        fi
     else
         echo "unmask-web-nginx: WARNING — 'nginx -t' did NOT pass."
         echo "  → check the conflict (often duplicate 'upstream' or 'server' definitions)."

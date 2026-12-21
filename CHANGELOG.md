@@ -12,6 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+- (2026-12-22) **An upgrade that changed nothing no longer tells you to reload or restart nginx.**  Every install and upgrade ended with the first-install steps ("4. nginx -t && systemctl reload nginx"), "To apply: sudo nginx -s reload" and "sudo service nginx restart (REQUIRED to load a new plugin .so)", whether or not anything had changed.  Each package now says what its own part left to do: `unmask render-nginx` prints "Nothing to apply" when no file changed and nginx already runs the configuration on disk, `unmask-web-nginx` names the reload only when its run changed what nginx reads and leaves the restart to `unmask-plugin-nginx` (which says when its module file changed), and the setup steps are printed only until the setup wizard has been completed.
+
 ## [0.1.63] - 2026-12-20
 
 ### Changed
