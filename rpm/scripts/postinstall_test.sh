@@ -157,7 +157,7 @@ rm -rf "$T"
 
 run_case systemd 1 "" 0.1.48-r1
 check "systemd on Alpine: started once" 1 "$(starts)"
-check "systemd on Alpine: enabled (apk cannot tell an install from an upgrade)" 1 "$(called '^systemctl enable unmask.service$')"
+check "systemd on Alpine: enabled (on every run there)" 1 "$(called '^systemctl enable unmask.service$')"
 rm -rf "$T"
 
 run_case openrc 1 "" 0.1.48-r1
@@ -384,10 +384,40 @@ check "SysVinit upgrade of an install that is set up: no steps" "0 0 0" "$(steps
 check "SysVinit upgrade of an install that is set up: it still says it is done" "unmask: install complete (init: sysvinit)." "$(ending)"
 rm -rf "$T"
 
-# apk cannot tell an upgrade from an install (it is given a token each time
-# there is none), so the steps come with both there.
+# --- the setup token, and the wizard's banner, on an install only -------------
+# A package manager says which of the two a run is: rpm with 1 or 2, dpkg
+# with the version that was there as the second argument of `configure`, and
+# apk the same way -- its post-upgrade script is given `<new version> <old
+# version>`, its post-install script the new version alone.  The script took
+# every run on Alpine for an install.  An upgrade of an install that had been
+# set up (the setup deletes the token) minted a setup token again and printed
+# the wizard's banner and the steps, and unmask-web-nginx its own banner after
+# them, at every `apk upgrade`.
+wizard()    { grep -c 'unmask install — initial setup wizard' "$T/out"; }
+has_token() { [ -f "$T/var/lib/unmask/.setup-token" ] && echo yes || echo no; }
+
 run_case openrc 1 "" 0.1.48-r1
-check "apk: the steps (an install and an upgrade look the same)" "1 1 0" "$(steps)"
+check "apk install: a setup token, the wizard's banner, the steps" "yes 1 / 1 1 0" "$(has_token) $(wizard) / $(steps)"
+rm -rf "$T"
+run_case openrc 1 "" 0.1.49-r1 0.1.48-r1
+check "apk upgrade of an install that is set up: no token, no banner, no steps" "no 0 / 0 0 0" "$(has_token) $(wizard) / $(steps)"
+check "apk upgrade of an install that is set up: the daemon is restarted all the same" 1 "$(called '^rc-service unmask restart$')"
+rm -rf "$T"
+PRE_HOOK='printf "f00dfacecafe\n" > "$T/var/lib/unmask/.setup-token"' run_case openrc 1 "" 0.1.49-r1 0.1.48-r1
+check "apk upgrade before the setup is done: the token stays as it is, and the steps come" "f00dfacecafe 0 / 1 1 0" "$(cat "$T/var/lib/unmask/.setup-token") $(wizard) / $(steps)"
+rm -rf "$T"
+# The same on the other two, which always told them apart.
+run_case systemd 0 "" 1
+check "rpm install: a setup token and the wizard's banner" "yes 1" "$(has_token) $(wizard)"
+rm -rf "$T"
+run_case systemd 0 "" 2
+check "rpm upgrade of an install that is set up: no token, no banner" "no 0" "$(has_token) $(wizard)"
+rm -rf "$T"
+run_case systemd 0 "" configure
+check "deb install: a setup token and the wizard's banner" "yes 1" "$(has_token) $(wizard)"
+rm -rf "$T"
+run_case systemd 0 "" configure 0.1.47-1
+check "deb upgrade of an install that is set up: no token, no banner" "no 0" "$(has_token) $(wizard)"
 rm -rf "$T"
 
 # --- root follows no symbolic link the unmask user could have left -----------

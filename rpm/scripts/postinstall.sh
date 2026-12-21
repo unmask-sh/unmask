@@ -216,16 +216,23 @@ fi
 TOKEN_FILE=/var/lib/unmask/.setup-token
 # Generate the token only on a fresh install (= $1 == "1" for rpm /
 # "configure" for deb).  apk passes the package version string as $1 (never
-# "1" / "configure"), so detect Alpine via /lib/apk and treat it as a fresh
-# install too -- otherwise the setup token is never created on Alpine
-# and the setup wizard's anti-hijack token check is bypassable (= the first
-# visitor could create the admin account).  The inner `[ ! -f "$TOKEN_FILE" ]`
-# guard keeps this idempotent across apk upgrades.
+# "1" / "configure"), so Alpine is detected via /lib/apk -- otherwise the
+# setup token is never created on Alpine and the setup wizard's anti-hijack
+# token check is bypassable (= the first visitor could create the admin
+# account).
 # deb's "configure" fires on UPGRADES too, not just fresh installs; gate it on
 # an empty $2 (the previous version, set only on upgrade) so `apt upgrade`
 # doesn't re-mint the token and re-lock the admin UI behind the wizard.  (The
 # daemon also clears a stale token at runtime once an admin user exists.)
-if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [ -d /lib/apk ]; then
+# apk is gated the same way: it runs this script after an upgrade with
+# `<new version> <old version>`, and after an install with the new version
+# alone (apk-tools 2.14 and 3.0).  It was not gated: every run on Alpine was
+# taken for an install, and the inner `[ ! -f "$TOKEN_FILE" ]` kept only an
+# install still being set up from a second token.  An upgrade of one that had
+# been set up -- the setup deletes the token -- minted a new one, printed the
+# wizard's banner and the steps below, and unmask-web-nginx its own banner
+# after them.
+if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || { [ -d /lib/apk ] && [ -z "${2:-}" ]; }; then
     if [ ! -f "$TOKEN_FILE" ]; then
         token=$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')
         # Written to a new file beside it (mktemp: 0600 from the start, so
@@ -472,8 +479,9 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
         # Enable for boot on a fresh install: rpm $1=1, or deb "configure" with
         # an empty $2 (deb "configure" ALSO fires on upgrades, which carry the
         # previous version in $2) or after a removal (the mark).  apk passes
-        # the package version as $1, never "1"/"configure", so it cannot tell
-        # the two apart: enable every time there, which is idempotent.
+        # the package version as $1, never "1"/"configure": the unit is
+        # enabled on every run there, an upgrade included, which is
+        # idempotent.
         systemctl enable unmask.service || true
     fi
     rm -f "$REMOVED_MARK"
