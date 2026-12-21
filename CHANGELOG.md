@@ -21,6 +21,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-22) **The first-install banner names your package manager.**  It said `sudo dnf install unmask-web-nginx` on every host; it now says `apt install` on Debian and Ubuntu, `apk add` on Alpine, and `yum install` on an rpm host without dnf.
 
+- (2026-12-22) **The Community Bans introduction names the right default action.**  Settings > Community Bans said a match gets `captcha_only` by default; the default is, and was, `pow_then_captcha`.
+
 ## [0.1.63] - 2026-12-20
 
 ### Changed
