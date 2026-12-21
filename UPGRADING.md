@@ -15,17 +15,17 @@ releases ask nginx for a reload or a restart.  The table says which.
   package manager moves them together.  The `unmask` package restarts the
   daemon itself.
 - nginx: every upgrade re-renders the nginx configuration, and the package
-  output says what that left to do.  "To apply: sudo nginx -s reload" when a
-  rendered file changed, or an earlier change still waits for its reload: run
-  `nginx -t` and reload nginx.  "Nothing to apply" when no file changed and
-  nginx already runs the configuration on disk.  Where it cannot tell (nginx
-  is not running, for one) it names the reload.  The admin pages show a
-  notice until nginx has loaded a changed configuration.  When the module
-  itself changed, a reload keeps the old module: the plugin package's output
-  says either "module unchanged -- left in place; nginx does not need a
-  restart" or "The module file changed: restart nginx".  A testing-channel
-  (rc) build prints the same.  (Through 0.1.63 the output named the reload,
-  and called a restart required, after every upgrade.)
+  output says what that left to do.  "To apply: sudo nginx -s reload" when
+  the render changed something nginx has to load, or an earlier change still
+  waits for its reload: run `nginx -t` and reload nginx.  "Nothing to apply"
+  when it changed nothing of the kind and no earlier change waits.  Where it
+  cannot tell (nginx is not running, for one) it names the reload.  The admin
+  pages show a notice until nginx has loaded a changed configuration.  When
+  the module itself changed, a reload keeps the old module: the plugin
+  package's output says either "module unchanged -- left in place; nginx
+  does not need a restart" or "The module file changed: restart nginx".  A
+  testing-channel (rc) build prints the same.  (Through 0.1.63 the output
+  named the reload, and called a restart required, after every upgrade.)
   unmask never reloads a running nginx by itself.  To automate that reload
   (after an upgrade or a settings save alike): `systemctl enable --now
   unmask-nginx-reload.timer`.  The timer ships disabled with

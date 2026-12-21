@@ -189,16 +189,19 @@ func cmdRenderNginx(args []string) error {
 	if building {
 		return nil // nothing to apply before the build is over
 	}
-	// What is left for nginx to do.  A render that changed a file waits for a
-	// reload.  One that changed nothing waits for none, unless an earlier
-	// render still does -- read the way doctor reads it (the newest worker's
-	// start against the last render that changed a file).  Where that cannot
-	// be read (nginx not running, a first render), the reload is named, as it
-	// was after every render: a package upgrade runs this command from its
-	// postinstall, and one that changed nothing told the operator to reload
-	// nginx each time.
+	// What is left for nginx to do.  A render that changed something nginx
+	// has to load waits for a reload.  (The addresses that skip the challenge
+	// are no such thing: the module reads them as it runs, and a render that
+	// moved only those rewrote http.inc and left nothing to load.)  One that
+	// changed nothing of the kind waits for none, unless an earlier render
+	// still does -- read the way doctor reads it (the newest worker's start
+	// against the last render that changed something to load).  Where that
+	// cannot be read (nginx not running, a first render), the reload is
+	// named, as it was after every render: a package upgrade runs this
+	// command from its postinstall, and one that changed nothing told the
+	// operator to reload nginx each time.
 	if nothingToApply(changed, s) {
-		fmt.Fprintln(os.Stderr, "Nothing to apply: no file changed, and nginx has loaded this configuration.")
+		fmt.Fprintln(os.Stderr, "Nothing to apply: this render changed nothing nginx has to load, and no earlier change waits for a reload.")
 	} else {
 		fmt.Fprintln(os.Stderr, "To apply:  sudo nginx -s reload")
 	}
@@ -243,8 +246,9 @@ func cmdRenderNginx(args []string) error {
 	return nil
 }
 
-// nothingToApply: the render changed no file, and nginx is known to run on
-// the configuration it left on disk.
+// nothingToApply: the render changed nothing nginx has to load (changed is
+// RenderForChange's word), and nginx is known to have loaded what earlier
+// renders did.
 func nothingToApply(changed bool, s settings.Settings) bool {
 	if changed {
 		return false
