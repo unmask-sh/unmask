@@ -19,6 +19,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-22) **On Alpine, an upgrade no longer prints the setup wizard's banner.**  Every `apk upgrade` of an install that had been set up minted a new setup token and printed the first-install banner and steps again; the daemon deleted the token when it started.  The package now tells an upgrade from an install on Alpine, as it always did on rpm and deb.
 
+- (2026-12-22) **The first-install banner names your package manager.**  It said `sudo dnf install unmask-web-nginx` on every host; it now says `apt install` on Debian and Ubuntu, `apk add` on Alpine, and `yum install` on an rpm host without dnf.
+
 ## [0.1.63] - 2026-12-20
 
 ### Changed

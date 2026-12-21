@@ -257,8 +257,20 @@ if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || {
         echo "================================================================"
         echo "  unmask install — initial setup wizard"
         echo "  ================================================================"
+        # The command of the package manager that is running this script: the
+        # line read "sudo dnf install" on Debian, Ubuntu and Alpine too, and
+        # on an rpm host that has only yum.
+        if [ -d /lib/apk ]; then
+            pm_install="apk add"
+        elif [ "${1:-}" = "configure" ]; then
+            pm_install="apt install"
+        elif command -v dnf >/dev/null 2>&1; then
+            pm_install="dnf install"
+        else
+            pm_install="yum install"
+        fi
         echo "  next step: install web integration to expose the admin UI"
-        echo "    sudo dnf install unmask-web-nginx     (= /etc/nginx/conf.d/ snippet)"
+        echo "    sudo $pm_install unmask-web-nginx     (= /etc/nginx/conf.d/ snippet)"
         echo "  -> once done, open https://${host}/unmask/admin/setup/ to launch the wizard."
         echo ""
         echo "  setup token (= enter in the wizard):"

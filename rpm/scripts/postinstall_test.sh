@@ -420,6 +420,23 @@ run_case systemd 0 "" configure 0.1.47-1
 check "deb upgrade of an install that is set up: no token, no banner" "no 0" "$(has_token) $(wizard)"
 rm -rf "$T"
 
+# --- the wizard's banner names the package manager that is running -----------
+# "sudo dnf install unmask-web-nginx" was what it said on every host: on
+# Debian, Ubuntu and Alpine, and on an rpm host with yum alone.
+next_cmd() { sed -n 's/^    sudo \(.*\) unmask-web-nginx .*/\1/p' "$T/out"; }
+PRE_HOOK='stub_rec dnf' run_case systemd 0 "" 1
+check "rpm with dnf: dnf install" "dnf install" "$(next_cmd)"
+rm -rf "$T"
+run_case sysvinit 0 "" 1
+check "rpm without dnf: yum install" "yum install" "$(next_cmd)"
+rm -rf "$T"
+PRE_HOOK='stub_rec dnf' run_case systemd 0 "" configure
+check "deb: apt install (whatever else is on the host)" "apt install" "$(next_cmd)"
+rm -rf "$T"
+run_case openrc 1 "" 0.1.48-r1
+check "apk: apk add" "apk add" "$(next_cmd)"
+rm -rf "$T"
+
 # --- root follows no symbolic link the unmask user could have left -----------
 # /etc/unmask and /var/lib/unmask are the unmask user's, so a link there is
 # one that user may have made.  The script ran chown and chmod on them (both
