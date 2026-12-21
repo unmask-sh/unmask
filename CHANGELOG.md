@@ -12,9 +12,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.64-rc1] - 2026-12-22 (testing build)
 
 ### Fixed
+
 - (2026-12-22) **An upgrade that changed nothing no longer tells you to reload or restart nginx.**  Every upgrade ended with the first-install steps, "To apply: sudo nginx -s reload" and "sudo service nginx restart (REQUIRED to load a new plugin .so)", whatever had changed.  Now `unmask render-nginx` prints "Nothing to apply" when it changed nothing nginx has to load and no earlier change waits for a reload, `unmask-web-nginx` names a reload when its run changed what nginx reads, and the restart is left to `unmask-plugin-nginx`, which says when its module file changed.  The setup steps stop once the setup wizard has been completed.
 
 - (2026-12-22) **On Alpine, an upgrade no longer prints the setup wizard's banner.**  Every `apk upgrade` of an install that had been set up minted a new setup token and printed the first-install banner and steps again; the daemon deleted the token when it started.  The package now tells an upgrade from an install on Alpine, as it always did on rpm and deb.
