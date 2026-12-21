@@ -317,3 +317,63 @@ func TestRenderWaitsForReload(t *testing.T) {
 		})
 	}
 }
+
+// The check takes the start of the newest nginx worker on the host for this
+// nginx's last reload, and any nginx counts: one in a container on the same
+// host, started after a render, reads as a reload.  render-nginx would then
+// say "Nothing to apply" over a render that still waits.  This nginx's own
+// log lines carry the id of the configuration it runs, and while they name
+// another one than the configuration on disk, the render waits.
+func TestRenderWaitsForReloadAgainstNginxOwnLogLines(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(conf, []byte("http {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := settings.Settings{}
+	s.Nginx.OutputDir = dir
+	s.Nginx.ConfPath = conf
+	if err := nginxconf.Render(s, dir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	cur, written := nginxconf.RenderIDOnDisk(dir)
+	if cur == "" {
+		t.Fatal("the render carries no id to go by")
+	}
+	// Some nginx on the host started ten minutes after the render: by the
+	// moment alone, a reload.
+	started := written.Add(10 * time.Minute)
+	fakeProcWorkers(t, written.Add(-time.Hour).Unix(), []time.Time{started})
+	if waiting, known := renderWaitsForReload(s); waiting || !known {
+		t.Fatalf("no log line to go by: waiting %v, known %v; want the moment's verdict (loaded)", waiting, known)
+	}
+	if !nothingToApply(false, s) {
+		t.Fatal("no log line to go by: the moment's verdict stands, and there is nothing to apply")
+	}
+
+	// This nginx still logs the configuration from before, well after the
+	// render and after that other nginx started.
+	w := renderwatch.New(func() string { return dir })
+	w.Saw("0ld1d0ld1d", started.Add(5*time.Minute))
+	if err := w.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, known := renderWaitsForReload(s); !waiting || !known {
+		t.Fatalf("its own lines name an older configuration: waiting %v, known %v; want waiting", waiting, known)
+	}
+	if nothingToApply(false, s) {
+		t.Fatal("its own lines name an older configuration: the reload is still to be named")
+	}
+
+	// The reload: its lines name the configuration on disk.
+	w.Saw(cur, started.Add(6*time.Minute))
+	if err := w.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, known := renderWaitsForReload(s); waiting || !known {
+		t.Fatalf("its own lines name the configuration on disk: waiting %v, known %v; want loaded", waiting, known)
+	}
+	if !nothingToApply(false, s) {
+		t.Fatal("its own lines name the configuration on disk: nothing to apply")
+	}
+}

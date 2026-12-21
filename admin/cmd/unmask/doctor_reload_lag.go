@@ -132,6 +132,16 @@ const reloadLagStaleTitle = "nginx running on an older render"
 // known is false where the check cannot tell -- no render marker, no nginx
 // worker to see, a /proc that hides other processes and no log line to go
 // by -- and a caller then says what it would have said without asking.
+//
+// A verdict of "loaded" is held against nginx's own word where there is one.
+// The check goes by when the newest nginx worker on the host started, and any
+// nginx counts: one in a container beside this one, started since the render,
+// reads as this one's reload.  The render id in this nginx's own log lines is
+// not mistaken that way, and while they name another configuration than the
+// one on disk (renderwatch's Pending) the render waits.  It can only add a
+// reload to what is said, never take one away: after a reload, the lines of
+// workers still finishing their connections say the same until one comes in
+// from the new ones.  No line at all says nothing, and the verdict stands.
 func renderWaitsForReload(s settings.Settings) (waiting, known bool) {
 	checkNginxReloadLag(s,
 		func(_, _ string) { known = true },
@@ -140,6 +150,11 @@ func renderWaitsForReload(s settings.Settings) (waiting, known bool) {
 				waiting, known = true, true
 			}
 		})
+	if known && !waiting {
+		if st, ok := renderStateFromLog(strings.TrimSpace(s.Nginx.OutputDir)); ok && st.Pending {
+			waiting = true
+		}
+	}
 	return waiting, known
 }
 
