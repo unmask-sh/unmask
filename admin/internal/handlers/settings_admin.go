@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -3370,6 +3371,14 @@ type LBPresetView struct {
 	AddedIn   string // "since vX.Y.Z" label
 	UpdatedIn string // "updated vX.Y.Z" label: the last release that changed the entry
 	IsNew     bool   // added after the operator's last save
+	NoteKey   string // i18n key of the line under the name ("" = none), see lbPresetNotes
+}
+
+// lbPresetNotes: what the network tab says under a preset whose name does not
+// tell an operator whether it is theirs.  CloudFront is there twice.
+var lbPresetNotes = map[string]string{
+	"cloudfront":     "settings.network.lb_note_cloudfront",
+	"aws_cloudfront": "settings.network.lb_note_aws_cloudfront",
 }
 
 // LBExtraView: display struct for custom (= user-added) LBs. CIDRs are joined
@@ -3382,17 +3391,18 @@ type LBExtraView struct {
 	Disabled bool
 }
 
-// buildLBPresetView: merge built-in presets (= nginxconf.LBIPRanges) with
+// buildLBPresetView: merge built-in presets (= nginxconf.LBPresets) with
 // TrustedLBPresets from settings into the checkbox-display view.
 func buildLBPresetView(n settings.Nginx) []LBPresetView {
 	enabled := map[string]bool{}
 	for _, id := range n.TrustedLBPresets {
 		enabled[id] = true
 	}
-	out := make([]LBPresetView, 0, len(nginxconf.LBIPRanges))
-	for _, p := range nginxconf.LBIPRanges {
-		if len(p.CIDRs) == 0 {
-			continue
+	presets := nginxconf.LBPresets()
+	out := make([]LBPresetView, 0, len(presets))
+	for _, p := range presets {
+		if p.Header == nginxconf.NoJA4HeaderVar {
+			p.Header = "" // the page says that none is read
 		}
 		out = append(out, LBPresetView{
 			ID:        p.ID,
@@ -3406,6 +3416,7 @@ func buildLBPresetView(n settings.Nginx) []LBPresetView {
 			AddedIn:   p.AddedIn,
 			UpdatedIn: p.UpdatedIn,
 			IsNew:     nginxconf.PresetIsNew(n.SeenVersion, p.AddedIn),
+			NoteKey:   lbPresetNotes[p.ID],
 		})
 	}
 	return out
@@ -3504,13 +3515,24 @@ func applyTrustedLBForm(n *settings.Nginx, r *http.Request) {
 	// The visitor's address from X-Forwarded-For behind the set (native
 	// real_ip block): a checkbox beside the presets.
 	n.TrustedLBRealIP = r.FormValue("trusted_lb_realip") == "1"
-	n.TrustedLBPresets = nil
-	for _, id := range r.Form["trusted_lb_preset"] {
+	// The boxes on the page, and the stored ids that have none there -- of a
+	// newer release, or a preset without a range: the form says nothing about
+	// those, so they stay.
+	shown := map[string]bool{}
+	for _, p := range nginxconf.LBPresets() {
+		shown[p.ID] = true
+	}
+	ticked := r.Form["trusted_lb_preset"]
+	presets := slices.DeleteFunc(slices.Clone(n.TrustedLBPresets), func(id string) bool {
+		return shown[id] && !slices.Contains(ticked, id)
+	})
+	for _, id := range ticked {
 		id = strings.TrimSpace(id)
-		if id != "" {
-			n.TrustedLBPresets = append(n.TrustedLBPresets, id)
+		if id != "" && !slices.Contains(presets, id) {
+			presets = append(presets, id)
 		}
 	}
+	n.TrustedLBPresets = presets
 	ids := r.Form["lb_extra_id"]
 	cidrs := r.Form["lb_extra_cidrs"]
 	hdrs := r.Form["lb_extra_header"]

@@ -1,15 +1,20 @@
 package handlers
 
 import (
+	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
+	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
 func networkForm(pairs url.Values) *http.Request {
@@ -198,6 +203,107 @@ func TestTrustedLBExtraDisabled(t *testing.T) {
 	n.TrustedLBExtra[0].Disabled = false
 	if trusted, vendor := nginxconf.IsTrustedLBIP("198.51.100.9", n); !trusted || vendor != "mylb" {
 		t.Error("the same row enabled must be trusted again")
+	}
+}
+
+// networkTabHandler is a handler whose network tab can be saved as it stands,
+// on the settings change makes.
+func networkTabHandler(t *testing.T, change func(*settings.Settings)) *Handler {
+	t.Helper()
+	h := ruleTestHandler(t)
+	s := h.snapshotSettings()
+	s.Server.Bind, s.Server.Port = "127.0.0.1", 9477
+	change(&s)
+	if err := settings.Save(s, h.ConfigPath); err != nil {
+		t.Fatal(err)
+	}
+	h.SetSettings(s)
+	return h
+}
+
+// networkTabForm is the network tab's own form, as a browser would post it.
+func networkTabForm(t *testing.T, page string) url.Values {
+	t.Helper()
+	for _, f := range parseForms(page) {
+		if sectionOf(f.action) == "network" {
+			return f.values()
+		}
+	}
+	t.Fatal("the network tab has no form")
+	return nil
+}
+
+// Every preset that can be trusted has its box on the network tab, with the
+// ranges it trusts now -- also one that takes them from the CDN list, as
+// CloudFront does.  Where two are for the same CDN, the page says which is
+// for whom, in the reader's language and without the renderer's own names.
+func TestNetworkTabShowsEveryLBPreset(t *testing.T) {
+	h := ruleTestHandler(t)
+	rows := map[string]LBPresetView{}
+	for _, p := range buildLBPresetView(h.cfg().Nginx) {
+		rows[p.ID] = p
+	}
+	for _, p := range nginxconf.LBIPRanges {
+		on := nginxconf.EffectiveLBs(settings.Nginx{TrustedLBPresets: []string{p.ID}})
+		row, shown := rows[p.ID]
+		if shown != (len(on) == 1) {
+			t.Errorf("%s: on the page: %v, trusted when it is on: %v", p.ID, shown, len(on) == 1)
+		}
+		if shown && (fmt.Sprint(row.CIDRs) != fmt.Sprint(on[0].CIDRs) || row.CIDRCount != len(on[0].CIDRs)) {
+			t.Errorf("%s: the page shows %d ranges, nginx is given %d", p.ID, row.CIDRCount, len(on[0].CIDRs))
+		}
+		if u, err := url.Parse(row.Source); shown && (err != nil || u.Host == "" || strings.Contains(row.Source, " ")) {
+			t.Errorf("%s: the page links to %q for the vendor's own list", p.ID, row.Source)
+		}
+	}
+	for _, lang := range []string{"ja", "en"} {
+		page := renderAs(t, func(w http.ResponseWriter, r *http.Request) {
+			r.SetPathValue("tab", "network")
+			h.AdminSettingsIndex(w, r)
+		}, "/unmask/admin/settings/network/", user.RoleSuperadmin, lang)
+		for _, id := range []string{"cloudfront", "aws_cloudfront"} {
+			_, row, found := strings.Cut(page, `name="trusted_lb_preset" value="`+id+`"`)
+			row, _, _ = strings.Cut(row, "</label>")
+			if note := html.EscapeString(i18n.T(i18n.Lang(lang), "settings.network.lb_note_"+id)); !found || !strings.Contains(row, note) {
+				t.Errorf("%s: %s is not on the page with the word on who it is for:\n%s", lang, id, row)
+			}
+		}
+		if strings.Contains(page, nginxconf.NoJA4HeaderVar) {
+			t.Errorf("%s: the page shows %s, a name of the rendered configuration", lang, nginxconf.NoJA4HeaderVar)
+		}
+	}
+}
+
+// Saving the network tab changes the presets whose boxes it has, and no other:
+// an id of a newer release, or of a preset without a range, is not on the page
+// to be ticked, so its absence from the form says nothing.
+func TestNetworkTabKeepsThePresetsItDoesNotShow(t *testing.T) {
+	h := networkTabHandler(t, func(s *settings.Settings) {
+		s.Nginx.TrustedLBPresets = []string{"cloudfront", "aws_alb", "gcp", "of_a_newer_release"}
+	})
+	stored := func() []string {
+		t.Helper()
+		cur, err := settings.Load(h.ConfigPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Sorted(slices.Values(cur.Nginx.TrustedLBPresets))
+	}
+	save := func(form url.Values) {
+		t.Helper()
+		if loc := settingsSave(t, h, "network", form).Header.Get("Location"); !strings.Contains(loc, "saved=1") {
+			t.Fatalf("the save was refused: %s", loc)
+		}
+	}
+	form := networkTabForm(t, draftPage(t, h, "network", nil))
+	save(form)
+	if got := fmt.Sprint(stored()); got != "[aws_alb cloudfront gcp of_a_newer_release]" {
+		t.Errorf("after a save of the untouched tab: %s", got)
+	}
+	form["trusted_lb_preset"] = []string{"cloudflare", "gcp"}
+	save(form)
+	if got := fmt.Sprint(stored()); got != "[aws_alb cloudflare gcp of_a_newer_release]" {
+		t.Errorf("after ticking one box and clearing another: %s", got)
 	}
 }
 

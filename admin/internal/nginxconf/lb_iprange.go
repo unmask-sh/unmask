@@ -244,6 +244,19 @@ func carveOut(cidr, hole string) []string {
 	return rest
 }
 
+// LBPresets: the presets an operator can turn on, each with the ranges in
+// force now, for the network tab.  One that has no range is left out: it
+// would trust nothing.
+func LBPresets() []LBIPRange {
+	out := make([]LBIPRange, 0, len(LBIPRanges))
+	for _, p := range LBIPRanges {
+		if p = withCDNRanges(p); len(p.CIDRs) > 0 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // effectiveLBs: return the merged list of user-enabled presets + custom
 // extras.  Both empty -> empty (= trust no LB.  secure default).  Extras
 // win on ID collisions.
@@ -363,7 +376,7 @@ type LBIPRange struct {
 }
 
 // NoJA4HeaderVar: the nginx variable http.inc declares empty, for a trusted
-// LB that forwards no JA4 (CloudFront).  Naming a client-settable header
+// LB with no JA4 header to rely on (CloudFront).  Naming a client-settable header
 // there would hand the fingerprint to the client.
 const NoJA4HeaderVar = "$unmask_lb_no_ja4"
 
@@ -441,19 +454,22 @@ var LBIPRanges = []LBIPRange{
 	},
 	{
 		// Amazon CloudFront: the origin-facing addresses it fetches from
-		// origins with, kept current by the cdn package (the hub's list, or
-		// the snapshot built into the binary; see effectiveLBs).  CloudFront
-		// forwards no JA4 -- and forwards any header a client sends, so the
-		// generic X-Client-JA4 convention would let a client through
-		// CloudFront choose its own fingerprint: the header is the empty
-		// variable http.inc declares for this, and the module's own JA4 (the
-		// CloudFront-to-origin handshake) stands.  What the preset is for is
+		// origins with (CLOUDFRONT_ORIGIN_FACING in Amazon's list), kept
+		// current by the cdn package (the hub's list, or the snapshot built
+		// into the binary; see effectiveLBs).  CloudFront forwards any
+		// header a client sends, so the generic X-Client-JA4 convention
+		// would let a client through CloudFront choose its own fingerprint:
+		// the header is the empty variable http.inc declares for this, and
+		// the module's own JA4 (the CloudFront-to-origin handshake) stands.
+		// CloudFront's own CloudFront-Viewer-JA4-Fingerprint, which a site's
+		// origin request policy can add, is not read either: Amazon does not
+		// say what becomes of one the client sent.  What the preset is for is
 		// the trust itself: with Nginx.TrustedLBRealIP the visitor's address
 		// comes out of X-Forwarded-For, and the daemon's trusted-proxy peers
 		// and the gateway's real_ip ranges read the same set.
 		ID:      "cloudfront",
-		Label:   "Amazon CloudFront (CDN, origin-facing)",
-		Source:  "https://ip-ranges.amazonaws.com/ip-ranges.json (CLOUDFRONT_ORIGIN_FACING)",
+		Label:   "Amazon CloudFront",
+		Source:  "https://ip-ranges.amazonaws.com/ip-ranges.json",
 		Header:  NoJA4HeaderVar,
 		FromCDN: "cloudfront",
 		AddedIn: "v0.1.53",
@@ -495,10 +511,13 @@ var LBIPRanges = []LBIPRange{
 		},
 	},
 	{
+		// For a site whose own function at CloudFront sets X-Client-JA4 on
+		// every request; for any other one it is "cloudfront" above.  The
+		// network tab says so beside the two (lbPresetNotes).
 		ID:     "aws_cloudfront",
-		Label:  "AWS CloudFront (edge POP egress to origin)",
+		Label:  "Amazon CloudFront, with X-Client-JA4 set by your own function",
 		Source: "https://d7uri8nf7uskq.cloudfront.net/tools/list-cloudfront-ips",
-		Header: "$http_x_client_ja4", // CloudFront itself has no native JA4 feature.  Assumes the user injects X-Client-JA4 via e.g. Lambda@Edge.
+		Header: "$http_x_client_ja4", // set by the site's own function (CloudFront Functions, Lambda@Edge)
 		CIDRs: []string{
 			// Source IP range of CloudFront edge -> origin traffic (snapshot).
 			// The CIDR count is large and changes often, so for production
