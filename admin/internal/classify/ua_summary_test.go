@@ -288,6 +288,26 @@ func TestUASummaryNamesSelfDeclaredBots(t *testing.T) {
 	}
 }
 
+// The name is read from the User-Agent at a position found in its lower-case
+// copy, and a client may send any letter: some take more bytes in lower case
+// (U+023A, two and three), some fewer (U+212A, three and one).
+func TestUASummaryNamesABotBesideAnyLetter(t *testing.T) {
+	for _, c := range []struct{ ua, want string }{
+		{"\u023Abot", "bot"},
+		{"\u023A\u023A\u023A\u023A\u023A bot", "bot"},
+		{"Mozilla/5.0 (compatible; \u023A ExampleBot/1.0; +http://example.com)", "ExampleBot"},
+		{"Mozilla/5.0 (compatible; \u212A\u212A\u212A ExampleBot/1.0)", "ExampleBot"},
+		{"\xff\xfe EXAMPLEBOT/1.0", "EXAMPLEBOT"},
+	} {
+		if got := UASummary(c.ua); got != c.want {
+			t.Errorf("UASummary(%q) = %q, want %q", c.ua, got, c.want)
+		}
+		if got := SelfDeclaredBot(c.ua); got != c.want {
+			t.Errorf("SelfDeclaredBot(%q) = %q, want %q", c.ua, got, c.want)
+		}
+	}
+}
+
 // A UA that names a platform but carries no browser token (truncated or
 // hand-built) summarises to the platform alone: the row keeps the shape of
 // its neighbours and the missing half is itself the signal.

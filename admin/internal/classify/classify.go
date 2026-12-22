@@ -1171,7 +1171,7 @@ func SelfDeclaredBot(ua string) string {
 	// all -- and every ordinary browser UA is such a string.  A UA that names
 	// itself must contain one of these words, so a plain substring scan
 	// decides it first.
-	low := strings.ToLower(ua)
+	low := lowerASCII(ua)
 	if !strings.Contains(low, "bot") && !strings.Contains(low, "crawler") &&
 		!strings.Contains(low, "spider") && !strings.Contains(low, "scanner") &&
 		!strings.Contains(low, "checker") && !strings.Contains(low, "inspect") {
@@ -1216,6 +1216,20 @@ func SelfDeclaredBot(ua string) string {
 		return ""
 	}
 	return name
+}
+
+// lowerASCII is s with A-Z in lower case and every other byte as it is, so
+// that a position found in it is the same one in s.  strings.ToLower does not
+// keep the length: U+023A takes two bytes and its lower case three, and a cut
+// at a position found in that copy is a wrong one, or past the end of s.
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 // UAPlatformIcon returns an emoji for the platform a UA summary starts with,
