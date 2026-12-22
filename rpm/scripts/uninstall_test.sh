@@ -1300,7 +1300,9 @@ rm -rf "$T"
 # An nginx that is running has the module and the configuration of its last
 # start loaded, whatever an update leaves on disk.  So while an update has
 # left the module out (the fail-safe), nothing asks for the reload or the
-# restart that would take the protection away.
+# restart that would take the protection away; and for as long as nginx runs
+# another module than the file, the restart is asked for, whichever update
+# brought that file.
 
 # running <there|deleted|reloaded|without> <file with the bytes it has loaded, or -> [pid namespace] [musl]
 # An nginx on this host: how /proc shows the module it has loaded.  "reloaded"
@@ -1425,6 +1427,43 @@ done
 running without - "" musl
 run place-module.sh
 check "$n nginx was restarted: nothing to say about it" "1 0 0 0" "$RC $(says "$KEEPS") $(says "$DONT") $(says "$MAYBE")"
+rm -rf "$T"
+
+# The module file the update brought two versions ago, or last week: nginx has
+# been reloaded since and never restarted, and runs the one from before.
+DUE="An earlier update changed the module file, and nginx has not been restarted since:"
+new_root rhel
+install_all
+echo "THE MODULE FROM BEFORE" > "$T/before.so"
+for case in "another module" "one that cannot be read" "the same module, placed again" "the file as it is" \
+            "another module, after a reload on musl" "the same module, after a reload on musl" "another module beside the same one" \
+            "another module, in a container" "no nginx"; do
+    due=0
+    case "$case" in
+        "another module")                 due=1; running deleted "$T/before.so" ;;
+        "one that cannot be read")        due=1; running deleted - ;;
+        "the same module, placed again")  running deleted "$MP/$SO" ;;
+        "the file as it is")              running there "$MP/$SO" ;;
+        "another module, after a reload on musl") due=1; running reloaded "$T/before.so" "" musl ;;
+        "the same module, after a reload on musl") running reloaded "$MP/$SO" "" musl ;;
+        "another module beside the same one") # which of them was first does not show
+            due=1; running reloaded "$MP/$SO" "" musl
+            sed "s|^7f0000200000.*|& (deleted)|" "$T/proc/4711/maps" > "$T/maps"; mv "$T/maps" "$T/proc/4711/maps"
+            cp "$T/before.so" "$T/proc/4711/map_files/7f0000200000-7f0000220000" ;;
+        "another module, in a container") running deleted "$T/before.so" 4026532999 ;;
+        "no nginx")                       rm -rf "$T/proc/4711" ;;
+    esac
+    n="an update that leaves the module as it is, nginx running $case:"
+    plugin_update
+    check "$n in place" "0 1 1" "$RC $(says "module unchanged ($MP/$SO) -- left in place") $(says 'unmask-plugin-nginx: module in place')"
+    check "$n the restart that is still to do" "$due $due" "$(says "$DUE") $(says 'restart nginx (a reload keeps the old module)')"
+    check "$n ... or that there is none" "$((1 - due)) $((1 - due))" "$(says 'nginx does not need a restart for it') $(says 'nginx needs nothing for it')"
+done
+# An update that changes the file says so itself, and once.
+running there "$MP/$SO"
+printf 'ANOTHER-MODULE-FOR-1.26.3' > "$PLUG/openssl3/ngx_http_unmask_module-1.26.3.so"
+plugin_update
+check "an update that changes the module: the restart is for that" "1 0" "$(says 'The module file changed: restart nginx (a reload keeps the old module)') $(says "$DUE")"
 rm -rf "$T"
 
 # --- one implementation, in the files that need it ------------------------------

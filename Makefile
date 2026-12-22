@@ -237,6 +237,10 @@ check-nginx-releases:
 #     when nginx releases it: the nginx-releases workflow checks nginx.org and
 #     the hosting panels' builds against this list every day
 #     (make check-nginx-releases runs the same check here).
+# Versions go in and stay in.  rpm runs the new package's %post while the old
+# package's modules are still on disk, so an update that had dropped a host's
+# version would report the module unchanged there, and the next start of nginx
+# would take it out.  Dropping one needs a %posttrans that runs place-module.sh.
 #
 # 1.10.x and 1.11.0-1.11.4 predate --with-compat and build with
 # NGINX_WITH_COMPAT=0 (the loops below); every later version builds with it.

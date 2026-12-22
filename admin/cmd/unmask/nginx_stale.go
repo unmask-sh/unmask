@@ -149,9 +149,13 @@ func staleNginxLibs() (paths []string, checked bool) {
 	if err != nil {
 		return nil, false
 	}
-	// First mapping of each path carries the address range that names it under
-	// map_files, which is the only handle left on an unlinked inode.
-	addrOf := map[string]string{}
+	// The first mapping of each copy carries the address range that names it
+	// under map_files, which is the only handle left on an unlinked inode.  A
+	// path can have several: musl (Alpine) maps a changed module at a reload
+	// and leaves the one from before, and nginx goes on with the first it
+	// loaded, where the symbols of the later ones are found.
+	addrsOf := map[string][]string{}
+	seen := map[string]bool{}
 	var order []string
 	for _, ln := range strings.Split(string(b), "\n") {
 		const marker = " (deleted)"
@@ -173,17 +177,24 @@ func staleNginxLibs() (paths []string, checked bool) {
 			// this nginx still gives; checkNativeFailsafe says so.
 			continue
 		}
-		if _, dup := addrOf[p]; dup {
+		file := f[3] + " " + f[4] + " " + p
+		if seen[file] {
 			continue
 		}
-		addrOf[p] = f[0]
-		order = append(order, p)
+		seen[file] = true
+		if addrsOf[p] == nil {
+			order = append(order, p)
+		}
+		addrsOf[p] = append(addrsOf[p], f[0])
 	}
 	for _, p := range order {
-		if same, compared := runningMatchesDisk(pid, addrOf[p], p); compared && same {
-			continue // replaced with identical bytes -- nothing to apply
+		for _, addr := range addrsOf[p] {
+			if same, compared := runningMatchesDisk(pid, addr, p); compared && same {
+				continue // replaced with identical bytes -- nothing to apply
+			}
+			paths = append(paths, p)
+			break
 		}
-		paths = append(paths, p)
 	}
 	sort.Strings(paths)
 	return paths, true

@@ -285,6 +285,43 @@ func TestStaleNginxLibsReportsChangedContent(t *testing.T) {
 	}
 }
 
+// On musl a reload maps a changed module from its new file and leaves the copy
+// from before, which nginx goes on with: the new file in the map proves nothing,
+// and every copy that was replaced counts.
+func TestStaleNginxLibsLooksAtEveryCopyOfAModule(t *testing.T) {
+	const now, second = "7f8538d10000-7f8538d18000", "7f8538e10000-7f8538e18000"
+	for _, c := range []struct {
+		name            string
+		first, replaced string // what the copies hold; "" = no second one
+		stale           bool
+	}{
+		{"an earlier build, and the file there now", "old-build", "", true},
+		{"the same build, and the file there now", "new-build", "", false},
+		{"the same build, and an earlier one", "new-build", "old-build", true},
+		{"the same build twice", "new-build", "new-build", false},
+	} {
+		lib := contentFixture(t, c.first, "new-build")
+		proc := filepath.Join(procRoot, "4242")
+		b, err := os.ReadFile(filepath.Join(proc, "maps"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		maps := string(b) + now + " r-xp 00002000 08:02 33692999   " + lib + "\n"
+		if c.replaced != "" {
+			maps += second + " r-xp 00002000 08:02 33692955   " + lib + " (deleted)\n"
+			if err := os.WriteFile(filepath.Join(proc, "map_files", second), []byte(c.replaced), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(proc, "maps"), []byte(maps), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if paths, checked := staleNginxLibs(); !checked || (len(paths) == 1) != c.stale {
+			t.Errorf("%s: got (%v,%v), want reported=%v", c.name, paths, checked, c.stale)
+		}
+	}
+}
+
 // When the comparison cannot be made (map_files needs CAP_SYS_ADMIN, or the
 // path is gone) the finding is KEPT: an unverifiable difference must not be
 // silently dismissed, and the fix is a restart either way.  The incident

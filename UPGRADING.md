@@ -23,9 +23,11 @@ releases ask nginx for a reload or a restart.  The table says which.
   pages show a notice until nginx has loaded a changed configuration.  When
   the module itself changed, a reload keeps the old module: the plugin
   package's output says either "module unchanged -- left in place; nginx
-  does not need a restart" or "The module file changed: restart nginx".  A
-  testing-channel (rc) build prints the same.  (Through 0.1.63 the output
-  named the reload, and called a restart required, after every upgrade.)
+  does not need a restart" or "The module file changed: restart nginx".  When
+  an earlier upgrade changed it and nginx has not been restarted since, the
+  output of the next one says that too.  A testing-channel (rc) build prints
+  the same.  (Through 0.1.63 the output named the reload, and called a
+  restart required, after every upgrade.)
   unmask never reloads a running nginx by itself.  To automate that reload
   (after an upgrade or a settings save alike): `systemctl enable --now
   unmask-nginx-reload.timer`.  The timer ships disabled with

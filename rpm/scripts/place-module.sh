@@ -594,6 +594,26 @@ nginx_has_module() {
     return 1
 }
 
+# nginx_has_old_module <file>: 0 when one has a module loaded that is not the
+# one in <file>: an update put another in its place, and nginx has not been
+# restarted since -- a reload keeps the module it has.  A file that was
+# replaced shows as "(deleted)" in the master's memory map.  The same module
+# put there again shows so too, and needs nothing: what is mapped is compared
+# with the file, and where that cannot be read it counts as another.
+#
+# musl (Alpine) maps the new file at a reload, beside the one from before --
+# and nginx goes on with the first it loaded all the same, because that is
+# where the symbols of the new one are found.  So there is no going by a file
+# that is mapped as it is now, and every copy that was replaced is compared.
+nginx_has_old_module() {
+    for _no_p in $(nginx_masters); do
+        for _no_a in $(awk -v m="/${SO_NAME%.so}" '/ [(]deleted[)]$/ && index($0, m) && !seen[$4 " " $5]++ { print $1 }' "$PROC_DIR/$_no_p/maps" 2>/dev/null); do
+            same_bytes "$PROC_DIR/$_no_p/map_files/$_no_a" "$1" 2>/dev/null || return 0
+        done
+    done
+    return 1
+}
+
 # nginx_bin_stat: the binary's directory entry.  It changes whenever another
 # build is put there, and costs nothing to look at.
 nginx_bin_stat() {
@@ -1425,6 +1445,9 @@ disable_unmask_module() {
 # and the configuration it has loaded, and what ends the protection is its
 # next reload or restart.  Neither package asks for one while the module is
 # out; this says why not to do it for any other reason.
+#
+# Where the module was out before this run, somebody may have reloaded nginx
+# since, and on musl the memory map does not show it (nginx_has_module).
 module_out_say() {
     nginx_has_module || return 0
     if [ "$WAS_OUT" = 1 ] && nginx_has_module musl; then
@@ -1435,9 +1458,6 @@ module_out_say() {
     fi
     echo "     Do NOT reload or restart it before the cause is fixed and this has brought unmask back:"
     echo "       sh $PLUGIN_BASE/place-module.sh"
-#
-# Where the module was out before this run, somebody may have reloaded nginx
-# since, and on musl the memory map does not show it (nginx_has_module).
 }
 
 # _pm_full_again: the module is wired, so the full configuration takes the
@@ -2073,9 +2093,18 @@ fi
 
 # ---- 4. install (with an immutable-/usr fallback) ----
 MODULE_UNCHANGED=0
+MODULE_RESTART_DUE=0
 if DEST=$(so_in_place "$SRC" "$MODULES_PATH" "$FALLBACK_SO_DIR"); then
     MODULE_UNCHANGED=1
-    echo "  module unchanged ($DEST) -- left in place; nginx does not need a restart for it"
+    # Unchanged by this run.  An update before it may have changed the file
+    # without nginx having been restarted since: that restart is still to do,
+    # and this is the run whose output says so.
+    if nginx_has_old_module "$DEST"; then
+        MODULE_RESTART_DUE=1
+        echo "  module unchanged ($DEST) -- left in place; the nginx that is running has an earlier one loaded"
+    else
+        echo "  module unchanged ($DEST) -- left in place; nginx does not need a restart for it"
+    fi
 else
     DEST=$(install_so "$SRC" "$MODULES_PATH" "$FALLBACK_SO_DIR") || {
         echo "ERROR: could not write the module to $MODULES_PATH nor $FALLBACK_SO_DIR. Skipping placement." >&2
@@ -2332,14 +2361,20 @@ fi
 echo ""
 echo "next steps (= on the nginx side):"
 echo "  1. (web-nginx package handles 'include /var/lib/unmask/nginx/http.inc' via a symlink)"
-if [ "$MODULE_UNCHANGED" = 1 ]; then
+if [ "$MODULE_RESTART_DUE" = 1 ]; then
+    echo "  2. An earlier update changed the module file, and nginx has not been restarted since:"
+    _ns_what="     restart nginx (a reload keeps the old module)"
+else
+    _ns_what="  2. The module file changed: restart nginx (a reload keeps the old module)"
+fi
+if [ "$MODULE_UNCHANGED" = 1 ] && [ "$MODULE_RESTART_DUE" = 0 ]; then
     echo "  2. The module did not change, so nginx needs nothing for it; a reload applies config changes as usual."
 elif [ "$SELFBUILT_NGINX" = 1 ]; then
-    echo "  2. The module file changed: restart nginx (a reload keeps the old module), the way"
+    echo "$_ns_what, the way"
     echo "       this nginx is restarted -- its service, its init script or its panel."
 else
     # nginx loads a module only at startup: a reload keeps running the old one.
-    echo "  2. The module file changed: restart nginx (a reload keeps the old module) --"
+    echo "$_ns_what --"
     _ns_restart=$(service_restart_cmd nginx)
     if [ -n "$_ns_restart" ]; then
         echo "       nginx -t && $_ns_restart"

@@ -24,6 +24,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-23) **An upgrade says when nginx still runs an older module.**  When one upgrade changed the module and nginx was not restarted, the next one, which did not change it, said that nginx did not need a restart.  The package output now names the restart that is still to do.
+
 - (2026-12-23) **While the plugin's fail-safe has the module out, nothing asks you to reload or restart nginx.**  An nginx that was running when the module was taken out goes on protecting the sites until its next reload, and the upgrade's output, the admin, `unmask render-nginx` and `unmask doctor` all asked for one.  They now say to leave nginx as it is until the cause is fixed, and the alert says whether protection is off already (`protection` in the webhook).
 
 - (2026-12-23) **The assistant finds a ban on an address's network.**  Asked about one address, the AI page's `lookup_ip` and `unmask mcp`'s `unmask_lookup_ip` looked for a ban on exactly that address, and answered that a client inside a banned /64 or range was not banned.  Both now name the ban that holds the address, with the action it is enforced with; `unmask mcp` also says of each ban whether it is in force.
