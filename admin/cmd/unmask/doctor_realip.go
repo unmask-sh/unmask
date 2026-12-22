@@ -61,7 +61,9 @@ func nginxConfFilesDump(confPath string) string {
 			if i := strings.IndexByte(ln, '#'); i >= 0 {
 				ln = ln[:i]
 			}
-			for _, stmt := range strings.Split(ln, ";") {
+			// Braces end a statement too: `location ~ \.php$ { include x; ... }`
+			// on one line includes x like any other.
+			for _, stmt := range strings.FieldsFunc(ln, func(r rune) bool { return strings.ContainsRune(";{}", r) }) {
 				f := strings.Fields(stmt)
 				if len(f) != 2 || f[0] != "include" {
 					continue

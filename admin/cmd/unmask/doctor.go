@@ -598,7 +598,7 @@ func cmdDoctor(args []string) error {
 	checkCaptchaKeys(s, addWarn)
 	checkReusePassWindow(s, addWarn)
 	checkPatternIssues(s, addWarn)
-	checkNginxProtectScope(addWarn)
+	checkNginxProtectScope(s, addOK, addWarn)
 	checkHTTP3JA4(addWarn)
 	checkHTTPSRedirectApplied(s, addOK, addWarn)
 	checkHTTPSRedirectHealthCheck(s, addOK, addWarn)
@@ -1355,83 +1355,21 @@ func checkSelfBuiltNginx(addOK, addWarn func(t, m string)) {
 	}
 }
 
-// checkNginxProtectScope warns when protect.inc is included at SERVER scope
-// rather than inside a location {} block.  At server scope the challenge gate's
-// rewrite runs before location selection and also catches /unmask/* machinery
-// (challenge.js / verify API), so the challenge can never complete and every
-// human loops — bots still 403, so it looks "working" to the operator.  This is
-// the self-DoS that hit unmask.sh on 2026-07-02 (the render-side fix exempts
-// /unmask/ machinery, but a server-scope include is still a misconfiguration
-// worth flagging).  Best-effort: parse `nginx -T` (full dumped config), track
-// brace depth, and remember whether the innermost open block is a location {}.
-// An `include .../protect.inc` seen while NOT inside a location => WARN.
-// `nginx -T` needs root; a non-root failure is silent (checkNginxConfTest
-// already nudges sudo).  Comment lines are ignored.
-func checkNginxProtectScope(addWarn func(t, m string)) {
-	nginxBin, err := exec.LookPath("nginx")
-	if err != nil {
-		return // no nginx here
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, terr := exec.CommandContext(ctx, nginxBin, "-T").CombinedOutput()
-	if terr != nil {
-		return // can't dump config (non-root / broken config already flagged elsewhere)
-	}
-	// blockStack records the directive that opened each currently-open { } — we
-	// only need to know if any open block is a "location".
-	var blockStack []string
-	inLocation := func() bool {
-		for _, b := range blockStack {
-			if b == "location" {
-				return true
-			}
-		}
-		return false
-	}
-	serverScope := false
-	for _, raw := range strings.Split(string(out), "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		// Detect an include of protect.inc BEFORE we mutate the stack for this
-		// line, so the current context reflects where the include sits.
-		if strings.Contains(line, "include") && strings.Contains(line, "protect.inc") &&
-			!strings.HasPrefix(line, "#") {
-			// A single-line `location ... { include .../protect.inc; }` is
-			// location scope, but the location "{" on this same line hasn't been
-			// pushed onto the stack yet at this point in the scan — so treat a
-			// same-line location-opening as being in a location too.
-			sameLineLoc := strings.HasPrefix(line, "location") && strings.Contains(line, "{")
-			if !inLocation() && !sameLineLoc {
-				serverScope = true
-			}
-		}
-		// Track brace depth.  A block-opening directive ends with "{"; grab its
-		// first word as the block kind (server / location / http / ...).  Lines
-		// may contain both (rare in a dump) so handle each brace.
-		for _, ch := range line {
-			switch ch {
-			case '{':
-				kind := strings.Fields(line)
-				k := ""
-				if len(kind) > 0 {
-					k = kind[0]
-				}
-				blockStack = append(blockStack, k)
-			case '}':
-				if len(blockStack) > 0 {
-					blockStack = blockStack[:len(blockStack)-1]
-				}
-			}
-		}
-	}
+// checkNginxProtectScope names the locations that answer without protect.inc
+// where their server includes it in another one (uncoveredLocations).  At
+// server level it covers them all and there is nothing to say: its lines run
+// before nginx picks a location, and they leave unmask's own addresses alone
+// (the challenge page, its script, the verify API), so the challenge can be
+// solved.  Not looked at: a break or a rewrite of the server's own written
+// above the include, which ends those lines for the requests it matches.
+//
+// An [OK] line: leaving a location out is also how an API is excluded, and a
+// warning has to mean "this needs your attention".
+func checkNginxProtectScope(s settings.Settings, addOK, addWarn func(t, m string)) {
+	dump := nginxDumpRealIP(s)
+	tellUncoveredLocations(dump, s.Nginx, addOK)
 	// The same dump: regex locations whose $1..$9 unmask's maps reset.
-	warnNumberedCaptures(string(out), addWarn)
-	if serverScope {
-		addWarn("nginx protect.inc scope", "protect.inc is included at server scope (not inside a location {} block). At server scope the challenge gate also catches /unmask/ machinery, which can loop human visitors (the 2026-07-02 unmask.sh self-DoS). Move `include .../protect.inc;` INSIDE the `location / {}` (or the specific locations) you want protected. The current unmask render exempts /unmask/ machinery so it still works, but location-scope is the intended placement.")
-	}
+	warnNumberedCaptures(dump, addWarn)
 }
 
 // nginxErrLine returns the first emerg/error line of `nginx -t` output, falling
