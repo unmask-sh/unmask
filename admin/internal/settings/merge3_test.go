@@ -1,8 +1,11 @@
 package settings
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestMerge3TakesEachSidesOwnChanges(t *testing.T) {
@@ -52,6 +55,88 @@ func TestMerge3ListsAreOneValue(t *testing.T) {
 	merged, conflicts, err := Merge3(base, "rows:\n  - a\n  - b\n", base)
 	if err != nil || len(conflicts) != 0 || !strings.Contains(merged, "- b") {
 		t.Fatalf("one edit of a list: %v %v %q", conflicts, err, merged)
+	}
+}
+
+// A list kept as columns side by side is one value with them.  One side
+// removed the first row, the other switched off the second: merged column by
+// column, the switch landed on the third.
+func TestMerge3ColumnsGoWithTheirRows(t *testing.T) {
+	const base = "nginx:\n  ips: [a, b, c]\n  ips_title: ['', off this, me]\n  port: 1\n"
+	removed := "nginx:\n  ips: [b, c]\n  ips_title: [off this, me]\n  port: 1\n"
+	switchedOff := "nginx:\n  ips: [a, b, c]\n  ips_title: ['', off this, me]\n  ips_disabled: [false, true, false]\n  port: 1\n"
+	for _, sides := range [][2]string{{removed, switchedOff}, {switchedOff, removed}} {
+		merged, conflicts, err := Merge3(base, sides[0], sides[1])
+		if err != nil || merged != "" || len(conflicts) != 1 || conflicts[0] != "nginx.ips" {
+			t.Errorf("rows on one side, switches on the other: %v %v %q", conflicts, err, merged)
+		}
+	}
+
+	// The other side changed something else: the list comes whole from the
+	// side that changed it, new columns and columns gone with it.
+	moved := strings.Replace(base, "port: 1", "port: 2", 1)
+	for _, side := range []string{removed, switchedOff, strings.Replace(base, "  ips_title: ['', off this, me]\n", "", 1)} {
+		for _, sides := range [][2]string{{side, moved}, {moved, side}} {
+			merged, conflicts, err := Merge3(base, sides[0], sides[1])
+			if err != nil || len(conflicts) != 0 {
+				t.Fatalf("one side's edit of a list: %v %v", conflicts, err)
+			}
+			var got, want map[string]any
+			if yaml.Unmarshal([]byte(merged), &got) != nil || yaml.Unmarshal([]byte(strings.Replace(side, "port: 1", "port: 2", 1)), &want) != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("merged %q\nwant   %v", merged, want)
+			}
+		}
+	}
+
+	// A shared beginning is no column: neither is the other's list.
+	merged, conflicts, err := Merge3("x: [1]\nx2: [1]\nxs_y: [1]\n", "x: [2]\nx2: [1]\nxs_y: [1]\n", "x: [1]\nx2: [2]\nxs_y: [2]\n")
+	if err != nil || len(conflicts) != 0 || !strings.Contains(merged, "x: [2]\nx2: [2]\nxs_y: [2]\n") {
+		t.Errorf("three lists of their own: %v %v %q", conflicts, err, merged)
+	}
+}
+
+// The settings' lists kept as columns, so that a new one that does not follow
+// the naming listColumns goes by is seen here.
+func TestListColumnsAreFoundByName(t *testing.T) {
+	var walk func(rt reflect.Type)
+	seen := map[reflect.Type]bool{}
+	found := map[string]int{}
+	walk = func(rt reflect.Type) {
+		for rt.Kind() == reflect.Pointer || rt.Kind() == reflect.Slice || rt.Kind() == reflect.Map {
+			rt = rt.Elem()
+		}
+		if rt.Kind() != reflect.Struct || seen[rt] {
+			return
+		}
+		seen[rt] = true
+		m := &yaml.Node{Kind: yaml.MappingNode}
+		for i := range rt.NumField() {
+			f := rt.Field(i)
+			walk(f.Type)
+			key, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+			if f.Type.Kind() == reflect.Slice && key != "" {
+				m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, &yaml.Node{Kind: yaml.SequenceNode})
+			}
+		}
+		columns := listColumns(m)
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			key := m.Content[i].Value
+			list := columns[key]
+			if list != "" {
+				found[list]++
+			}
+			for _, suffix := range []string{"_title", "_disabled", "_created_at", "_updated_at", "_action"} {
+				if strings.HasSuffix(key, suffix) && list == "" {
+					t.Errorf("%s.%s: a column without the list it belongs to", rt.Name(), key)
+				}
+			}
+		}
+	}
+	walk(reflect.TypeFor[Settings]())
+	for _, list := range []string{"bypass_ips", "stats_exclude_ips", "admin_allowed_ips", "admin_allowed_hosts", "metrics_allow_from", "extra", "defined"} {
+		if found[list] < 2 {
+			t.Errorf("%s: no columns found", list)
+		}
 	}
 }
 

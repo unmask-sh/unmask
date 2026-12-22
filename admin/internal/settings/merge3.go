@@ -24,7 +24,8 @@ func Version(savedYAML string) string {
 // both changed alike takes it, one both changed differently is a conflict,
 // and its dotted path is returned.  A list, and any other value that is not
 // a mapping, is one value: two edits of one list conflict even when they
-// touched different rows.  With a conflict, merged is "".
+// touched different rows.  A list kept as columns side by side (listColumns)
+// is one value with them.  With a conflict, merged is "".
 //
 // ours may also be theirs with the page's form applied (what a save does,
 // under the settings lock): a value the form does not carry is theirs on
@@ -67,24 +68,47 @@ func docRoot(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-func mergeNodes(path string, b, o, t *yaml.Node, conflicts *[]string) *yaml.Node {
+// unlessBoth: the value that stands where only one side changed it, or both
+// alike; ok is false where both did, differently.
+func unlessBoth(b, o, t *yaml.Node) (v *yaml.Node, ok bool) {
 	switch {
 	case nodesEqual(o, b):
-		return t
-	case nodesEqual(t, b):
-		return o
-	case nodesEqual(o, t):
-		return o
+		return t, true
+	case nodesEqual(t, b), nodesEqual(o, t):
+		return o, true
+	}
+	return nil, false
+}
+
+func mergeNodes(path string, b, o, t *yaml.Node, conflicts *[]string) *yaml.Node {
+	if v, ok := unlessBoth(b, o, t); ok {
+		return v
 	}
 	// Both sides changed it, differently.  Two mappings (base one too, or
 	// absent) are merged key by key; anything else is a conflict here.
 	if isMapping(o) && isMapping(t) && (b == nil || isMapping(b)) {
 		out := &yaml.Node{Kind: yaml.MappingNode, Tag: t.Tag, Style: t.Style}
+		columns := listColumns(b, o, t)
+		done := map[string]bool{}
 		for _, k := range mergedKeys(t, o) {
-			v := mergeNodes(joinPath(path, k), mapValue(b, k), mapValue(o, k), mapValue(t, k), conflicts)
-			if v != nil {
-				out.Content = append(out.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, v)
+			list, ok := columns[k]
+			if !ok {
+				v := mergeNodes(joinPath(path, k), mapValue(b, k), mapValue(o, k), mapValue(t, k), conflicts)
+				if v != nil {
+					out.Content = append(out.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, v)
+				}
+				continue
 			}
+			if done[list] {
+				continue
+			}
+			done[list] = true
+			rows, ok := unlessBoth(pick(b, columns, list), pick(o, columns, list), pick(t, columns, list))
+			if !ok {
+				*conflicts = append(*conflicts, joinPath(path, list))
+				continue
+			}
+			out.Content = append(out.Content, rows.Content...)
 		}
 		return out
 	}
@@ -93,6 +117,46 @@ func mergeNodes(path string, b, o, t *yaml.Node, conflicts *[]string) *yaml.Node
 	}
 	*conflicts = append(*conflicts, path)
 	return t
+}
+
+// listColumns finds the lists that are kept as columns side by side: X holds
+// the rows, and X_title, X_disabled, X_created_at, X_updated_at, X_action what
+// goes with each row, by its position.  It maps every such key, X included, to
+// X.  Merged one by one, one side's rows and the other side's switches put a
+// switch on the row that had moved into its place: a tab that switched off an
+// address the admin UI no longer was to be opened from switched off the
+// operator's own, and left that one on.
+func listColumns(sides ...*yaml.Node) map[string]string {
+	list := map[string]bool{}
+	for _, m := range sides {
+		for i := 0; m != nil && i+1 < len(m.Content); i += 2 {
+			if m.Content[i+1].Kind == yaml.SequenceNode {
+				list[m.Content[i].Value] = true
+			}
+		}
+	}
+	out := map[string]string{}
+	for k := range list {
+		for i := range len(k) {
+			if k[i] == '_' && list[k[:i]] {
+				out[k], out[k[:i]] = k[:i], k[:i]
+				break
+			}
+		}
+	}
+	return out
+}
+
+// pick: the part of mapping m that is the list's, its columns with it, as a
+// mapping.  Empty, not nil, for a side without the list.
+func pick(m *yaml.Node, columns map[string]string, list string) *yaml.Node {
+	out := &yaml.Node{Kind: yaml.MappingNode}
+	for i := 0; m != nil && i+1 < len(m.Content); i += 2 {
+		if columns[m.Content[i].Value] == list {
+			out.Content = append(out.Content, m.Content[i], m.Content[i+1])
+		}
+	}
+	return out
 }
 
 func isMapping(n *yaml.Node) bool { return n != nil && n.Kind == yaml.MappingNode }
