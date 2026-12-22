@@ -193,7 +193,7 @@ func startNginxWith(t *testing.T, bin, mod, yaml, answer, httpTop string) (nginx
 	t.Helper()
 	plainPort, tlsPort, dir := startNginxOn(t, bin, mod, yaml, answer, httpTop)
 	client := &http.Client{
-		Timeout:   5 * time.Second,
+		Timeout:   nginxUpWait,
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}, //nolint:gosec // a certificate made for this test
 	}
 	return func(tlsConn bool, headers map[string]string) string {
@@ -233,12 +233,12 @@ func startNginxPaths(t *testing.T, bin, mod, yaml, answer string) func(target st
 	plainPort, _, dir := startNginxOn(t, bin, mod, yaml, answer, "")
 	return func(target string) string {
 		t.Helper()
-		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", plainPort), 5*time.Second)
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", plainPort), nginxUpWait)
 		if err != nil {
 			t.Fatalf("GET %s: %v", target, err)
 		}
 		defer c.Close()
-		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		_ = c.SetDeadline(time.Now().Add(nginxUpWait))
 		if _, err := fmt.Fprintf(c, "GET %s HTTP/1.0\r\nHost: test.local\r\n\r\n", target); err != nil {
 			t.Fatalf("GET %s: %v", target, err)
 		}
@@ -304,7 +304,7 @@ func startNginxOn(t *testing.T, bin, mod, yaml, answer, httpTop string) (plainPo
 		_ = cmd.Wait()
 	})
 	// Up when the plain port answers.
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(nginxUpWait)
 	for {
 		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", plainPort), 200*time.Millisecond)
 		if err == nil {
@@ -322,6 +322,12 @@ func startNginxOn(t *testing.T, bin, mod, yaml, answer, httpTop string) (plainPo
 	}
 	return plainPort, tlsPort, dir
 }
+
+// nginxUpWait is how long a test waits for the nginx it started: to come up,
+// and to answer.  A machine that builds or runs other tests at the same time
+// takes many seconds over a rendered configuration.  One that nginx refuses
+// costs the wait once, and the failure then prints why.
+const nginxUpWait = time.Minute
 
 // freePorts asks the kernel for n ports nobody listens on, and holds them
 // all until the last is known.  Asked for one at a time, each given back
