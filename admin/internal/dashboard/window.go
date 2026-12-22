@@ -10,11 +10,13 @@ import (
 
 // OldestEventTS returns the unix-sec timestamp of the earliest unmask_event row
 // (0 when the table is empty).  It bounds the lower edge of the custom-range
-// calendar so an operator can't pick a date with no data behind it.
+// calendar so an operator can't pick a date with no data behind it, and tells
+// the retention tab and doctor whether the prune keeps up.
 func OldestEventTS(ctx context.Context, d *db.DB) (int64, error) {
 	q := `SELECT COALESCE(CAST(strftime('%s', MIN(date_created)) AS INTEGER), 0) FROM unmask_event`
 	if d.Driver != db.DriverSQLite {
-		q = `SELECT COALESCE(UNIX_TIMESTAMP(MIN(date_created)), 0) FROM unmask_event`
+		// FLOOR: the column keeps milliseconds, and MariaDB's answer has them.
+		q = `SELECT COALESCE(FLOOR(UNIX_TIMESTAMP(MIN(date_created))), 0) FROM unmask_event`
 	}
 	var ts int64
 	err := d.QueryRowContext(ctx, q).Scan(&ts)

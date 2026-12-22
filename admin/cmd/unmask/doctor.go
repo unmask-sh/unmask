@@ -752,12 +752,8 @@ func checkEventsRetention(s settings.Settings, conn *db.DB, addOK, addWarn func(
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	oldestSQL := `SELECT COALESCE(CAST(strftime('%s', MIN(date_created)) AS INTEGER), 0) FROM unmask_event`
-	if conn.Driver != db.DriverSQLite {
-		oldestSQL = `SELECT COALESCE(UNIX_TIMESTAMP(MIN(date_created)), 0) FROM unmask_event`
-	}
-	var oldest int64
-	if err := conn.QueryRowContext(ctx, oldestSQL).Scan(&oldest); err != nil {
+	oldest, err := dashboard.OldestEventTS(ctx, conn)
+	if err != nil {
 		addWarn("events retention", fmt.Sprintf("could not read the oldest event (%v) — a locked or slow database; check the retention tab", err))
 		return
 	}

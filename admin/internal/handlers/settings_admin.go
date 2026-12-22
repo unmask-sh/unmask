@@ -6530,13 +6530,10 @@ func (h *Handler) retentionStats(ctx context.Context, loc *time.Location) retent
 			v.EventsRows = int(maxID - minID + 1)
 		}
 	}
-	// Oldest unmask_event row as unix seconds.  The column is TEXT; convert
-	// driver-side so we don't have to parse multiple datetime formats in Go.
-	eventsOldestSQL := `SELECT COALESCE(CAST(strftime('%s', MIN(date_created)) AS INTEGER), 0) FROM unmask_event`
-	if h.cfg().DB.Driver == "mariadb" {
-		eventsOldestSQL = `SELECT COALESCE(UNIX_TIMESTAMP(MIN(date_created)), 0) FROM unmask_event`
-	}
-	v.EventsOldestOK = note("events oldest", &v.EventsTimedOut, h.DB.QueryRowContext(ctx, eventsOldestSQL).Scan(&v.EventsOldestTS))
+	// Oldest unmask_event row as unix seconds.
+	oldest, err := dashboard.OldestEventTS(ctx, h.DB)
+	v.EventsOldestTS = oldest
+	v.EventsOldestOK = note("events oldest", &v.EventsTimedOut, err)
 	if v.EventsOldestTS > 0 {
 		v.EventsOldest = time.Unix(v.EventsOldestTS, 0).In(loc).Format("2006-01-02 15:04 MST")
 		v.EventsOldestDaysAgo = int(time.Since(time.Unix(v.EventsOldestTS, 0)).Hours() / 24)
