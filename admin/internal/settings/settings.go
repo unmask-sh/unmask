@@ -5278,9 +5278,9 @@ func LoadOver(path string, have Settings) (Settings, error) {
 		sec, persisted := loadOrCreateBVSecret()
 		s.Secret.BVSecret = sec
 		if persisted {
-			log.Printf("unmask: secret.bv_secret was unset in %q — using an auto-generated key persisted to %s so render-nginx and the daemon share it. Set secret.bv_secret explicitly or run `unmask config-init` to silence this.", resolved, bvSecretSidecarPath())
+			log.Printf("unmask: secret.bv_secret was unset in %q — using an auto-generated key persisted to %s so render-nginx and the daemon share it. To silence this, set secret.bv_secret in config.yml to that same key (nothing has to be rendered or reloaded for it).", resolved, BVSecretSidecarPath())
 		} else {
-			log.Printf("unmask: WARNING: secret.bv_secret is not set in %q and the auto-generated key could NOT be persisted (%s unwritable) — render-nginx and the daemon will sign _bv with different keys and every visitor loops on the challenge. Set a fixed secret.bv_secret or run `unmask config-init`.", resolved, bvSecretSidecarPath())
+			log.Printf("unmask: WARNING: secret.bv_secret is not set in %q and the auto-generated key could NOT be persisted (%s unwritable) — render-nginx and the daemon will sign _bv with different keys and every visitor loops on the challenge. Set secret.bv_secret in config.yml to a random string (`openssl rand -hex 24` prints one), then run `unmask render-nginx` and reload nginx.", resolved, BVSecretSidecarPath())
 		}
 	}
 	if s.Secret.CaptchaSecretBase == "" {
@@ -5299,7 +5299,7 @@ func LoadOver(path string, have Settings) (Settings, error) {
 		case created:
 			log.Printf("unmask: secret.admin_secret was unset in %q -- generated the admin session key and persisted it to %s (the daemon's own key; it is never written into the nginx config). Set secret.admin_secret to carry it in config.yml instead.", resolved, AdminSecretSidecarPath())
 		case !persisted:
-			log.Printf("unmask: WARNING: secret.admin_secret is not set in %q and a generated key could NOT be persisted (%s unreadable or unwritable) -- the admin's sessions and CSRF tokens are signed with a key this process alone holds, so every operator is signed out when it restarts. Set secret.admin_secret or run `unmask config-init`.", resolved, AdminSecretSidecarPath())
+			log.Printf("unmask: WARNING: secret.admin_secret is not set in %q and a generated key could NOT be persisted (%s unreadable or unwritable) -- the admin's sessions and CSRF tokens are signed with a key this process alone holds, so every operator is signed out when it restarts. Set secret.admin_secret in config.yml to a random string (`openssl rand -hex 24` prints one).", resolved, AdminSecretSidecarPath())
 		}
 	}
 	normalizeDBDriver(&s)
@@ -5376,13 +5376,13 @@ func rateLimitPresetBackfill(rl *RateLimitConfig, now int64) {
 	}
 }
 
-// bvSecretSidecarPath returns where an auto-generated _bv HMAC key is persisted
+// BVSecretSidecarPath returns where an auto-generated _bv HMAC key is persisted
 // so render-nginx (CLI) and the daemon -- separate processes that each call
 // Load -- converge on ONE key instead of each inventing its own and looping
 // every visitor (DB-5).  Lives next to runtime state (= writable by the admin
 // uid without sudo) and is mode-0600 because it is a signing secret (NOT 0644
 // like the preset stamp -- a world-readable bv_secret leaks the _bv key).
-func bvSecretSidecarPath() string {
+func BVSecretSidecarPath() string {
 	return "/var/lib/unmask/bv_secret"
 }
 
@@ -5401,7 +5401,7 @@ func AdminSecretSidecarPath() string {
 // falls back to a per-process key (= the pre-DB-5 behavior) and reports
 // persisted=false so the caller can warn that the loop is still possible.
 func loadOrCreateBVSecret() (secret string, persisted bool) {
-	secret, persisted, _ = loadOrCreateSidecarSecret(bvSecretSidecarPath())
+	secret, persisted, _ = loadOrCreateSidecarSecret(BVSecretSidecarPath())
 	return secret, persisted
 }
 

@@ -1,8 +1,11 @@
 package settings
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -55,5 +58,27 @@ func TestGeneratedSecretsAreTheSameAtEveryLoad(t *testing.T) {
 	other, _, _ := loadOrCreateSidecarSecret(filepath.Join(missing, "bv_secret"))
 	if other == s1 {
 		t.Error("two different sidecars share one generated key")
+	}
+}
+
+// A key that config.yml leaves out is said at the load, with the way to put
+// one into the file that is there -- not config-init, whose file has none of
+// the install's other settings.
+func TestMissingKeysAreSaidWithTheWayToSetThem(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.yml")
+	if err := os.WriteFile(cfg, []byte("server:\n  port: 19477\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	if _, err := Load(cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Whether the keys could be kept in /var/lib/unmask depends on where the
+	// test runs, and so does the line; the advice is the same in each.
+	if out := buf.String(); !strings.Contains(strings.ToLower(out), "set secret.bv_secret in config.yml") || strings.Contains(out, "config-init") {
+		t.Errorf("want the way to set secret.bv_secret in config.yml, and no config-init:\n%s", out)
 	}
 }

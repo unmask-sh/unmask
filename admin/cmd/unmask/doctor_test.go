@@ -238,6 +238,58 @@ func TestCheckGeoRules(t *testing.T) {
 	})
 }
 
+// TestCheckBVSecret: a key left out of config.yml is no fault while the
+// daemon and render-nginx share the one kept beside the runtime state, and an
+// error where they cannot; a sample value is an error.  Each error says how to
+// set the key in the file that is there and what to run after it, and none
+// sends the operator to config-init, whose file has none of their settings.
+func TestCheckBVSecret(t *testing.T) {
+	const good = "0123456789abcdef0123456789abcdef"
+	for _, c := range []struct {
+		name, inFile, kept, loaded string // the key in config.yml, in the sidecar, and in use
+		level                      string
+	}{
+		{"set", good, "", good, "ok"},
+		{"left out, kept beside the state", "", good, good, "ok"},
+		{"left out, nothing kept", "", "", good, "err"},
+		{"left out, another key kept", "", "fedcba9876543210fedcba9876543210", good, "err"},
+		{"a sample value", "change_me", "", "change_me", "err"},
+		{"short", "0123456789", "", "0123456789", "warn"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfgPath, sidecar := filepath.Join(dir, "config.yml"), filepath.Join(dir, "bv_secret")
+			if err := os.WriteFile(cfgPath, []byte("secret:\n  bv_secret: \""+c.inFile+"\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.kept != "" {
+				if err := os.WriteFile(sidecar, []byte(c.kept+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var s settings.Settings
+			s.Secret.BVSecret = c.loaded
+			cap, addOK, addWarn, addErr := newCaptures()
+			checkBVSecret(s, cfgPath, sidecar, addOK, addWarn, addErr)
+			got := map[string][]string{"ok": cap.ok, "warn": cap.warn, "err": cap.err}
+			if len(cap.ok)+len(cap.warn)+len(cap.err) != 1 || len(got[c.level]) != 1 {
+				t.Fatalf("want one %s, got ok=%v warn=%v err=%v", c.level, cap.ok, cap.warn, cap.err)
+			}
+			msg := got[c.level][0]
+			if strings.Contains(msg, "config-init") {
+				t.Errorf("the advice is config-init: %s", msg)
+			}
+			if c.level == "err" {
+				for _, want := range []string{"secret.bv_secret in " + cfgPath, "openssl rand -hex 24", "`unmask render-nginx` and reload nginx"} {
+					if !strings.Contains(msg, want) {
+						t.Errorf("the advice lacks %q: %s", want, msg)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestCheckAdminSecretNotRendered: the admin key in a rendered file is an
 // ERR; absent from every rendered file it is OK and the OK says where the
 // key lives (config.yml here); an empty key is silent (nothing to look for).

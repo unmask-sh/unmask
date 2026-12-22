@@ -528,20 +528,8 @@ func cmdDoctor(args []string) error {
 	}
 
 	// 9. Ensure the secret is not still the default (= a weak seed lets attackers forge cookies)
-	// Read the RAW config first: Load() fabricates a per-process random key when
-	// the file omits secret.bv_secret, so s.Secret.BVSecret here would look like
-	// a healthy 24-byte value (false green) while render-nginx and the daemon
-	// actually sign with different keys -> permanent challenge loop.
-	if slices.Contains(masked, "secret.bv_secret") {
-		// Said above (checkMaskedSecrets).
-	} else if !settings.RawBVSecretPresent(resolved) {
-		addErr("bv_secret", "not set in config — the daemon falls back to a per-process random key that render-nginx can't match, so every visitor loops on the challenge. Set secret.bv_secret or run `unmask config-init`.")
-	} else if isDefaultSecret(s.Secret.BVSecret) {
-		addErr("bv_secret", "still default.  regenerate via unmask config-init")
-	} else if len(s.Secret.BVSecret) < 16 {
-		addWarn("bv_secret", "too short (= recommend 16+ chars)")
-	} else {
-		addOK("bv_secret", "set (length="+fmt.Sprint(len(s.Secret.BVSecret))+")")
+	if !slices.Contains(masked, "secret.bv_secret") { // a mask is said above (checkMaskedSecrets)
+		checkBVSecret(s, resolved, settings.BVSecretSidecarPath(), addOK, addWarn, addErr)
 	}
 
 	// 10. notifications url (= optional)
@@ -1756,6 +1744,35 @@ func checkMaskedSecrets(masked []string, addErr func(t, m string)) {
 	addErr("masked secrets", "config.yml is an exported settings file: "+strings.Join(masked, ", ")+" hold the export's mask, which is no value. "+
 		"unmask puts in what this host has when it reads the file (within seconds while it runs): start it, or see its log for why it could not write the file. "+
 		"A password or a token this host never had has to be entered again.")
+}
+
+// checkBVSecret: the key the passes are signed with is set, and is not one
+// anybody could guess.  The config is read as it is written first, because
+// Load() fills in a key it leaves out: the one kept at sidecar, which every
+// process shares, or, where that file cannot be read or written, one of each
+// process's own, with which render-nginx and the daemon sign differently and
+// every visitor loops on the challenge.  The advice is for the file the
+// install has: a new one from config-init has none of its other settings.
+func checkBVSecret(s settings.Settings, cfgPath, sidecar string, addOK, addWarn, addErr func(t, m string)) {
+	file := cfgPath
+	if file == "" {
+		file = "config.yml"
+	}
+	setIt := "Set secret.bv_secret in " + file + " to a random string (`openssl rand -hex 24` prints one), then run `unmask render-nginx` and reload nginx at once: until nginx has the new key, a visitor who passes the challenge is challenged again."
+	switch sec := s.Secret.BVSecret; {
+	case !settings.RawBVSecretPresent(cfgPath):
+		if kept, err := os.ReadFile(sidecar); err == nil && strings.TrimSpace(string(kept)) == sec {
+			addOK("bv_secret", "not in "+file+"; the daemon and render-nginx share the key kept at "+sidecar)
+			return
+		}
+		addErr("bv_secret", "not set in "+file+", and the key kept in its place at "+sidecar+" cannot be read or written -- the daemon and render-nginx then each make up one of their own, and every visitor loops on the challenge. "+setIt)
+	case isDefaultSecret(sec):
+		addErr("bv_secret", "still a sample value, with which anyone can sign a pass. "+setIt)
+	case len(sec) < 16:
+		addWarn("bv_secret", "too short (= recommend 16+ chars)")
+	default:
+		addOK("bv_secret", "set (length="+fmt.Sprint(len(sec))+")")
+	}
 }
 
 // checkBVSecretSync compares the bv_secret baked into the rendered http.inc

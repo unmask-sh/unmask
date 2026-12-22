@@ -2028,7 +2028,7 @@ func validRef(s string) bool {
 
 func cmdConfigInit(args []string) error {
 	fs := flag.NewFlagSet("config-init", flag.ExitOnError)
-	out := fs.String("out", "-", "output path (- = stdout)")
+	out := fs.String("out", "-", "output path (- = stdout); a file that exists is left as it is")
 	_ = fs.Parse(args)
 
 	bv := randHex(24)
@@ -2117,7 +2117,31 @@ nginx:
 		fmt.Print(body)
 		return nil
 	}
-	return os.WriteFile(*out, []byte(body), 0o600)
+	return writeNewConfig(*out, body)
+}
+
+// writeNewConfig writes config-init's file where there is none.  One that
+// exists holds the install's settings and keys, and a running daemon takes a
+// replaced one up within seconds: every setting back to its default, and a new
+// bv_secret that nginx does not have.  A symbolic link is refused as well
+// (O_EXCL), and a write that fails (a full disk) leaves no half-written file,
+// which the package's next run would take for the install's.
+func writeNewConfig(path, body string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s exists and is left as it is: it holds this install's settings and keys.  Change it in the admin or with an editor (without -out, this command prints a new config to copy from); to start over, move it away first", path)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(body)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 func randHex(n int) string {

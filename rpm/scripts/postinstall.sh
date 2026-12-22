@@ -248,9 +248,9 @@ chown -h -R unmask:unmask "$CONFIG_DIR" 2>/dev/null || true
 chmod 0755 "$CONFIG_DIR" 2>/dev/null || true
 
 # The directory is the unmask user's (above), so config.yml there may be a
-# symbolic link that user made: root does not follow one.  chown, chmod and
-# config-init act on a link's target, so a link to a file of root's had this
-# script hand that file to unmask, or write a new config through it.
+# symbolic link that user made: root does not follow one.  chown and chmod
+# act on a link's target, so a link to a file of root's had this script hand
+# that file to unmask.  (config-init refuses a link by itself.)
 if [ -L "$CONFIG" ]; then
     echo "unmask: WARNING: $CONFIG is a symbolic link; it and its target are left as they are (the daemon reads it as the unmask user)"
 else
