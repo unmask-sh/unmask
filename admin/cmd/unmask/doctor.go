@@ -43,7 +43,6 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/assets"
 	"github.com/unmask-sh/unmask/admin/internal/banfile"
-	"github.com/unmask-sh/unmask/admin/internal/browsermajors"
 	"github.com/unmask-sh/unmask/admin/internal/cdn"
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
@@ -53,7 +52,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxpath"
-	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -146,24 +144,12 @@ func cmdDoctor(args []string) error {
 		addOK("daemon-down fail-open", nginxconf.DescribeDaemonDownTest(s, ngxVer))
 	}
 
-	// Load the same hub-pulled state render-nginx loads before rendering: the
-	// bypass IP ranges (Googlebot / Bingbot / AI crawlers) and the browser
-	// baselines behind the stale-browser tier.  Without this the dry-run below
-	// renders from the embedded snapshot alone, which is a different -- and
-	// smaller -- conf than the daemon and render-nginx produce.  The freshness
-	// check then compared that against the real conf and reported every node
-	// that had ever pulled ranges as stale, sending operators to re-render a
-	// conf that was already correct.  (Seen in production: a hundred-odd Google
-	// range lines missing from a set of several thousand.)
-	nginxconf.SetOverrideDir(nginxconf.SyncDefaultDir)
-	if err := browsermajors.LoadState(""); err != nil {
-		addWarn("browser baselines", fmt.Sprintf("%v (render check falls back to the built-in baselines)", err))
-	}
-	// The relay egress list, likewise: the country and network rules carry it.
-	relay.SetOff(func() bool { return s.IPGeo.RelayListOff })
-	if err := relay.LoadDir(nginxconf.SyncDefaultDir); err != nil {
-		addWarn("relay list", fmt.Sprintf("%v (render check runs without it)", err))
-	}
+	// What the daemon pulled, as render-nginx loads it: the dry run below is
+	// compared with the files the daemon rendered, and the checks of the load
+	// balancers and of the bans on CDN addresses read the CDN list.
+	loadPulled(s, func(what string, err error, instead string) {
+		addWarn(what, fmt.Sprintf("%v (the render is checked %s)", err, instead))
+	})
 
 	// 2. nginxconf render dry-run.  Render into a private 0700 temp dir and
 	// remove it -- the rendered http.inc carries bv_secret, so writing it into

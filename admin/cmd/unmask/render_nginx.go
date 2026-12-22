@@ -38,6 +38,39 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
+// loadPulled loads what the daemon's pulls left on this host, for a command
+// that renders without being the daemon: the crawler ranges, the relay and
+// CDN egress lists, the browser baselines.  What was never pulled stays what
+// the binary was built with; failed hears of a file that is there and cannot
+// be used, and of what the render does instead.
+//
+// render-nginx and doctor both go through here, because their render has to
+// be the daemon's, and each file left out of one of them has been a bug of
+// its own.  render-nginx without the ranges wrote a bypass map that sent
+// search bots to the challenge; without the CDN list, it put the ranges of a
+// load-balancer preset that follows a CDN back to the built-in ones until the
+// daemon's next render.  doctor without either said on every run that a
+// current configuration was out of date.
+func loadPulled(s settings.Settings, failed func(what string, err error, instead string)) {
+	loadPulledFrom(s, nginxconf.SyncDefaultDir, browsermajors.DefaultStatePath, failed)
+}
+
+func loadPulledFrom(s settings.Settings, dir, majors string, failed func(what string, err error, instead string)) {
+	nginxconf.SetOverrideDir(dir)
+	// Under the operator's switch, as in the daemon: the country and network
+	// rules carry the relay list.
+	relay.SetOff(func() bool { return s.IPGeo.RelayListOff })
+	if err := relay.LoadDir(dir); err != nil {
+		failed("relay list", err, "without it")
+	}
+	if err := cdn.LoadDir(dir); err != nil {
+		failed("CDN list", err, "with the built-in one")
+	}
+	if err := browsermajors.LoadState(majors); err != nil {
+		failed("browser baselines", err, "with the built-in ones")
+	}
+}
+
 func cmdRenderNginx(args []string) error {
 	fs := flag.NewFlagSet("render-nginx", flag.ExitOnError)
 	configPath := fs.String("config", "", "path to config.yml")
@@ -50,38 +83,9 @@ func cmdRenderNginx(args []string) error {
 		return err
 	}
 
-	// Load the hub-pulled bypass IP ranges (Googlebot / Bingbot / AI crawlers)
-	// the daemon keeps under SyncDefaultDir, exactly as cmdServe's iprange Sync
-	// does, so a standalone render-nginx produces the SAME bypass map as the
-	// running daemon.  Without this the command was embed-only: re-rendering on
-	// a node that has already pulled would drop those ranges and the native
-	// plugin would start challenging search bots (= ranking accident).  Empty /
-	// absent dir falls back to the embedded snapshot, so installs that never
-	// pulled are unaffected.
-	nginxconf.SetOverrideDir(nginxconf.SyncDefaultDir)
-
-	// The relay egress list the daemon keeps there too, under the same
-	// switch: the country and network rules carry it, so a render without it
-	// would differ from the daemon's.
-	relay.SetOff(func() bool { return s.IPGeo.RelayListOff })
-	if err := relay.LoadDir(nginxconf.SyncDefaultDir); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: relay list: %v (rendering without it)\n", err)
-	}
-	// And the CDN list kept there: a load-balancer preset that follows a
-	// CDN's published ranges takes them from it, so a render without it
-	// wrote the snapshot built into the binary, and the daemon's next render
-	// -- the one at its start, after a package upgrade -- changed them back.
-	if err := cdn.LoadDir(nginxconf.SyncDefaultDir); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cdn list: %v (rendering with the built-in snapshot)\n", err)
-	}
-
-	// Load the hub-pulled browser baselines (stale-browser tier) the daemon
-	// persists, for the same reason: a standalone render must emit the SAME
-	// $unmask_stale_browser pattern as the running daemon.  Absent state falls
-	// back to the shipped built-ins.
-	if err := browsermajors.LoadState(""); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: browser-majors state: %v (using built-in baselines)\n", err)
-	}
+	loadPulled(s, func(what string, err error, instead string) {
+		fmt.Fprintf(os.Stderr, "warning: %s: %v (rendering %s)\n", what, err, instead)
+	})
 
 	// Probe nginx so Render's "auto" rate-compose mode resolves the SAME way the
 	// daemon does (compose on nginx 1.17.6+, classic below) -- otherwise a
