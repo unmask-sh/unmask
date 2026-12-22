@@ -42,7 +42,7 @@
 </style>
 <div id="rlnote" class="rlnote" role="status" hidden>
   <span class="rlnote-msg">{{ if .CauseHTML }}{{ safeHTML (tf $.Lang .MsgKey .WrittenHTML .CauseHTML) }}{{ else }}{{ safeHTML (tf $.Lang .MsgKey .WrittenHTML) }}{{ end }}</span>
-  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang .TitleKey }}">?<span class="info-popup">{{ if .Hold }}{{ safeHTML (t $.Lang "reload_notice.sub_hold") }}{{ else if .Gateway }}{{ safeHTML (t $.Lang "reload_notice.sub_gateway") }}{{ else if .Restart }}{{ safeHTML (tf $.Lang "reload_notice.sub_restart" .RestartCmd) }}{{ else }}{{ safeHTML (t $.Lang "reload_notice.sub") }}{{ end }}{{ if .Changes }}<br><b>{{ t $.Lang "reload_notice.changes_h" }}</b>{{ range .Changes }}<br>· {{ . }}{{ end }}{{ end }}</span></span>
+  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang .TitleKey }}">?<span class="info-popup">{{ if .Hold }}{{ safeHTML (t $.Lang "reload_notice.sub_hold") }}{{ else if .Gateway }}{{ safeHTML (t $.Lang "reload_notice.sub_gateway") }}{{ else if .Restart }}{{ if .RestartCmd }}{{ safeHTML (tf $.Lang "reload_notice.sub_restart" .RestartCmd) }}{{ else }}{{ t $.Lang "reload_notice.sub_restart_words" }}{{ end }}{{ else }}{{ safeHTML (t $.Lang "reload_notice.sub") }}{{ end }}{{ if .Changes }}<br><b>{{ t $.Lang "reload_notice.changes_h" }}</b>{{ range .Changes }}<br>· {{ . }}{{ end }}{{ end }}</span></span>
 </div>
 <script{{ nonceAttr $ }}>
 (function(){

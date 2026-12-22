@@ -366,7 +366,42 @@ func TestCheckNginxStaleLibsWarnsOnlyWhenStale(t *testing.T) {
 	if !strings.Contains(msg, "libnss_sss.so.2") {
 		t.Errorf("message should name the replaced file, got: %s", msg)
 	}
-	if !strings.Contains(msg, "restart nginx") {
+	if !strings.Contains(strings.ToLower(msg), "restart nginx") {
 		t.Errorf("message must point at a restart, got: %s", msg)
+	}
+}
+
+// The restart that render-nginx and doctor ask for is a command this host has,
+// and words where there is none.
+func TestTheRestartAskedForIsOneThisHostHas(t *testing.T) {
+	s, _, _ := holdHost(t)
+	fakeProc(t, "438467", "nginx: master process /usr/sbin/nginx", sgIncidentMaps)
+	old := restartCommand
+	t.Cleanup(func() { restartCommand = old })
+	for _, c := range []struct{ how, render, doctor, daemon string }{
+		{"rc-service %s restart", "Restart instead:\n             sudo rc-service nginx restart\n",
+			"Run `rc-service nginx restart` — a reload will not clear this.", "  &&  rc-service unmask restart"},
+		{"", "Restart nginx\n         instead, the way it is started on this host.\n",
+			"Restart nginx — a reload will not clear this.", ", and restart unmask"},
+	} {
+		restartCommand = func(service string) string {
+			if c.how == "" {
+				return ""
+			}
+			return fmt.Sprintf(c.how, service)
+		}
+		var b strings.Builder
+		afterRender(&b, s, s.Nginx.OutputDir, true, false, 0)
+		if got := b.String(); !strings.Contains(got, c.render) || strings.Contains(got, "systemctl") {
+			t.Errorf("%q: render-nginx says %s", c.how, got)
+		}
+		var msg string
+		checkNginxStaleLibs(func(_, m string) { msg = m })
+		if !strings.Contains(msg, c.doctor) || strings.Contains(msg, "systemctl") {
+			t.Errorf("%q: doctor says %s", c.how, msg)
+		}
+		if got := thenRestartUnmask(); got != c.daemon {
+			t.Errorf("%q: the daemon's restart is %q", c.how, got)
+		}
 	}
 }

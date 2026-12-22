@@ -339,7 +339,7 @@ func cmdDoctor(args []string) error {
 			svc, svcErr := user.Lookup("unmask")
 			switch {
 			case ownerOK && svcErr == nil && strconv.FormatUint(uint64(owner), 10) != svc.Uid:
-				addWarn("DB file owner", fmt.Sprintf("%s is not owned by the unmask user — a daemon running as unmask cannot record events (stats stay empty, challenges still serve); run: chown unmask: %s*  &&  systemctl restart unmask", s.DB.SQLitePath, s.DB.SQLitePath))
+				addWarn("DB file owner", fmt.Sprintf("%s is not owned by the unmask user — a daemon running as unmask cannot record events (stats stay empty, challenges still serve); run: chown unmask: %s*%s", s.DB.SQLitePath, s.DB.SQLitePath, thenRestartUnmask()))
 			case ownerOK && svcErr == nil:
 				addOK("DB write", "DB file owned by the unmask user")
 			default:
@@ -1660,16 +1660,29 @@ func checkNginxStaleLibs(addWarn func(t, m string)) {
 	if len(paths) == 0 {
 		return
 	}
+	restart := "Restart nginx"
+	if cmd := restartCommand("nginx"); cmd != "" {
+		restart = "Run `" + cmd + "`"
+	}
 	addWarn("nginx running on outdated files", fmt.Sprintf(
 		"the running nginx is still executing %d %s whose contents no longer match the file on disk, "+
 			"or that could not be compared (%s) — a package upgrade replaced %s after nginx started. "+
 			"`nginx -s reload` does NOT re-exec the master, so it keeps the stale mapping and every "+
 			"worker forked from it inherits the same image; when a replaced library is one the C library "+
 			"reloads at runtime, those workers segfault mid-response and clients see an empty reply. "+
-			"Run `systemctl restart nginx` (or `service nginx restart`) — a reload will not clear this. "+
+			"%s — a reload will not clear this. "+
 			"(A reinstall that wrote back identical bytes is not reported.)",
 		len(paths), plural(len(paths), "file", "files"),
-		staleNginxLibsList(paths), plural(len(paths), "it", "them")))
+		staleNginxLibsList(paths), plural(len(paths), "it", "them"), restart))
+}
+
+// thenRestartUnmask continues a command line with this host's restart of the
+// daemon, or says it in words where there is no command to name.
+func thenRestartUnmask() string {
+	if cmd := restartCommand("unmask"); cmd != "" {
+		return "  &&  " + cmd
+	}
+	return ", and restart unmask"
 }
 
 // checkHTTPSRedirectApplied warns when nginx.https_redirect is enabled but the

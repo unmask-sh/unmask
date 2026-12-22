@@ -6877,7 +6877,10 @@ func (h *Handler) retentionStats(ctx context.Context, loc *time.Location) retent
 			}
 			// The glob also catches -wal / -shm, which carry the same wrong
 			// owner when the daemon could never write them.
-			v.FixCmd = fmt.Sprintf("sudo chown %s: %s*  &&  sudo systemctl restart unmask", du, dbc.SQLitePath)
+			v.FixCmd = fmt.Sprintf("sudo chown %s: %s*", du, dbc.SQLitePath)
+			if i18n.RestartCmd != "" {
+				v.FixCmd += "  &&  sudo " + i18n.RestartCmd
+			}
 		}
 	}
 	return v

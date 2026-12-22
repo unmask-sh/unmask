@@ -31,16 +31,44 @@ func moduleBehind(t *testing.T, h *Handler) string {
 	return onDisk
 }
 
+// restartsNginxWith stands in for the host's init system; "" is a host with no
+// command to name.
+func restartsNginxWith(t *testing.T, cmd string) {
+	t.Helper()
+	old := nginxRestartCommand
+	nginxRestartCommand = func() string { return cmd }
+	t.Cleanup(func() { nginxRestartCommand = old })
+}
+
+// TestRestartNoticeWithoutACommandToName: where no init system runs the host
+// (a container), the notice asks for the restart in words and hands over no
+// command that is not there.
+func TestRestartNoticeWithoutACommandToName(t *testing.T) {
+	restartsNginxWith(t, "")
+	h, id, written := reloadHandler(t)
+	h.RenderWatch.Saw(id, written.Add(2*time.Second))
+	moduleBehind(t, h)
+	for _, lang := range []string{"ja", "en"} {
+		notice := noticeOf(renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, lang))
+		if !strings.Contains(notice, i18n.T(i18n.Lang(lang), "reload_notice.sub_restart_words")) {
+			t.Errorf("%s: the help does not ask for the restart in words: %q", lang, notice)
+		}
+		for _, no := range []string{"nginx -t", "systemctl", "service nginx", "<code class=\"cmd\">", "%!", "%s"} {
+			if strings.Contains(notice, no) {
+				t.Errorf("%s: the help carries %q", lang, no)
+			}
+		}
+	}
+}
+
 // TestRestartNoticeWhenTheModuleIsBehind: a module file newer than the one
 // nginx logs is a notice on every page that asks for a restart, not a
 // reload -- on its own when the configuration is current, and in place of
 // the reload command when a render waits too -- and once nginx logs the
 // file's id, no page says so.
 func TestRestartNoticeWhenTheModuleIsBehind(t *testing.T) {
-	restart := nginxRestartCommand()
-	if !strings.HasSuffix(restart, "restart nginx") {
-		t.Fatalf("restart command %q", restart)
-	}
+	const restart = "sudo rc-service nginx restart"
+	restartsNginxWith(t, restart)
 
 	// The configuration is current (nginx logs its id), the module is not.
 	h, id, written := reloadHandler(t)

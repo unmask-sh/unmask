@@ -36,6 +36,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/browsermajors"
 	"github.com/unmask-sh/unmask/admin/internal/cdn"
 	"github.com/unmask-sh/unmask/admin/internal/communitybans"
+	"github.com/unmask-sh/unmask/admin/internal/initsys"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -165,6 +166,10 @@ func cmdRenderNginx(args []string) error {
 	return nil
 }
 
+// restartCommand names this host's restart of a service, "" where there is no
+// command to name.  A variable for the tests.
+var restartCommand = initsys.RestartCommand
+
 // afterRender tells the operator what the render in dst is and what it leaves
 // to do.  changed: it wrote something nginx has to load; preview: dst is not
 // the configuration's own directory; prevDiff: the PoW difficulty the running
@@ -268,12 +273,17 @@ func afterRender(w io.Writer, s settings.Settings, dst string, changed, preview 
 	// when the running nginx cannot be inspected (see staleNginxLibs).
 	if paths, checked := staleNginxLibs(); checked && len(paths) > 0 {
 		fmt.Fprintln(w, "")
-		fmt.Fprintf(w, "WARNING: the running nginx is executing %d %s that no longer match the file on\n",
-			len(paths), plural(len(paths), "file", "files"))
+		fmt.Fprintf(w, "WARNING: the running nginx is executing %d %s the file on\n",
+			len(paths), plural(len(paths), "file that no longer matches", "files that no longer match"))
 		fmt.Fprintf(w, "         disk (%s).  A reload does NOT re-exec the master, so it\n",
 			staleNginxLibsList(paths))
-		fmt.Fprintln(w, "         keeps that stale mapping and its workers can segfault.  Restart instead:")
-		fmt.Fprintln(w, "             sudo systemctl restart nginx")
+		if cmd := restartCommand("nginx"); cmd != "" {
+			fmt.Fprintln(w, "         keeps that stale mapping and its workers can segfault.  Restart instead:")
+			fmt.Fprintln(w, "             sudo "+cmd)
+		} else {
+			fmt.Fprintln(w, "         keeps that stale mapping and its workers can segfault.  Restart nginx")
+			fmt.Fprintln(w, "         instead, the way it is started on this host.")
+		}
 	}
 }
 

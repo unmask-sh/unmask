@@ -3,12 +3,12 @@ package handlers
 import (
 	"fmt"
 	"html/template"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
+	"github.com/unmask-sh/unmask/admin/internal/initsys"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 )
@@ -150,13 +150,13 @@ func (h *Handler) reloadHold() bool {
 	return after != renderwatch.ModuleGone
 }
 
-// nginxRestartCommand: how nginx is restarted on this host -- through
-// systemd where it runs the system, the init script's `service` elsewhere.
-func nginxRestartCommand() string {
-	if fi, err := os.Stat("/run/systemd/system"); err == nil && fi.IsDir() {
-		return "sudo systemctl restart nginx"
+// nginxRestartCommand: how nginx is restarted on this host, "" where there is
+// no command to name.  A variable for the tests.
+var nginxRestartCommand = func() string {
+	if cmd := initsys.RestartCommand("nginx"); cmd != "" {
+		return "sudo " + cmd
 	}
-	return "sudo service nginx restart"
+	return ""
 }
 
 // renderOutDir: where the configuration is rendered (settings, or the

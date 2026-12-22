@@ -33,6 +33,8 @@ func moduleOut(t *testing.T, h *Handler, at time.Time) {
 // module already, the ordinary notice is back; where they say nothing yet,
 // there is none.
 func TestReloadNoticeUnderTheFailsafe(t *testing.T) {
+	const restart = "sudo rc-service nginx restart"
+	restartsNginxWith(t, restart)
 	h, _, written := reloadHandler(t)
 	// nginx is behind the render, which is what the notice is about.
 	h.RenderWatch.Saw("ffffffffffff", written.Add(2*time.Minute))
@@ -66,7 +68,7 @@ func TestReloadNoticeUnderTheFailsafe(t *testing.T) {
 					t.Errorf("%s (%s): the notice lacks %q", path, lang, w)
 				}
 			}
-			for _, no := range []string{"nginx -s reload", nginxRestartCommand(), "reload_notice.", "%!", "%s"} {
+			for _, no := range []string{"nginx -s reload", restart, "reload_notice.", "%!", "%s"} {
 				if strings.Contains(notice, no) {
 					t.Errorf("%s (%s): the notice has %q in it", path, lang, no)
 				}

@@ -83,9 +83,10 @@ var Commit = ""
 func main() {
 	// Resolve the init-system-specific restart command once, so every UI string
 	// that tells the operator to restart unmask shows the command that actually
-	// works on this host (systemd vs OpenRC).  Cheap (a couple of stats); done
-	// for all subcommands so CLI help paths stay consistent too.
-	i18n.RestartCmd = detectRestartCommand()
+	// works on this host -- and none where there is no service manager to name,
+	// rather than a guess.  Cheap (a couple of stats); done for all subcommands
+	// so CLI help paths stay consistent too.
+	i18n.RestartCmd = restartCommand("unmask")
 
 	if len(os.Args) < 2 {
 		usage()
@@ -262,33 +263,6 @@ func resolveHostID(configured string) string {
 // ----------------------------------------------------------------
 // serve
 // ----------------------------------------------------------------
-
-// detectRestartCommand returns the bare shell command that restarts the unmask
-// service under the init system this host is actually running.  The admin
-// binary ships identically to every distro (rpm/deb/apk), so the correct form
-// — `systemctl restart unmask` (systemd) vs `rc-service unmask restart`
-// (OpenRC/Alpine) — is only knowable at runtime.  Detection mirrors
-// sd_booted(3): /run/systemd/system exists iff the host booted under systemd,
-// and /run/openrc exists under OpenRC.
-//
-// When neither is found there is no service manager to name (a container whose
-// PID 1 is unmask itself, or an unsupported init), so it returns "".  The UI
-// then keeps its plain-words "restart unmask" and prints NO command, rather than
-// guessing `systemctl ...` on a host where systemctl may not exist.
-func detectRestartCommand() string {
-	if fi, err := os.Stat("/run/systemd/system"); err == nil && fi.IsDir() {
-		return "systemctl restart unmask"
-	}
-	if fi, err := os.Stat("/run/openrc"); err == nil && fi.IsDir() {
-		return "rc-service unmask restart"
-	}
-	// OpenRC may not have populated /run/openrc yet (early boot) but always
-	// ships the /sbin/openrc binary; treat its presence as OpenRC too.
-	if _, err := os.Stat("/sbin/openrc"); err == nil {
-		return "rc-service unmask restart"
-	}
-	return ""
-}
 
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
