@@ -1482,11 +1482,19 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 
     {{/* The visitor's address behind the set (native real_ip block in
          http.inc).  Off by default; a host nginx.conf that already sets
-         real_ip_header keeps its own, and the card says so. */}}
+         real_ip_header keeps its own, and the card says so.  The gateway
+         has a block of its own from the same set (gateway-proxies.inc), so
+         there the switch does nothing: no switch, and the stored value goes
+         back as it came. */}}
     <div class="ua-section" style="border-top:1px dashed #e2e8f0;padding-top:.6rem">
+      {{ if .GatewayActive }}
+      {{ if .LBRealIP }}<input type="hidden" name="trusted_lb_realip" value="1">{{ end }}
+      <p class="desc" style="font-size:.78rem;color:#64748b;margin:0">{{ t .Lang "settings.network.lb_realip_gateway" }}</p>
+      {{ else }}
       <label class="ck"><input type="checkbox" name="trusted_lb_realip" value="1" {{ if .LBRealIP }}checked{{ end }}> {{ t .Lang "settings.network.lb_realip_label" }}</label>
       <p class="desc" style="font-size:.78rem;color:#64748b;margin:.3rem 0 0">{{ safeHTML (t .Lang "settings.network.lb_realip_hint") }}</p>
       {{ if .LBRealIPHost }}<p class="desc" style="font-size:.78rem;color:#92400e;margin:.3rem 0 0">{{ safeHTML (t .Lang "settings.network.lb_realip_host_warn") }}</p>{{ end }}
+      {{ end }}
       <p class="desc" style="font-size:.78rem;color:#64748b;margin:.3rem 0 0">{{ safeHTML (t .Lang "settings.network.lb_realip_header_hint") }}</p>
     </div>
   </div>

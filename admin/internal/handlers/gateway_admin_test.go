@@ -560,3 +560,33 @@ func TestGatewayUploadRefusesTraversalID(t *testing.T) {
 		t.Errorf("files escaped the output directory: %v", m)
 	}
 }
+
+// The gateway takes the visitor's address from the trusted LB / CDN set by
+// itself, so settings > Network has no switch for it there and says so --
+// switched on, it wrote a second real_ip_header and nginx refused the
+// configuration -- and a save of the page leaves the stored value as it was.
+func TestGatewayHasNoRealIPSwitch(t *testing.T) {
+	const box = `<input type="checkbox" name="trusted_lb_realip"`
+	const kept = `<input type="hidden" name="trusted_lb_realip" value="1">`
+	const says = "この gateway では、上で LB / CDN を選ぶだけで"
+	for _, stored := range []bool{false, true} {
+		h, _ := gatewayHandler(t)
+		s := *h.cfg()
+		s.Nginx.TrustedLBRealIP = stored
+		h.SetSettings(s)
+		body := renderSettingsTab(t, h, "network")
+		if strings.Contains(body, box) || !strings.Contains(body, says) {
+			t.Errorf("gateway, stored %v: the page offers the switch, or does not say it is not needed", stored)
+		}
+		if strings.Contains(body, kept) != stored {
+			t.Errorf("gateway, stored %v: the save would not keep the stored value", stored)
+		}
+		// The same page on a host.
+		s.Gateway = settings.GatewayConfig{}
+		h.SetSettings(s)
+		body = renderSettingsTab(t, h, "network")
+		if !strings.Contains(body, box) || strings.Contains(body, kept) || strings.Contains(body, says) {
+			t.Errorf("host, stored %v: the page does not offer the switch", stored)
+		}
+	}
+}

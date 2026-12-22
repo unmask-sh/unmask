@@ -3010,12 +3010,16 @@ func hostConfContents(s settings.Settings) []string {
 
 // realIPEmission: whether http.inc carries the real_ip block for the
 // trusted LB / CDN set.  The operator asked for it (Nginx.TrustedLBRealIP),
-// the set is not empty, and the host nginx.conf (with its one-level
-// includes, excluding unmask's own output) declares no real_ip_header: that
-// directive may appear once in http{}, and an operator who set it keeps
-// theirs -- said in the log, since nginx would otherwise refuse the config.
+// the set is not empty, and nothing else in http{} declares real_ip_header:
+// that directive may appear there once.  The gateway declares it for itself,
+// in gateway-proxies.inc, from the same set and without being asked: with
+// the switch on as well, nginx refused the pair, went on with the
+// configuration before it, and did not come up again after a restart.  And
+// an operator whose nginx.conf (with its one-level includes, excluding
+// unmask's own output) sets it keeps theirs -- said in the log, since nginx
+// would otherwise refuse the config.
 func realIPEmission(s settings.Settings) bool {
-	if !s.Nginx.TrustedLBRealIP || len(effectiveLBs(s.Nginx.TrustedLBPresets, s.Nginx.TrustedLBExtra)) == 0 {
+	if !s.Nginx.TrustedLBRealIP || s.Gateway.Active() || len(effectiveLBs(s.Nginx.TrustedLBPresets, s.Nginx.TrustedLBExtra)) == 0 {
 		return false
 	}
 	if HostDeclaresRealIPHeader(s) {
