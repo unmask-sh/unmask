@@ -271,12 +271,8 @@ func (a *anthropicChat) step(ctx context.Context) (turn, error) {
 		return turn{}, err
 	}
 	t := turn{usage: Usage{Input: resp.Usage.Input + resp.Usage.CacheRead + resp.Usage.CacheWrite, Output: resp.Usage.Output, CacheRead: resp.Usage.CacheRead, CacheWrite: resp.Usage.CacheWrite}}
-	switch resp.StopReason {
-	case "refusal":
-		return t, errors.New("the model declined this request")
-	case "max_tokens":
-		// The answer, or a tool call's arguments, cut off: nothing whole to use.
-		return t, errOutOfRoom(body["max_tokens"])
+	if err := stopError(resp.StopReason, body["max_tokens"]); err != nil {
+		return t, err
 	}
 	var texts []string
 	for _, raw := range resp.Content {

@@ -202,6 +202,32 @@ func TestReviewRetriesTransientFailuresOnce(t *testing.T) {
 		t.Fatalf("timeout then 200: err=%v calls=%d", err, atomic.LoadInt32(&calls))
 	}
 
+	// An answer that missed its schema is asked for again; what both
+	// attempts cost is counted, and twice in a row is an error that says so.
+	for _, misses := range []int32{1, 2} {
+		atomic.StoreInt32(&calls, 0)
+		off := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("content-type", "application/json")
+			if atomic.AddInt32(&calls, 1) <= misses {
+				_, _ = w.Write([]byte(`{"stop_reason":"schema_enforcement_failed","usage":{"input_tokens":100,"output_tokens":9},"content":[{"type":"text","text":"{\"reviews\":[{\"target\":\"203.0.113.10\",\"reasoning\":\"half"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(good))
+		}))
+		cfg.Endpoint = off.URL
+		res, err := ReviewWithPool(context.Background(), cfg, sampleCandidates(), Pool{}, "")
+		off.Close()
+		if n := atomic.LoadInt32(&calls); n != 2 || res.Usage.Input != int(misses)*100 {
+			t.Errorf("%d answers off the schema: %d calls, %d tokens in", misses, n, res.Usage.Input)
+		}
+		if misses == 1 && (err != nil || res.Reviews["203.0.113.10"].Reasoning != "scanner") {
+			t.Errorf("off the schema once, then good: err=%v res=%+v", err, res)
+		}
+		if misses == 2 && (err == nil || !strings.Contains(err.Error(), "schema_enforcement_failed")) {
+			t.Errorf("off the schema twice: err=%v", err)
+		}
+	}
+
 	atomic.StoreInt32(&calls, 0)
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&calls, 1)

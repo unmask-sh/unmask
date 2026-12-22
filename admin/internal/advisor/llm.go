@@ -637,11 +637,12 @@ func attemptTimeout(provider string) time.Duration {
 	return providerTimeout
 }
 
-// retryable: the attempt's own timeout, a rate limit or a server-side error
-// -- the failures a second attempt has a fair chance of getting past.  A
-// bad key, an unknown model or a refusal will not change on retry.
+// retryable: the attempt's own timeout, a rate limit, a server-side error or
+// an answer that missed its schema -- the failures a second attempt has a
+// fair chance of getting past.  A bad key, an unknown model or a refusal will
+// not change on retry.
 func retryable(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errStreamCut) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errStreamCut) || errors.Is(err, errOffSchema) {
 		return true
 	}
 	var he *providerHTTPError
@@ -1128,12 +1129,8 @@ func callAnthropic(ctx context.Context, cfg settings.AIAdvisorConfig, userMsg st
 		return "", Usage{}, err
 	}
 	usage := Usage{Input: resp.Usage.Input, Output: resp.Usage.Output}
-	switch resp.StopReason {
-	case "refusal":
-		return "", usage, fmt.Errorf("the model declined this request")
-	case "max_tokens":
-		// The JSON is cut off, or was never begun: the thinking took the room.
-		return "", usage, errOutOfRoom(body["max_tokens"])
+	if err := stopError(resp.StopReason, body["max_tokens"]); err != nil {
+		return "", usage, err
 	}
 	for _, c := range resp.Content {
 		if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
@@ -1143,11 +1140,25 @@ func callAnthropic(ctx context.Context, cfg settings.AIAdvisorConfig, userMsg st
 	return "", usage, fmt.Errorf("no text block in the response (stop_reason %q)", resp.StopReason)
 }
 
-// errOutOfRoom is an answer cut off at max_tokens.  The thinking counts
-// against the same limit, so at a high effort it can spend the whole of
-// it before the answer begins.
-func errOutOfRoom(limit any) error {
-	return fmt.Errorf("the model used its whole output allowance (max_tokens %v) before it finished the answer: try a lower effort", limit)
+// errOffSchema is an answer the provider's structured output never got into
+// the schema.  The models later than Claude 5.5 stop with that instead of
+// sending it, and asking again can succeed.
+var errOffSchema = errors.New("the model's answer did not fit the format it was asked for (schema_enforcement_failed): try again")
+
+// stopError is the error of an Anthropic stop_reason that leaves nothing
+// whole to use, nil for any other.  limit is the request's max_tokens: the
+// thinking counts against it too, so at a high effort it can spend the whole
+// of it before the answer begins.
+func stopError(reason string, limit any) error {
+	switch reason {
+	case "refusal":
+		return errors.New("the model declined this request")
+	case "max_tokens":
+		return fmt.Errorf("the model used its whole output allowance (max_tokens %v) before it finished the answer: try a lower effort", limit)
+	case "schema_enforcement_failed":
+		return errOffSchema
+	}
+	return nil
 }
 
 // openaiReviewBody is the review request for a /v1/chat/completions server,
