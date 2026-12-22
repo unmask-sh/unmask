@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,9 +120,39 @@ func refFromQuery(s string) string {
 	return ""
 }
 
-// huntFilter is one active filter of the hunt's log, as the range links and
-// the custom-range form carry it (hunt.html, partial_range_modal.html).
+// huntFilter is one part of the hunt page's query: a filter of its log, the
+// period, or the place in it.  The page's links and forms carry them
+// (hunt.html, partial_events_table.html, partial_range_modal.html).
 type huntFilter struct{ Key, Value string }
+
+// huntQuery is parts as a query string, "a=b&c=d", without the empty ones.
+func huntQuery(parts []huntFilter) string {
+	var q []string
+	for _, p := range parts {
+		if p.Value != "" {
+			// %20 for a space, not +: an attribute escaper writes + as &#43;,
+			// which is correct but reads badly in the page source and in tests.
+			q = append(q, p.Key+"="+strings.ReplaceAll(url.QueryEscape(p.Value), "+", "%20"))
+		}
+	}
+	return strings.Join(q, "&")
+}
+
+// huntBackQuery is the query of the hunt page a form was posted from, for the
+// way back to it: the "back" field the page put in the form.  Read again part
+// by part, so that nothing but what the page knows is carried on.  A form
+// without the field (a page opened before there was one) has its period.
+func huntBackQuery(r *http.Request) string {
+	back, _ := url.ParseQuery(r.FormValue("back"))
+	var parts []huntFilter
+	for _, k := range []string{"range", "from", "to", "ip", "ja4", "ua", "ref", "phase", "force_reason", "asn", "n", "offset", "asof"} {
+		parts = append(parts, huntFilter{k, back.Get(k)})
+	}
+	if back.Get("range") == "" {
+		parts[0].Value = r.FormValue("range")
+	}
+	return huntQuery(parts)
+}
 
 // AdminHuntIndex: GET /admin/hunt/ — ranking + raw log + live tail.
 func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
@@ -608,26 +639,42 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	// rest).  Only what narrows the log: the page offset and the as-of mark
 	// are a position in it and start over with the period.
 	var filterPairs []huntFilter
-	filterQuery := ""
 	for _, f := range []huntFilter{
 		{"ip", ipFilter}, {"ja4", ja4Filter}, {"ua", uaFilter}, {"ref", refFilter},
 		{"phase", phaseFilter}, {"force_reason", forceReasonFilter},
 		{"asn", map[bool]string{true: strconv.Itoa(asnFilter), false: ""}[asnFilter > 0]},
 		{"n", map[bool]string{true: strconv.Itoa(pageSize), false: ""}[q.Get("n") != ""]},
 	} {
-		if f.Value == "" {
-			continue
+		if f.Value != "" {
+			filterPairs = append(filterPairs, f)
 		}
-		filterPairs = append(filterPairs, f)
-		// %20 for a space, not +: an attribute escaper writes + as &#43;,
-		// which is correct but reads badly in the page source and in tests.
-		filterQuery += "&" + f.Key + "=" + strings.ReplaceAll(url.QueryEscape(f.Value), "+", "%20")
+	}
+	filterQuery := ""
+	if len(filterPairs) > 0 {
+		filterQuery = "&" + huntQuery(filterPairs)
+	}
+	// And the period, carried by what narrows the log: a custom one is its
+	// two dates.  "custom" without them is the last 24 hours, so a click on a
+	// ranking's magnifier, the filter bar and a ban each led from the day
+	// under study to an empty log.
+	periodPairs := []huntFilter{{"range", rng}}
+	if customValid {
+		periodPairs = append(periodPairs, huntFilter{"from", customFrom}, huntFilter{"to", customTo})
+	}
+	// A ban or a rule comes back to the page it was made from, its place in
+	// the log included.
+	back := append(slices.Clone(periodPairs), filterPairs...)
+	if offset > 0 {
+		back = append(back, huntFilter{"offset", strconv.Itoa(offset)}, huntFilter{"asof", strconv.FormatInt(freezeID, 10)})
 	}
 	data := map[string]any{
 		"FilterPairs": filterPairs,
 		// A URL fragment the links append as it is; as a plain string the
 		// escaper would take it for one query value and encode its & and =.
 		"FilterQuery": template.URL(filterQuery),
+		"PeriodPairs": periodPairs,
+		"PeriodQuery": template.URL(huntQuery(periodPairs)),
+		"BackQuery":   huntQuery(back),
 		"Lang":        i18n.Resolve(r),
 		"TZ":          resolveTZ(r),
 		"CustomFrom":  customFrom,
@@ -807,7 +854,7 @@ func (h *Handler) AdminHuntAction(w http.ResponseWriter, r *http.Request) {
 	}
 	base := h.cfg().Server.BasePath
 	redirFlag := func(msg, extra string) {
-		dst := base + "/admin/hunt/?range=" + url.QueryEscape(r.FormValue("range"))
+		dst := base + "/admin/hunt/?" + huntBackQuery(r)
 		// The advisor page posts its BAN through this handler so both pages
 		// share one dialog and one code path; send it back where it came from.
 		switch strings.TrimSpace(r.FormValue("return_to")) {

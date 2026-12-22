@@ -389,7 +389,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
       {{ range $i, $r := .IPRank }}
       <tr{{ if ge $i 10 }} class="rank-more"{{ end }}>
         <td class="key ipclick" data-ip="{{ .Key }}"><img class="flag" src="{{ $.BasePath }}/static/flags/{{ ccImg .CountryCode }}.png" alt="{{ ccLabel .CountryCode }}" loading="lazy"> {{ .Key }}</td>
-        <td class="num"><a class="req-search" href="?range={{ $.Range }}&ip={{ urlquery .Key }}" aria-label="{{ t $.Lang "hunt.filter.ip_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a></td>
+        <td class="num"><a class="req-search" href="?{{ $.PeriodQuery }}&ip={{ urlquery .Key }}" aria-label="{{ t $.Lang "hunt.filter.ip_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a></td>
         <td class="actions">
           {{ if .BypassIP }}
             <span class="rank-registered cellpop">
@@ -407,6 +407,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
               <input type="hidden" name="duration_sec" value="0">
               <input type="hidden" name="reason" value="bot hunt (= IP {{ .Count }} req)">
               <input type="hidden" name="range" value="{{ $.Range }}">
+              <input type="hidden" name="back" value="{{ $.BackQuery }}">
               <input type="hidden" name="share" value="">
               <input type="hidden" name="comment" value="">
               <input type="hidden" name="accept_terms" value="">
@@ -457,7 +458,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
           {{ if .Org }}{{ .Org }}{{ else if .ASN }}<strong>AS{{ .ASN }}</strong>{{ else }}<span class="muted">{{ t $.Lang "hunt.rank.asn_unknown" }}</span>{{ end }}
         </td>
         <td class="num">{{ .IPs }}</td>
-        <td class="num">{{ if .ASN }}<a class="req-search" href="?range={{ $.Range }}&asn={{ .ASN }}" aria-label="{{ t $.Lang "hunt.filter.asn_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a>{{ else }}{{ .Count }}{{ end }}</td>
+        <td class="num">{{ if .ASN }}<a class="req-search" href="?{{ $.PeriodQuery }}&asn={{ .ASN }}" aria-label="{{ t $.Lang "hunt.filter.asn_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a>{{ else }}{{ .Count }}{{ end }}</td>
         <td class="actions">
           {{ if .Rule }}
             <span class="rank-registered cellpop"><span class="action-pill action-bot">{{ .Rule }}</span></span>
@@ -474,6 +475,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
               <input type="hidden" name="label" value="{{ .Org }}">
               <input type="hidden" name="action" value="">
               <input type="hidden" name="range" value="{{ $.Range }}">
+              <input type="hidden" name="back" value="{{ $.BackQuery }}">
               <button type="submit" class="rank-act">{{ t $.Lang "hunt.btn.asn_rule" }}</button>
             </form>
             {{ end }}
@@ -515,7 +517,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
              fixed clip at 25 hid the tail even when there was room for it.
              The popover carries the whole string either way. */}}
         <td class="key{{ if .Key }} cellpop{{ end }}"{{ if .Key }} data-full-value="{{ .Key }}"{{ end }}>{{ if .Key }}{{ .Key }}{{ else }}<span class="muted">(empty)</span>{{ end }}</td>
-        <td class="num">{{ if .Key }}<a class="req-search" href="?range={{ $.Range }}&ja4={{ urlquery .Key }}" aria-label="{{ t $.Lang "hunt.filter.ja4_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a>{{ else }}{{ .Count }}{{ end }}</td>
+        <td class="num">{{ if .Key }}<a class="req-search" href="?{{ $.PeriodQuery }}&ja4={{ urlquery .Key }}" aria-label="{{ t $.Lang "hunt.filter.ja4_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a>{{ else }}{{ .Count }}{{ end }}</td>
         <td class="actions">
           {{ if and .Key (ne .Key "NOT_TRUSTED") }}
             {{ if .Verdict }}
@@ -530,6 +532,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
               <input type="hidden" name="ja4" value="{{ .Key }}">
               <input type="hidden" name="scope" value="ja4_only">
               <input type="hidden" name="range" value="{{ $.Range }}">
+              <input type="hidden" name="back" value="{{ $.BackQuery }}">
               <input type="hidden" name="share" value="">
               <input type="hidden" name="reason" value="">
               <input type="hidden" name="comment" value="">
@@ -568,7 +571,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
              popover. */}}
         {{ $uaShort := uaSummary .Key }}
         <td class="key{{ if .Key }} cellpop{{ end }}"{{ if and .Key $uaShort }} data-full-value="{{ .Key }}"{{ end }}{{ with uaOldNote $.Lang .Key }} data-note="{{ . }}"{{ end }}>{{ if .Key }}<span class="ua-sum">{{ template "ua_cell" .Key }}</span><span class="ua-raw">{{ .Key }}</span>{{ else }}<span class="muted">(empty)</span>{{ end }}</td>
-        <td class="num">{{ if .Key }}<a class="req-search" href="?range={{ $.Range }}&ua={{ urlquery .Key }}" aria-label="{{ t $.Lang "hunt.filter.ua_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a>{{ else }}{{ .Count }}{{ end }}</td>
+        <td class="num">{{ if .Key }}<a class="req-search" href="?{{ $.PeriodQuery }}&ua={{ urlquery .Key }}" aria-label="{{ t $.Lang "hunt.filter.ua_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a>{{ else }}{{ .Count }}{{ end }}</td>
         <td class="actions">
           {{ if .Key }}
             {{ if .Listed }}
@@ -593,6 +596,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
               <input type="hidden" name="action" value="">
               <input type="hidden" name="ua" value="{{ .Key }}">
               <input type="hidden" name="range" value="{{ $.Range }}">
+              <input type="hidden" name="back" value="{{ $.BackQuery }}">
               <button type="submit" class="rank-act">{{ t $.Lang "hunt.btn.ua_blacklist" }}</button>
             </form>
             {{ end }}
@@ -641,7 +645,7 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
 <div class="bcd-card">
   <h2>{{ t .Lang "hunt.events_h" }}</h2>
   <form method="GET" class="filter-bar">
-    <input type="hidden" name="range" value="{{ .Range }}">
+    {{ range .PeriodPairs }}<input type="hidden" name="{{ .Key }}" value="{{ .Value }}">{{ end }}
     <input type="text" name="ip"  placeholder="IP {{ t .Lang "hunt.filter.exact" }}" value="{{ .IPFilter }}">
     <input type="text" name="ja4" placeholder="JA4 substring" value="{{ .JA4Filter }}">
     <input type="text" name="ua"  placeholder="{{ t .Lang "hunt.filter.ua_placeholder" }}" value="{{ .UAFilter }}" style="width:14rem">
@@ -715,8 +719,8 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
     {{ if .ASNFilter }}<input type="hidden" name="asn" value="{{ .ASNFilter }}">
     <span class="asn-filter-chip">{{ if .ASNFilterOrg }}{{ .ASNFilterOrg }} <span class="muted">(AS{{ .ASNFilter }})</span>{{ else }}AS{{ .ASNFilter }}{{ end }}{{ if .ASNFilterIPs }} <span class="muted">({{ tf .Lang "hunt.filter.asn_ips" .ASNFilterIPs }}{{ if .ASNFilterMore }}, {{ tf .Lang "hunt.filter.asn_capped" 5000 }}{{ end }})</span>{{ end }}</span>{{ end }}
     <button type="submit">{{ t .Lang "hunt.filter.apply" }}</button>
-    {{ if or .IPFilter .JA4Filter .UAFilter .Phase .ForceReason .HostSelected .ASNFilter }}
-    <a href="?range={{ .Range }}" class="rank-act reset">{{ t .Lang "hunt.filter.reset" }}</a>
+    {{ if or .IPFilter .JA4Filter .UAFilter .RefFilter .Phase .ForceReason .HostSelected .ASNFilter }}
+    <a href="?{{ .PeriodQuery }}" class="rank-act reset">{{ t .Lang "hunt.filter.reset" }}</a>
     {{ end }}
     {{/* The beacons the per-address limit refused from the filtered address:
          rows the log never got, said here so a thin trail reads as thin. */}}
