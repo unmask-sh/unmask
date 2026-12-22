@@ -91,11 +91,13 @@ About ten minutes from a shell on a host that runs nginx.
    nginx loads a module only when it starts).
 4. Open `https://<your-host>/unmask/admin/setup/` and paste the setup token
    the install printed (`sudo cat /var/lib/unmask/.setup-token`).
-5. Protect a location: `include /var/lib/unmask/nginx/protect.inc;` inside its
-   `location { }`, then `sudo nginx -t && sudo systemctl reload nginx`.  In a
-   regex location, read the path with a named capture
-   (`location ~ ^/api/(?<rest>.+)$` and `$rest`): unmask's maps reset `$1`..`$9`.
-6. Check: `curl -sS -o /dev/null -w '%{http_code}\n' https://<your-host>/<that path>`
+5. Protect the site: `include /var/lib/unmask/nginx/protect.inc;` right below
+   the `server.inc` line, or inside a `location { }` to cover that one alone (a
+   location inside or beside it, `location ~ \.php$` say, needs its own), then
+   `sudo nginx -t && sudo systemctl reload nginx`.  In a regex location, read
+   the path with a named capture (`location ~ ^/api/(?<rest>.+)$` and `$rest`):
+   unmask's maps reset `$1`..`$9`.
+6. Check: `curl -sS -o /dev/null -w '%{http_code}\n' https://<your-host>/<a protected path>`
    answers 403 (the challenge page), a browser clears the proof-of-work and
    gets the page, and the admin's Bot hunt page shows both requests and why.
 
