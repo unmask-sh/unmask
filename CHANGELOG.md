@@ -20,6 +20,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- (2026-12-22) **The AI advisor's default OpenAI model is GPT-6 Luna.**  It was gpt-4o-mini, which OpenAI shuts down on January 14, 2027: an install that had picked no model would have stopped answering and reviewing that day.  The new model costs less per token.  An install that picked gpt-4o, gpt-4o-mini, gpt-4.1 or gpt-4.1-mini keeps it, and has to pick another before then.
+
 - (2026-12-22) **The AI advisor's default Claude model is Claude Opus 5.5.**  It was Claude Opus 5, whose tokens cost a quarter more.  Opus 5.5 answers at medium effort unless you pick another, where Opus 5 ran at high.  An install that has picked a model keeps it; a review is kept per model, so the Ban candidates page starts without one until the next run.
 
 ### Fixed

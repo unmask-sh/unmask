@@ -57,7 +57,7 @@ func TestAIAdvisorTabRendersEveryField(t *testing.T) {
 	if j := strings.Index(blob, "</script>"); j > 0 {
 		blob = blob[:j]
 	}
-	for _, want := range []string{`"gpt-4o-mini"`, `"llama3.1"`, `"claude-opus-5"`, `"defaults"`, `"openai":"gpt-4o-mini"`} {
+	for _, want := range []string{`"gpt-6-luna"`, `"llama3.1"`, `"claude-opus-5"`, `"defaults"`, `"openai":"gpt-6-luna"`} {
 		if !strings.Contains(blob, want) {
 			t.Errorf("presets blob is missing %s", want)
 		}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -152,6 +153,81 @@ func TestChatToolLoopOpenAI(t *testing.T) {
 	}
 	if tools, ok := reqs[0]["tools"].([]any); !ok || len(tools) != 1 || tools[0].(map[string]any)["type"] != "function" {
 		t.Error("tools not in the function shape")
+	}
+}
+
+// An OpenAI-compatible server that hands requests on to OpenAI: on
+// chat/completions the default model calls tools only with the effort at
+// "none", and the refusal says so.  The round is asked again that way and the
+// question's next ones start there.  An effort the operator picked is not
+// overruled, a server that refuses "none" as well shows its first answer, one
+// that is too busy for it says so, and any other refusal is not asked twice.
+func TestChatThroughAServerThatRefusesTheEffort(t *testing.T) {
+	const wantsNone = `{"error":{"message":"Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.","type":"invalid_request_error","param":"reasoning_effort","code":null}}`
+	for _, c := range []struct {
+		name, effort string
+		refuse       func(effort any) string // the 400's body (a 429's where it names a rate limit), "" to answer
+		sent         []any                   // the reasoning_effort of each request, nil for none named
+		err          string                  // "" when the question is answered
+	}{
+		{"asked again", "", func(e any) string {
+			if e == "none" {
+				return ""
+			}
+			return wantsNone
+		}, []any{nil, "none", "none"}, ""},
+		{"a picked effort stays", "low", func(any) string { return wantsNone }, []any{"low"}, "use /v1/responses"},
+		{"none is refused too", "", func(e any) string {
+			if e == "none" {
+				return `{"error":{"message":"Unsupported value: 'none' is not supported with this model."}}`
+			}
+			return wantsNone
+		}, []any{nil, "none"}, "use /v1/responses"},
+		{"no room for the second", "", func(e any) string {
+			if e == "none" {
+				return `{"error":{"message":"Rate limit reached for gpt-6-luna"}}`
+			}
+			return wantsNone
+		}, []any{nil, "none", "none"}, "429 Too Many Requests"},
+		{"another refusal", "", func(any) string { return `{"error":{"message":"maximum context length exceeded"}}` }, []any{nil}, "maximum context length"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var sent []any
+			answered := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				m := readBody(t, r)
+				if m["model"] != "gpt-6-luna" || m["tools"] == nil {
+					t.Errorf("model %v, tools %v", m["model"], m["tools"])
+				}
+				sent = append(sent, m["reasoning_effort"])
+				if msg := c.refuse(m["reasoning_effort"]); msg != "" {
+					status := http.StatusBadRequest
+					if strings.Contains(msg, "Rate limit") {
+						status = http.StatusTooManyRequests
+					}
+					http.Error(w, msg, status)
+					return
+				}
+				if answered++; answered == 1 {
+					io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"bans","arguments":"{}"}}]}}]}`)
+					return
+				}
+				io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"Done."}}]}`)
+			}))
+			defer srv.Close()
+			cfg := settings.AIAdvisorConfig{Enabled: true, Provider: "openai", Endpoint: srv.URL, APIKey: "k", Effort: c.effort}
+			res, err := Chat(context.Background(), cfg, &stubTools{}, nil, "q", "en")
+			if !slices.Equal(sent, c.sent) {
+				t.Errorf("efforts sent %v, want %v", sent, c.sent)
+			}
+			if c.err == "" {
+				if err != nil || res.Answer != "Done." {
+					t.Errorf("err=%v answer=%q", err, res.Answer)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("err=%v, want one that says %q", err, c.err)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -359,6 +360,7 @@ type openaiChat struct {
 	cfg      settings.AIAdvisorConfig
 	tools    []map[string]any
 	messages []any
+	noEffort bool // this server refused a round over the effort (toolsWantNoEffort)
 }
 
 func openaiTools(tools []aitools.Tool) []map[string]any {
@@ -400,12 +402,26 @@ func (o *openaiChat) step(ctx context.Context) (turn, error) {
 	}
 	if e := effortToSend(o.cfg.ResolvedModel(), o.cfg.Effort); e != "" {
 		body["reasoning_effort"] = e
+	} else if o.noEffort {
+		body["reasoning_effort"] = "none"
 	}
 	headers := map[string]string{}
 	if o.cfg.APIKey != "" {
 		headers["authorization"] = "Bearer " + o.cfg.APIKey
 	}
-	out, err := post(ctx, "openai", endpointOr(o.cfg, openaiDefaultEndpoint)+"/v1/chat/completions", headers, body)
+	dest := endpointOr(o.cfg, openaiDefaultEndpoint) + "/v1/chat/completions"
+	out, err := post(ctx, "openai", dest, headers, body)
+	if _, named := body["reasoning_effort"]; !named && toolsWantNoEffort(err) {
+		body["reasoning_effort"] = "none"
+		again, e := post(ctx, "openai", dest, headers, body)
+		o.noEffort = e == nil
+		// Where "none" is refused as well, the first refusal is the one to
+		// show: it names the way out.  Any other failure (a rate limit, a
+		// timeout) is what stands in the way now.
+		if badRequest(e) == nil {
+			out, err = again, e
+		}
+	}
 	if err != nil {
 		return turn{}, err
 	}
@@ -442,6 +458,28 @@ func (o *openaiChat) step(ctx context.Context) (turn, error) {
 	}
 	t.raw = resp.Choices[0].Message
 	return t, nil
+}
+
+// toolsWantNoEffort is true for the refusal OpenAI gives gpt-6-luna (the
+// default model) and gpt-6-sol on chat/completions: there they call tools
+// only with reasoning_effort "none", and a request that names no effort runs
+// at medium.  OpenAI itself is asked on the Responses API
+// (openaiUsesResponses), so this arrives through a server in between.  It is
+// read off the answer, not off the model's name: other models refuse "none",
+// and other servers need not know it.
+func toolsWantNoEffort(err error) bool {
+	he := badRequest(err)
+	return he != nil && strings.Contains(he.Msg, "reasoning_effort") && strings.Contains(he.Msg, "none")
+}
+
+// badRequest is the provider's 400, nil for anything else: the request as it
+// was sent will not do, and sending it again will not help.
+func badRequest(err error) *providerHTTPError {
+	var he *providerHTTPError
+	if errors.As(err, &he) && he.Status == http.StatusBadRequest {
+		return he
+	}
+	return nil
 }
 
 func (o *openaiChat) resolve(t turn, results []toolResult) {

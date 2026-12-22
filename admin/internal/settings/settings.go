@@ -5534,6 +5534,9 @@ func (c AIAdvisorConfig) ResolvedProvider() string {
 }
 
 // ResolvedModel: the operator's choice, else a sensible per-provider default.
+// A default moves only with a release, since cost and answers move with it;
+// it has to be a model every account may use, and one the provider is not
+// about to shut down (gpt-6-luna followed gpt-4o-mini, which ends 2027-01-14).
 func (c AIAdvisorConfig) ResolvedModel() string {
 	if c.Model != "" {
 		return c.Model
@@ -5542,7 +5545,7 @@ func (c AIAdvisorConfig) ResolvedModel() string {
 	case "ollama":
 		return "llama3.1"
 	case "openai":
-		return "gpt-4o-mini"
+		return "gpt-6-luna"
 	default:
 		return "claude-opus-5-5"
 	}

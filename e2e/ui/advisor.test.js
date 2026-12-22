@@ -82,7 +82,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   });
   ok(!follow.missing && follow.ids.some(v => v.startsWith('gpt')) && !follow.ids.some(v => v.startsWith('claude')),
     `under openai the picker must list openai models only: ${JSON.stringify(follow.ids)}`);
-  ok(!follow.missing && follow.placeholder === 'gpt-4o-mini' && follow.value === '' && follow.hidden,
+  ok(!follow.missing && follow.placeholder === 'gpt-6-luna' && follow.value === '' && follow.hidden,
     `switching provider must fall back to its default: ${JSON.stringify(follow)}`);
 
   // --- advisor page ----------------------------------------------------------

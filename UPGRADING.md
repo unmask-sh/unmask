@@ -80,6 +80,15 @@ render.
   medium effort where Opus 5 ran at high, and the Ban candidates page starts
   without a review until the next run (a review is kept per model).  To stay
   with Claude Opus 5, pick it under Settings > AI advisor.
+- **The AI advisor uses GPT-6 Luna where OpenAI is the provider and no model
+  was picked.**  It used `gpt-4o-mini`, which OpenAI shuts down on January 14,
+  2027.  `gpt-6-luna` is the replacement OpenAI names: its tokens cost less,
+  and it thinks before it answers, which is billed as output.  Here too the
+  Ban candidates page starts without a review until the next run.  **If you
+  picked `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` or `gpt-4.1-mini`, pick another
+  model before that day**: OpenAI ends all four, and unmask does not change a
+  model you picked.  An OpenAI-compatible server of your own is asked for
+  `gpt-6-luna` as well where no model was picked: pick one that it serves.
 - **The AI advisor keeps its lists current by itself.**  While it is on, the
   daemon fetches the provider's model list once a day, with your API key
   (listing models costs nothing), and -- unless the provider is Ollama --
