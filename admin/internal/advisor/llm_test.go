@@ -123,7 +123,7 @@ func TestReviewCandidatesAnthropic(t *testing.T) {
 	if gotKey != "k-test" || gotVersion != "2023-06-01" {
 		t.Errorf("headers wrong: key=%q version=%q", gotKey, gotVersion)
 	}
-	if gotBody["model"] != "claude-opus-5" {
+	if gotBody["model"] != "claude-opus-5-5" {
 		t.Errorf("default model = %v", gotBody["model"])
 	}
 	oc, _ := gotBody["output_config"].(map[string]any)

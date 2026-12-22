@@ -73,6 +73,13 @@ render.
 
 ### 0.1.64
 
+- **The AI advisor uses Claude Opus 5.5 where no model was picked.**  It
+  used Claude Opus 5.  This touches only an install that has the advisor on
+  with Anthropic and left the model to unmask: its questions and reviews go
+  to Claude Opus 5.5, whose tokens cost a fifth less and which answers at
+  medium effort where Opus 5 ran at high, and the Ban candidates page starts
+  without a review until the next run (a review is kept per model).  To stay
+  with Claude Opus 5, pick it under Settings > AI advisor.
 - **The AI advisor keeps its lists current by itself.**  While it is on, the
   daemon fetches the provider's model list once a day, with your API key
   (listing models costs nothing), and -- unless the provider is Ollama --

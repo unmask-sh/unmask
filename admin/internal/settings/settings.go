@@ -5544,7 +5544,7 @@ func (c AIAdvisorConfig) ResolvedModel() string {
 	case "openai":
 		return "gpt-4o-mini"
 	default:
-		return "claude-opus-5"
+		return "claude-opus-5-5"
 	}
 }
 

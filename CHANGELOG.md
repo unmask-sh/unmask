@@ -18,6 +18,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-22) **The AI advisor keeps up with new models by itself.**  While it is on, the daemon fetches the provider's model list once a day (it took a button before), and prices and default efforts come from a signed list unmask.sh publishes every day, built from Anthropic's and OpenAI's own pages.  The AI tab says which list is in use and from when.  With the advisor off, neither is requested.
 
+### Changed
+
+- (2026-12-22) **The AI advisor's default Claude model is Claude Opus 5.5.**  It was Claude Opus 5, whose tokens cost a quarter more.  Opus 5.5 answers at medium effort unless you pick another, where Opus 5 ran at high.  An install that has picked a model keeps it; a review is kept per model, so the Ban candidates page starts without one until the next run.
+
 ### Fixed
 
 - (2026-12-22) **Cost estimates and answer length are right with the newest models.**  Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and six others were missing from the tables: the pages showed an older model's price or none, and a Claude answer could stop halfway, because the model's thinking shared a limit meant for the text alone.  The prompt cache is now priced per model, a model with no known price shows none, and an answer the provider could not fit to the review's format is asked for once more.
