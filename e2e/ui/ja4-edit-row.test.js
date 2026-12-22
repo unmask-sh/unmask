@@ -6,7 +6,8 @@
 // right, whatever the width of the window.  Confirming the row (the check
 // mark) writes every edited value back into the folded row, the verdict label
 // and the block / observe / allow pill included: those two used to vanish
-// until the page was reloaded.
+// until the page was reloaded.  The row's "+" opens a new rule below it, which
+// does not take over the number the event log knows the row's rule by.
 //
 // Driven by run.sh. Env: UI_E2E_BASE, UI_E2E_USER, UI_E2E_PASS, CHROME_BIN,
 // UI_E2E_SHOT_DIR (optional: where to drop screenshots of the row).
@@ -208,6 +209,23 @@ function checkLayout(m, where) {
     ok((f.text.match(/→/g) || []).length === 1, 'one arrow, not one per confirm: ' + JSON.stringify(f.text));
     ok(f.chain === 'deny', 'the chain pill should survive a confirm that did not touch it, has ' + JSON.stringify(f.chain));
   }
+
+  // "+" on a rule that has its number, as every saved one does: the new row
+  // asks for one of its own (0), and the rule above keeps the one it had.
+  const numbers = await page.evaluate(async (name, ja4) => {
+    const list = document.querySelector('.rule-list[data-rule-name="' + name + '"]');
+    const row = Array.from(list.querySelectorAll('.rule-row')).find((r) => {
+      const i = r.querySelector('input.rule-pat');
+      return i && i.value === ja4;
+    });
+    const number = (r) => r && r.classList.contains('rule-row') ? r.querySelector('input[name="ja4_extra_id"]').value : null;
+    row.querySelector('input[name="ja4_extra_id"]').value = '100';
+    row.querySelector('button.rule-add').click();
+    await new Promise(res => setTimeout(res, 80));
+    return { rule: number(row), added: number(row.nextElementSibling) };
+  }, LIST, JA4);
+  ok(numbers.added === '0', 'a rule added with "+" should ask for a number of its own (0), carries ' + JSON.stringify(numbers.added));
+  ok(numbers.rule === '100', 'the rule above should keep its number, has ' + JSON.stringify(numbers.rule));
 
   ok(pageErrors === 0, pageErrors + ' JavaScript error(s) on the page');
 

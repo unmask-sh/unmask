@@ -5460,6 +5460,10 @@ func (c ChallengeValues) CaptchaCookieValidSecondsResolved() int {
 // logic as AssignExtraID, mirrored inside settings to avoid an nginxconf
 // dependency).
 //
+// An ID is one rule's: the event log keeps it, and the statistics turn it back
+// into a name and an action. Where two rules carry the same one, the first
+// keeps it and the other is numbered like a new rule.
+//
 // No side effects (= the caller decides whether to Save). Called both after
 // startup Load and from the settings save path.
 func BackfillExtraVerdictIDs(s *Settings) {
@@ -5473,11 +5477,13 @@ func BackfillExtraVerdictIDs(s *Settings) {
 			maxID = e.ID
 		}
 	}
+	taken := make(map[int]bool, len(extras))
 	for i := range extras {
-		if extras[i].ID == 0 {
+		if extras[i].ID == 0 || taken[extras[i].ID] {
 			maxID++
 			extras[i].ID = maxID
 		}
+		taken[extras[i].ID] = true
 	}
 }
 

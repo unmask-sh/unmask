@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -237,6 +238,81 @@ func TestJA4ChainFollowsItsRowPastABlank(t *testing.T) {
 			if want := c.wantChainByID[e.Pattern]; got != want {
 				t.Errorf("%s: %s stored chain %q, want %q (column %q)", c.name, e.Pattern, got, want, j.ExtraAction)
 			}
+		}
+	}
+}
+
+// Each JA4 rule has a number of its own: the event log keeps it, and the
+// statistics turn it back into the rule's name and action.  A form that posts
+// two rows under one number leaves it to the upper rule -- the one whose
+// requests were logged under it -- and numbers the other like a new one, past
+// every number in use.
+func TestJA4RowsPostedUnderOneNumberAreToldApart(t *testing.T) {
+	h := ruleTestHandler(t)
+	if res := settingsSave(t, h, "ja4-verdicts", url.Values{
+		"ja4_extra_id":           {"100", "100", "101", "0"},
+		"ja4_extra_pat":          {"t13d1516h2_aaaa", "t13d1715h2_bbbb", "t13d9999h2_cccc", "t12d0000h1_dddd"},
+		"ja4_extra_verd":         {"bot_upper", "ok_added", "bot_third", "bot_new"},
+		"ja4_extra_action":       {"bot", "ok", "bot", "bot"},
+		"ja4_extra_enabled":      {"1", "1", "1", "1"},
+		"ja4_extra_action_chain": {"inherit", "inherit", "inherit", "inherit"},
+	}); res.StatusCode != http.StatusFound {
+		t.Fatalf("save %d", res.StatusCode)
+	}
+	cur, err := settings.Load(h.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"bot_upper": 100, "ok_added": 102, "bot_third": 101, "bot_new": 103}
+	got := map[string]int{}
+	for _, e := range cur.Nginx.JA4Verdicts.Extra {
+		got[e.Verdict] = e.ID
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the rules were saved under %v, want %v", got, want)
+	}
+
+	// What the statistics make of a logged request, by its number.
+	reg := h.VerdictRegistry()
+	for verdict, id := range want {
+		if name := reg.ResolveDisplay(id, verdict); name != verdict {
+			t.Errorf("a request of %s, logged under %d, is counted as %s", verdict, id, name)
+		}
+	}
+	bots := map[int]bool{}
+	for _, id := range reg.BotIDs() {
+		bots[id] = true
+	}
+	if !bots[100] || bots[102] {
+		t.Errorf("bot_upper (100) counted among the bots: %v, want true; ok_added (102): %v, want false", bots[100], bots[102])
+	}
+}
+
+// The same for a config.yml that already holds two rules under one number:
+// reading it leaves the first its number and gives the second a free one, the
+// same at every read, so a daemon that restarts counts the two apart.
+func TestJA4RulesStoredUnderOneNumberAreToldApart(t *testing.T) {
+	h := ruleTestHandler(t)
+	s := h.snapshotSettings()
+	s.Nginx.JA4Verdicts.Extra = []settings.JA4VerdictExtraRule{
+		{ID: 100, Pattern: "t13d1516h2_aaaa", Verdict: "bot_upper", Action: "bot"},
+		{ID: 100, Pattern: "t13d1715h2_bbbb", Verdict: "ok_added", Action: "ok"},
+		{ID: 104, Pattern: "t13d9999h2_cccc", Verdict: "bot_third", Action: "bot"},
+	}
+	if err := settings.Save(s, h.ConfigPath); err != nil {
+		t.Fatal(err)
+	}
+	for read := 1; read <= 2; read++ {
+		cur, err := settings.Load(h.ConfigPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]int{}
+		for _, e := range cur.Nginx.JA4Verdicts.Extra {
+			got[e.Verdict] = e.ID
+		}
+		if want := map[string]int{"bot_upper": 100, "ok_added": 105, "bot_third": 104}; !reflect.DeepEqual(got, want) {
+			t.Errorf("read %d: the rules are numbered %v, want %v", read, got, want)
 		}
 	}
 }

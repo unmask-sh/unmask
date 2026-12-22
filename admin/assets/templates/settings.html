@@ -8646,6 +8646,12 @@ document.addEventListener('DOMContentLoaded', function(){
         // rule added today showed the date of one added months ago.
         clone.querySelectorAll('input[type=hidden][name$="_created_at"], input[type=hidden][name$="_updated_at"]')
           .forEach(function(i){ i.value = ''; });
+        // The number the event log knows a JA4 rule by is that rule's alone:
+        // 0 asks the server for a new one, as the bottom button's row does.
+        // With the copied row's number the statistics took the two rules for
+        // one and counted both under the new rule's name.
+        const id = clone.querySelector('input[type=hidden][name="ja4_extra_id"]');
+        if (id) id.value = '0';
         // also reset the view to placeholder state (= hidden by CSS while editing, but just in case).
         const ttl = clone.querySelector('.rule-view .ttl');
         const pat = clone.querySelector('.rule-view .pat');
