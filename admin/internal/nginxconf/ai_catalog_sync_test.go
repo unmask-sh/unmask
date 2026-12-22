@@ -111,6 +111,10 @@ func TestAICatalogPull(t *testing.T) {
 		if _, err := os.Stat(kept); !os.IsNotExist(err) || aicatalog.Current() != nil {
 			t.Errorf("%s: installed", name)
 		}
+		// Its date is not kept either: the hub would answer 304 to it.
+		if _, err := os.Stat(filepath.Join(s.Dir, aiCatalog.marker)); !os.IsNotExist(err) {
+			t.Errorf("%s: its date was kept", name)
+		}
 		body = good
 	}
 

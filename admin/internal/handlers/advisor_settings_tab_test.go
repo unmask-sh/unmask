@@ -41,7 +41,7 @@ func TestAIAdvisorTabRendersEveryField(t *testing.T) {
 	}
 	// The picker: a select with the presets and a custom escape hatch, over
 	// the text field that is actually submitted.
-	for _, want := range []string{`id="ai_model_sel"`, `value="__custom__"`, `value="claude-opus-5"`, `id="ai_model_fetch"`} {
+	for _, want := range []string{`id="ai_model_sel"`, `value="__custom__"`, `value="claude-opus-5-5"`, `id="ai_model_fetch"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("model picker is missing %s", want)
 		}
@@ -57,7 +57,7 @@ func TestAIAdvisorTabRendersEveryField(t *testing.T) {
 	if j := strings.Index(blob, "</script>"); j > 0 {
 		blob = blob[:j]
 	}
-	for _, want := range []string{`"gpt-6-luna"`, `"llama3.1"`, `"claude-opus-5"`, `"defaults"`, `"openai":"gpt-6-luna"`} {
+	for _, want := range []string{`"gpt-6-luna"`, `"llama3.1"`, `"claude-opus-5-5"`, `"defaults"`, `"openai":"gpt-6-luna"`} {
 		if !strings.Contains(blob, want) {
 			t.Errorf("presets blob is missing %s", want)
 		}

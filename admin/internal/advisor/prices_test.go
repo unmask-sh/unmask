@@ -2,6 +2,7 @@ package advisor
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/aicatalog"
@@ -78,8 +79,30 @@ func TestCatalogCoversTheDefaults(t *testing.T) {
 			t.Errorf("%s: the picker does not offer %s: %v", p, def, presets[p])
 		}
 	}
-	if len(presets["openai"]) < 8 || presets["anthropic"][0].Label != "Claude Fable 5.2" {
+	if len(presets["openai"]) < 8 || len(presets["anthropic"]) < 8 {
 		t.Errorf("presets: %v", presets)
+	}
+}
+
+// The pickers offer what the providers do, in the pickers' order and by the
+// name a provider gives a model.  One that is only still priced is not
+// offered.
+func TestModelPresets(t *testing.T) {
+	useCatalog(t, map[string]aicatalog.Model{
+		"claude-opus-7":   {Provider: "anthropic", Name: "Claude Opus 7", In: 4, Out: 20, Offered: true},
+		"claude-opus-7-1": {Provider: "anthropic", Name: "Claude Opus 7.1", In: 4, Out: 20, Offered: true},
+		"claude-fable-7":  {Provider: "anthropic", Name: "Claude Fable 7", In: 8, Out: 40, Offered: true},
+		"claude-fable-6":  {Provider: "anthropic", Name: "Claude Fable 6", In: 8, Out: 40},
+		"gpt-7":           {Provider: "openai", In: 1, Out: 5, Offered: true},
+	})
+	got := ModelPresets()
+	for p, want := range map[string][]ModelInfo{
+		"anthropic": {{"claude-fable-7", "Claude Fable 7"}, {"claude-opus-7-1", "Claude Opus 7.1"}, {"claude-opus-7", "Claude Opus 7"}},
+		"openai":    {{"gpt-7", "gpt-7"}},
+	} {
+		if !slices.Equal(got[p], want) {
+			t.Errorf("%s: %v, want %v", p, got[p], want)
+		}
 	}
 }
 

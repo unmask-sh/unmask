@@ -75,7 +75,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const follow = await page.evaluate(() => {
     const prov = document.querySelector('[name="ai_provider"]'), sel = document.getElementById('ai_model_sel'), txt = document.getElementById('ai_model');
     if (!prov || !sel || !txt) return { missing: true };
-    txt.value = 'claude-opus-5';
+    txt.value = 'claude-opus-5-5';
     prov.value = 'openai'; prov.dispatchEvent(new Event('change', { bubbles: true }));
     const ids = Array.from(sel.options).map(o => o.value);
     return { ids, placeholder: txt.placeholder, value: txt.value, hidden: getComputedStyle(txt).display === 'none' };

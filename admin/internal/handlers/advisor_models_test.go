@@ -39,6 +39,8 @@ func TestModelListKeepsItself(t *testing.T) {
 		_, _ = w.Write([]byte(answer))
 	}))
 	defer srv.Close()
+	other := httptest.NewServer(srv.Config.Handler)
+	defer other.Close()
 
 	h := newTestHandler(t)
 	save := func(c settings.AIAdvisorConfig) {
@@ -103,6 +105,17 @@ func TestModelListKeepsItself(t *testing.T) {
 	age(-3 * time.Hour)
 	step("a list from the future", 2*time.Hour, 1)
 
+	// What one endpoint offers is not offered for another.
+	cfg.Endpoint = other.URL
+	save(cfg)
+	if c := h.loadModelCache(); c != nil {
+		t.Errorf("another endpoint opens on the kept list: %+v", c)
+	}
+	step("another endpoint, at once", time.Minute, 1)
+	if h.loadModelCache() == nil {
+		t.Error("its own list was not kept")
+	}
+
 	// An endpoint that lists nothing does not empty the pickers.
 	answer = `{"data":[],"has_more":false}`
 	age(48 * time.Hour)
@@ -123,7 +136,7 @@ func TestWantsAICatalog(t *testing.T) {
 		"on without a key": {settings.AIAdvisorConfig{Enabled: true, Provider: "anthropic"}, false},
 		"anthropic":        {settings.AIAdvisorConfig{Enabled: true, Provider: "anthropic", APIKey: "k"}, true},
 		"openai":           {settings.AIAdvisorConfig{Enabled: true, Provider: "openai", APIKey: "k"}, true},
-		"a local model":    {settings.AIAdvisorConfig{Enabled: true, Provider: "ollama"}, false},
+		"a local model":    {settings.AIAdvisorConfig{Enabled: true, Provider: "ollama", Endpoint: "http://127.0.0.1:11434"}, false},
 	} {
 		s := h.snapshotSettings()
 		s.AIAdvisor = c.cfg
