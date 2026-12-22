@@ -1107,11 +1107,17 @@ func checkDataOwnership(s settings.Settings, addOK, addWarn func(t, m string)) {
 	if err != nil {
 		return // no data dir yet: nothing to own
 	}
-	dirs := []string{dataDirForOwner}
-	if d := filepath.Dir(s.DB.SQLitePath); d != "" && d != dataDirForOwner {
-		dirs = append(dirs, d)
+	paths := []string{dataDirForOwner}
+	// A SQLite database kept elsewhere: the files named after it (-wal, -shm,
+	// the locks), not the directory, which others may use too.  With MariaDB
+	// there is none: the setup wizard leaves the path empty then, and the
+	// directory of "" is whichever one doctor was started in.
+	if p := strings.TrimSpace(s.DB.SQLitePath); p != "" && (s.DB.Driver == "" || s.DB.Driver == string(db.DriverSQLite)) &&
+		!strings.HasPrefix(filepath.Clean(p), dataDirForOwner+string(filepath.Separator)) {
+		files, _ := filepath.Glob(p + "*")
+		paths = append(paths, files...)
 	}
-	bad := withoutRootsOwn(ownershipProblems(dirs, uid, gid), dataDirForOwner)
+	bad := withoutRootsOwn(ownershipProblems(paths, uid, gid), dataDirForOwner)
 	if len(bad) == 0 {
 		addOK("data ownership", fmt.Sprintf("every file under %s is usable by the daemon user (%s)", dataDirForOwner, name))
 		return
@@ -1124,7 +1130,7 @@ func checkDataOwnership(s settings.Settings, addOK, addWarn func(t, m string)) {
 	}
 	addWarn("data ownership", fmt.Sprintf(
 		"%d file(s) under the daemon's directories are not writable by its user (%s): %s%s — left by a command run as root; fix with `chown -R %s %s` (the CLI now drops to that user by itself)",
-		len(bad), name, strings.Join(show, ", "), suffix, name, dataDirForOwner))
+		len(bad), name, strings.Join(show, ", "), suffix, name, strings.Join(paths, " ")))
 }
 
 // rootsOwnDirs are the directories under the data dir that are root's by
