@@ -153,6 +153,11 @@ rm -rf "$T"
 SYSTEMD=0 run_case 0 active 1 reload 1
 check "no systemd running: the drop-in is removed all the same" removed "$(dropin)"
 check "no systemd running: nothing is stopped or started" "" "$(cycle)"
+check "no systemd running: systemctl, which could only fail, is not called" 0 "$(called '^systemctl')"
+rm -rf "$T"
+
+SYSTEMD=0 run_case 1 active 0 reload 1
+check "no systemd running, an update: systemctl is not called" 0 "$(called '^systemctl')"
 rm -rf "$T"
 
 # --- removal -----------------------------------------------------------------

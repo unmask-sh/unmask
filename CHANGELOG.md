@@ -24,7 +24,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- (2026-12-23) **The daemon, too, asks for a restart with a command your host has.**  `unmask render-nginx`, `unmask doctor` and the admin's notice on an outdated module named systemctl or `service` whatever the host runs.  They now name `rc-service` on OpenRC (Alpine), `service` where the service has an init script, and ask in words where there is neither (a container).
+- (2026-12-23) **The daemon, too, asks for a restart with a command your host has.**  `unmask render-nginx`, `unmask doctor` and the admin's notice on an outdated module named systemctl or `service` whatever the host runs.  They now name `rc-service` on OpenRC (Alpine), `service` where the service has an init script, and ask in words where there is neither (a container).  An update in an rpm-based container no longer ends in "System has not been booted with systemd as init system".
 
 - (2026-12-23) **Shared bans that wait for a reload are no longer passed over in silence.**  nginx reads the shared ban list only as it loads its configuration; `unmask render-nginx`, `unmask doctor` and the Community Bans page now say when new rows wait for that.  A row you exclude there leaves nginx's list at once, and the page gives the reload command.  It used to say "excluded" while nginx went on stopping the visitor.
 

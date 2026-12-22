@@ -69,7 +69,10 @@ if [ "$do_cleanup" = 0 ] && [ -f "$HANDOVER_DROPIN" ] && [ -f /usr/sbin/unmask ]
     fi
 fi
 
-if command -v systemctl >/dev/null 2>&1; then
+# rpm runs this after every update as well.  Where systemd does not run -- a
+# container, an image build -- there is nothing to re-read, and systemctl would
+# only say that it cannot.
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
 fi
 
