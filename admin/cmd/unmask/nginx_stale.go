@@ -85,6 +85,30 @@ func procCmdline(pid int) string {
 	return strings.ReplaceAll(string(b), "\x00", " ")
 }
 
+// nginxLibs is an answer of staleNginxLibs that was kept.
+type nginxLibs struct {
+	paths   []string
+	checked bool
+}
+
+// nginxLibsSeen: the answer from before the privilege drop, for the commands
+// that report on it (seeNginxLibs).  nil: none was taken, look now.
+var nginxLibsSeen *nginxLibs
+
+// seeNginxLibs has the running nginx looked at while the process still has the
+// rights it was started with.  /proc/<pid>/maps of root's nginx is root's to
+// read, and so is map_files beside it, but by the time a command reports it is
+// the daemon's user (applyPrivDrop) -- under sudo, and from a package's
+// postinstall, all the same.  Looked at only then, the warning never appeared
+// on an installed host.
+func seeNginxLibs(cmd string) {
+	switch cmd {
+	case "doctor", "render-nginx":
+		paths, checked := staleNginxLibs()
+		nginxLibsSeen = &nginxLibs{paths: paths, checked: checked}
+	}
+}
+
 // staleNginxLibs lists the shared libraries (and nginx binaries) the running
 // nginx master is still executing from files that no longer match what is on
 // disk -- the state only a restart clears.
@@ -101,12 +125,22 @@ func procCmdline(pid int) string {
 // against the current file and dropped when the bytes match.
 //
 // checked reports whether the answer means anything: false = the running nginx
-// could not be inspected at all (not running, or /proc/<pid>/maps belongs to
-// root and this process is not).  Callers must stay silent on false rather than
-// report the install as clean -- an unreadable maps file proves nothing.
+// could not be inspected at all (not running, another user's, or its
+// /proc/<pid>/maps belongs to root and this process was not started by it).
+// Callers must not report the install as clean on false -- an unreadable maps
+// file proves nothing.
 func staleNginxLibs() (paths []string, checked bool) {
+	if seen := nginxLibsSeen; seen != nil {
+		return seen.paths, seen.checked
+	}
 	pid := nginxMasterPID()
 	if pid == 0 {
+		return nil, false
+	}
+	// It goes by the name in a cmdline, which is any user's to choose, and the
+	// files compared below are the ones that process names.  Root opens none
+	// for a process that is not root's.
+	if uid := procUID(pid); uid != 0 && uid != os.Geteuid() {
 		return nil, false
 	}
 	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "maps"))
@@ -198,6 +232,25 @@ func replaceableOnDisk(p string) bool {
 	}
 	// libfoo.so, libfoo.so.6, libfoo.so.1.2.11, a module's ngx_*.so
 	return strings.HasSuffix(base, ".so") || strings.Contains(base, ".so.")
+}
+
+// procUID returns the user a process runs as, -1 when that cannot be read.
+// Its status says so; the owner of its directory does not (that is root for
+// every process that has made itself undumpable).
+func procUID(pid int) int {
+	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "status"))
+	if err != nil {
+		return -1
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		// Uid: <real> <effective> <saved> <filesystem>
+		if f := strings.Fields(ln); len(f) > 2 && f[0] == "Uid:" {
+			if uid, err := strconv.Atoi(f[2]); err == nil {
+				return uid
+			}
+		}
+	}
+	return -1
 }
 
 // staleNginxLibsList renders the reported paths for a one-line message: up to

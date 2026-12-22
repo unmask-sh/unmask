@@ -1686,13 +1686,26 @@ func checkNginxErrorLog(addOK, addWarn func(t, m string)) {
 // not merely insufficient but harmful, because it forks fresh workers from a
 // master that kept the unlinked mapping and those workers can segfault.
 //
-// Silent unless it fires (an alarm, not a status line), and silent when the
-// running nginx cannot be inspected at all: /proc/<pid>/maps belongs to root,
-// so a non-root `unmask doctor` proves nothing either way and must not claim
-// the install is clean.
+// Silent when there is nothing to report (an alarm, not a status line), and
+// where no nginx runs.  One that runs and could not be looked into is reported:
+// only root reads the /proc/<pid>/maps of root's nginx, so a doctor that root
+// did not start proves nothing either way, and silence would read as a clean
+// install.
 func checkNginxStaleLibs(addWarn func(t, m string)) {
 	paths, checked := staleNginxLibs()
-	if !checked || len(paths) == 0 {
+	if !checked {
+		if pid := nginxMasterPID(); pid != 0 {
+			how := "Run `sudo unmask doctor`"
+			if droppedFromRoot != "" || os.Geteuid() == 0 {
+				how = "After a package upgrade, restart nginx rather than reload it"
+			}
+			addWarn("nginx's loaded files", fmt.Sprintf(
+				"not checked: what the running nginx has loaded (/proc/%d/maps) could not be looked into, "+
+					"so a library that a package replaced since nginx started would not show here. %s.", pid, how))
+		}
+		return
+	}
+	if len(paths) == 0 {
 		return
 	}
 	addWarn("nginx running on outdated files", fmt.Sprintf(

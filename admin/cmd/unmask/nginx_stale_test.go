@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,9 +25,19 @@ func fakeProc(t *testing.T, pid, cmdline, maps string) {
 	if err := os.WriteFile(filepath.Join(dir, "maps"), []byte(maps), 0o644); err != nil {
 		t.Fatalf("write maps: %v", err)
 	}
+	writeProcUID(t, dir, os.Geteuid())
 	old := procRoot
 	procRoot = root
 	t.Cleanup(func() { procRoot = old })
+}
+
+// writeProcUID gives the process in dir the status file of one that uid runs.
+func writeProcUID(t *testing.T, dir string, uid int) {
+	t.Helper()
+	body := fmt.Sprintf("Name:\tnginx\nUmask:\t0022\nUid:\t%d\t%d\t%d\t%d\nGid:\t0\t0\t0\t0\n", uid, uid, uid, uid)
+	if err := os.WriteFile(filepath.Join(dir, "status"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write status: %v", err)
+	}
 }
 
 // The exact shape captured from a production incident (2026-07-27): a
@@ -113,13 +124,99 @@ func TestStaleNginxLibsDetectsPluginAndBinary(t *testing.T) {
 }
 
 // An unreadable / absent maps file proves nothing -- callers must be able to
-// tell "clean" from "could not look", so a non-root doctor stays silent
-// instead of declaring the install healthy.
+// tell "clean" from "could not look", so that a doctor that could not look
+// does not declare the install healthy.
 func TestStaleNginxLibsUncheckedWhenNoNginx(t *testing.T) {
 	fakeProc(t, "555", "/usr/bin/postgres -D /var/lib/pgsql", "")
 
 	if paths, checked := staleNginxLibs(); checked || len(paths) != 0 {
 		t.Fatalf("want (nil,false) when no nginx master is present, got (%v,%v)", paths, checked)
+	}
+}
+
+// lockMaps leaves the maps of the fixture's nginx as the daemon's user finds
+// those of root's nginx: there, and not to be read.
+func lockMaps(t *testing.T, pid string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("needs a user that a mode of 0 keeps out")
+	}
+	if err := os.Chmod(filepath.Join(procRoot, pid, "maps"), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Started by root, a command is the daemon's user before it does anything, and
+// that user cannot read the maps of root's nginx.  The two commands that warn
+// of a replaced library look before they give root up, and still know it after.
+func TestStaleNginxLibsAreLookedForBeforeThePrivilegeDrop(t *testing.T) {
+	t.Cleanup(func() { nginxLibsSeen = nil })
+	for _, cmd := range []string{"doctor", "render-nginx"} {
+		nginxLibsSeen = nil
+		fakeProc(t, "438467", "nginx: master process /usr/sbin/nginx", sgIncidentMaps)
+		if err := applyPrivDrop(cmd, false); err != nil {
+			t.Fatal(err)
+		}
+		lockMaps(t, "438467")
+		if paths, checked := staleNginxLibs(); !checked || len(paths) != 1 || paths[0] != "/usr/lib64/libnss_sss.so.2" {
+			t.Errorf("%s: after the drop: (%v,%v), want the replaced library", cmd, paths, checked)
+		}
+		var said []string
+		checkNginxStaleLibs(func(title, msg string) { said = append(said, title+": "+msg) })
+		if len(said) != 1 || !strings.Contains(said[0], "libnss_sss.so.2") || !strings.Contains(said[0], "restart nginx") {
+			t.Errorf("%s: doctor says %q, want the library and the restart", cmd, said)
+		}
+	}
+}
+
+// A clean nginx seen before the drop is one with nothing to report after it,
+// not one that could not be looked at.
+func TestCheckNginxStaleLibsStaysSilentOnACleanNginxSeenAsRoot(t *testing.T) {
+	t.Cleanup(func() { nginxLibsSeen = nil })
+	fakeProc(t, "1234", "nginx: master process /usr/sbin/nginx",
+		"7f8536492000-7f8536e92000 rw-s 00000000 00:01 223815    /dev/zero (deleted)\n")
+	if err := applyPrivDrop("doctor", false); err != nil {
+		t.Fatal(err)
+	}
+	lockMaps(t, "1234")
+	checkNginxStaleLibs(func(title, msg string) { t.Errorf("said %s: %s", title, msg) })
+}
+
+// Nginx runs and its maps cannot be read: doctor says that it could not look,
+// and what to do about it -- which is not sudo when it was run with that.
+func TestCheckNginxStaleLibsSaysWhenItCouldNotLook(t *testing.T) {
+	old := droppedFromRoot
+	t.Cleanup(func() { droppedFromRoot = old })
+	for _, c := range []struct {
+		name, dropped, want, not string
+	}{
+		{"not started by root", "", "sudo unmask doctor", "restart nginx"},
+		{"started by root", "unmask", "restart nginx", "sudo"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fakeProc(t, "438467", "nginx: master process /usr/sbin/nginx", sgIncidentMaps)
+			lockMaps(t, "438467")
+			droppedFromRoot = c.dropped
+			var said []string
+			checkNginxStaleLibs(func(title, msg string) { said = append(said, msg) })
+			if len(said) != 1 || !strings.Contains(said[0], "not checked") || !strings.Contains(said[0], c.want) || strings.Contains(said[0], c.not) {
+				t.Errorf("said %q, want \"not checked\" with %q and without %q", said, c.want, c.not)
+			}
+		})
+	}
+	// No nginx here at all is no news.
+	fakeProc(t, "555", "/usr/bin/postgres -D /var/lib/pgsql", "")
+	checkNginxStaleLibs(func(title, msg string) { t.Errorf("no nginx runs, and it said %s: %s", title, msg) })
+}
+
+// The process is found by the name in its cmdline, and any user can give one
+// that name, map a library of their own and put something else in its place.
+// Root opens no file because such a process names it.
+func TestStaleNginxLibsLeavesAnotherUsersProcessAlone(t *testing.T) {
+	fakeProc(t, "438467", "nginx: master process /usr/sbin/nginx", sgIncidentMaps)
+	writeProcUID(t, filepath.Join(procRoot, "438467"), os.Geteuid()+1)
+	if paths, checked := staleNginxLibs(); checked || len(paths) != 0 {
+		t.Errorf("another user's process: (%v,%v), want (nil,false)", paths, checked)
 	}
 }
 
@@ -151,6 +248,7 @@ func contentFixture(t *testing.T, running, onDisk string) string {
 	if err := os.WriteFile(filepath.Join(proc, "maps"), []byte(maps), 0o644); err != nil {
 		t.Fatalf("write maps: %v", err)
 	}
+	writeProcUID(t, proc, os.Geteuid())
 	old := procRoot
 	procRoot = root
 	t.Cleanup(func() { procRoot = old })

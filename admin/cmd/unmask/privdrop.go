@@ -158,6 +158,7 @@ func applyPrivDrop(cmd string, verbose bool) error {
 	if privDropExempt[cmd] {
 		return nil
 	}
+	seeNginxLibs(cmd) // what root alone may read is read first
 	note, err := dropPrivilegesIfRoot()
 	if err != nil {
 		return err
