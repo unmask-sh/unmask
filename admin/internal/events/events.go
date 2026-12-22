@@ -1919,7 +1919,7 @@ func SampleIPForJA4(ctx context.Context, d *db.DB, sinceMin int, ja4 string) (st
 	           AND COALESCE(ja4, '') = ?
 	           AND COALESCE(ip_address, '') <> ''
 	         GROUP BY ip_address ORDER BY COUNT(*) DESC LIMIT 1`
-	var ip string
+	var ip []byte // packed, as the column keeps it
 	row := d.QueryRowContext(ctx, stmt, ja4)
 	err := row.Scan(&ip)
 	if err != nil && strings.Contains(err.Error(), "idx_unmask_event_date") {
@@ -1937,7 +1937,7 @@ func SampleIPForJA4(ctx context.Context, d *db.DB, sinceMin int, ja4 string) (st
 		}
 		return "", err
 	}
-	return ip, nil
+	return unpackIP(ip), nil
 }
 
 // RankServes ranks the window's challenge serves (phase 'serve') by address

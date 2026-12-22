@@ -40,9 +40,11 @@ func (c *Client) Submit(ctx context.Context, req SubmitRequest) error {
 			return ErrNoToken
 		}
 	}
-	req.IP = strings.TrimSpace(req.IP)
-	if req.IP == "" {
-		return errors.New("submit: ip is empty")
+	// A fingerprint alone is a report too: a ban from the hunt's JA4 ranking
+	// names no address, and the hub takes it.
+	req.IP, req.JA4 = strings.TrimSpace(req.IP), strings.TrimSpace(req.JA4)
+	if req.IP == "" && req.JA4 == "" {
+		return errors.New("submit: neither an ip nor a ja4")
 	}
 	// Clamp comment to 280 chars.  Allow only single newlines (= server re-sanitizes).
 	req.Comment = clampComment(req.Comment, 280)
