@@ -475,6 +475,7 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	// enforcement; When/By/Expires give provenance.  Times are pre-formatted in
 	// the operator's TZ (same cookie the rest of the page uses).
 	type huntBanInfo struct {
+		Range   string // the prefix the ban is on; "" for a ban on the address
 		Source  string
 		Reason  string
 		Action  string
@@ -495,19 +496,13 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	banOK := h.BanMgr != nil
 	ipCC := map[string]string{}
 	ipBan := map[string]bool{}
-	// banByIP: IP -> its ban record, for the popover detail.  One Snapshot read
-	// (not a lookup per row); only IP-bearing entries (ip_only / ip_ja4) key in,
-	// which is exactly what the per-IP IsBanned pill reflects.
-	banByIP := map[string]ban.Entry{}
+	// bans: IP -> the ban record it falls under, for the popover detail.  One
+	// Snapshot read (not a lookup per row); only IP-bearing entries (ip_only,
+	// prefixes among them, and ip_ja4) are found, which is exactly what the
+	// per-IP IsBanned pill reflects.
+	var bans banRows
 	if banOK {
-		for _, e := range h.BanMgr.Snapshot() {
-			if e.IP == "" {
-				continue
-			}
-			if _, dup := banByIP[e.IP]; !dup {
-				banByIP[e.IP] = e
-			}
-		}
+		bans = newBanRows(h.BanMgr.Snapshot())
 	}
 	for _, e := range rows {
 		if e.IP == "" {
@@ -536,12 +531,16 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		}
 		row.RuleNote = h.forceEntryNote(huntLang, e.ForceReason, e.Rule)
 		if row.Banned {
-			if be, ok := banByIP[e.IP]; ok {
-				expires := ""
+			if be, ok := bans.of(e.IP); ok {
+				expires, prefix := "", ""
+				if be.IP != e.IP {
+					prefix = be.IP
+				}
 				if !be.ExpiresAt.IsZero() {
 					expires = be.ExpiresAt.In(banTZ).Format("2006-01-02 15:04")
 				}
 				row.Ban = &huntBanInfo{
+					Range:   prefix,
 					Source:  be.Source,
 					Reason:  be.Reason,
 					Action:  h.BanMgr.EffectiveAction(be.Action, be.Source),
@@ -763,6 +762,7 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		"CommunityBansActive": h.snapshotSettings().CommunityBans.SubmitActive(),
 		"BanDialogAction":     huntBanAct,
 		"BanDialogEffectKey":  huntBanEffect,
+		"BanNet64":            h.banNet64,
 		// Defaults the two rule dialogs quote back.  A UA rule carries no
 		// action of its own -- the whole black list runs one -- so the UA
 		// dialog states which one will apply instead of offering a choice the
@@ -941,14 +941,30 @@ func (h *Handler) AdminHuntAction(w http.ResponseWriter, r *http.Request) {
 		// Scope comes from the form (= JA4 ranking sets ja4_only).  Empty
 		// falls back to DeriveScope.
 		scope := strings.TrimSpace(r.FormValue("scope"))
-		if err := h.BanMgr.AddManualWithScope(r.Context(), ip, ja4, scope, banReason, meUsername, "", durSec); err != nil {
+		// An IPv6 client goes on from the next address of its /64, pass in
+		// hand, so the ban is on the /64 and, like the automatic ones there
+		// (ban.AddAutoNet), on every fingerprint -- unless the dialog came
+		// back with "this address only".  A form that says neither (a page
+		// opened before the dialog asked) gets the default the dialog has.  A
+		// shared exit's /64 is not on offer (banNet64).
+		banIP, banJA4, listed := ip, ja4, ""
+		if net64 := h.banNet64(ip); net64 != "" && scope != ban.ScopeJA4Only && r.FormValue("address_only") != "1" {
+			banIP, banJA4, scope = net64, "", ban.ScopeIPOnly
+			// The audit record keeps the address the button was beside.
+			listed = fmt.Sprintf(`,"address":%q`, ip)
+		}
+		if err := h.BanMgr.AddManualWithScope(r.Context(), banIP, banJA4, scope, banReason, meUsername, "", durSec); err != nil {
+			if errors.Is(err, ban.ErrBypassed) && banIP != ip && !h.BanBypassMatch(ip) {
+				redir(i18n.Tf(lang, "hunt.ban.net64_bypassed", banIP))
+				return
+			}
 			redir("ban: " + err.Error())
 			return
 		}
 		if h.UserRepo != nil {
 			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "hunt_ban",
-				fmt.Sprintf("%s|%s", ip, ja4),
-				fmt.Sprintf(`{"reason":%q,"duration_sec":%d}`, banReason, durSec))
+				fmt.Sprintf("%s|%s", banIP, banJA4),
+				fmt.Sprintf(`{"reason":%q,"duration_sec":%d%s}`, banReason, durSec, listed))
 		}
 		// submit to community bans (= async if the share checkbox is ON and a
 		// CommunityBans client exists).  If the submit fails, the BAN itself

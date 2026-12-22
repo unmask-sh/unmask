@@ -163,13 +163,9 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 		s.Details = append(s.Details, letDetailView{Label: label, Own: own, Requests: row.Requests, Addresses: row.Addresses})
 	}
 
-	banned := map[string]bool{}
+	var bans banRows
 	if h.BanMgr != nil {
-		for _, e := range h.BanMgr.Snapshot() {
-			if e.IP != "" {
-				banned[e.IP] = true
-			}
-		}
+		bans = newBanRows(h.BanMgr.Snapshot())
 	}
 
 	known := map[string]bool{}
@@ -194,7 +190,8 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 				queryErr = err.Error()
 			}
 			for _, row := range rows {
-				v := letAddrView{LetAddrRow: row, Banned: banned[row.IP]}
+				_, banned := bans.of(row.IP)
+				v := letAddrView{LetAddrRow: row, Banned: banned}
 				v.DetailLabel, v.DetailOwn = letDetailLabel(reason, row.Detail)
 				if h.IPGeo != nil {
 					info := h.IPGeo.LookupInfo(row.IP)
@@ -268,6 +265,7 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 		"BanDialogReasonAlways": true,
 		"BanDialogAction":       banAct,
 		"BanDialogEffectKey":    banEffect,
+		"BanNet64":              h.banNet64,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	h.addMeToData(r, data)

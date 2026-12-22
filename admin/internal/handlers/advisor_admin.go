@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,7 +124,7 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 						// window (advisor.Merge drops both on the next run).
 						continue
 					}
-					if n.Type == "ip" && (excl.BannedIPs[n.Target] || excl.DismissedIP[n.Target]) {
+					if n.Type == "ip" && (excl.IPBanned(n.Target) || excl.DismissedIP[n.Target]) {
 						continue
 					}
 					if n.Type == "ja4" && (excl.BannedJA4s[n.Target] || excl.DismissedJA4[n.Target]) {
@@ -237,6 +238,7 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 		"BanDialogReasonAlways": true,
 		"BanDialogAction":       banAct,
 		"BanDialogEffectKey":    banEffect,
+		"BanNet64":              h.banNet64,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	h.addMeToData(r, data)
@@ -332,6 +334,9 @@ func (h *Handler) advisorExclusions(ctx context.Context) (advisor.Exclusions, er
 	for _, b := range bans {
 		if b.IP != "" {
 			excl.BannedIPs[b.IP] = true
+			if p, err := netip.ParsePrefix(b.IP); err == nil {
+				excl.BannedNets = append(excl.BannedNets, p)
+			}
 		}
 		if b.JA4 != "" {
 			excl.BannedJA4s[b.JA4] = true

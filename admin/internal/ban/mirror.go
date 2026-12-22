@@ -86,6 +86,19 @@ func slash64(ip string) (netip.Prefix, bool) {
 	return netip.PrefixFrom(a, 64).Masked(), true
 }
 
+// Net64 is the /64 an IPv6 address is in, as a ban on it is written
+// ("2001:db8:1:2::/64"), and "" for whatever a ban goes on as it is: an IPv4
+// or v4-mapped address, a prefix, no address at all.  It is where an
+// automatic ban on an IPv6 client goes (AddAutoNet says why) and what the
+// admin's BAN buttons offer first.
+func Net64(ip string) string {
+	p, ok := slash64(normalizeIP(ip))
+	if !ok {
+		return ""
+	}
+	return p.String()
+}
+
 // count keeps the mirror's tallies as e comes in (d = 1) or goes (d = -1).
 func (mr *mirror) count(e mirrorEntry, prefix bool, d int) {
 	mr.n += d

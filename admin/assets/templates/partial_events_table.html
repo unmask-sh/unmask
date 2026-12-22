@@ -29,6 +29,9 @@
                            addMeToData sets it).  The column is drawn only
                            for it: a viewer reads the log without a form
                            that the action route would refuse.
+    .BanNet64              func(ip) string -- the /64 the BAN button of a row
+                           bans, "" for the address alone (Handler.banNet64).
+                           Needed where the column is drawn.
     .UABotNote             map[ua]string -- optional; per listed-crawler UA,
                            which reading its badge note carries: "range" (the
                            vendor's ranges are live, so a row here failed the
@@ -1574,19 +1577,20 @@ if (document.readyState === 'loading') {
         {{ if .Banned }}
           <span class="rank-registered">
             {{ if .Ban }}
-            <span class="action-pill action-bot ban-pop" tabindex="0" role="button" aria-label="{{ t $.Lang "ban_pop.aria" }}">{{ t $.Lang "hunt.already_banned" }}<template><div class="banpop"><div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.source" }}</span><span class="banpop-v">{{ .Ban.Source }}</span></div>{{ if .Ban.Reason }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.reason" }}</span><span class="banpop-v">{{ .Ban.Reason }}</span></div>{{ end }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.action" }}</span><span class="banpop-v">{{ .Ban.Action }}</span></div><div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.when" }}</span><span class="banpop-v">{{ .Ban.When }}</span></div>{{ if .Ban.By }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.by" }}</span><span class="banpop-v">{{ .Ban.By }}</span></div>{{ end }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.expires" }}</span><span class="banpop-v">{{ if .Ban.Expires }}{{ .Ban.Expires }}{{ else }}{{ t $.Lang "ban_pop.permanent" }}{{ end }}</span></div></div></template></span>
+            <span class="action-pill action-bot ban-pop" tabindex="0" role="button" aria-label="{{ t $.Lang "ban_pop.aria" }}">{{ t $.Lang "hunt.already_banned" }}<template><div class="banpop">{{ if .Ban.Range }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.range" }}</span><span class="banpop-v">{{ .Ban.Range }}</span></div>{{ end }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.source" }}</span><span class="banpop-v">{{ .Ban.Source }}</span></div>{{ if .Ban.Reason }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.reason" }}</span><span class="banpop-v">{{ .Ban.Reason }}</span></div>{{ end }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.action" }}</span><span class="banpop-v">{{ .Ban.Action }}</span></div><div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.when" }}</span><span class="banpop-v">{{ .Ban.When }}</span></div>{{ if .Ban.By }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.by" }}</span><span class="banpop-v">{{ .Ban.By }}</span></div>{{ end }}<div class="banpop-row"><span class="banpop-k">{{ t $.Lang "ban_pop.expires" }}</span><span class="banpop-v">{{ if .Ban.Expires }}{{ .Ban.Expires }}{{ else }}{{ t $.Lang "ban_pop.permanent" }}{{ end }}</span></div></div></template></span>
             {{ else }}
             <span class="action-pill action-bot">{{ t $.Lang "hunt.already_banned" }}</span>
             {{ end }}
           </span>
         {{ else }}
-          <form method="POST" action="{{ $.BasePath }}/admin/hunt/action" style="display:inline" class="js-ban-form" data-ip="{{ .IP }}" data-ja4="{{ .JA4 }}">
+          <form method="POST" action="{{ $.BasePath }}/admin/hunt/action" style="display:inline" class="js-ban-form" data-ip="{{ .IP }}" data-ja4="{{ .JA4 }}" data-net64="{{ call $.BanNet64 .IP }}">
   <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}">
             <input type="hidden" name="op" value="ban">
             <input type="hidden" name="ip"  value="{{ .IP }}">
             <input type="hidden" name="ja4" value="{{ .JA4 }}">
             <input type="hidden" name="duration_sec" value="0">
             <input type="hidden" name="reason" value="bot hunt (= event row)">
+            <input type="hidden" name="address_only" value="">
             <input type="hidden" name="range" value="{{ $.Range }}">
             <input type="hidden" name="back" value="{{ $.BackQuery }}">
             <input type="hidden" name="share" value="">

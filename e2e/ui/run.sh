@@ -590,15 +590,16 @@ c.commit()
 
 # What the site answered without a challenge (let-through.test.js): three
 # grounds with addresses behind them, one address of which was shown a
-# challenge, and the pass cookie's count.  Addresses of their own (10.9.x),
-# in the current hour.  One of them is on a second site as well, a host with
-# a long name: the same address on two sites is two rows, told apart by the
-# site each names.
+# challenge, and the pass cookie's count.  Addresses of their own (10.9.x, and
+# one IPv6 address, whose BAN dialog has a choice the others' have not), in the
+# current hour.  One of them is on a second site as well, a host with a long
+# name: the same address on two sites is two rows, told apart by the site each
+# names.
 _lh = int(_time.time()) // 3600
 _lsite = "a-rather-long-subdomain-for-the-clip-check.shop.ui-e2e.example"
 for site, reason, detail, cnt in [("default", "cookie", "captcha", 4000), ("default", "name", "ExampleBot", 61),
                                   (_lsite, "name", "ExampleBot", 5),
-                                  ("default", "path", "list:partner API", 7), ("default", "none", "", 2)]:
+                                  ("default", "path", "list:partner API", 10), ("default", "none", "", 2)]:
     c.execute("""INSERT OR REPLACE INTO unmask_let_hourly (bucket_hour, site, reason, detail, cnt, ips)
         VALUES (?, ?, ?, ?, ?, NULL)""", (_lh, site, reason, detail, cnt))
 for site, reason, detail, ipb, cnt, path in [
@@ -607,6 +608,8 @@ for site, reason, detail, ipb, cnt, path in [
         ("default", "name", "ExampleBot", bytes([10, 9, 0, 2]), 1, "/news/older"),
         ("default", "path", "list:partner API", bytes([10, 9, 0, 3]), 7,
          "/api/v1/items/" + "a-very-long-segment-" * 8),
+        ("default", "path", "list:partner API",
+         bytes([0x20, 0x01, 0x0d, 0xb8, 0, 9, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5]), 3, "/api/v1/items/7"),
         ("default", "none", "", bytes([10, 9, 0, 4]), 2, "/admin/")]:
     c.execute("""INSERT OR REPLACE INTO unmask_let_ip_hourly
         (bucket_hour, site, reason, detail, ip, cnt, first_seen, last_seen, ja4, ua, path)

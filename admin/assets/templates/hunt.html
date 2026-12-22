@@ -401,11 +401,12 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
             </span>
           {{ else }}
             {{ if $.CanWrite }}
-            <form method="POST" action="{{ $.BasePath }}/admin/hunt/action" style="display:inline" class="js-ban-form" data-ip="{{ .Key }}" data-ja4="">
+            <form method="POST" action="{{ $.BasePath }}/admin/hunt/action" style="display:inline" class="js-ban-form" data-ip="{{ .Key }}" data-ja4="" data-net64="{{ call $.BanNet64 .Key }}">
               <input type="hidden" name="op" value="ban">
               <input type="hidden" name="ip" value="{{ .Key }}">
               <input type="hidden" name="duration_sec" value="0">
               <input type="hidden" name="reason" value="bot hunt (= IP {{ .Count }} req)">
+              <input type="hidden" name="address_only" value="">
               <input type="hidden" name="range" value="{{ $.Range }}">
               <input type="hidden" name="back" value="{{ $.BackQuery }}">
               <input type="hidden" name="share" value="">

@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -460,10 +462,23 @@ var scannerLikes = []string{
 // banned, operator-dismissed, or infrastructure the install itself trusts.
 type Exclusions struct {
 	BannedIPs    map[string]bool
+	BannedNets   []netip.Prefix // the bans on a prefix: a ban on an IPv6 client is on its /64
 	BannedJA4s   map[string]bool
 	DismissedIP  map[string]bool
 	DismissedJA4 map[string]bool
 	ExcludeIPs   map[string]bool // stats_exclude_ips: own monitoring etc.
+}
+
+// IPBanned reports whether a ban names the address or a prefix that holds it.
+func (e Exclusions) IPBanned(ip string) bool {
+	if e.BannedIPs[ip] {
+		return true
+	}
+	if len(e.BannedNets) == 0 {
+		return false
+	}
+	a, err := netip.ParseAddr(ip)
+	return err == nil && slices.ContainsFunc(e.BannedNets, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
 // scannerCond matches a challenged request for a scanner-signature path.
@@ -751,7 +766,7 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 }
 
 func skipIP(ip string, excl Exclusions) bool {
-	if excl.BannedIPs[ip] || excl.DismissedIP[ip] || excl.ExcludeIPs[ip] {
+	if excl.IPBanned(ip) || excl.DismissedIP[ip] || excl.ExcludeIPs[ip] {
 		return true
 	}
 	parsed := net.ParseIP(ip)

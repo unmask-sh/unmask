@@ -847,6 +847,10 @@ func validateBanKey(ip, ja4 string) error {
 	return nil
 }
 
+// ErrBypassed refuses a manual ban on an address of the bypass allowlist, or
+// on a prefix that holds one.
+var ErrBypassed = errors.New("ip is on bypass whitelist")
+
 func (m *Manager) AddManual(ctx context.Context, ip, ja4, reason, bannedBy, action string, expiresSec int64) error {
 	return m.AddManualWithScope(ctx, ip, ja4, "", reason, bannedBy, action, expiresSec)
 }
@@ -864,7 +868,7 @@ func (m *Manager) AddManualWithScope(ctx context.Context, ip, ja4, scope, reason
 		return errors.New("ip or ja4 is required")
 	}
 	if m.isWhitelisted(ip) {
-		return errors.New("ip is on bypass whitelist")
+		return ErrBypassed
 	}
 	if err := validateBanKey(ip, ja4); err != nil {
 		return err
@@ -965,7 +969,7 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 		return errors.New("ip or ja4 is required")
 	}
 	if m.isWhitelisted(ip) {
-		return errors.New("ip is on bypass whitelist")
+		return ErrBypassed
 	}
 	if err := validateBanKey(ip, ja4); err != nil {
 		return err

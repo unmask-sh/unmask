@@ -16,6 +16,11 @@
                               its edited value is applied to the local BAN too
                               (on hunt the reason is only editable when sharing;
                               unset there, so hunt renders exactly as before).
+
+  What a form.js-ban-form carries for it: data-ip / data-ja4 (the target),
+  data-net64 (.BanNet64 of the address: the dialog asks how wide an IPv6 ban
+  is when it is set) and the hidden inputs it fills in -- reason, share, comment,
+  accept_terms, address_only.
 */ -}}
 {{ define "ban_dialog_css" -}}
 .ban-dialog{border:1px solid #cbd5e1;border-radius:.4rem;padding:0;max-width:28rem;width:90%;background:#fff;color:#0f172a}
@@ -23,6 +28,12 @@
 .ban-dialog-body{display:flex;flex-direction:column;gap:.6rem;padding:1rem 1.1rem;margin:0}
 .ban-dialog-body h3{margin:0;font-size:1rem}
 .ban-dialog-target{margin:0;font-size:.85rem;color:#475569;word-break:break-all}
+.ban-dialog-width{display:flex;flex-direction:column;gap:.35rem;padding:.5rem .7rem;border:1px solid #e2e8f0;border-radius:.3rem;background:#f8fafc;font-size:.8rem;line-height:1.45;color:#334155}
+.ban-dialog-width .bdw-head{font-weight:700}
+.ban-dialog-width label{display:flex;align-items:flex-start;gap:.45rem;cursor:pointer}
+.ban-dialog-width label input{margin-top:.2rem}
+.ban-dialog-width code{word-break:break-all;font-family:ui-monospace,monospace}
+.ban-dialog-width .bdw-note{margin:0;font-size:.74rem;color:#64748b;line-height:1.5}
 .ban-dialog-reason{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem}
 .ban-dialog-reason label{color:#475569;font-size:.78rem}
 .ban-dialog-target code{background:#f1f5f9;padding:.1rem .35rem;border-radius:.2rem;font-family:ui-monospace,monospace}
@@ -73,6 +84,16 @@
     <button type="submit" value="ok" id="ban-dialog-ok-default" style="display:none" aria-hidden="true" tabindex="-1"></button>
     <h3>{{ t .Lang "hunt.ban.dialog_h" }}</h3>
     <p class="ban-dialog-target"><span class="ban-dialog-kind" id="ban-dialog-kind"></span> <code id="ban-dialog-target"></code></p>
+    {{/* An IPv6 address: how wide the ban is.  An IPv6 client moves within its
+         /64 as it likes, so the /64 is the choice the dialog opens with, and
+         what the server does with a form that says nothing.  Not asked for an
+         address many share (a relay's exit): the ban is on it alone. */}}
+    <div id="ban-dialog-width" class="ban-dialog-width" role="radiogroup" aria-labelledby="ban-dialog-width-h" style="display:none">
+      <div class="bdw-head" id="ban-dialog-width-h">{{ t .Lang "hunt.ban.width_h" }}</div>
+      <label><input type="radio" name="ban_width" id="ban-dialog-width-net64" checked> <span>{{ t .Lang "hunt.ban.width_net64" }} <code id="ban-dialog-net64"></code></span></label>
+      <label><input type="radio" name="ban_width" id="ban-dialog-width-address"> <span id="ban-dialog-width-address-label"></span></label>
+      <p class="bdw-note">{{ t .Lang "hunt.ban.width_note" }}</p>
+    </div>
     {{/* A fingerprint ban hits everyone with that device + browser stack.
          For JA4 targets the dialog measures the last seven days before it
          lets the operator confirm: no passer -> allowed; a few -> only with
@@ -146,6 +167,18 @@
   var reasonRow = document.getElementById('ban-dialog-reason-row');
   var reasonEl  = document.getElementById('ban-dialog-reason');
   var pending = null; // the form currently being confirmed
+  // How wide an IPv6 ban is (see the markup comment).
+  var widthRow = document.getElementById('ban-dialog-width');
+  var widthNet = document.getElementById('ban-dialog-width-net64');
+  var widthAddr = document.getElementById('ban-dialog-width-address');
+  var WIDTH = { address: {{ t .Lang "hunt.ban.width_address" }}, pair: {{ t .Lang "hunt.ban.width_pair" }} };
+  function askWidth(net64, pair){
+    if (!widthRow) return;
+    widthRow.style.display = net64 ? '' : 'none';
+    document.getElementById('ban-dialog-net64').textContent = net64;
+    document.getElementById('ban-dialog-width-address-label').textContent = pair ? WIDTH.pair : WIDTH.address;
+    widthNet.checked = true;
+  }
   // Collateral check for fingerprint targets (see the markup comment).
   var col = document.getElementById('ban-dialog-collateral');
   var colBody = document.getElementById('ban-dialog-collateral-body');
@@ -226,6 +259,8 @@
     var aIn = form.querySelector('input[name=accept_terms]');
     var sharing = shareCb && shareCb.checked && !shareCb.disabled;
     if (sIn) sIn.value = sharing ? '1' : '';
+    var oIn = form.querySelector('input[name=address_only]');
+    if (oIn) oIn.value = (form.dataset.net64 && widthAddr && widthAddr.checked) ? '1' : '';
     // editable reason overrides the auto default when sharing (empty = the
     // operator chose to share without a reason); when not sharing, the hidden
     // auto reason is kept as the local-BAN reason.
@@ -254,6 +289,7 @@
       var ja4 = form.dataset.ja4 || '';
       if (target) target.textContent = [ip, ja4].filter(Boolean).join(' / ');
       if (kindEl) kindEl.textContent = ip ? KIND.ip : (ja4 ? KIND.ja4 : '');
+      askWidth(form.dataset.net64 || '', !!(ip && ja4));
       if (cmtTa)  { cmtTa.value = ''; if (cmtCnt) cmtCnt.textContent = '0'; }
       // Seed the editable reason with the auto-generated default so the operator
       // can review, tweak, or clear it before sharing.

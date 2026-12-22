@@ -59,6 +59,7 @@ func TestAdvisorTemplateRenders(t *testing.T) {
 		"Dismissed":             false,
 		"CommunityBansActive":   false,
 		"BanDialogReasonAlways": true,
+		"BanNet64":              func(string) string { return "" },
 		"CSRFToken":             "tok",
 		"NavCommunityBadge":     0,
 		"Me":                    nil,

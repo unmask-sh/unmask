@@ -2,6 +2,7 @@ package advisor
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -144,6 +145,43 @@ func TestCandidatesExclusions(t *testing.T) {
 	}
 	if len(cands) != 0 {
 		t.Fatalf("banned/dismissed/excluded targets surfaced: %+v", cands)
+	}
+}
+
+// A ban on an IPv6 client is on its /64: every address in it is banned, and
+// none of them is a candidate for a ban -- from the engine's list and from
+// the stored one (applyExclusions) alike.  One in another /64 still is.
+func TestCandidatesLeaveOutABannedPrefix(t *testing.T) {
+	d := newTestDB(t)
+	opt := Options{MinServes: 5, Limit: 50}
+	for i := 0; i < 6; i++ {
+		insertEvent(t, d, "2001:db8:1:2::5", "t13d_x", "serve", "curl/8", "")
+		insertEvent(t, d, "2001:db8:1:2:aaaa::6", "t13d_x", "serve", "curl/8", "")
+		insertEvent(t, d, "2001:db8:1:3::5", "t13d_x", "serve", "curl/8", "")
+	}
+	targets := func(cands []Candidate) string {
+		var ips []string
+		for _, c := range cands {
+			if c.Type == "ip" {
+				ips = append(ips, c.Target)
+			}
+		}
+		return strings.Join(ips, " ")
+	}
+	excl := Exclusions{BannedNets: []netip.Prefix{netip.MustParsePrefix("2001:db8:1:2::/64")}}
+	cands, err := Candidates(context.Background(), d, nil, excl, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := targets(cands); got != "2001:db8:1:3::5" {
+		t.Errorf("candidates: %q, want only the address outside the banned /64", got)
+	}
+	all, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := targets(applyExclusions(all, excl, 50)); got != "2001:db8:1:3::5" || len(all) < 3 {
+		t.Errorf("the stored list, with the ban placed since: %q of %q", got, targets(all))
 	}
 }
 

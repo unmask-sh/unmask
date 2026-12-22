@@ -7,11 +7,13 @@
 // ground found" closes the page and stands out when it holds anything; the
 // pass cookie is a count without a list; a long path or a long site name
 // does not widen the page; and the BAN button opens the dialog the other BAN
-// pages use, naming the address.  And the way in for the ground that should be
+// pages use, naming the address -- and, for an IPv6 address alone, asking how
+// wide the ban is.  And the way in for the ground that should be
 // empty: the notification list's row for it (seeded here as the daemon
 // writes it) opens the page at that ground.
 //
-// run.sh seeds the rows (10.9.0.1 - 10.9.0.4, the first of them on two sites).
+// run.sh seeds the rows (10.9.0.1 - 10.9.0.4, the first of them on two sites,
+// and 2001:db8:9:1::5).
 //
 // Env: UI_E2E_BASE, UI_E2E_USER, UI_E2E_PASS, UI_E2E_OUT (the work dir's
 // out/, beside which run.sh keeps data/unmask.sqlite), CHROME_BIN,
@@ -143,6 +145,47 @@ c.commit()
   ok(dlg && dlg.open, 'the BAN button did not open the BAN dialog');
   ok(dlg && /10\.9\.0\.1/.test(dlg.text), 'the BAN dialog does not name the address');
   if (SHOTS) await page.screenshot({ path: SHOTS + '/let-through-ban.png' });
+
+  // How wide the ban is, asked for an IPv6 address alone.  The form is read off
+  // the wire and answered 204: nothing is banned, and the page stays.
+  const posted = [];
+  await page.setRequestInterception(true);
+  const intercept = req => {
+    if (req.method() === 'POST' && /\/admin\/hunt\/action$/.test(req.url())) {
+      posted.push(new URLSearchParams(req.postData() || ''));
+      req.respond({ status: 204 });
+    } else req.continue();
+  };
+  page.on('request', intercept);
+  async function ban(ground, ip, choose) {
+    await page.goto(BASE + '/admin/let-through/', { waitUntil: 'networkidle2' });
+    await page.evaluate(g => { document.querySelector('details.let-sec[data-reason="' + g + '"]').open = true; }, ground);
+    await page.click(`details.let-sec[data-reason="${ground}"] tr[data-ip="${ip}"] form.js-ban-form button`);
+    await page.waitForSelector('dialog.ban-dialog[open]', { timeout: 5000 });
+    const seen = await page.evaluate(() => {
+      const w = document.getElementById('ban-dialog-width');
+      const picked = w && w.querySelector('input:checked');
+      return { asked: !!(w && w.getClientRects().length), text: w ? w.textContent : '', picked: picked ? picked.id : '',
+               fits: w ? w.scrollWidth <= w.clientWidth + 1 : false };
+    });
+    if (choose) await page.click('#' + choose);
+    if (SHOTS && seen.asked && !choose) await page.screenshot({ path: SHOTS + '/let-through-ban-ipv6.png' });
+    const before = posted.length;
+    await page.click('#ban-dialog-ok');
+    for (let i = 0; i < 50 && posted.length === before; i++) await new Promise(r => setTimeout(r, 100));
+    return { seen, form: posted[before] || new URLSearchParams() };
+  }
+  const v4 = await ban('name', '10.9.0.1', '');
+  ok(!v4.seen.asked, 'the dialog asks how wide a ban on an IPv4 address is');
+  ok(v4.form.get('ip') === '10.9.0.1' && v4.form.get('address_only') === '', `an IPv4 ban posts ${v4.form}`);
+  const wide = await ban('path', '2001:db8:9:1::5', '');
+  ok(wide.seen.asked && wide.seen.picked === 'ban-dialog-width-net64' && wide.seen.text.includes('2001:db8:9:1::/64') && wide.seen.fits,
+     `the dialog for an IPv6 address does not open on its /64, named: ${JSON.stringify(wide.seen)}`);
+  ok(wide.form.get('ip') === '2001:db8:9:1::5' && wide.form.get('address_only') === '', `the /64 posts ${wide.form}`);
+  const alone = await ban('path', '2001:db8:9:1::5', 'ban-dialog-width-address');
+  ok(alone.form.get('ip') === '2001:db8:9:1::5' && alone.form.get('address_only') === '1', `"this address only" posts ${alone.form}`);
+  page.off('request', intercept);
+  await page.setRequestInterception(false);
 
   // The ground that should be empty is the last block of a long page, and
   // nobody keeps that page open: the bell's row for it is the way in.  It

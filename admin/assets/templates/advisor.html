@@ -386,13 +386,15 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
                  gesture.  return_to brings the operator back here. */}}
             <form method="POST" action="{{ $.BasePath }}/admin/hunt/action" class="js-ban-form"
                   data-ip="{{ if eq .Type "ip" }}{{ .Target }}{{ end }}"
-                  data-ja4="{{ if eq .Type "ja4" }}{{ .Target }}{{ end }}">
+                  data-ja4="{{ if eq .Type "ja4" }}{{ .Target }}{{ end }}"
+                  data-net64="{{ if eq .Type "ip" }}{{ call $.BanNet64 .Target }}{{ end }}">
               <input type="hidden" name="op" value="ban">
               <input type="hidden" name="return_to" value="advisor">
               <input type="hidden" name="range" value="">
               <input type="hidden" name="ip" value="{{ if eq .Type "ip" }}{{ .Target }}{{ end }}">
               <input type="hidden" name="ja4" value="{{ if eq .Type "ja4" }}{{ .Target }}{{ else }}{{ .JA4 }}{{ end }}">
               <input type="hidden" name="scope" value="{{ .Scope }}">
+              <input type="hidden" name="address_only" value="">
               <input type="hidden" name="duration_sec" value="0">
               <input type="hidden" name="reason" value="advisor: {{ range $i, $s := .Signals }}{{ if $i }}, {{ end }}{{ $s.ID }}{{ end }}">
               <input type="hidden" name="share" value="">

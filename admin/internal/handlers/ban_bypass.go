@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -41,6 +42,20 @@ func (h *Handler) BanBypassMatch(ip string) bool {
 	m := banBypassM
 	banBypassMu.Unlock()
 	return m.Match(ip)
+}
+
+// banNet64 is the /64 a BAN button beside ip bans, and "" for an address that
+// is banned by itself: an IPv4 address, and an IPv6 one that is no single
+// visitor's -- a relay's exit, a CDN's, the proxy's side, whatever an
+// automatic ban keeps off (ban.Manager.AutoBanRefused).  The /64 of a relay's
+// exit is everybody the relay sends out in that town.  The pages tell the
+// dialog (data-net64), and AdminHuntAction reads the form by it.
+func (h *Handler) banNet64(ip string) string {
+	net64 := ban.Net64(ip)
+	if net64 == "" || h.BanMgr.AutoBanRefused(ip, "") != "" {
+		return ""
+	}
+	return net64
 }
 
 // BanSharedExit: the relay ip is a shared exit of -- iCloud Private Relay, a
