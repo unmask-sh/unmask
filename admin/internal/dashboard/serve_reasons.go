@@ -50,6 +50,19 @@ func ServeReasons(ctx context.Context, d *db.DB, site string, hosts []string, ho
 	return m, true
 }
 
+// ServedForReason is how many challenge and deny pages of the last `hours` the
+// hourly rollup counts under one reason: cheap, whatever the size of the event
+// table.  ok=false where the rollup holds no page of those hours at all, as it
+// does before its first pass and on the day an upgrade adds the kind.
+func ServedForReason(ctx context.Context, d *db.DB, reason string, hours int) (n int, ok bool) {
+	var all int
+	err := d.QueryRowContext(ctx, `
+        SELECT COALESCE(SUM(CASE WHEN bucket_key = ? THEN cnt ELSE 0 END), 0), COALESCE(SUM(cnt), 0)
+        FROM unmask_aggregate_hourly
+        WHERE bucket_kind = '`+hkServeReason+`' AND `+hourWindow(ctx, hours, "bucket_hour"), reason).Scan(&n, &all)
+	return n, err == nil && all > 0
+}
+
 // serveReasonsWarmupBudget: how long the scan may run while the rollup is
 // still filling (see ServeReasons).  A var for tests.
 var serveReasonsWarmupBudget = 2 * time.Second

@@ -12,11 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 )
 
-// communityHitStats: past-30d serve events that the shared feed sent to a
-// challenge (force_reason=community_bans), and across how many distinct IPs.
+// communityHitStats: past-30d requests that the shared feed stopped here, by a
+// challenge (force_reason=community_bans) or, where the feed's action is deny,
+// a refusal (community_deny), and across how many distinct IPs.
 type communityHitStats struct {
 	Count    int
 	UniqueIP int
@@ -137,15 +139,19 @@ func (c *communityHitsCache) refresh(compute func() (communityHitStats, error)) 
 }
 
 // communityBansHits30d runs the impact query: the serve events of the window
-// that the shared feed sent to a challenge.  A feed hit is recorded as
+// that the shared feed stopped.  A feed hit is recorded as
 // force_reason=community_bans (the HTML and the non-HTML challenge both name
-// it from the matcher); the feed is never copied into unmask_ban, so no event
-// carries it as a ban source.
+// it from the matcher), and as community_deny where the feed's action is deny;
+// the feed is never copied into unmask_ban, so no event carries it as a ban
+// source.
 func communityBansHits30d(ctx context.Context, d *db.DB) (communityHitStats, error) {
 	ctx, cancel := context.WithTimeout(ctx, communityHitsBudget)
 	defer cancel()
+	// The refused are in no index of their own, and most installs have none:
+	// the rollup tells, without a look at the events.  Where it cannot, look.
+	refused, ok := dashboard.ServedForReason(ctx, d, "community_deny", 30*24)
 	var s communityHitStats
-	err := d.QueryRowContext(ctx, communityHitsSQL(d)).Scan(&s.Count, &s.UniqueIP)
+	err := d.QueryRowContext(ctx, communityHitsSQL(d, refused > 0 || !ok)).Scan(&s.Count, &s.UniqueIP)
 	return s, err
 }
 
@@ -158,18 +164,28 @@ func communityBansHits30d(ctx context.Context, d *db.DB) (communityHitStats, err
 // parse on the overwhelming majority of rows, which never mention
 // community_bans (5.0s -> 0.8s measured), and json_extract stays as the
 // authoritative predicate so a stray substring match can't inflate the count.
-func communityHitsSQL(d *db.DB) string {
+//
+// refused: count those the feed refused too.  The index does not hold them,
+// so this is that scan everywhere.
+func communityHitsSQL(d *db.DB, refused bool) string {
 	const cols = `SELECT COUNT(*), COUNT(DISTINCT ip_address) FROM unmask_event`
+	reason, like := `= 'community_bans'`, `'%community_bans%'`
+	if refused {
+		reason, like = `IN ('community_bans', 'community_deny')`, `'%community_%'`
+	}
 	if d.Driver != db.DriverSQLite {
 		return cols + `
 		  WHERE phase = 'serve'
-		    AND payload_json LIKE '%community_bans%'
-		    AND JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.force_reason')) = 'community_bans'
+		    AND payload_json LIKE ` + like + `
+		    AND JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.force_reason')) ` + reason + `
 		    AND date_created >= DATE_SUB(NOW(), INTERVAL 30 DAY)`
 	}
-	hint := d.CardIndexHint(db.IdxEventCommunityBans)
+	hint := ""
+	if !refused {
+		hint = d.CardIndexHint(db.IdxEventCommunityBans)
+	}
 	prefilter := `
-		    AND payload_json LIKE '%community_bans%'`
+		    AND payload_json LIKE ` + like
 	if hint != "" {
 		// The index holds only the rows the predicate names; a LIKE on the
 		// payload would send each of them back to the table.
@@ -178,6 +194,6 @@ func communityHitsSQL(d *db.DB) string {
 	return cols + hint + `
 		  WHERE phase = 'serve'
 		    AND ` + db.PayloadReadable + prefilter + `
-		    AND json_extract(payload_json, '$.force_reason') = 'community_bans'
+		    AND json_extract(payload_json, '$.force_reason') ` + reason + `
 		    AND date_created >= datetime('now', '-30 days')`
 }

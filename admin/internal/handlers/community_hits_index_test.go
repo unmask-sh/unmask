@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -77,7 +78,16 @@ func TestCommunityHitsIndexAnswersAsTheTable(t *testing.T) {
 	add(8, "serve", `{"force_reason":`, 5)
 	want := communityHitStats{Count: 3, UniqueIP: 2}
 
-	q := communityHitsSQL(d)
+	// The rollup tells that the feed refused nobody, which is what sends the
+	// figure to the index: before its first pass the table is read.
+	rollup := func() {
+		t.Helper()
+		if err := dashboard.AggregateHourly(ctx, d, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rollup()
+	q := communityHitsSQL(d, false)
 	if !strings.Contains(q, " INDEXED BY "+db.IdxEventCommunityBans) {
 		t.Fatalf("with the index built the query is not pinned to it:\n%s", q)
 	}
@@ -95,13 +105,24 @@ func TestCommunityHitsIndexAnswersAsTheTable(t *testing.T) {
 		t.Errorf("with the index: got %+v, want %+v", got, want)
 	}
 
+	// Those the feed refused outright (its action set to deny) are stopped as
+	// well: the figure said 0 on an install where that is all it does.
+	add(9, "serve", `{"force_reason":"community_deny","deny":1,"deny_rule":"ip"}`, 15)
+	add(2, "serve", `{"force_reason":"community_deny","deny":1,"deny_rule":"ja4"}`, 16)
+	add(5, "serve", `{"force_reason":"asn_deny","orig_path":"/community_deny/"}`, 16)
+	rollup()
+	want = communityHitStats{Count: 5, UniqueIP: 3}
+	if got, err = communityBansHits30d(ctx, d); err != nil || got != want {
+		t.Errorf("with refusals: got %+v, %v; want %+v", got, err, want)
+	}
+
 	if _, err := d.ExecContext(ctx, `DROP INDEX `+db.IdxEventCommunityBans); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.RefreshIndexes(ctx); err != nil {
 		t.Fatal(err)
 	}
-	q = communityHitsSQL(d)
+	q = communityHitsSQL(d, false)
 	if strings.Contains(q, "INDEXED BY") {
 		t.Fatalf("without the index the query still pins one:\n%s", q)
 	}
