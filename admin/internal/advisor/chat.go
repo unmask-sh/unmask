@@ -223,9 +223,10 @@ type anthropicChat struct {
 
 // cacheMark is Anthropic's cache_control: the request's prefix up to a
 // marked block is cached for a few minutes and read back at a tenth of the
-// input rate.  Three marks a request: the system prompt and the tools (the
-// same every time), and the last message, so that each round of a question
-// reads the rounds before it from the cache instead of sending them again.
+// input rate or less.  Three marks a request: the system prompt and the
+// tools (the same every time), and the last message, so that each round of a
+// question reads the rounds before it from the cache instead of sending them
+// again.
 var cacheMark = map[string]any{"type": "ephemeral"}
 
 func (a *anthropicChat) begin(tools []aitools.Tool, history []ChatTurn, question string) {
@@ -528,17 +529,18 @@ func (o *openaiResponses) step(ctx context.Context) (turn, error) {
 		} `json:"error"`
 		Output []json.RawMessage `json:"output"`
 		Usage  struct {
-			Input   int `json:"input_tokens"` // the cached part included
+			Input   int `json:"input_tokens"` // the cached parts included
 			Output  int `json:"output_tokens"`
 			Details struct {
-				Cached int `json:"cached_tokens"`
+				Cached  int `json:"cached_tokens"`
+				Written int `json:"cache_write_tokens"` // billed from GPT-5.6 on
 			} `json:"input_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return turn{}, err
 	}
-	t := turn{usage: Usage{Input: resp.Usage.Input, Output: resp.Usage.Output, CacheRead: resp.Usage.Details.Cached}}
+	t := turn{usage: Usage{Input: resp.Usage.Input, Output: resp.Usage.Output, CacheRead: resp.Usage.Details.Cached, CacheWrite: resp.Usage.Details.Written}}
 	if resp.Error != nil && resp.Error.Message != "" {
 		return t, errors.New(resp.Error.Message)
 	}

@@ -30,6 +30,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // --- provider stub: answers after 3s so the spinner state is observable --
   let calls = 0, streamed = 0;
   const stub = http.createServer((req, res) => {
+    // The daemon also asks for the model list by itself; it is no question.
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     calls++;
     let body = '';
     req.on('data', c => { body += c; });

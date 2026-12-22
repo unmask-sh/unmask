@@ -1,6 +1,11 @@
 package advisor
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,7 +27,8 @@ func TestEffortDefault(t *testing.T) {
 		{"gpt-5.1", "none", true, true},
 		{"gpt-5-mini-2025-08-07", "medium", true, true},
 		{"gpt-5-pro", "high", true, true},
-		{"gpt-5.1-codex", "", true, false}, // a variant is not its base
+		{"gpt-5.1-codex", "", true, false},    // a variant is not its base
+		{"claude-opus-5-77", "", true, false}, // nor is a newer version
 		{"gpt-4o-mini", "", false, true},
 		{"llama3.2", "", true, false},
 		{"", "", true, false},
@@ -117,7 +123,7 @@ func TestSortModels(t *testing.T) {
 
 // max_tokens leaves room for the thinking by effort: the picked one, else
 // the model's own default.  A model that takes no effort, or an unknown
-// one at its own default, keeps the reply's size.
+// one at its own default, keeps the reply's size -- a Claude model aside.
 func TestMaxTokensFor(t *testing.T) {
 	for _, tc := range []struct {
 		model, effort string
@@ -133,6 +139,12 @@ func TestMaxTokensFor(t *testing.T) {
 		{"claude-3-5-haiku-20241022", "", 8192},
 		{"some-local-model", "", 8192},
 		{"some-local-model", "max", 64000},
+		// A Claude model newer than the catalog thinks by default like the
+		// ones before it: the reply's size alone was the thinking's too.
+		{"claude-opus-77", "", 32000},
+		{"claude-opus-77-20300101", "", 32000},
+		{"claude-opus-77", "low", 16000},
+		{"claude-opus-77", "max", 64000},
 	} {
 		if got := maxTokensFor(tc.model, tc.effort, 8192); got != tc.want {
 			t.Errorf("%s %q: %d, want %d", tc.model, tc.effort, got, tc.want)
@@ -152,6 +164,49 @@ func TestMaxTokensFor(t *testing.T) {
 	} {
 		if got := ThinksLong(tc.model, tc.effort); got != tc.want {
 			t.Errorf("ThinksLong(%s, %q) = %v", tc.model, tc.effort, got)
+		}
+	}
+}
+
+// OpenAI's own list carries everything the key can use: the pickers offer
+// what can answer a question, a kind of model nobody named here included.  A
+// compatible server's list is offered as it is.
+func TestOpenAIListLeavesOutWhatCannotAnswer(t *testing.T) {
+	answers := []string{"gpt-6.2-sol", "gpt-6.2-sol-2026-11-03", "gpt-4o-mini", "o3-deep-research", "chatgpt-4o-latest", "gpt-5.3-codex", "ft:gpt-4o-mini:acme::x1", "newkind-1"}
+	others := []string{"text-embedding-3-small", "whisper-1", "tts-1-hd", "dall-e-3", "gpt-image-2", "gpt-realtime", "gpt-live-1.2", "gpt-audio-mini",
+		"gpt-4o-mini-transcribe", "gpt-4o-search-preview", "omni-moderation-latest", "gpt-3.5-turbo-instruct", "davinci-002", "sora-2"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type m struct {
+			ID string `json:"id"`
+		}
+		var data []m
+		for _, id := range slices.Concat(others, answers) {
+			data = append(data, m{id})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer srv.Close()
+	old := openaiUsesResponses
+	t.Cleanup(func() { openaiUsesResponses = old })
+	cfg := settings.AIAdvisorConfig{Provider: "openai", Endpoint: srv.URL, APIKey: "k"}
+	for _, own := range []bool{true, false} {
+		openaiUsesResponses = func(string) bool { return own }
+		ms, err := ListModels(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range ms {
+			got = append(got, m.ID)
+		}
+		want := slices.Clone(answers)
+		if !own {
+			want = slices.Concat(answers, others)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("OpenAI's own %v:\n got %v\nwant %v", own, got, want)
 		}
 	}
 }

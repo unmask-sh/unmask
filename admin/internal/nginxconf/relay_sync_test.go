@@ -99,7 +99,7 @@ func TestRelayPull(t *testing.T) {
 		t.Errorf("the list kept on disk: %v", err)
 	}
 	// Unchanged on the hub: 304, nothing re-rendered.
-	if got, err := s.pullRelay(context.Background()); got || err != nil {
+	if got, err := s.pullSibling(context.Background(), relayList); got || err != nil {
 		t.Errorf("a conditional re-pull: installed %v, err %v", got, err)
 	}
 
@@ -107,7 +107,7 @@ func TestRelayPull(t *testing.T) {
 	own := httptest.NewServer(http.NotFoundHandler())
 	defer own.Close()
 	s2 := &Sync{Dir: t.TempDir(), HubURL: own.URL + "/x/bypass-iprange-all.json", PullRelay: true}
-	if got, err := s2.pullRelay(context.Background()); got || err == nil || !strings.Contains(err.Error(), "not on this hub") {
+	if got, err := s2.pullSibling(context.Background(), relayList); got || err == nil || !strings.Contains(err.Error(), "not on this hub") {
 		t.Errorf("own hub without the list: installed %v, err %v", got, err)
 	}
 	if relay.Current() == nil {

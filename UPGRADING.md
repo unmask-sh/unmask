@@ -53,6 +53,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
+| **0.1.64** | -- | -- | -- | -- |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
@@ -69,6 +70,15 @@ render.
 | **0.1.50** | Reload | -- | -- | -- |
 
 ## Details
+
+### 0.1.64
+
+- **The AI advisor keeps its lists current by itself.**  While it is on, the
+  daemon fetches the provider's model list once a day, with your API key
+  (listing models costs nothing), and -- unless the provider is Ollama --
+  unmask.sh's list of model prices and default efforts.  `sync_disabled`
+  stops the second, as it does the crawler ranges.  With the advisor off,
+  neither is requested.
 
 ### 0.1.63
 

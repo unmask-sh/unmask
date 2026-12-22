@@ -2,9 +2,9 @@
 // live list fetched from the provider the operator saved.
 //
 // The presets keep the picker usable before a key is saved and when the
-// provider cannot be reached; the live list is what keeps it honest, since
-// models appear faster than any bundled table.  Either way a custom ID can be
-// typed in -- the list is a convenience, never a gate.
+// provider cannot be reached; the live list says what this key can use.
+// Either way a custom ID can be typed in -- the list is a convenience, never
+// a gate.
 package advisor
 
 import (
@@ -13,13 +13,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/aicatalog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
-	"regexp"
-	"strconv"
 )
 
 // ModelInfo is one entry the settings tab offers.
@@ -28,32 +30,34 @@ type ModelInfo struct {
 	Label string `json:"label"`
 }
 
-// ModelPresets is the starting list per provider.  Anthropic IDs are the
-// current family (cached 2026-06); the others are the well-known names and
-// rely on the live fetch for the rest.
-var ModelPresets = map[string][]ModelInfo{
-	"anthropic": {
-		{ID: "claude-opus-5", Label: "Claude Opus 5"},
-		{ID: "claude-sonnet-5", Label: "Claude Sonnet 5"},
-		{ID: "claude-fable-5-1", Label: "Claude Fable 5.1"},
-		{ID: "claude-opus-4-8", Label: "Claude Opus 4.8"},
-		{ID: "claude-opus-4-7", Label: "Claude Opus 4.7"},
-		{ID: "claude-opus-4-6", Label: "Claude Opus 4.6"},
-		{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6"},
-		{ID: "claude-haiku-4-5", Label: "Claude Haiku 4.5"},
-	},
-	"openai": {
-		{ID: "gpt-4o", Label: "gpt-4o"},
-		{ID: "gpt-4o-mini", Label: "gpt-4o-mini"},
-		{ID: "gpt-4.1", Label: "gpt-4.1"},
-		{ID: "gpt-4.1-mini", Label: "gpt-4.1-mini"},
-	},
-	"ollama": {
-		{ID: "llama3.1", Label: "llama3.1"},
-		{ID: "qwen2.5", Label: "qwen2.5"},
-		{ID: "mistral", Label: "mistral"},
-		{ID: "gemma2", Label: "gemma2"},
-	},
+// ollamaPresets: the well-known local models.  What an ollama server really
+// has is in its own list.
+var ollamaPresets = []ModelInfo{
+	{ID: "llama3.1", Label: "llama3.1"},
+	{ID: "qwen2.5", Label: "qwen2.5"},
+	{ID: "mistral", Label: "mistral"},
+	{ID: "gemma2", Label: "gemma2"},
+}
+
+// ModelPresets is the starting list per provider, in the pickers' order: what
+// Anthropic and OpenAI offer by their price pages (aicatalog), and the
+// well-known names for ollama.
+func ModelPresets() map[string][]ModelInfo {
+	out := map[string][]ModelInfo{"ollama": slices.Clone(ollamaPresets)}
+	for _, p := range []string{"anthropic", "openai"} {
+		for _, id := range aicatalog.Active().Offered(p) {
+			m, _ := aicatalog.Lookup(id)
+			label := m.Name
+			if label == "" {
+				label = id
+			}
+			out[p] = append(out[p], ModelInfo{ID: id, Label: label})
+		}
+	}
+	for _, ms := range out {
+		SortModels(ms)
+	}
+	return out
 }
 
 // ListModels asks the SAVED provider for its model list.  It deliberately
@@ -81,12 +85,6 @@ func ListModels(ctx context.Context, cfg settings.AIAdvisorConfig) ([]ModelInfo,
 // model -- put the later ID first.
 func SortModels(ms []ModelInfo) {
 	sort.SliceStable(ms, func(i, j int) bool { return modelBefore(ms[i], ms[j]) })
-}
-
-func init() {
-	for _, ms := range ModelPresets {
-		SortModels(ms)
-	}
 }
 
 // modelRun is a run of a model's name: text, or a version (4.5 -> [4 5]).
@@ -170,6 +168,11 @@ func modelBefore(a, b ModelInfo) bool {
 	return strings.ToLower(a.ID) > strings.ToLower(b.ID)
 }
 
+// notChatRE: the models of OpenAI's list that cannot answer a question --
+// speech, images, video, embeddings, moderation, completions only.  A new
+// kind this does not name is offered, which is the smaller mistake.
+var notChatRE = regexp.MustCompile(`(?:^|-)(?:audio|babbage|dall|davinci|embedding|image|instruct|live|moderation|realtime|search|sora|transcribe|translate|tts|whisper)(?:-|$)`)
+
 func listModels(ctx context.Context, cfg settings.AIAdvisorConfig) ([]ModelInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -218,11 +221,16 @@ func listModels(ctx context.Context, cfg settings.AIAdvisorConfig) ([]ModelInfo,
 		if err := json.Unmarshal(raw, &resp); err != nil {
 			return nil, err
 		}
+		// OpenAI lists everything the key can use; a compatible server lists
+		// what it serves.
+		own := openaiUsesResponses(endpointOr(cfg, openaiDefaultEndpoint))
 		out := make([]ModelInfo, 0, len(resp.Data))
 		for _, m := range resp.Data {
+			if own && notChatRE.MatchString(m.ID) {
+				continue
+			}
 			out = append(out, ModelInfo{ID: m.ID, Label: m.ID})
 		}
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 		return out, nil
 	case "ollama":
 		raw, err := getJSON(ctx, endpointOr(cfg, "http://127.0.0.1:11434")+"/api/tags", nil)

@@ -24,6 +24,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const seen = [];
   const held = []; // the requests of questions to be stopped, as they close
   const stub = http.createServer((req, res) => {
+    // The daemon also asks for the model list by itself; it is no question.
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {

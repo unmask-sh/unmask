@@ -158,11 +158,12 @@ verify-reproducible: build-admin
 	if [ "$$a" != "$$b" ]; then echo "!!! $(ADMIN_BIN) is not reproducible: the two builds differ" >&2; exit 1; fi; \
 	echo ">>> reproducible: $(ADMIN_BIN) ($$a)"
 
-## update-iprange-embed - refresh embedded search-bot bypass-IP ranges from the hub (run + commit before release)
+## update-iprange-embed - refresh the data built into the binary from the hub: search-bot IP ranges, AI model prices (run + commit before release)
 .PHONY: update-iprange-embed
 update-iprange-embed:
 	cd admin && GOTOOLCHAIN=auto go run ./cmd/unmask update-iprange -out assets/iprange
-	@echo ">>> review the diff, then commit admin/assets/iprange/*.json before 'make release'"
+	cd admin && GOTOOLCHAIN=auto go run ./internal/aicatalog/gen.go
+	@echo ">>> review the diff, then commit admin/assets/iprange/*.json and admin/internal/aicatalog/snapshot.json before 'make release'"
 
 ## build-module  - nginx dynamic module .so (downloads nginx source as needed)
 # Note: must build with the same nginx version + same openssl ABI as the

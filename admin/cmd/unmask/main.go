@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/aicatalog"
 	"github.com/unmask-sh/unmask/admin/internal/autoban"
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/banfile"
@@ -698,6 +699,11 @@ func cmdServe(args []string) error {
 	if err := cdn.LoadDir(nginxconf.SyncDefaultDir); err != nil {
 		log.Printf("cdn list: %v", err)
 	}
+	// The AI providers' prices and default efforts (aicatalog package): the
+	// copy the sync keeps, over the catalog built into the binary.
+	if err := aicatalog.LoadDir(nginxconf.SyncDefaultDir); err != nil {
+		log.Printf("ai catalog: %v", err)
+	}
 	// The crawler ranges the IP-range sync pulled and the browser baselines
 	// the browser-majors sync keeps: their loops load them when they start
 	// (below), after the render at start, which needs them first.  Loaded
@@ -994,6 +1000,7 @@ func cmdServe(args []string) error {
 	}
 	ipSync.PullRelay = true
 	ipSync.PullCDN = true
+	ipSync.PullAICatalog = h.WantsAICatalog
 	h.IPRangeSync = ipSync
 	workers.Go("iprange-sync", ipSync.Start)
 
@@ -1011,6 +1018,9 @@ func cmdServe(args []string) error {
 	bmSync.Disabled = syncOff
 	h.BrowserSync = bmSync
 	workers.Go("browser-majors-sync", bmSync.Start)
+
+	// The AI provider's own model list, for the pickers (off with the advisor).
+	workers.Go("ai-model-list", h.RunModelList)
 
 	mux := buildRouter(s, h)
 

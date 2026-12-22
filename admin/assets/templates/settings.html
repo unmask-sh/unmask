@@ -7906,6 +7906,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       <input id="ai_model" type="text" name="ai_model" aria-label="{{ t .Lang "settings.ai_advisor.model_label" }}" value="{{ $ai.Model }}" placeholder="{{ $ai.ResolvedModel }}" autocomplete="off" spellcheck="false"
              style="margin-top:.4rem;padding:.4rem .55rem;border:1px solid #cbd5e1;border-radius:.25rem;min-width:22rem;font-family:ui-monospace,Menlo,monospace">
       <div class="note" style="margin-top:.3rem">{{ t .Lang "settings.ai_advisor.model_desc2" }}</div>
+      <div class="note" style="margin-top:.3rem" id="ai_catalog">{{ t .Lang "settings.ai_advisor.catalog" }}{{ with $.AICatalog }} ({{ if .Snapshot }}{{ t $.Lang "settings.ai_advisor.catalog_builtin" }}{{ else }}{{ t $.Lang "settings.ai_advisor.catalog_hub" }}{{ end }} <time class="js-datetime js-datetime-notz" data-ts="{{ .GeneratedAt.Unix }}"></time>){{ end }}</div>
     </div>
     {{/* every provider's presets and default, so the picker can follow the
          provider select without a round trip */}}

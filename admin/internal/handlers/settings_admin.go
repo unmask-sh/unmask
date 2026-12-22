@@ -40,6 +40,7 @@ import (
 
 	"github.com/oschwald/maxminddb-golang"
 	"github.com/unmask-sh/unmask/admin/internal/advisor"
+	"github.com/unmask-sh/unmask/admin/internal/aicatalog"
 	"github.com/unmask-sh/unmask/admin/internal/cdn"
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/crawlerverify"
@@ -821,7 +822,9 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"Error":             readFlash(w, r, h.cfg().Server.BasePath, "err"),
 		"Cur":               cur,
 		"AIAdvisor":         maskedAIAdvisor(h.snapshotSettings().AIAdvisor),
-		"AIModelPresets":    advisor.ModelPresets,
+		"AIModelPresets":    advisor.ModelPresets(),
+		// Where the prices and default efforts come from, and as of when.
+		"AICatalog": aicatalog.Active(),
 		// The list fetched last time, when it is the saved provider's: the
 		// picker opens on it instead of the presets.
 		"AIModelCache": h.loadModelCache(),

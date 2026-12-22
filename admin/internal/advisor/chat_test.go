@@ -176,17 +176,17 @@ func TestChatToolLoopOpenAIResponses(t *testing.T) {
 			io.WriteString(w, `{"status":"completed","output":[
 			  {"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"gAAAA"},
 			  {"type":"function_call","id":"fc_1","call_id":"call_1","name":"bans","arguments":"{\"limit\":2}","status":"completed"}],
-			  "usage":{"input_tokens":3,"output_tokens":4}}`)
+			  "usage":{"input_tokens":3,"output_tokens":4,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":2}}}`)
 			return
 		}
 		io.WriteString(w, `{"status":"completed","output":[
 		  {"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done.","annotations":[]}]}],
-		  "usage":{"input_tokens":5,"output_tokens":6}}`)
+		  "usage":{"input_tokens":5,"output_tokens":6,"input_tokens_details":{"cached_tokens":2,"cache_write_tokens":1}}}`)
 	}))
 	defer srv.Close()
 	cfg := settings.AIAdvisorConfig{Enabled: true, Provider: "openai", Endpoint: srv.URL, APIKey: "k", Model: "gpt-6.1-sol", Effort: "low"}
 	res, err := Chat(context.Background(), cfg, &stubTools{}, []ChatTurn{{Question: "earlier?", Answer: "Earlier."}}, "q", "en")
-	if err != nil || res.Answer != "Done." || res.Usage.Input != 8 || res.Usage.Output != 10 || len(res.Tools) != 1 || res.Tools[0].Args["limit"] != float64(2) {
+	if err != nil || res.Answer != "Done." || res.Usage != (Usage{Input: 8, Output: 10, CacheRead: 2, CacheWrite: 3}) || len(res.Tools) != 1 || res.Tools[0].Args["limit"] != float64(2) {
 		t.Fatalf("err=%v res=%+v", err, res)
 	}
 	first := reqs[0]

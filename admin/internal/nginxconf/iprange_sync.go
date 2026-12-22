@@ -139,6 +139,11 @@ type Sync struct {
 	// list in use -- the hub's last, or the one built into the binary --
 	// stays.
 	PullCDN bool
+	// PullAICatalog: asked on every PullOnce; true pulls the AI providers'
+	// prices and default efforts (aicatalog package) too, the way PullCDN
+	// does.  Only the AI advisor reads them, so an install that has it off
+	// makes no request for them.  Nil = never.
+	PullAICatalog func() bool
 
 	// RenderFunc: called after a successful pull writes at least one file,
 	// with what was written ("relay" for the relay egress list, "sources:<n>"
@@ -340,7 +345,7 @@ func (s *Sync) scheduledPull(ctx context.Context) (bool, error) {
 func (s *Sync) PullOnce(ctx context.Context) error {
 	err := s.pullAggregate(ctx)
 	if s.PullRelay {
-		installed, rerr := s.pullRelay(ctx)
+		installed, rerr := s.pullSibling(ctx, relayList)
 		switch {
 		case rerr != nil:
 			s.logf("relay list: %v", rerr)
@@ -353,7 +358,7 @@ func (s *Sync) PullOnce(ctx context.Context) error {
 	if s.PullCDN {
 		// The CloudFront preset and the real_ip ranges read the list, so a
 		// new one is rendered like the relay list's.
-		installed, cerr := s.pullCDN(ctx)
+		installed, cerr := s.pullSibling(ctx, cdnList)
 		switch {
 		case cerr != nil:
 			s.logf("cdn list: %v", cerr)
@@ -361,6 +366,12 @@ func (s *Sync) PullOnce(ctx context.Context) error {
 			if ferr := s.RenderFunc("cdn"); ferr != nil {
 				s.logf("cdn list: render after pull failed: %v", ferr)
 			}
+		}
+	}
+	if s.PullAICatalog != nil && s.PullAICatalog() {
+		// Nothing nginx reads: no render.
+		if _, aerr := s.pullSibling(ctx, aiCatalog); aerr != nil {
+			s.logf("ai catalog: %v", aerr)
 		}
 	}
 	return err
