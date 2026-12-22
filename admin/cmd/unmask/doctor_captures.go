@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 )
 
 // Numbered captures under protect.inc.
@@ -30,131 +32,6 @@ import (
 // rate-limit keys.  The $N of a rewrite and of an `if` with a regex
 // condition read their own captures and are left out.
 
-// confNode: one statement of an nginx configuration, with its block.
-type confNode struct {
-	words    []string
-	line     int
-	children []confNode
-	block    bool
-}
-
-// confToken: a word or one of `{` `}` `;`, with the line it starts on.
-type confToken struct {
-	text  string
-	punct bool
-	line  int
-}
-
-// tokenizeConf splits nginx configuration text into tokens the way nginx
-// reads it: `#` starts a comment outside quotes, quotes keep a word whole,
-// and `${name}` inside a word does not open a block.
-func tokenizeConf(src string) []confToken {
-	var out []confToken
-	line := 1
-	i := 0
-	for i < len(src) {
-		c := src[i]
-		switch c {
-		case '\n':
-			line++
-			i++
-		case ' ', '\t', '\r':
-			i++
-		case '#':
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-		case '{', '}', ';':
-			out = append(out, confToken{text: string(c), punct: true, line: line})
-			i++
-		case '"', '\'':
-			start, q := line, c
-			var b strings.Builder
-			i++
-			for i < len(src) && src[i] != q {
-				if src[i] == '\\' && i+1 < len(src) {
-					b.WriteByte(src[i])
-					i++
-				}
-				if src[i] == '\n' {
-					line++
-				}
-				b.WriteByte(src[i])
-				i++
-			}
-			i++ // the closing quote
-			out = append(out, confToken{text: b.String(), line: start})
-		default:
-			var b strings.Builder
-			for i < len(src) {
-				c := src[i]
-				if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';' || c == '}' {
-					break
-				}
-				if c == '{' {
-					// `${name}` is part of the word; any other `{` opens a block.
-					if i == 0 || src[i-1] != '$' {
-						break
-					}
-					for i < len(src) && src[i] != '}' {
-						b.WriteByte(src[i])
-						i++
-					}
-				}
-				if c == '\\' && i+1 < len(src) {
-					b.WriteByte(c)
-					i++
-				}
-				b.WriteByte(src[i])
-				i++
-			}
-			out = append(out, confToken{text: b.String(), line: line})
-		}
-	}
-	return out
-}
-
-// parseConf builds the statement tree of one file.  An unbalanced file
-// (nginx would refuse it) yields what was read up to the imbalance.
-func parseConf(toks []confToken) []confNode {
-	pos := 0
-	var parse func() []confNode
-	parse = func() []confNode {
-		var nodes []confNode
-		var cur confNode
-		for pos < len(toks) {
-			t := toks[pos]
-			pos++
-			if !t.punct {
-				if len(cur.words) == 0 {
-					cur.line = t.line
-				}
-				cur.words = append(cur.words, t.text)
-				continue
-			}
-			switch t.text {
-			case ";":
-				if len(cur.words) > 0 {
-					nodes = append(nodes, cur)
-				}
-				cur = confNode{}
-			case "{":
-				if len(cur.words) == 0 {
-					cur.line = t.line
-				}
-				cur.block = true
-				cur.children = parse()
-				nodes = append(nodes, cur)
-				cur = confNode{}
-			case "}":
-				return nodes
-			}
-		}
-		return nodes
-	}
-	return parse()
-}
-
 // dumpFiles splits an `nginx -T` dump into its files: each starts with a
 // "# configuration file <path>:" line.
 func dumpFiles(dump string) (names, bodies []string) {
@@ -179,17 +56,17 @@ func dumpFiles(dump string) (names, bodies []string) {
 	return names, bodies
 }
 
-func isProtectInclude(n confNode) bool {
-	return !n.block && len(n.words) >= 2 && n.words[0] == "include" && strings.Contains(n.words[1], "protect.inc")
+func isProtectInclude(n nginxconf.ConfNode) bool {
+	return !n.Block && len(n.Words) >= 2 && n.Words[0] == "include" && strings.Contains(n.Words[1], "protect.inc")
 }
 
 // includesProtect: n's block includes protect.inc, nested locations aside.
-func includesProtect(children []confNode) bool {
+func includesProtect(children []nginxconf.ConfNode) bool {
 	for _, c := range children {
 		if isProtectInclude(c) {
 			return true
 		}
-		if c.block && (len(c.words) == 0 || c.words[0] != "location") && includesProtect(c.children) {
+		if c.Block && (len(c.Words) == 0 || c.Words[0] != "location") && includesProtect(c.Children) {
 			return true
 		}
 	}
@@ -254,39 +131,39 @@ var rewritePhase = map[string]bool{"return": true, "set": true, "break": true}
 // capturesAtRisk) -- not a rewrite's own, not one inside an `if` whose
 // condition is a regex, not a nested location's.  gateHere: protect.inc is
 // included in this location.
-func readsNumbered(children []confNode, gateHere bool) (string, bool) {
+func readsNumbered(children []nginxconf.ConfNode, gateHere bool) (string, bool) {
 	passed := false // the include of protect.inc, in the rewrite phase's order
-	var scan func(nodes []confNode) (string, bool)
-	scan = func(nodes []confNode) (string, bool) {
+	var scan func(nodes []nginxconf.ConfNode) (string, bool)
+	scan = func(nodes []nginxconf.ConfNode) (string, bool) {
 		for _, c := range nodes {
-			if len(c.words) == 0 {
+			if len(c.Words) == 0 {
 				continue
 			}
 			if isProtectInclude(c) {
 				passed = true
 				continue
 			}
-			switch c.words[0] {
+			switch c.Words[0] {
 			case "location", "rewrite":
 				continue
 			case "if":
-				cond := strings.Join(c.words[1:], " ")
+				cond := strings.Join(c.Words[1:], " ")
 				if strings.Contains(cond, " ~") || strings.Contains(cond, "~ ") || strings.Contains(cond, "!~") {
 					continue
 				}
 			}
-			if c.block {
-				if d, ok := scan(c.children); ok {
+			if c.Block {
+				if d, ok := scan(c.Children); ok {
 					return d, true
 				}
 				continue
 			}
-			if rewritePhase[c.words[0]] && !(gateHere && passed) {
+			if rewritePhase[c.Words[0]] && !(gateHere && passed) {
 				continue
 			}
-			for _, w := range c.words[1:] {
+			for _, w := range c.Words[1:] {
 				if numberedCaptureRef.MatchString(w) {
-					return c.words[0], true
+					return c.Words[0], true
 				}
 			}
 		}
@@ -298,54 +175,54 @@ func readsNumbered(children []confNode, gateHere bool) (string, bool) {
 // capturesAtRisk: see the comment at the top of the file.
 func capturesAtRisk(dump string) []string {
 	names, bodies := dumpFiles(dump)
-	trees := make([][]confNode, len(bodies))
+	trees := make([][]nginxconf.ConfNode, len(bodies))
 	serverScope := false
-	var walkServers func(nodes []confNode)
-	walkServers = func(nodes []confNode) {
+	var walkServers func(nodes []nginxconf.ConfNode)
+	walkServers = func(nodes []nginxconf.ConfNode) {
 		for _, n := range nodes {
-			if n.block && len(n.words) > 0 && n.words[0] == "server" {
-				for _, c := range n.children {
+			if n.Block && len(n.Words) > 0 && n.Words[0] == "server" {
+				for _, c := range n.Children {
 					if isProtectInclude(c) {
 						serverScope = true
 					}
 				}
 			}
-			if n.block {
-				walkServers(n.children)
+			if n.Block {
+				walkServers(n.Children)
 			}
 		}
 	}
 	for i, b := range bodies {
-		trees[i] = parseConf(tokenizeConf(b))
+		trees[i] = nginxconf.ParseConf(b)
 		walkServers(trees[i])
 	}
 	var out []string
-	var walk func(file string, nodes []confNode, protected, inServer bool)
-	walk = func(file string, nodes []confNode, protected, inServer bool) {
+	var walk func(file string, nodes []nginxconf.ConfNode, protected, inServer bool)
+	walk = func(file string, nodes []nginxconf.ConfNode, protected, inServer bool) {
 		for _, n := range nodes {
-			if !n.block || len(n.words) == 0 {
+			if !n.Block || len(n.Words) == 0 {
 				continue
 			}
-			switch n.words[0] {
+			switch n.Words[0] {
 			case "server":
 				p := false
-				for _, c := range n.children {
+				for _, c := range n.Children {
 					if isProtectInclude(c) {
 						p = true
 					}
 				}
-				walk(file, n.children, p, true)
+				walk(file, n.Children, p, true)
 			case "location":
-				gateHere := includesProtect(n.children)
+				gateHere := includesProtect(n.Children)
 				p := protected || gateHere || (!inServer && serverScope)
-				if re, ok := locationRegex(n.words); ok && p && numberedGroups(re) {
-					if d, ok := readsNumbered(n.children, gateHere); ok {
-						out = append(out, fmt.Sprintf("%s:%d `location %s` (%s reads $1..$9)", file, n.line, strings.Join(n.words[1:], " "), d))
+				if re, ok := locationRegex(n.Words); ok && p && numberedGroups(re) {
+					if d, ok := readsNumbered(n.Children, gateHere); ok {
+						out = append(out, fmt.Sprintf("%s:%d `location %s` (%s reads $1..$9)", file, n.Line, strings.Join(n.Words[1:], " "), d))
 					}
 				}
-				walk(file, n.children, p, inServer)
+				walk(file, n.Children, p, inServer)
 			default:
-				walk(file, n.children, protected, inServer)
+				walk(file, n.Children, protected, inServer)
 			}
 		}
 	}

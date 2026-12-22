@@ -40,19 +40,19 @@ import (
 // confFiles is the configuration of an `nginx -T` dump, file by file.
 type confFiles struct {
 	names []string // nginx.conf first
-	trees map[string][]confNode
+	trees map[string][]nginxconf.ConfNode
 }
 
 // placedNode: a statement and the file it is written in.
 type placedNode struct {
-	confNode
+	nginxconf.ConfNode
 	file string
 }
 
 // siteLocation: a location of the site, with what uncoveredLocations asks.
 type siteLocation struct {
 	placedNode
-	own     []confNode
+	own     []nginxconf.ConfNode
 	covered bool // includes protect.inc
 	inside  bool // is written in one that does
 	whole   bool // every file it includes is in the dump
@@ -66,14 +66,14 @@ var unmaskLocation = regexp.MustCompile(`^(/_?unmask/|@unmask_)`)
 var pageParts = regexp.MustCompile(`(?i)\b(css|js|png|jpe?\??g|gif|svg|ico|woff2?)\b`)
 
 func readConfFiles(dump string) confFiles {
-	f := confFiles{trees: map[string][]confNode{}}
+	f := confFiles{trees: map[string][]nginxconf.ConfNode{}}
 	names, bodies := dumpFiles(dump)
 	for i, name := range names {
 		if name == "" {
 			continue // what stands before the first file
 		}
 		f.names = append(f.names, name)
-		f.trees[name] = parseConf(tokenizeConf(bodies[i]))
+		f.trees[name] = nginxconf.ParseConf(bodies[i])
 	}
 	return f
 }
@@ -97,25 +97,25 @@ func (f confFiles) included(arg string) (names []string, known bool) {
 // itself, inner the locations written in it (the servers, for a whole
 // configuration), each to be read by itself.  whole is false when a file it
 // includes is not in the dump.  chain: the files being read, innermost last.
-func (f confFiles) block(nodes []confNode, chain ...string) (own []confNode, inner []placedNode, whole bool) {
+func (f confFiles) block(nodes []nginxconf.ConfNode, chain ...string) (own []nginxconf.ConfNode, inner []placedNode, whole bool) {
 	whole = true
-	read := func(nodes []confNode, chain ...string) {
+	read := func(nodes []nginxconf.ConfNode, chain ...string) {
 		o, i, w := f.block(nodes, chain...)
 		own, inner, whole = append(own, o...), append(inner, i...), whole && w
 	}
 	for _, n := range nodes {
 		switch {
-		case len(n.words) == 0:
-		case n.block && (n.words[0] == "location" || n.words[0] == "server"):
+		case len(n.Words) == 0:
+		case n.Block && (n.Words[0] == "location" || n.Words[0] == "server"):
 			inner = append(inner, placedNode{n, chain[len(chain)-1]})
-		case n.block && n.words[0] == "limit_except":
+		case n.Block && n.Words[0] == "limit_except":
 			// Its `deny all` is for the methods it does not name.
-		case n.block:
-			read(n.children, chain...)
-		case n.words[0] != "include" || len(n.words) != 2 || isProtectInclude(n):
+		case n.Block:
+			read(n.Children, chain...)
+		case n.Words[0] != "include" || len(n.Words) != 2 || isProtectInclude(n):
 			own = append(own, n)
 		default:
-			names, known := f.included(n.words[1])
+			names, known := f.included(n.Words[1])
 			whole = whole && known
 			for _, name := range names {
 				if !slices.Contains(chain, name) { // a loop, which nginx refuses
@@ -132,10 +132,10 @@ func (f confFiles) block(nodes []confNode, chain ...string) (own []confNode, inn
 func (f confFiles) locations(inner []placedNode, in siteLocation) []siteLocation {
 	var out []siteLocation
 	for _, n := range inner {
-		if unmaskLocation.MatchString(locationPath(n.words)) {
+		if unmaskLocation.MatchString(locationPath(n.Words)) {
 			continue
 		}
-		own, nested, whole := f.block(n.children, n.file)
+		own, nested, whole := f.block(n.Children, n.file)
 		l := siteLocation{
 			placedNode: n,
 			own:        own,
@@ -150,9 +150,9 @@ func (f confFiles) locations(inner []placedNode, in siteLocation) []siteLocation
 }
 
 // says: one of the statements starts with these words.
-func says(own []confNode, words ...string) bool {
-	return slices.ContainsFunc(own, func(n confNode) bool {
-		return len(n.words) >= len(words) && slices.Equal(n.words[:len(words)], words)
+func says(own []nginxconf.ConfNode, words ...string) bool {
+	return slices.ContainsFunc(own, func(n nginxconf.ConfNode) bool {
+		return len(n.Words) >= len(words) && slices.Equal(n.Words[:len(words)], words)
 	})
 }
 
@@ -166,10 +166,10 @@ func locationPath(words []string) string {
 }
 
 // passDirective: the *_pass directive a block hands its requests on with.
-func passDirective(own []confNode) string {
+func passDirective(own []nginxconf.ConfNode) string {
 	for _, n := range own {
-		if strings.HasSuffix(n.words[0], "_pass") {
-			return n.words[0]
+		if strings.HasSuffix(n.Words[0], "_pass") {
+			return n.Words[0]
 		}
 	}
 	return ""
@@ -182,19 +182,19 @@ func (l siteLocation) answers(locs []siteLocation) string {
 	if d := passDirective(l.own); d != "" {
 		return d
 	}
-	re, _ := locationRegex(l.words)
+	re, _ := locationRegex(l.Words)
 	files := l.inside && !pageParts.MatchString(re) && !says(l.own, "return") && !says(l.own, "rewrite")
 	for _, n := range l.own {
-		if n.words[0] != "try_files" && n.words[0] != "error_page" {
+		if n.Words[0] != "try_files" && n.Words[0] != "error_page" {
 			continue
 		}
-		to := n.words[len(n.words)-1]
+		to := n.Words[len(n.Words)-1]
 		if strings.HasPrefix(to, "@") && slices.ContainsFunc(locs, func(t siteLocation) bool {
-			return locationPath(t.words) == to && !t.covered && t.whole && passDirective(t.own) != ""
+			return locationPath(t.Words) == to && !t.covered && t.whole && passDirective(t.own) != ""
 		}) {
-			return n.words[0] + " " + to
+			return n.Words[0] + " " + to
 		}
-		if n.words[0] == "try_files" && (strings.HasPrefix(to, "@") || strings.HasPrefix(to, "/")) {
+		if n.Words[0] == "try_files" && (strings.HasPrefix(to, "@") || strings.HasPrefix(to, "/")) {
 			files = false // what is no file is answered there, and judged there
 		}
 	}
@@ -207,11 +207,11 @@ func (l siteLocation) answers(locs []siteLocation) string {
 // letThrough: a bypass path passes what l answers, with the include or
 // without.  A row for the prefix alone (`^/$`) is not one for all below it.
 func (l siteLocation) letThrough(let *nginxconf.LetDetail) bool {
-	path := locationPath(l.words)
+	path := locationPath(l.Words)
 	if path == "" {
 		return false
 	}
-	if !strings.HasPrefix(l.words[1], "=") {
+	if !strings.HasPrefix(l.Words[1], "=") {
 		path += "x"
 	}
 	return let.Path("", path) != ""
@@ -228,7 +228,7 @@ func uncoveredLocations(dump string, n settings.Nginx) []string {
 	var handing, serving []string
 	_, servers, _ := f.block(f.trees[f.names[0]], f.names[0])
 	for _, srv := range servers {
-		own, inner, _ := f.block(srv.children, srv.file)
+		own, inner, _ := f.block(srv.Children, srv.file)
 		if slices.ContainsFunc(own, isProtectInclude) {
 			continue // at server level: every location is covered
 		}
@@ -237,7 +237,7 @@ func uncoveredLocations(dump string, n settings.Nginx) []string {
 			continue // unmask judges nothing here, and nobody is led to think so
 		}
 		for _, l := range locs {
-			if l.covered || !l.whole || l.shut || strings.HasPrefix(locationPath(l.words), "@") || l.letThrough(let) {
+			if l.covered || !l.whole || l.shut || strings.HasPrefix(locationPath(l.Words), "@") || l.letThrough(let) {
 				continue
 			}
 			how := l.answers(locs)
@@ -248,7 +248,7 @@ func uncoveredLocations(dump string, n settings.Nginx) []string {
 			if how == "files" {
 				list = &serving
 			}
-			found := fmt.Sprintf("%s:%d `%s` (%s)", l.file, l.line, truncLine(strings.Join(l.words, " ")), how)
+			found := fmt.Sprintf("%s:%d `%s` (%s)", l.file, l.Line, truncLine(strings.Join(l.Words, " ")), how)
 			if !slices.Contains(*list, found) { // a snippet of two servers is one place to edit
 				*list = append(*list, found)
 			}
