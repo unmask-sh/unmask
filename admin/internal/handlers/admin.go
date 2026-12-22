@@ -1215,7 +1215,8 @@ func (h *Handler) addMeToData(r *http.Request, data map[string]any) {
 	// WinSuffix names the window a page's figures cover, as the suffix of the
 	// i18n keys that say so ("" = the day, "_7d" = the week): the dashboard
 	// sets it per tab, every other page reads over the day, and the shared
-	// partials (the crawler card) pick their label with it.
+	// partials (the crawler card) pick their label with it.  The statistics
+	// page has more ranges than that and names its own (AITrafficWindow).
 	if _, ok := data["WinSuffix"]; !ok {
 		data["WinSuffix"] = ""
 	}
@@ -2497,6 +2498,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request, site strin
 		"AITrafficDetail":     aiTrafficDetail,
 		"AITrafficPreSplit":   aiTrafficPreSplit,
 		"AITrafficCSV":        csvLink,
+		"AITrafficWindow":     csvLink.name(i18n.Resolve(r)),
 		"DailyKindJSON":       template.JS(dailyKindJSON),
 		"DailyTotal":          dailyTotal,
 		"PassSumTotal":        sumTotal,

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 )
 
@@ -30,6 +31,20 @@ type crawlersCSVLink struct {
 	Range string
 	From  string
 	To    string
+}
+
+// name is what the card's heading calls the window: the two dates as the range
+// bar writes them (one date for a single day), else the preset.
+func (l crawlersCSVLink) name(lang i18n.Lang) string {
+	switch {
+	case l.From != "" && l.From == l.To:
+		return l.From
+	case l.From != "":
+		return l.From + " – " + l.To
+	case l.Range == "all":
+		return i18n.T(lang, "dashboard.range_all")
+	}
+	return i18n.Tf(lang, "ai_traffic.window_range", l.Range)
 }
 
 // crawlersCSVHeader names the file's columns, in order.  challenged and
