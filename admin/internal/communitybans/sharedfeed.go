@@ -147,12 +147,20 @@ func (c *Client) PendingKinds() map[string]string {
 }
 
 // resolveMapDir returns the directory holding community-bans-*.map for this
-// install: the client override first (= tests), then the operator setting,
-// then the nginx output dir, then the packaged default.  One resolver so the
-// placeholder writer, the pull writer and the matcher loader can never look at
-// different directories.
+// install: the client override first (= tests), then what MapDir says.  One
+// resolver so the placeholder writer, the pull writer and the matcher loader
+// can never look at different directories.
 func (c *Client) resolveMapDir(cur settings.Settings) string {
-	for _, d := range []string{c.MapDir, cur.CommunityBans.MapDir, cur.Nginx.OutputDir} {
+	if c.MapDir != "" {
+		return c.MapDir
+	}
+	return MapDir(cur)
+}
+
+// MapDir is where an install with these settings keeps the map files: the
+// operator setting, then the nginx output dir, then the packaged default.
+func MapDir(cur settings.Settings) string {
+	for _, d := range []string{cur.CommunityBans.MapDir, cur.Nginx.OutputDir} {
 		if d != "" {
 			return d
 		}

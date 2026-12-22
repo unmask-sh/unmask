@@ -24,6 +24,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-23) **Shared bans that wait for a reload are no longer passed over in silence.**  nginx reads the shared ban list only as it loads its configuration; `unmask render-nginx`, `unmask doctor` and the Community Bans page now say when new rows wait for that.  A row you exclude there leaves nginx's list at once, and the page gives the reload command.  It used to say "excluded" while nginx went on stopping the visitor.
+
 - (2026-12-23) **An upgrade says when nginx still runs an older module.**  When one upgrade changed the module and nginx was not restarted, the next one, which did not change it, said that nginx did not need a restart.  The package output now names the restart that is still to do.
 
 - (2026-12-23) **While the plugin's fail-safe has the module out, nothing asks you to reload or restart nginx.**  An nginx that was running when the module was taken out goes on protecting the sites until its next reload, and the upgrade's output, the admin, `unmask render-nginx` and `unmask doctor` all asked for one.  They now say to leave nginx as it is until the cause is fixed, and the alert says whether protection is off already (`protection` in the webhook).

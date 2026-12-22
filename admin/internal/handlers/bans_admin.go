@@ -653,10 +653,9 @@ func muteLookupForTemplate(mutes []string) map[string]bool {
 //	form: key=<MuteKey>   action=mute | unmute
 //
 // Local-only override: flips an entry on / off in
-// settings.CommunityBans.LocalMutes without touching the hub.  Next pull
-// rebuilds the map files; for immediate effect we also trigger an
-// out-of-band re-pull via the existing pull cycle goroutine.  Roles:
-// admin / superadmin only.
+// settings.CommunityBans.LocalMutes without touching the hub, and brings the
+// map files in line.  nginx follows at its next reload, which the page then
+// asks for.  Roles: admin / superadmin only.
 func (h *Handler) AdminCommunityBansMuteToggle(w http.ResponseWriter, r *http.Request) {
 	pay := SessionFromContext(r)
 	if pay == nil || !user.CanWrite(pay.Role) {
@@ -707,17 +706,28 @@ func (h *Handler) AdminCommunityBansMuteToggle(w http.ResponseWriter, r *http.Re
 		h.UserRepo.Record(r.Context(), pay.UserID, username, "community_bans_"+action,
 			key, "")
 	}
-	// Best-effort: trigger an immediate map re-render so the new mute takes
-	// effect without waiting for the next 1h pull cycle.  Failures only delay
-	// enforcement until the scheduled pull -- they don't break the save.
+	// An excluded row leaves the map files here, before the page asks for the
+	// reload that has to find it gone.  A resumed one is the hub's to give:
+	// it comes back with a pull, started now instead of within the hour.  A
+	// failure only delays the change until the scheduled pull -- it doesn't
+	// break the save.
 	if h.CommunityBans != nil {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if _, err := h.CommunityBans.Pull(ctx); err != nil {
-				log.Printf("communitybans: immediate re-pull after mute toggle: %v", err)
+		pull := action == "unmute"
+		if !pull {
+			if err := h.CommunityBans.Exclude(key); err != nil {
+				log.Printf("communitybans: taking the excluded row out of the map files: %v", err)
+				pull = true
 			}
-		}()
+		}
+		if pull {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if _, err := h.CommunityBans.Pull(ctx); err != nil {
+					log.Printf("communitybans: immediate re-pull after mute toggle: %v", err)
+				}
+			}()
+		}
 	}
 	http.Redirect(w, r, base+"/admin/community-bans/", http.StatusFound)
 }

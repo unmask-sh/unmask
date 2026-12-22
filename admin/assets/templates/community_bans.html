@@ -25,6 +25,9 @@ h1{font-size:1.5rem;margin:0 0 .2rem}
 .meta{color:#64748b;font-size:.875rem;margin-bottom:1rem}
 .bcd-card{background:#fff;border:1px solid #e2e8f0;border-radius:.4rem;padding:1rem 1.25rem;margin-bottom:1rem}
 .bcd-card h2{font-size:1.125rem;font-weight:700;margin:0 0 .75rem;color:#334155}
+.banner{padding:.6rem .9rem;border-radius:.3rem;margin-bottom:1rem;font-weight:600}
+.banner.ok{background:#dcfce7;color:#166534;border:1px solid #86efac}
+.banner.bad{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5}
 img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;border:0;border-radius:.0625rem;box-shadow:0 0 0 .0625rem rgba(0,0,0,.07)}
 .ipclick{cursor:help;text-decoration:underline dotted;text-decoration-color:#cbd5e1;text-underline-offset:.2em}
 .muted{color:#94a3b8}
@@ -265,8 +268,10 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
   {{ template "ban_tabs" . }}
 
 {{/* The subscribe mode is saved from this page: a change that rendered
-     nginx's configuration waits for a reload, and a failed save says why. */}}
-{{ if .SavedReload }}<div class="banner ok">{{ t .Lang "bans.saved" }} {{ if .GatewayActive }}{{ safeHTML (t .Lang "settings.saved_banner_also_reload_gateway") }}{{ else if .ReloadHold }}{{ safeHTML (t .Lang "reload_notice.hold_saved") }}{{ else }}{{ safeHTML (t .Lang "settings.saved_banner_also_reload") }}{{ end }}</div>{{ end }}
+     nginx's configuration waits for a reload, and a failed save says why.
+     A row excluded or resumed below waits for it as well: the script shows
+     the same banner then (while the list is applied at all). */}}
+{{ if or .SavedReload (eq .SubscribeMode "fetch_apply") }}<div class="banner ok" id="saved-reload" role="status"{{ if not .SavedReload }} style="display:none"{{ end }}>{{ t .Lang "bans.saved" }} {{ if .GatewayActive }}{{ safeHTML (t .Lang "settings.saved_banner_also_reload_gateway") }}{{ else if .ReloadHold }}{{ safeHTML (t .Lang "reload_notice.hold_saved") }}{{ else }}{{ safeHTML (t .Lang "settings.saved_banner_also_reload") }}{{ end }}</div>{{ end }}
 {{ if .Error }}<div class="banner bad">{{ t .Lang "bans.error_prefix" }}{{ .Error }}</div>{{ end }}
 
 <div class="bcd-card">
@@ -602,6 +607,9 @@ document.addEventListener('click', function(e){
     // 302 redirect under manual mode → status=0/302 = success here.
     if (r.ok || r.status === 0 || r.status === 302) {
       btn.disabled = false;
+      // nginx has the list as it was at its last reload.
+      var saved = document.getElementById('saved-reload');
+      if (saved) saved.style.display = '';
       return;
     }
     r.text().then(function(t){

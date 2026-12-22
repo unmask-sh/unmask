@@ -31,9 +31,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/browsermajors"
 	"github.com/unmask-sh/unmask/admin/internal/cdn"
+	"github.com/unmask-sh/unmask/admin/internal/communitybans"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -224,7 +226,14 @@ func afterRender(w io.Writer, s settings.Settings, dst string, changed, preview 
 	// command from its postinstall, and one that changed nothing told the
 	// operator to reload nginx each time.
 	if nothingToApply(changed, s) {
-		fmt.Fprintln(w, "Nothing to apply: this render changed nothing nginx has to load, and no earlier change waits for a reload.")
+		fmt.Fprintln(w, "Nothing to apply: this render changed nothing nginx has to load, and no earlier render waits for a reload.")
+		// Not a render's, and so not in the sentence above: the lists of
+		// shared bans the daemon keeps beside the rendered files.  Told and
+		// not asked for: they change by the hour, and a reload named here
+		// for them would be named after every upgrade.
+		if loaded := sharedBansSinceReload(s); !loaded.IsZero() {
+			fmt.Fprintf(w, "Shared bans are read at a reload as well: what was fetched since the last one (%s) applies from the next.\n", loaded.Format("2006-01-02 15:04:05"))
+		}
 	} else {
 		fmt.Fprintln(w, "To apply:  sudo nginx -s reload")
 	}
@@ -266,6 +275,22 @@ func afterRender(w io.Writer, s settings.Settings, dst string, changed, preview 
 		fmt.Fprintln(w, "         keeps that stale mapping and its workers can segfault.  Restart instead:")
 		fmt.Fprintln(w, "             sudo systemctl restart nginx")
 	}
+}
+
+// sharedBansSinceReload: when nginx last loaded its configuration, if the list
+// of shared bans it reads then has changed since; zero when it has not, when
+// shared bans are not applied here, and where the reload cannot be told.  The
+// daemon fetches the list every hour and rewrites the files outside a render,
+// so nothing that watches renders sees them wait.
+func sharedBansSinceReload(s settings.Settings) time.Time {
+	if !s.CommunityBans.ApplyActive() {
+		return time.Time{}
+	}
+	loaded, ok := nginxLastReload()
+	if !ok || !communitybans.MapsChangedAt(communitybans.MapDir(s)).After(loaded.Add(2*time.Second)) {
+		return time.Time{}
+	}
+	return loaded
 }
 
 // nothingToApply: the render changed nothing nginx has to load (changed is

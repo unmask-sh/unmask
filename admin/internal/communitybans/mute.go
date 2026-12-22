@@ -10,7 +10,10 @@
 //	ip_ja4:<ip>|<ja4>
 package communitybans
 
-import "strings"
+import (
+	"path/filepath"
+	"strings"
+)
 
 // MuteKey returns the canonical mute-list key for a feed entry.  Returns ""
 // when neither IP nor JA4 is set (= nothing to identify the row by).
@@ -49,6 +52,55 @@ func MuteKey(e FeedEntry) string {
 		return "ip_ja4:" + e.IP + "|" + e.JA4
 	}
 	return ""
+}
+
+// entryOfMuteKey is the entry a mute key identifies: its match kind and what
+// it matches, which is all of it the map files know.  The zero entry for a
+// key of another shape.
+func entryOfMuteKey(key string) FeedEntry {
+	match, id, _ := strings.Cut(strings.TrimSpace(key), ":")
+	switch MatchKind(match) {
+	case MatchIPOnly:
+		return FeedEntry{Match: MatchIPOnly, IP: id}
+	case MatchJA4:
+		return FeedEntry{Match: MatchJA4, JA4: id}
+	case MatchIPJA4:
+		ip, ja4, _ := strings.Cut(id, "|")
+		return FeedEntry{Match: MatchIPJA4, IP: ip, JA4: ja4}
+	}
+	return FeedEntry{}
+}
+
+// Exclude takes the row a mute key names out of the map files, now and
+// without asking the hub: the pulls leave it out from here on (LocalMutes),
+// but the next one may be an hour away, or not reach the hub at all, and the
+// operator is told to reload nginx for the exclusion.  That reload has to
+// find the row gone.
+func (c *Client) Exclude(key string) error {
+	file, mapKey := mapFileKey(entryOfMuteKey(key))
+	if file == "" || mapKey == "" {
+		return nil // such a row is in no file
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur := c.SettingsGetter()
+	mapDir := c.resolveMapDir(cur)
+	n, err := removeMapKeys(filepath.Join(mapDir, file), map[string]bool{mapKey: true})
+	if err != nil || n == 0 {
+		return err
+	}
+	c.reloadMatcher(mapDir)
+	st := c.guardStateFor(cur)
+	delete(st.Applied, strings.TrimSpace(key))
+	kept := st.Enforced[:0]
+	for _, e := range st.Enforced {
+		if f, k := mapFileKey(FeedEntry{Match: e.Match, IP: e.IP, JA4: e.JA4}); f != file || k != mapKey {
+			kept = append(kept, e)
+		}
+	}
+	st.Enforced = kept
+	c.saveGuardState(cur)
+	return nil
 }
 
 // muteLookup builds a fast lookup set from the LocalMutes string slice.

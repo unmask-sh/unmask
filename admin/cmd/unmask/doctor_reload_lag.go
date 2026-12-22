@@ -267,8 +267,8 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 		// id in nginx's own log lines can.
 		if st, ok := renderStateFromLog(dir); ok && st.Fresh() {
 			addOK("nginx reload freshness", fmt.Sprintf(
-				"nginx's access log names the current render %s (last line %s)",
-				st.Current, st.LastCurrent.Local().Format("2006-01-02 15:04:05")))
+				"nginx's access log names the current render %s (last line %s)%s",
+				st.Current, st.LastCurrent.Local().Format("2006-01-02 15:04:05"), sharedBansWaitNote(s)))
 			return
 		}
 		addWarn(reloadLagStaleTitle, fmt.Sprintf(
@@ -279,7 +279,17 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 			rendered.Format("2006-01-02 15:04:05"), loaded.Format("2006-01-02 15:04:05")))
 		return
 	}
-	addOK("nginx reload freshness", "running config is newer than the last render")
+	addOK("nginx reload freshness", "running config is newer than the last render"+sharedBansWaitNote(s))
+}
+
+// sharedBansWaitNote is what the check adds where the list of shared bans has
+// changed since nginx loaded its configuration: no render waits, those rows do.
+func sharedBansWaitNote(s settings.Settings) string {
+	loaded := sharedBansSinceReload(s)
+	if loaded.IsZero() {
+		return ""
+	}
+	return fmt.Sprintf("; shared bans fetched since nginx last loaded its config (%s) apply from its next reload", loaded.Format("2006-01-02 15:04:05"))
 }
 
 // reloadLagFromLog: the same verdict from the access log, for a doctor run
