@@ -239,6 +239,14 @@ if ($unmask_signed_gate = "1") {
 # is the post-access way to re-enter; it never serves content.
 location ^~ /_unmask/_signed_route/ {
     internal;
+    # How large a body may be is for the location the request goes on to, not
+    # for the limit of the server block, which this one would take over.
+    client_max_body_size 0;
+    # nginx follows one error_page per request unless the location it begins
+    # in says otherwise, and a signature that did not verify leaves by the one
+    # below: the challenge that follows would be without its own -- the way on
+    # for a large upload, the fail-open for a daemon that is down.
+    recursive_error_pages on;
     auth_request /_unmask/_signed_verify;
     auth_request_set $unmask_signed_action $upstream_http_x_unmask_action;
     auth_request_set $unmask_signed_reason $upstream_http_x_unmask_reason;
@@ -267,6 +275,9 @@ location = /_unmask/_signed_verify {
 {{- if .ProxyCache }}
     proxy_cache off; # the site's own, inherited: see unmask_daemon_proxy
 {{- end }}
+    # nginx holds the subrequest to a limit too, by the length of the main
+    # request's body, though none of it is sent.
+    client_max_body_size 0;
     proxy_pass http://unmask_daemon/unmask/api/check;
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
@@ -322,6 +333,9 @@ if ($unmask_pat_gate = "1") {
 #   - daemon down / erroring -> 5xx -> normal challenge, no raw 5xx to the client.
 location ^~ /_unmask/_pat_route/ {
     internal;
+    # Both for the reasons Web Bot Auth's detour gives.
+    client_max_body_size 0;
+    recursive_error_pages on;
     auth_request /_unmask/_pat_verify;
     auth_request_set $unmask_pat_action $upstream_http_x_unmask_action;
     auth_request_set $unmask_pat_reason $upstream_http_x_unmask_reason;
@@ -345,6 +359,7 @@ location = /_unmask/_pat_verify {
 {{- if .ProxyCache }}
     proxy_cache off; # the site's own, inherited: see unmask_daemon_proxy
 {{- end }}
+    client_max_body_size 0;
     proxy_pass http://unmask_daemon/unmask/api/check;
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
@@ -604,6 +619,49 @@ location = /unmask/api/check { return 404; }
 location ^~ /unmask/ {
     {{ template "unmask_daemon_proxy" . }}
     {{ template "unmask_daemon_failopen" . }}
+    error_page 413 = @unmask_big_body;
+}
+
+# An upload over the 4 MB of the location above, on a request a gate sent
+# there: the daemon is asked without the body.  nginx checks the size again in
+# every location a request comes to, so a photo the site's own location takes
+# (50 MB, say) is over this limit when it meets the challenge, and nginx's own
+# 413 would tell the visitor that the file is too large and the operator to
+# raise a limit that is not in the way.  The daemon never reads the body of a
+# request it challenges, and its answer is the one a smaller upload gets: a
+# 307 that has the browser send it again, or the page.  nginx's line "client
+# intended to send too large body" stays in the error log.
+#
+# Only where a gate saved the original, read the way @unmask_daemon_down
+# reads it: a request for /unmask/ itself keeps the limit, and so does a
+# banned client's, which leaves no original.  The site's own limit holds as
+# before, in the location the request was for.
+#
+# Nothing is replayed from here when the daemon is down: the body is gone, and
+# the site would be sent the form without it.  The answer is nginx's 502.
+location @unmask_big_body {
+{{- if .ComposeMode }}
+    if ($unmask_orig_path = "") {
+        set $unmask_orig_path $unmask_orig_arg_path;
+    }
+{{- end }}
+    if ($unmask_orig_path = "") {
+        return 413;
+    }
+{{- if not .ComposeMode }}
+    # HTTP/3 keeps the 413: nginx does not drop the rest of such a body, as it
+    # does over HTTP/1 and 2, but takes all of it to disk before it asks the
+    # daemon, and a gate at server level has let no location say how much that
+    # may be.
+    if ($server_protocol = "HTTP/3.0") {
+        return 413;
+    }
+{{- end }}
+    {{ template "unmask_daemon_proxy" . }}
+    proxy_pass_request_body off;
+    proxy_set_header   Content-Length "";
+    # The daemon's own answer goes out, whatever the vhost does with errors.
+    proxy_intercept_errors off;
 }
 
 # Daemon-down fail-open.  Reached via error_page from the /unmask/* proxy

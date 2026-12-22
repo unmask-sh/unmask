@@ -305,22 +305,23 @@ func readRequest(br *bufio.Reader) bool {
 	return true
 }
 
-// startNginxBeforeDaemon starts the nginx under test on the render, wired
-// the way the install guide has it -- http.inc and upstream.conf in the http
-// block, server.inc in the server, protect.inc in the one location, whose
-// page the site itself serves -- with the daemon's upstream at daemonPort.
-// The function it returns sends one request with no pass and gives back
-// "<status> <body>".
-func startNginxBeforeDaemon(t *testing.T, bin, mod, composeMode string, daemonPort int) func(method, path string) string {
+// nginxBeforeDaemon starts the nginx under test on the render, wired the way
+// the install guide has it -- http.inc and upstream.conf in the http block,
+// server.inc in the server, protect.inc in the one location, whose page the
+// site itself serves -- with the daemon's upstream at daemonPort, and
+// returns the port it listens on and its directory.  yaml is the rest of
+// config.yml, from inside its nginx: section on; locations are more of the
+// server's own, with DIR for the directory of the rendered files.
+func nginxBeforeDaemon(t *testing.T, bin, mod, yaml, locations string, daemonPort int) (port int, dir string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir = t.TempDir()
 	s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"0123456789abcdef0123456789abcdef\"\nnginx_log:\n  enabled: false\n" +
 		"community_bans:\n  subscribe_mode: \"off\"\nserver:\n  bind: 127.0.0.1\n  port: " + strconv.Itoa(daemonPort) + "\n" +
-		"nginx:\n  rate_compose_mode: " + composeMode + "\n")
+		"nginx:\n" + yaml)
 	if err != nil {
 		t.Fatalf("config.yml: %v", err)
 	}
-	port := freePorts(t, 1)[0]
+	port = freePorts(t, 1)[0]
 	var b strings.Builder
 	b.WriteString("load_module " + mod + ";\n")
 	b.WriteString("daemon off;\nmaster_process off;\npid " + dir + "/nginx.pid;\nerror_log " + dir + "/error.log notice;\nevents { worker_connections 64; }\nhttp {\n")
@@ -335,6 +336,7 @@ func startNginxBeforeDaemon(t *testing.T, bin, mod, composeMode string, daemonPo
 	b.WriteString("        include " + dir + "/server.inc;\n")
 	b.WriteString("        location / {\n            include " + dir + "/protect.inc;\n            try_files /__no_such_file__ @site;\n        }\n")
 	b.WriteString("        location @site { return 200 \"SITE $request_method $uri $args\"; }\n")
+	b.WriteString(strings.ReplaceAll(locations, "DIR", dir))
 	b.WriteString("    }\n}\n")
 	conf := filepath.Join(dir, "nginx.conf")
 	if err := os.WriteFile(conf, []byte(b.String()), 0o644); err != nil {
@@ -370,6 +372,15 @@ func startNginxBeforeDaemon(t *testing.T, bin, mod, composeMode string, daemonPo
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	return port, dir
+}
+
+// startNginxBeforeDaemon starts the nginx under test before the daemon at
+// daemonPort (nginxBeforeDaemon).  The function it returns sends one request
+// with no pass and gives back "<status> <body>".
+func startNginxBeforeDaemon(t *testing.T, bin, mod, composeMode string, daemonPort int) func(method, path string) string {
+	t.Helper()
+	port, dir := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: "+composeMode+"\n", "", daemonPort)
 	return func(method, path string) string {
 		t.Helper()
 		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 5*time.Second)

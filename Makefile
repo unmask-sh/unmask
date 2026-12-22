@@ -1170,10 +1170,13 @@ test-mariadb-env:
 # the challenge page so, for the page's own mark and for nothing but a file
 # (TestNginxTellsThePageOfADownload), the daemon's log line has to say whether
 # an AI's crawler was handed a page or something else, and which AI's answer a
-# person came from (TestNginxLogsWhatAnAIReadAndWhomItSent), a rate zone has
-# to take a reload that changes what it counts by, which `nginx -t` passes and
-# the reload refuses (TestNginxReloadsAZoneThatCountsSomethingElse), a
-# Cloudflare Worker must not choose the address nginx takes for the visitor's
+# person came from (TestNginxLogsWhatAnAIReadAndWhomItSent), an upload the
+# site takes has to come to the daemon whatever its size, for the challenge
+# (TestNginxChallengesAnUploadOfAnySize) as for the check of a signature or a
+# token (TestNginxVerifiesAnUploadOfAnySize), a rate zone has to take a
+# reload that changes what it counts by, which `nginx -t` passes and the
+# reload refuses (TestNginxReloadsAZoneThatCountsSomethingElse), a Cloudflare
+# Worker must not choose the address nginx takes for the visitor's
 # (TestNginxTakesNoWorkersWordForTheVisitor), and what a site does around
 # unmask's files has to leave them their meaning: a script every URL is handed
 # to (TestNginxHoldsThePathRulesOfTheRequestedPath), a cache for the whole
