@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,6 +51,17 @@ func TestNginxLogsWhatAnAIReadAndWhomItSent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The daemon's side, which has only to answer the challenge.  Left at the
+	// default address, the last lines would tell of whatever listens there: the
+	// daemon of the machine this runs on, or nothing on a CI runner.
+	var asked atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Connection", "close") // nothing kept open for the line after Close
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer daemon.Close()
 	port := freePorts(t, 1)[0]
 	logFile := filepath.Join(dir, "access.log")
 	var b strings.Builder
@@ -77,6 +91,7 @@ func TestNginxLogsWhatAnAIReadAndWhomItSent(t *testing.T) {
 	}
 	s.Nginx.OutputDir = dir
 	s.Nginx.ConfPath = conf
+	s.Nginx.UpstreamAddr = daemon.Listener.Addr().String()
 	if err := Render(s, dir, "test"); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
@@ -146,11 +161,23 @@ func TestNginxLogsWhatAnAIReadAndWhomItSent(t *testing.T) {
 	}
 	const since = "If-Modified-Since: Fri, 31 Dec 2100 00:00:00 GMT\r\n"
 	const chatgpt = "Referer: https://chatgpt.com/\r\n"
-	for i, c := range []struct {
+	type visit struct {
 		what, method, target string
 		withPass             bool
 		hdr, tail            string
-	}{
+	}
+	n := 0
+	check := func(c visit) {
+		t.Helper()
+		n++
+		tag := fmt.Sprintf("t-%d", n)
+		ask(c.method, c.target, tag, c.withPass, c.hdr)
+		line := lineOf(tag)
+		if !strings.HasSuffix(line, c.tail+" ua="+tag) {
+			t.Errorf("%s: the line ends %q, want %q", c.what, line[strings.Index(line, " why="):], c.tail+" ua="+tag)
+		}
+	}
+	for _, c := range []visit{
 		// What went out.
 		{"a page", "GET", "/open/page.html", false, "", " why=nogate lp=/open/page.html st=200 bx=0 og= rq=doc ai="},
 		{"a page with a charset", "GET", "/utf8/page.html", false, "", " lp=/utf8/page.html st=200 bx=0 og= rq=doc ai="},
@@ -181,21 +208,18 @@ func TestNginxLogsWhatAnAIReadAndWhomItSent(t *testing.T) {
 		{"a pass holder's page", "GET", "/shop/cart", true, "", " why=cookie lp= st=200 bx=0 og= rq=doc ai="},
 		{"a pass holder ChatGPT sent", "GET", "/shop/cart?utm_source=chatgpt.com", true, chatgpt, " why=cookie lp=/shop/cart st=200 bx=0 og= rq=doc ai=chatgpt"},
 		{"a pass holder's refused page", "GET", "/open/gone.php", true, "", " why=cookie lp=/open/gone.php st=404 bx=0 og= rq=doc ai="},
-		// unmask answered: no reason, and no path, whoever sent them.
-		{"the challenge, to a visitor ChatGPT sent", "GET", "/shop/cart", false, chatgpt, " why= lp= st="},
 	} {
-		tag := fmt.Sprintf("t-%d", i)
-		ask(c.method, c.target, tag, c.withPass, c.hdr)
-		line := lineOf(tag)
-		got := line[strings.Index(line, " why="):]
-		if strings.HasSuffix(c.tail, " st=") { // the daemon is not there to answer: any status
-			if !strings.HasPrefix(got, c.tail) || !strings.Contains(got, " ai=chatgpt ua=") {
-				t.Errorf("%s: the line ends %q", c.what, got)
-			}
-			continue
-		}
-		if !strings.HasSuffix(line, c.tail+" ua="+tag) {
-			t.Errorf("%s: the line ends %q, want %q", c.what, got, c.tail+" ua="+tag)
-		}
+		check(c)
 	}
+	if got := asked.Load(); got != 0 {
+		t.Errorf("the daemon was asked %d times about requests nginx answers by itself", got)
+	}
+	// unmask answered: no reason, and no path, whoever sent them.
+	check(visit{"the challenge, to a visitor ChatGPT sent", "GET", "/shop/cart", false, chatgpt, " why= lp= st=403 bx=0 og= rq=doc ai=chatgpt"})
+	if got := asked.Load(); got != 1 {
+		t.Errorf("the daemon was asked %d times for one challenge", got)
+	}
+	// With the daemon gone the visitor gets the page, and the line says so.
+	daemon.Close()
+	check(visit{"the page, with the daemon down", "GET", "/shop/cart", false, chatgpt, " why=down lp=/shop/cart st=200 bx=0 og= rq=doc ai=chatgpt"})
 }
