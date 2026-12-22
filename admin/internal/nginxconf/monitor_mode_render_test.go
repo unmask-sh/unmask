@@ -87,14 +87,6 @@ func TestMonitorModeRenderOn(t *testing.T) {
 	if !strings.Contains(protectInc, `set $unmask_gate "${unmask_enforce}:${unmask_failopen}";`) {
 		t.Error("monitor mode on: protect.inc's gate should read $unmask_enforce")
 	}
-	// Every rate key map leads with the mode, or that zone would still count a
-	// watched site's visitor.
-	for _, line := range strings.Split(httpInc, "\n") {
-		if strings.HasPrefix(line, `map "`) && strings.Contains(line, `" $rate_limit_key`) &&
-			!strings.HasPrefix(line, `map "$unmask_observe:`) {
-			t.Errorf("monitor mode on: a rate key map does not lead with the mode: %s", line)
-		}
-	}
 	// The zones themselves keep the key variables they have with the mode off.
 	// nginx refuses to reload a zone whose key variable changed ("uses the X
 	// key while previously it used Y"), which would have made every toggle a
@@ -105,6 +97,86 @@ func TestMonitorModeRenderOn(t *testing.T) {
 	}
 	if strings.Contains(httpInc, "$unmask_rlk_") {
 		t.Error("monitor mode on: a zone was re-keyed through a wrapper variable")
+	}
+}
+
+// In monitor mode nobody is stopped, so no zone may count a watched site's
+// visitor: whatever its key is called, the key's map leads with
+// $unmask_observe and is "" there, or takes nothing but keys that do.  The
+// check went by names that begin with $rate_limit_key, and the budget of the
+// crawlers known by their name alone, $unmask_named_rate_key, answered 429 and
+// a CAPTCHA on sites that were only being watched.
+func TestMonitorModeCountsNobodyInAnyZone(t *testing.T) {
+	throttle := 30
+	base := func(s *settings.Settings) {
+		s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
+		s.RateLimit.Zones = []settings.RateZone{
+			{Name: "login", PathPatterns: []string{`^/login`}, RequestsPerMin: 10, Burst: 5},
+			{Name: "export", PathPatterns: []string{`^/export`}, RequestsPerMin: 10, Burst: 5, Key: "ja4", ChallengeMode: settings.RateChallengeDeny},
+			{Name: "all", RequestsPerMin: 1000, Burst: 5, Key: "ja4"},
+		}
+		s.RateLimit.JA4Limit.Enabled = true
+		s.Nginx.CustomRules = []settings.CustomRule{{ID: "cr1", Enabled: true, Action: settings.CustomRuleMonitor, RatePerMin: throttle,
+			Conditions: []settings.CustomCondition{{Kind: settings.CustomCondUA, Values: []string{"curl"}}}}}
+	}
+	// The default zone, the three of the reuse cap, the crawlers' own, the JA4
+	// row, the three named ones and the rule's: with fewer, a kind of zone is
+	// missing from this test.
+	t.Run("every kind of zone", func(t *testing.T) { checkNoZoneCountsWatched(t, base, 10) })
+	t.Run("a throttled country", func(t *testing.T) {
+		mmdb := countryMMDB(t)
+		checkNoZoneCountsWatched(t, func(s *settings.Settings) {
+			base(s)
+			s.IPGeo.MMDBPath = mmdb
+			s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "BR", Action: settings.GeoActionDeny, RatePerMin: &throttle, Enabled: true}}
+		}, 11)
+	})
+}
+
+func checkNoZoneCountsWatched(t *testing.T, mutate func(*settings.Settings), atLeast int) {
+	t.Helper()
+	httpInc, _, _ := renderIncs(t, mutate)
+	// watched: what the key can be on a watched site, `""` for nothing.
+	var watched func(key string, depth int) string
+	watched = func(key string, depth int) string {
+		src, rows := renderedMap(t, httpInc, key)
+		if strings.HasPrefix(src, `"$unmask_observe:`) {
+			value := "?"
+			for _, r := range rows {
+				if r.pattern == `"~^1:"` {
+					return r.value
+				}
+				if r.pattern == "default" {
+					value = r.value
+				}
+			}
+			return value
+		}
+		for _, r := range rows {
+			if r.value == `""` {
+				continue
+			}
+			if depth == 0 || !strings.HasPrefix(r.value, "$") || !strings.Contains(httpInc, " "+r.value+" {\n") {
+				return r.value
+			}
+			if v := watched(r.value, depth-1); v != `""` {
+				return v
+			}
+		}
+		return `""`
+	}
+	zones := 0
+	for _, line := range strings.Split(httpInc, "\n") {
+		if !strings.HasPrefix(line, "limit_req_zone ") {
+			continue
+		}
+		zones++
+		if key := strings.Fields(line)[1]; watched(key, 3) != `""` {
+			t.Errorf("a watched site's visitor is counted as %s: %s", watched(key, 3), line)
+		}
+	}
+	if zones < atLeast {
+		t.Errorf("%d zones rendered, want %d at least", zones, atLeast)
 	}
 }
 

@@ -2227,10 +2227,17 @@ limit_req_zone $rate_limit_key_pass zone={{ .Name }}_pass:10m rate={{ .PassReque
 # solve), so the name buys nothing further from that address until the bucket
 # drains.  protect.inc applies the zone next to the others.  A verified
 # link-preview fetcher is not on the name alone, so it is not budgeted here.
+{{- if $.MonitorMode }}
+map "$unmask_observe:$is_search_bot:$bv_any_valid:$is_bypass_ip:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {
+    default       "";
+    "0:1:0:0:0:0" {{ .KeyExpr }};
+}
+{{- else }}
 map "$is_search_bot:$bv_any_valid:$is_bypass_ip:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {
     default     "";
     "1:0:0:0:0" {{ .KeyExpr }};
 }
+{{- end }}
 limit_req_zone $unmask_named_rate_key zone={{ .Name }}:10m rate={{ .RequestsPerMin }}r/m;
 {{- end }}
 
