@@ -758,11 +758,13 @@ func (d Deps) countries(ctx context.Context, hours, limit int) (any, error) {
 	if days < 1 {
 		days = 1
 	}
-	rows, err := dashboard.CountriesByServe(ctx, d.DB, d.IPGeo, "", nil, days, limit)
+	// Every country, for the totals the shares are of; the rows are cut after.
+	const all = 500
+	rows, err := dashboard.CountriesByServe(ctx, d.DB, d.IPGeo, "", nil, days, all)
 	if err != nil {
 		return nil, err
 	}
-	week, err := dashboard.CountriesByServe(ctx, d.DB, d.IPGeo, "", nil, 7, 500)
+	week, err := dashboard.CountriesByServe(ctx, d.DB, d.IPGeo, "", nil, 7, all)
 	if err != nil {
 		return nil, err
 	}
@@ -770,6 +772,7 @@ func (d Deps) countries(ctx context.Context, hours, limit int) (any, error) {
 	for _, r := range rows {
 		total += r.Req
 	}
+	rows = rows[:min(len(rows), limit)]
 	weekBy := map[string]int{}
 	for _, r := range week {
 		weekBy[r.CountryCode] = r.Req

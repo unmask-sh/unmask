@@ -363,3 +363,43 @@ func TestBansInForce(t *testing.T) {
 		t.Errorf("lookup_ip keeps a lapsed ban as history, inactive: %s", js)
 	}
 }
+
+// The share of a country is its share of the window's challenges, however many
+// rows were asked for.  It was the share of the rows returned, beside a week's
+// share that is of all: in every short answer each country looked busier than
+// usual.
+func TestCountryShareIsOfTheWholeWindow(t *testing.T) {
+	d := testDeps(t)
+	ctx := context.Background()
+	geo := []string{"203.0.113.9:JP:0"} // the harness's own three serves
+	for i, cc := range []string{"DE", "FR", "US", "BR"} {
+		ip := fmt.Sprintf("198.51.100.%d", i+1)
+		geo = append(geo, ip+":"+cc+":0")
+		for n := 0; n < 5; n++ {
+			if err := events.Insert(ctx, d.DB, &events.Event{IPPacked: events.PackIP(ip), Phase: "serve", UserAgent: "ua", OccurredAt: time.Now().Add(-2 * time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Setenv("UNMASK_TEST_GEO_OVERRIDE", strings.Join(geo, ","))
+	d.IPGeo = ipgeo.Open("", "")
+	out, err := d.countries(ctx, 24, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := out.(map[string]any)
+	rows := m["rows"].([]map[string]any)
+	total := m["total"].(int)
+	// The harness's serves are of this second, which the window may leave out.
+	if len(rows) != 2 || total < 20 || total > 23 {
+		t.Fatalf("%d rows of %d challenges, want 2 of the window's 20 to 23", len(rows), total)
+	}
+	for _, r := range rows {
+		if got := r["share_pct"].(float64); got < 21 || got > 25 {
+			t.Errorf("%v: %v%% of the challenges, want 5 of %d", r["country"], got, total)
+		}
+		if r["share_pct"] != r["week_share_pct"] {
+			t.Errorf("%v: %v%% of the day and %v%% of the week, which holds the same challenges", r["country"], r["share_pct"], r["week_share_pct"])
+		}
+	}
+}
