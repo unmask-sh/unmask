@@ -3589,9 +3589,14 @@ func serveKindFromAggKey(key string, botSet map[string]bool) (int, bool) {
 	return int(kind), true
 }
 
+// serveKindMemo is how many answers serveKindClassifier keeps before it
+// starts over: the name is the client's to choose, and a new one may come with
+// every request.
+const serveKindMemo = 1 << 15
+
 // serveKindClassifier memoizes classify.IsBot per (ua, isBot) for the raw
-// paths -- the regex has 600 alternations, and a 30-day scan repeats a few
-// hundred user agents tens of thousands of times.
+// paths: a 30-day scan repeats the same user agents tens of thousands of
+// times.
 func serveKindClassifier(botVerdicts []string) func(ua, verdict string) int {
 	botSet := map[string]bool{}
 	for _, v := range botVerdicts {
@@ -3612,6 +3617,9 @@ func serveKindClassifier(botVerdicts []string) func(ua, verdict string) int {
 			action = "bot"
 		}
 		kind := int(classify.IsBot(ua, action))
+		if len(cache) >= serveKindMemo {
+			clear(cache)
+		}
 		cache[k] = kind
 		return kind
 	}

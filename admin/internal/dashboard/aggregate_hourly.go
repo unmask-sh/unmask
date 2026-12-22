@@ -733,9 +733,9 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 	geo := gip != nil && gip.Loaded()
 	batch := newAggBatch()
 	// classify cache: serve-phase events feed the per-kind daily chart, so
-	// every event ends up running classify.IsBot (= 600-alt regex).  Memoize
-	// per-ua so backfill stays cheap (ja4Action is "" here; see the serve
-	// case below for the reasoning).
+	// every event ends up running classify.IsBot.  Memoize per-ua so backfill
+	// stays cheap (ja4Action is "" here; see the serve case below for the
+	// reasoning).
 	classifyCache := make(map[string]classify.Category, 256)
 	// tagCache mirrors classifyCache for crawler-tag lookups.  Same access
 	// pattern (= the whole UA → "" when no tag matches).

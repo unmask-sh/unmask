@@ -13,7 +13,7 @@ import (
 // crawlers the operator took out of the rescue.
 func searchAIReference(ua string) bool {
 	res := getCategoryREs()
-	if ua == "" || !res.searchAI.MatchString(ua) {
+	if ua == "" || !res.searchAI.re.MatchString(ua) {
 		return false
 	}
 	upstreamUnrescuedMu.RLock()
@@ -62,9 +62,5 @@ func TestIsSearchAIIsIsBotsAnswer(t *testing.T) {
 	}
 	if checked < 500 || rescued < 100 {
 		t.Fatalf("%d User-Agents checked, %d of them search or AI crawlers: the list did not load", checked, rescued)
-	}
-	res := getCategoryREs()
-	if len(res.searchGate) == 0 {
-		t.Error("the pre-filter holds no literal: every User-Agent pays for the joined pattern")
 	}
 }

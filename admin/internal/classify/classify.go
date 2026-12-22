@@ -21,6 +21,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,10 +98,11 @@ var extraService = []string{
 	// A name that ends in "bot" (Googlebot, MJ12bot, CCBot, "Bot/1.0") --
 	// except the one word "cubot": Cubot is a phone maker, and the model name
 	// in an Android Chrome's UA ("CUBOT NOTE 20 PRO") counted every such
-	// visitor as a service.  RE2 has no lookbehind, so the pattern spells out
+	// visitor as a service.  RE2 has no lookbehind, so four patterns spell out
 	// what may precede: nothing or a non-letter, a letter other than u, "ubot"
 	// not after c, and "cubot" only as the tail of a longer word.
-	`(?:^|[^a-z])bot\b|[a-tv-z]bot\b|(?:^|[^c])ubot\b|[a-z]cubot\b`, "crawler", "spider", "slurp",
+	`(?:^|[^a-z])bot\b`, `[a-tv-z]bot\b`, `(?:^|[^c])ubot\b`, `[a-z]cubot\b`,
+	"crawler", "spider", "slurp",
 	"monitoring",
 	// The original Perl was `fetch(?!\.)` (= "fetch" not followed by ".").
 	// RE2 lacks negative lookahead, so rewrite as an equivalent: "fetch
@@ -121,14 +123,60 @@ var oldBrowserRE = regexp.MustCompile(
 )
 
 type categoryREs struct {
-	searchAI *regexp.Regexp
-	service  *regexp.Regexp
-	userDev  *regexp.Regexp
-	// searchGate / searchUngated: the pre-filter of IsSearchAI, what litGate
-	// and ungatedRE are to LookupTag, over searchAI's own patterns -- the
-	// literal each must contain, and the few that offer none, always matched.
-	searchGate    []string
-	searchUngated *regexp.Regexp
+	searchAI *gatedRE
+	service  *gatedRE
+	userDev  *gatedRE
+}
+
+// gate is the cheap question asked before a list of patterns.  Matching
+// hundreds of them, joined, costs about a millisecond for a User-Agent that is
+// none of theirs -- nearly every visitor's -- so one is looked through first
+// for a literal each pattern must contain.  A pattern that promises none is
+// always matched, so the gate never turns "unknown" into "no".
+type gate struct {
+	lits    []string       // in lower case
+	ungated *regexp.Regexp // nil where every pattern has a literal
+}
+
+func gateOf(patterns []string) gate {
+	var g gate
+	var ungated []string
+	for _, pat := range patterns {
+		if lit := literalIn(pat); lit == "" {
+			ungated = append(ungated, pat)
+		} else if !slices.Contains(g.lits, lit) {
+			g.lits = append(g.lits, lit)
+		}
+	}
+	if len(ungated) > 0 {
+		g.ungated = joinAlt(ungated)
+	}
+	return g
+}
+
+// passes reports whether ua can match any of the patterns at all.
+func (g gate) passes(ua string) bool {
+	low := strings.ToLower(ua)
+	for _, lit := range g.lits {
+		if strings.Contains(low, lit) {
+			return true
+		}
+	}
+	return g.ungated != nil && g.ungated.MatchString(ua)
+}
+
+// gatedRE is a list of patterns as one alternation, behind its gate.
+type gatedRE struct {
+	gate
+	re *regexp.Regexp
+}
+
+func newGatedRE(patterns []string) *gatedRE {
+	return &gatedRE{gate: gateOf(patterns), re: joinAlt(patterns)}
+}
+
+func (g *gatedRE) MatchString(ua string) bool {
+	return g.passes(ua) && g.re.MatchString(ua)
 }
 
 var (
@@ -147,17 +195,7 @@ var (
 type crawlerTagREs struct {
 	tagOrder []string                  // lookup priority (= AI tags first)
 	tagRE    map[string]*regexp.Regexp // tag → compiled regex
-	// litGate / ungatedRE: a cheap pre-filter for LookupTag.  Matching the
-	// joined per-tag alternations costs ~1ms for a UA that is not a crawler at
-	// all -- nearly every row the hunt log renders -- so a UA is first checked
-	// against the literal each pattern must contain.
-	//
-	// A handful of patterns start with a character class or group and offer no
-	// mandatory literal ("[wW]get", "(sistrix|SISTRIX) [cC]rawler", ...).
-	// Those are compiled into ungatedRE and always matched, so the filter
-	// never turns "unknown" into "not a crawler".
-	litGate   []string
-	ungatedRE *regexp.Regexp
+	gate     gate                      // over every tag's patterns: LookupTag's
 }
 
 // CrawlerTagOrder is the public lookup priority — AI-flavoured tags come
@@ -216,7 +254,7 @@ func LookupTag(ua string) string {
 		return ""
 	}
 	res := getCrawlerTagREs()
-	if !crawlerGatePasses(res, ua) {
+	if !res.gate.passes(ua) {
 		return ""
 	}
 	for _, tag := range res.tagOrder {
@@ -225,19 +263,6 @@ func LookupTag(ua string) string {
 		}
 	}
 	return ""
-}
-
-// crawlerGatePasses reports whether ua can possibly be a crawler, cheaply.
-// False means no pattern can match; true means the per-tag regexes have to
-// run to find out which.
-func crawlerGatePasses(res *crawlerTagREs, ua string) bool {
-	low := strings.ToLower(ua)
-	for _, lit := range res.litGate {
-		if strings.Contains(low, lit) {
-			return true
-		}
-	}
-	return res.ungatedRE != nil && res.ungatedRE.MatchString(ua)
 }
 
 func getCrawlerTagREs() *crawlerTagREs {
@@ -311,89 +336,46 @@ func buildCrawlerTagREs(jsonRaw []byte) *crawlerTagREs {
 		tagOrder: append([]string{}, CrawlerTagOrder...),
 		tagRE:    map[string]*regexp.Regexp{},
 	}
-	seen := map[string]bool{}
-	ungated := []string{}
+	var all []string
 	for _, tag := range out.tagOrder {
 		out.tagRE[tag] = joinAlt(perTag[tag])
-		for _, pat := range perTag[tag] {
-			lit := longestLiteralRun(pat)
-			if lit == "" {
-				ungated = append(ungated, pat)
-				continue
-			}
-			if !seen[lit] {
-				seen[lit] = true
-				out.litGate = append(out.litGate, lit)
-			}
-		}
+		all = append(all, perTag[tag]...)
 	}
-	if len(ungated) > 0 {
-		out.ungatedRE = joinAlt(ungated)
-	}
+	out.gate = gateOf(all)
 	return out
 }
 
-// longestLiteralRun extracts a literal run that any matching UA must contain:
-// the FIRST run of literal characters, taken before the pattern's first
-// alternation.  Every UA that matches the pattern contains it, which is the
-// property the pre-filter needs.
-//
-// Taking the longest run instead would be unsound: in "Ahrefs(Bot|SiteAudit)"
-// the longest run is "SiteAudit", which "AhrefsBot/6.1" does not contain --
-// the gate would drop a real crawler.  The verification test caught exactly
-// that.  Runs shorter than 2 characters are rejected as too weak to filter on.
-func longestLiteralRun(pattern string) string {
-	best, cur := "", strings.Builder{}
-	stop := false
-	flush := func() {
-		if stop {
-			return
-		}
-		if cur.Len() > len(best) {
-			best = cur.String()
-		}
-		cur.Reset()
-	}
-	for i := 0; i < len(pattern); i++ {
-		c := pattern[i]
-		switch {
-		case c == '\\' && i+1 < len(pattern):
-			// An escaped literal ends the run: the escaped char may be a
-			// separator we do not want to fold into the token.
-			i++
-			flush()
-		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '!' || c == '-' || c == '_' || c == ' ':
-			// Letters, digits, and the punctuation that appears literally in
-			// these patterns.  "Y!J" and "um-LN" are whole crawler names whose
-			// only literal run needs the "!" / "-" to reach usable length.
-			cur.WriteByte(c)
-		default:
-			// Any operator or punctuation: the run stops here.  A quantifier
-			// could make the preceding character optional, so drop the last
-			// byte before accepting the run.
-			if (c == '?' || c == '*') && cur.Len() > 0 {
-				t := cur.String()
-				cur.Reset()
-				cur.WriteString(t[:len(t)-1])
-			}
-			flush()
-			// Past an alternation or group, later runs are only required on
-			// SOME branch -- stop collecting so the result stays mandatory.
-			if c == '(' || c == '|' || c == '[' {
-				stop = true
-			}
-		}
-	}
-	flush()
-	// Two characters is the floor: four upstream patterns ("Y!J", "um-LN",
-	// "PR-CY\.RU", "^BW\/") have no longer literal run, and rejecting them
-	// would switch the gate off for the whole list.  A 2-char token filters
-	// less, but it filters soundly, which is the property that matters.
-	if len(best) < 2 {
+// literalIn is the longest run of characters that every text the pattern
+// matches contains, in lower case, or "" where the pattern promises none of
+// two or more: nothing is taken from an alternative, an optional part or a
+// character class.  "Ahrefs(Bot|SiteAudit)" promises "ahrefs" and not
+// "siteaudit", which AhrefsBot's does not hold.  Two is enough: a short one
+// filters less, and just as soundly.
+func literalIn(pattern string) string {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
 		return ""
 	}
-	return strings.ToLower(best)
+	var longest func(*syntax.Regexp) string
+	longest = func(re *syntax.Regexp) (lit string) {
+		switch re.Op {
+		case syntax.OpLiteral:
+			return string(re.Rune)
+		case syntax.OpCapture, syntax.OpPlus:
+			return longest(re.Sub[0])
+		case syntax.OpConcat:
+			for _, part := range re.Sub {
+				if l := longest(part); len(l) > len(lit) {
+					lit = l
+				}
+			}
+		}
+		return lit
+	}
+	if lit := longest(re); len(lit) >= 2 {
+		return strings.ToLower(lit)
+	}
+	return ""
 }
 
 func getCategoryREs() *categoryREs {
@@ -460,40 +442,11 @@ func buildCategoryREs(jsonRaw []byte) *categoryREs {
 	userDev = append(userDev, extraUserDev...)
 	service = append(service, extraService...)
 
-	out := &categoryREs{
-		searchAI: joinAlt(searchAI),
-		service:  joinAlt(service),
-		userDev:  joinAlt(userDev),
+	return &categoryREs{
+		searchAI: newGatedRE(searchAI),
+		service:  newGatedRE(service),
+		userDev:  newGatedRE(userDev),
 	}
-	seen := map[string]bool{}
-	var ungated []string
-	for _, pat := range searchAI {
-		lit := longestLiteralRun(pat)
-		if lit == "" {
-			ungated = append(ungated, pat)
-			continue
-		}
-		if !seen[lit] {
-			seen[lit] = true
-			out.searchGate = append(out.searchGate, lit)
-		}
-	}
-	if len(ungated) > 0 {
-		out.searchUngated = joinAlt(ungated)
-	}
-	return out
-}
-
-// searchGatePasses reports whether ua can possibly match searchAI, cheaply:
-// false means no pattern of it can.
-func (res *categoryREs) searchGatePasses(ua string) bool {
-	low := strings.ToLower(ua)
-	for _, lit := range res.searchGate {
-		if strings.Contains(low, lit) {
-			return true
-		}
-	}
-	return res.searchUngated != nil && res.searchUngated.MatchString(ua)
 }
 
 // IsSearchAI reports whether ua is a search or AI crawler's that the
@@ -509,8 +462,7 @@ func IsSearchAI(ua string) bool {
 	if ua == "" {
 		return false
 	}
-	res := getCategoryREs()
-	if !res.searchGatePasses(ua) || !res.searchAI.MatchString(ua) {
+	if !getCategoryREs().searchAI.MatchString(ua) {
 		return false
 	}
 	// Honor the settings UI's groups and single crawlers: a search_ai hit
