@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
@@ -58,10 +59,12 @@ func TestRestartNoticeWhenTheModuleIsBehind(t *testing.T) {
 			if strings.Contains(notice, "nginx -s reload") {
 				t.Errorf("%s (%s): the help still offers a reload, which keeps the old module", path, lang)
 			}
+			// The bar itself, which is what is read without opening the help:
+			// a reload is what it must not wait for.
+			if !barSays(notice, lang, "reload_notice.msg_module") || barSays(notice, lang, "reload_notice.msg") {
+				t.Errorf("%s (%s): with the configuration current, the bar must say that the module alone is behind and waits for a restart; it says %q", path, lang, barOf(notice))
+			}
 		}
-	}
-	if ja := noticeOf(renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, "ja")); !strings.Contains(ja, "前のモジュールで動いています") {
-		t.Error("with the configuration current, the notice must say the module alone is behind")
 	}
 	// nginx restarted: it logs the file on disk, and the notice goes.
 	h.RenderWatch.SawModule(onDisk, "", time.Now())
@@ -81,9 +84,32 @@ func TestRestartNoticeWhenTheModuleIsBehind(t *testing.T) {
 	// The render alone (the module current) keeps asking for the reload.
 	h3, _, written3 := reloadHandler(t)
 	h3.RenderWatch.Saw("ffffffffffff", written3.Add(2*time.Minute))
-	if notice := noticeOf(renderAs(t, h3.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, "en")); !strings.Contains(notice, "nginx -s reload") || strings.Contains(notice, restart) {
+	notice = noticeOf(renderAs(t, h3.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, "en"))
+	if !strings.Contains(notice, "nginx -s reload") || strings.Contains(notice, restart) {
 		t.Error("a waiting render with no module behind must ask for the reload, as before")
 	}
+	if bar := barOf(notice); !strings.Contains(bar, "previous configuration") || barSays(notice, "en", "reload_notice.msg_module") {
+		t.Errorf("a waiting render with no module behind must be what the bar is about; it says %q", bar)
+	}
+}
+
+// barOf: the sentence the notice shows on the page itself -- not the help
+// behind its "?", nor the title that help is pinned under.
+func barOf(notice string) string {
+	_, rest, ok := strings.Cut(notice, `<span class="rlnote-msg">`)
+	if !ok {
+		return ""
+	}
+	bar, _, _ := strings.Cut(rest, "</span>")
+	return bar
+}
+
+// barSays reports whether that sentence is the one of key: its words before
+// and after the time it names.
+func barSays(notice, lang, key string) bool {
+	before, after, ok := strings.Cut(i18n.T(i18n.Lang(lang), key), "%s")
+	bar := barOf(notice)
+	return ok && bar != "" && strings.HasPrefix(bar, before) && strings.HasSuffix(bar, after)
 }
 
 // noticeOf: the reload notice's own markup in a page, "" when the page has
