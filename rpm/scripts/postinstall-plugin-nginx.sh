@@ -60,6 +60,8 @@ echo "  installed: $DEST"
 # ---------------------------------------------------------------------------
 NGINX_CONF=/etc/nginx/nginx.conf
 LOAD_LINE="load_module \"$DEST\";"
+# A line that loads the module: not one behind a # (see place-module.sh).
+LOAD_LIVE='^[^#]*load_module[[:space:]][^#]*ngx_http_unmask_module'
 LOAD_DROPPED=""
 # The conf this run wrote, for the note the removal reads (below).
 DROP_PLACED=""
@@ -84,13 +86,13 @@ if [ -r "$NGINX_CONF" ]; then
         # next to theirs makes nginx -t fail with "module is already loaded".
         # Matches place-module.sh (the fat variant's placer).
         FOREIGN=""
-        if grep -q "load_module.*ngx_http_unmask_module" "$NGINX_CONF" 2>/dev/null; then
+        if grep -q "$LOAD_LIVE" "$NGINX_CONF" 2>/dev/null; then
             FOREIGN="$NGINX_CONF"
         else
             for f in "$INCLUDE_DIR"/*.conf; do
                 [ -f "$f" ] || continue
                 [ "$f" = "$DROP" ] && continue
-                if grep -q "load_module.*ngx_http_unmask_module" "$f" 2>/dev/null; then
+                if grep -q "$LOAD_LIVE" "$f" 2>/dev/null; then
                     FOREIGN="$f"
                     break
                 fi

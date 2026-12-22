@@ -647,6 +647,82 @@ check "the tagged line goes, a commented-out load_module of the operator's stays
 check "...and is not reported as theirs to remove" 0 "$(says 'did not write')"
 rm -rf "$T"
 
+# --- a load_module that is commented out loads nothing --------------------------
+# The placer steps aside for a line that loads the module already, and the
+# fail-safe takes such a line out.  A line behind a # is neither: an earlier
+# one the operator kept, one that was switched off, a remark that names the
+# module.  Nothing loads the module by it, so unmask's own line is still
+# needed -- and it stops no nginx, so it stays where the operator has it.
+state()  { echo "$(wired) $(there "$MP/$SO") $(there "$RD/.native-failsafe") $(ngx_t)"; }
+ON="gone ok"                    # no fail-safe, and nginx loads the result
+new_root rhel
+{ echo "#load_module modules/$SO;   # by hand, before the package"; cat "$T/nginx.conf.orig"; } > "$N/nginx.conf"
+cp "$N/nginx.conf" "$T/nginx.conf.operator"
+install_all
+check "commented out in nginx.conf: unmask loads the module by its own conf" "conf there $ON" "$(state)"
+run place-module.sh
+check "... and at every start of nginx after that" "conf there $ON" "$(state)"
+check "... nginx.conf is as the operator has it" same "$(same "$N/nginx.conf" "$T/nginx.conf.operator")"
+: > "$T/render-broken"; "$T/usr/sbin/unmask" render-nginx
+run place-module.sh --verify
+check "... the fail-safe takes unmask's conf out, and leaves the comment" "no same" "$(wired) $(same "$N/nginx.conf" "$T/nginx.conf.operator")"
+rm -rf "$T"
+
+new_root debian
+echo "  # load_module $MP/$SO;" > "$MODDIR/90-mine.conf"
+install_all
+check "commented out in a file beside unmask's: unmask's own is written" "conf there $ON" "$(state)"
+run place-module.sh
+check "... and stays" "conf there $ON" "$(state)"
+check "... the operator's file too" "  # load_module $MP/$SO;" "$(cat "$MODDIR/90-mine.conf")"
+plugin_prerm remove
+check "... which the removal does not report as theirs to remove" 0 "$(says 'did not write')"
+rm -rf "$T"
+
+# Where the line goes into nginx.conf itself: unmask's own, commented out.
+new_root none
+install_all
+sed 's|^load_module|#load_module|' "$N/nginx.conf" > "$T/off" && cat "$T/off" > "$N/nginx.conf"
+{ echo "load_module \"$MP/$SO\";  $TAG, removed on uninstall"; cat "$T/off"; } > "$T/nginx.conf.expected"
+run place-module.sh
+check "unmask's own line commented out: it is written again" "line there $ON" "$(state)"
+check "... above the one that was switched off" same "$(same "$N/nginx.conf" "$T/nginx.conf.expected")"
+run place-module.sh
+check "... once" same "$(same "$N/nginx.conf" "$T/nginx.conf.expected")"
+# The comment names the module's place, the line that counts another one.
+sed "1s|\"$MP/$SO\"|\"/somewhere/else/$SO\"|" "$T/nginx.conf.expected" > "$N/nginx.conf"
+run place-module.sh
+check "... and brought up to date by itself, whatever the comment names" same "$(same "$N/nginx.conf" "$T/nginx.conf.expected")"
+plugin_prerm 0
+check "... the removal takes both: they carry the package's tag" same "$(same "$N/nginx.conf" "$T/nginx.conf.orig")"
+rm -rf "$T"
+
+# Another module's line, with a remark that names unmask's.
+new_root none
+printf 'ANOTHER-MODULE' > "$MP/ngx_another_module.so"
+{ echo "load_module $MP/ngx_another_module.so;  # unmask adds ngx_http_unmask_module above"; cat "$T/nginx.conf.orig"; } > "$N/nginx.conf"
+cp "$N/nginx.conf" "$T/nginx.conf.operator"
+install_all
+check "another module's line, unmask named behind it: unmask's own line is added" "line there $ON" "$(state)"
+{ echo "load_module \"$MP/$SO\";  $TAG, removed on uninstall"; cat "$T/nginx.conf.operator"; } > "$T/nginx.conf.expected"
+check "... and the other module's stays where it is" same "$(same "$N/nginx.conf" "$T/nginx.conf.expected")"
+: > "$T/render-broken"; "$T/usr/sbin/unmask" render-nginx
+run place-module.sh --verify
+check "... and the fail-safe takes out that one alone" same "$(same "$N/nginx.conf" "$T/nginx.conf.operator")"
+rm -rf "$T"
+
+# The single-nginx variant asks the same.
+for where in nginx.conf conf; do
+    new_root rhel
+    case "$where" in
+        nginx.conf) { echo "#load_module modules/$SO;"; cat "$T/nginx.conf.orig"; } > "$N/nginx.conf" ;;
+        conf)       echo "#load_module modules/$SO;" > "$MODDIR/90-mine.conf" ;;
+    esac
+    plugin_install_single
+    check "single-nginx variant, a comment in $where: its conf is written" conf "$(wired)"
+    rm -rf "$T"
+done
+
 # --- the lines named are the ones nginx reads, and the operator's ---------------
 new_root debian
 install_all
@@ -890,6 +966,8 @@ state=$(sed -n 's/^WIRED_STATE=//p' "$DIR/place-module.sh")
 check "the single-nginx postinstall keeps its note where the removal reads it" "$state" "$(sed -n 's/^WIRED_STATE=//p' "$DIR/postinstall-plugin-nginx.sh")"
 conf=$(sed -n 's/^LOAD_CONF=//p' "$DIR/place-module.sh")
 check "the single-nginx postinstall names its conf as the removal does" 1 "$(grep -c "DROP=\"\$INCLUDE_DIR/$conf\"" "$DIR/postinstall-plugin-nginx.sh")"
+live=$(sed -n 's/^LOAD_LIVE=//p' "$DIR/place-module.sh")
+check "the single-nginx postinstall tells a line that loads the module as the placer does" "there $live" "${live:+there} $(sed -n 's/^LOAD_LIVE=//p' "$DIR/postinstall-plugin-nginx.sh")"
 
 echo
 if [ "$fails" -gt 0 ]; then

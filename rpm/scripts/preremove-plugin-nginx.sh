@@ -217,6 +217,13 @@ LOAD_CONF_DIRS="/etc/nginx/modules-enabled /etc/nginx/modules.d /etc/nginx/modul
 # itself (a host with no include directory): what tells that line from one
 # the operator wrote.
 LOAD_TAG="# unmask-plugin-nginx: auto-added"
+# A line that loads the module, for grep and sed both.  What is behind a # is
+# not one: a load_module that was commented out -- the operator's line from
+# before the package, one that was switched off -- and a remark that names the
+# module load nothing.  Counted as one, it had the placer write no line of its
+# own; nginx then refused http.inc, whose directives nothing had loaded, and
+# the fail-safe took the protection off a host with nothing wrong with it.
+LOAD_LIVE='^[^#]*load_module[[:space:]][^#]*ngx_http_unmask_module'
 
 # main_include_dir: the directory of the first absolute-path include at
 # nginx.conf's main scope, ahead of its http block -- where the
@@ -299,7 +306,8 @@ _uw_rm() {
 #   strip   the fail-safe.  Says nothing (its caller does).  A load_module
 #           line in nginx.conf goes whoever wrote it, as it always has: this
 #           runs with nobody at the console, ahead of an nginx start that the
-#           line would stop.
+#           line would stop.  One that is commented out stops nothing, and
+#           stays.
 #   remove  the package's removal.  Says what it removed.  Only what the
 #           package put there goes: a load_module the operator wrote is
 #           theirs, so it stays and is handed back in $UNWIRE_FOREIGN
@@ -346,9 +354,11 @@ unwire_module() {
     # nginx's: no line there is this
     # package's (it loads the module through the include of $OWN_MAIN_DIR,
     # emptied above), and its file is not edited, by the fail-safe either -- a
-    # load_module the operator wrote there is named below, on a removal.
-    _uw_re='load_module.*ngx_http_unmask_module'
-    [ "$_uw_mode" = remove ] && _uw_re="$_uw_re.*$LOAD_TAG"
+    # load_module the operator wrote there is named below, on a removal.  A
+    # removal goes by the tag alone: the line it is on is the package's, live
+    # or commented out.
+    _uw_re=$LOAD_LIVE
+    [ "$_uw_mode" = remove ] && _uw_re="load_module.*ngx_http_unmask_module.*$LOAD_TAG"
     if [ "${SELFBUILT_NGINX:-0}" != 1 ] && [ -w "$NGINX_CONF" ] && grep -q "$_uw_re" "$NGINX_CONF" 2>/dev/null; then
         _uw_t="$NGINX_CONF.unmask-unwire.$$"
         if sed "/$_uw_re/d" "$NGINX_CONF" > "$_uw_t" 2>/dev/null && conf_rewrite "$NGINX_CONF" "$_uw_t"; then
@@ -363,14 +373,14 @@ unwire_module() {
     if [ "$_uw_mode" = remove ]; then
         UNWIRE_FOREIGN=$(
             {
-                [ -r "$NGINX_CONF" ] && grep -n 'load_module.*ngx_http_unmask_module' "$NGINX_CONF" /dev/null
+                [ -r "$NGINX_CONF" ] && grep -n "$LOAD_LIVE" "$NGINX_CONF" /dev/null
                 for _uw_d in "$_uw_dir" $LOAD_CONF_DIRS; do
                     [ -d "$_uw_d" ] || continue
                     for _uw_f in "$_uw_d"/*.conf; do
-                        [ -f "$_uw_f" ] && grep -n 'load_module.*ngx_http_unmask_module' "$_uw_f" /dev/null
+                        [ -f "$_uw_f" ] && grep -n "$LOAD_LIVE" "$_uw_f" /dev/null
                     done
                 done
-            } 2>/dev/null | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' | sort -u
+            } 2>/dev/null | sort -u
         )
     fi
 

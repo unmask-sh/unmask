@@ -916,6 +916,13 @@ LOAD_CONF_DIRS="/etc/nginx/modules-enabled /etc/nginx/modules.d /etc/nginx/modul
 # itself (a host with no include directory): what tells that line from one
 # the operator wrote.
 LOAD_TAG="# unmask-plugin-nginx: auto-added"
+# A line that loads the module, for grep and sed both.  What is behind a # is
+# not one: a load_module that was commented out -- the operator's line from
+# before the package, one that was switched off -- and a remark that names the
+# module load nothing.  Counted as one, it had the placer write no line of its
+# own; nginx then refused http.inc, whose directives nothing had loaded, and
+# the fail-safe took the protection off a host with nothing wrong with it.
+LOAD_LIVE='^[^#]*load_module[[:space:]][^#]*ngx_http_unmask_module'
 
 # main_include_dir: the directory of the first absolute-path include at
 # nginx.conf's main scope, ahead of its http block -- where the
@@ -998,7 +1005,8 @@ _uw_rm() {
 #   strip   the fail-safe.  Says nothing (its caller does).  A load_module
 #           line in nginx.conf goes whoever wrote it, as it always has: this
 #           runs with nobody at the console, ahead of an nginx start that the
-#           line would stop.
+#           line would stop.  One that is commented out stops nothing, and
+#           stays.
 #   remove  the package's removal.  Says what it removed.  Only what the
 #           package put there goes: a load_module the operator wrote is
 #           theirs, so it stays and is handed back in $UNWIRE_FOREIGN
@@ -1045,9 +1053,11 @@ unwire_module() {
     # nginx's: no line there is this
     # package's (it loads the module through the include of $OWN_MAIN_DIR,
     # emptied above), and its file is not edited, by the fail-safe either -- a
-    # load_module the operator wrote there is named below, on a removal.
-    _uw_re='load_module.*ngx_http_unmask_module'
-    [ "$_uw_mode" = remove ] && _uw_re="$_uw_re.*$LOAD_TAG"
+    # load_module the operator wrote there is named below, on a removal.  A
+    # removal goes by the tag alone: the line it is on is the package's, live
+    # or commented out.
+    _uw_re=$LOAD_LIVE
+    [ "$_uw_mode" = remove ] && _uw_re="load_module.*ngx_http_unmask_module.*$LOAD_TAG"
     if [ "${SELFBUILT_NGINX:-0}" != 1 ] && [ -w "$NGINX_CONF" ] && grep -q "$_uw_re" "$NGINX_CONF" 2>/dev/null; then
         _uw_t="$NGINX_CONF.unmask-unwire.$$"
         if sed "/$_uw_re/d" "$NGINX_CONF" > "$_uw_t" 2>/dev/null && conf_rewrite "$NGINX_CONF" "$_uw_t"; then
@@ -1062,14 +1072,14 @@ unwire_module() {
     if [ "$_uw_mode" = remove ]; then
         UNWIRE_FOREIGN=$(
             {
-                [ -r "$NGINX_CONF" ] && grep -n 'load_module.*ngx_http_unmask_module' "$NGINX_CONF" /dev/null
+                [ -r "$NGINX_CONF" ] && grep -n "$LOAD_LIVE" "$NGINX_CONF" /dev/null
                 for _uw_d in "$_uw_dir" $LOAD_CONF_DIRS; do
                     [ -d "$_uw_d" ] || continue
                     for _uw_f in "$_uw_d"/*.conf; do
-                        [ -f "$_uw_f" ] && grep -n 'load_module.*ngx_http_unmask_module' "$_uw_f" /dev/null
+                        [ -f "$_uw_f" ] && grep -n "$LOAD_LIVE" "$_uw_f" /dev/null
                     done
                 done
-            } 2>/dev/null | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' | sort -u
+            } 2>/dev/null | sort -u
         )
     fi
 
@@ -1850,16 +1860,17 @@ if [ -r "$NGINX_CONF" ] || [ "$SELFBUILT_NGINX" = 1 ]; then
         # loaded", and the verify fail-safe below then strips the module --
         # a self-inflicted outage on a perfectly healthy setup.  Skip (and
         # remove a stale drop of ours) when any other load_module for this
-        # module exists; overwriting OUR OWN previous drop stays fine (= the
-        # normal re-pick path).
+        # module exists (LOAD_LIVE: one that is commented out does not count);
+        # overwriting OUR OWN previous drop stays fine (= the normal re-pick
+        # path).
         FOREIGN=""
-        if grep -q "load_module.*ngx_http_unmask_module" "$NGINX_CONF" 2>/dev/null; then
+        if grep -q "$LOAD_LIVE" "$NGINX_CONF" 2>/dev/null; then
             FOREIGN="$NGINX_CONF"
         else
             for f in "$INCLUDE_DIR"/*.conf; do
                 [ -f "$f" ] || continue
                 [ "$f" = "$DROP" ] && continue
-                if grep -q "load_module.*ngx_http_unmask_module" "$f" 2>/dev/null; then
+                if grep -q "$LOAD_LIVE" "$f" 2>/dev/null; then
                     FOREIGN="$f"
                     break
                 fi
@@ -1885,13 +1896,21 @@ if [ -r "$NGINX_CONF" ] || [ "$SELFBUILT_NGINX" = 1 ]; then
     fi
 fi
 
+# Whether the line in nginx.conf that loads the module names $DEST.
+line_names_dest() {
+    case "$(grep "$LOAD_LIVE" "$NGINX_CONF" 2>/dev/null)" in
+        *"load_module \"$DEST\""*) return 0 ;;
+    esac
+    return 1
+}
+
 # (A line already there and right needs no write: an nginx.conf that cannot be
 # written is then no reason for the warning below.)
-if [ -z "$LOAD_DROPPED" ] && [ "$SELFBUILT_NGINX" != 1 ] && { [ -w "$NGINX_CONF" ] || grep -qF "load_module \"$DEST\"" "$NGINX_CONF" 2>/dev/null; }; then
+if [ -z "$LOAD_DROPPED" ] && [ "$SELFBUILT_NGINX" != 1 ] && { [ -w "$NGINX_CONF" ] || line_names_dest; }; then
     # No main-scope include dir found (= e.g. CentOS 6 nginx.org 1.18), or
     # the line is in nginx.conf from an earlier run -> edit nginx.conf
     # directly and idempotently add load_module at the top.
-    if ! grep -q "load_module.*ngx_http_unmask_module" "$NGINX_CONF"; then
+    if ! grep -q "$LOAD_LIVE" "$NGINX_CONF"; then
         # Insert at the very top of nginx.conf (= keep existing lines,
         # add load_module as line 1).
         # Atomic edit: build the new file in a sibling tmp + rename(2) so a
@@ -1906,7 +1925,7 @@ if [ -z "$LOAD_DROPPED" ] && [ "$SELFBUILT_NGINX" != 1 ] && { [ -w "$NGINX_CONF"
         else
             rm -f "$tmp" 2>/dev/null
         fi
-    elif grep -qF "load_module \"$DEST\"" "$NGINX_CONF"; then
+    elif line_names_dest; then
         echo "  load_module already present in $NGINX_CONF (= idempotent skip)"
         LOAD_DROPPED=1
     else
@@ -1916,7 +1935,7 @@ if [ -z "$LOAD_DROPPED" ] && [ "$SELFBUILT_NGINX" != 1 ] && { [ -w "$NGINX_CONF"
         # ABI-incompatible after the next host-nginx upgrade.
         tmp="$NGINX_CONF.tmp.$$"
         # (grep -v answers 1 when the line it drops was the file's only one.)
-        if { echo "$LOAD_LINE"; grep -v 'load_module.*ngx_http_unmask_module' "$NGINX_CONF"; [ $? -le 1 ]; } > "$tmp" 2>/dev/null &&
+        if { echo "$LOAD_LINE"; grep -v "$LOAD_LIVE" "$NGINX_CONF"; [ $? -le 1 ]; } > "$tmp" 2>/dev/null &&
            conf_rewrite "$NGINX_CONF" "$tmp"; then
             echo "  load_module path updated in: $NGINX_CONF (-> $DEST)"
         else
