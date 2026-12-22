@@ -31,8 +31,10 @@
   {{/* The CSV link comes last in the heading and floats to its right edge, so
        the title, the window and the help stay where they were.  Its window is
        the caller's (the page's range on the statistics page); the site is the
-       picker's cookie, which the request carries by itself. */}}
-  <h2>{{ t .Lang "ai_traffic.title" }}<span class="ai-window">{{ t .Lang (printf "ai_traffic.window%s" $.WinSuffix) }}</span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "ai_traffic.desc") }}</span></span>{{ with .AITrafficCSV }}<a class="ai-csv" href="{{ $.BasePath }}/admin/stats/crawlers.csv?range={{ .Range }}{{ if .From }}&amp;from={{ .From }}&amp;to={{ .To }}{{ end }}">{{ t $.Lang "ai_traffic.csv" }}</a>{{ end }}</h2>
+       picker's cookie, which the request carries by itself.  To its left, the
+       page that answers what these counters cannot: how often an AI read a
+       page (they count requests, whatever each one was for). */}}
+  <h2>{{ t .Lang "ai_traffic.title" }}<span class="ai-window">{{ t .Lang (printf "ai_traffic.window%s" $.WinSuffix) }}</span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "ai_traffic.desc") }}</span></span>{{ with .AITrafficCSV }}<a class="ai-csv" href="{{ $.BasePath }}/admin/stats/crawlers.csv?range={{ .Range }}{{ if .From }}&amp;from={{ .From }}&amp;to={{ .To }}{{ end }}">{{ t $.Lang "ai_traffic.csv" }}</a>{{ end }}<a class="ai-csv ai-reads-link" href="{{ $.BasePath }}/admin/ai-reads/">{{ t .Lang "ai_reads.link" }}</a></h2>
   <div class="ai-tabs" role="tablist">
     <button class="ai-tab active" data-tab="all" role="tab">{{ t .Lang "ai_traffic.tab.all" }}</button>
     <button class="ai-tab" data-tab="served" role="tab">{{ t .Lang "ai_traffic.tab.served" }}</button>
@@ -117,6 +119,7 @@
    window label so it reads as a tool of the card, not as part of its title. */
 .ai-traffic-card h2 .ai-csv{float:right;margin-top:.3rem;font-size:.75rem;font-weight:500;letter-spacing:0;color:#2563eb;text-decoration:none}
 .ai-traffic-card h2 .ai-csv:hover{text-decoration:underline}
+.ai-traffic-card h2 .ai-csv+.ai-reads-link{margin-right:1rem}
 .ai-traffic-card .ai-presplit{margin:.5rem 0 0;font-size:.75rem;line-height:1.5;color:#94a3b8}
 .ai-traffic-card .ai-tabs{display:flex;gap:.25rem;margin-bottom:.5rem;border-bottom:1px solid #e2e8f0}
 .ai-traffic-card .ai-tab{background:none;border:none;padding:.4rem .75rem;font-size:.85rem;color:#64748b;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}

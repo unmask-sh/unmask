@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Added
+
+- (2026-12-23) **The admin shows how often AI crawlers read your pages, and who came from an AI's answer.**  "Read by AI", linked from the AI / crawler traffic card on the Stats page, counts the pages handed to AI crawlers by company, purpose (training, search, answering a question), day and page.  Requests that only borrow a crawler's name are counted apart.  Counting begins when nginx has loaded this release's configuration.
+
 ## [0.1.64-rc2] - 2026-12-23 (testing build)
 
 ### Added

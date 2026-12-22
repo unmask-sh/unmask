@@ -619,6 +619,49 @@ c.execute("""INSERT INTO unmask_event
     VALUES ('','','https',443,?,'UI-E2E-let','','',0,'serve',0,0,'','','{"bt":"uiLet"}',
             datetime('now', '-10 minutes'))""", (bytes([10, 9, 0, 2]),))
 c.commit()
+
+# What AI read, and whom it sent (ai-reads.test.js): two companies' crawlers
+# and one read from its user's own computer, a forger, the same page on two
+# sites, more pages than the list opens with, a path of percent-encoded
+# letters and one far too long for its cell, the period before, and a day
+# with a single read before that.  Rows at a whole number of days before now,
+# so that they are that many days ago in any time zone the browser is in.
+_now = int(_time.time())
+_ai_site, _ai_other = "ai-reads.ui-e2e.example", "a-rather-long-subdomain-for-the-clip-check.shop.ui-e2e.example"
+_ai_hourly, _ai_daily = {}, {}
+def _ai_read(days, site, crawler, ident, path, n, **other):
+    at = _now - days * 86400 - 60
+    row = _ai_hourly.setdefault((at // 3600, site, crawler, ident), {"page_reads": 0, "last_read": 0})
+    row["page_reads"] += n
+    row["last_read"] = at if n else row["last_read"]
+    for k, v in other.items():
+        row[k] = row.get(k, 0) + v
+    if n and ident != "spoof":
+        _ai_daily[(at // 86400, site, path, crawler)] = (n, "%d:%d" % (at % 86400 // 3600, n), at)
+_ai_read(1, _ai_site, "GPTBot", "range", "/guide/", 20, robots=6, files=9, held=2)
+_ai_read(2, _ai_site, "OAI-SearchBot", "range", "/", 4)
+_ai_read(3, _ai_site, "Claude-User", "own", "/%E3%82%AC%E3%82%A4%E3%83%89/", 2)
+_ai_read(3, _ai_site, "Claude-User", "range", "/guide/", 1)
+_ai_read(4, _ai_other, "CCBot", "claim", "/" + "a-very-long-segment-" * 9, 5)
+for _i in range(18):
+    _ai_read(5, _ai_site, "GPTBot", "range", "/news/%02d" % _i, 1)
+_ai_read(6, _ai_site, "GPTBot", "spoof", "", 7, held=30)
+_ai_read(40, _ai_site, "GPTBot", "range", "/guide/", 25)
+_ai_read(40, _ai_site, "Bytespider", "claim", "/old", 3)
+_ai_read(70, _ai_site, "GPTBot", "range", "/guide/", 1)
+for _k, _r in _ai_hourly.items():
+    _cols = list(_r)
+    c.execute("INSERT INTO unmask_ai_read_hourly (bucket_hour, site, crawler, ident, %s) VALUES (?,?,?,?%s)"
+              % (", ".join(_cols), ",?" * len(_cols)), _k + tuple(_r[x] for x in _cols))
+for _k, _r in _ai_daily.items():
+    c.execute("INSERT INTO unmask_ai_page_daily (bucket_day, site, path, crawler, cnt, hours, last_read) VALUES (?,?,?,?,?,?,?)", _k + _r)
+for _i in range(12):
+    _at = _now - (_i + 1) * 86400
+    c.execute("INSERT INTO unmask_ai_visit_hourly (bucket_hour, site, service, visitor, cnt, seen_at, path) VALUES (?,?,?,?,1,?,?)",
+              (_at // 3600, _ai_site, "chatgpt" if _i % 3 else "copilot", "%016x" % (_i + 1), _at, "/guide/"))
+c.execute("INSERT OR REPLACE INTO unmask_maint_state (name, value, updated_at) VALUES ('ai_reads', ?, ?)",
+          (json.dumps({"since": _now - 80 * 86400}), _now))
+c.commit()
 PY
 
 "$BIN" serve -config "$WORK/config.yml" > "$WORK/serve.log" 2>&1 &

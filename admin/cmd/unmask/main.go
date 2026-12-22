@@ -1494,6 +1494,10 @@ func buildRouter(s settings.Settings, h *handlers.Handler) *http.ServeMux {
 	// page's data, so every role that opens the page may take it.
 	mux.HandleFunc("GET "+base+"/admin/stats/crawlers.csv",
 		h.AuthMiddleware(h.AdminCrawlersCSV))
+	// "Read by AI": how often an AI read a page, for what, and whom it sent.
+	// Statistics too, for every role.
+	mux.HandleFunc("GET "+base+"/admin/ai-reads/{$}",
+		h.AuthMiddleware(h.AdminAIReadsIndex))
 	mux.HandleFunc("GET "+base+"/admin/api/funnel",
 		h.AuthMiddleware(h.AdminFunnelJSON))
 	mux.HandleFunc("GET "+base+"/admin/api/myip",

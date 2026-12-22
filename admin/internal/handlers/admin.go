@@ -1086,10 +1086,11 @@ func ipAllowed(ip string, allowList []string) bool {
 // are skipped; BasePath / CSRFToken / picker data are always set.
 // navActive names the top nav entry a request path is under, for the
 // partial's "active" mark: the live view is the dashboard's, a site's
-// statistics are the statistics', and the three BAN pages (the list, the
-// advisor's candidates, the community feed) are the one BAN entry.  A page
-// with no entry -- the audit log, the notices, the profile, Ask AI, the user
-// management -- gives "".  The base path is skipped by looking for /admin/.
+// statistics and what AI read are the statistics', and the three BAN pages
+// (the list, the advisor's candidates, the community feed) are the one BAN
+// entry.  A page with no entry -- the audit log, the notices, the profile,
+// Ask AI, the user management -- gives "".  The base path is skipped by
+// looking for /admin/.
 func navActive(path string) string {
 	i := strings.Index(path, "/admin/")
 	if i < 0 {
@@ -1099,7 +1100,7 @@ func navActive(path string) string {
 	switch {
 	case p == "/admin/" || strings.HasPrefix(p, "/admin/live/"):
 		return "dashboard"
-	case strings.HasPrefix(p, "/admin/stats/"):
+	case strings.HasPrefix(p, "/admin/stats/"), strings.HasPrefix(p, "/admin/ai-reads/"):
 		return "stats"
 	case strings.HasPrefix(p, "/admin/hunt/"):
 		return "hunt"

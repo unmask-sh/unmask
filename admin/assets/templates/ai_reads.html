@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="{{ .Lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>unmask · {{ t .Lang "ai_reads.title" }}</title>
+<link rel="icon" type="image/png" href="/unmask/static/icon.png">
+<link rel="apple-touch-icon" href="/unmask/static/icon.png">
+<meta name="robots" content="noindex, nofollow">
+<style>
+/* The colours of the three purposes: told apart by people who do not see red
+   and green as two colours, and never the only sign -- the legend, the dots'
+   names and the table view say the same. */
+:root{--ai-train:#257de0;--ai-search:#f47230;--ai-answer:#00b894}
+html{font-size:16px}
+*{box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:0;background:#f1f5f9;color:#0f172a;font-size:1rem;line-height:1.5}
+.unmask-header{display:flex;align-items:center;gap:.6rem;padding:.7rem 1.5rem;background:#0f172a;color:#f1f5f9;border-bottom:1px solid #1e293b}
+.unmask-header a.logo{display:flex;align-items:center;gap:.5rem;text-decoration:none;color:inherit;font-weight:700;font-size:1.1rem}
+.unmask-header a.logo:hover{color:#93c5fd}
+.unmask-header .spacer{flex:1}
+.unmask-header .nav{display:flex;gap:1.1rem;margin-left:.6rem;padding-left:.6rem;border-left:1px solid #334155}
+.unmask-header .nav a,.unmask-header .nav-logout{font-size:.85rem;color:#cbd5e1;text-decoration:none}
+.unmask-header .nav a:hover,.unmask-header .nav-logout:hover{color:#fff}
+.unmask-header .nav a.active{color:#fff;font-weight:600}
+.unmask-main{padding:1.25rem 2rem 2rem}
+h1{font-size:1.5rem;margin:0 0 .1rem;display:flex;align-items:center;gap:.4rem}
+.meta{color:#64748b;font-size:.875rem;margin-bottom:.9rem;display:flex;flex-wrap:wrap;gap:.1rem 1.1rem}
+.banner{padding:.6rem .9rem;border-radius:.3rem;margin-bottom:1rem;font-weight:600}
+.banner.bad{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5}
+.bcd-controls{display:flex;gap:.625rem;align-items:center;flex-wrap:wrap;margin-bottom:.875rem;color:#64748b}
+.bcd-controls a{padding:.3rem .9rem;border:1px solid #cbd5e1;border-radius:.25rem;text-decoration:none;color:#334155;background:#fff;font-size:.9rem}
+.bcd-controls a.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.bcd-card{background:#fff;border:1px solid #e2e8f0;border-radius:.4rem;padding:1rem 1.25rem;margin-bottom:1rem;min-width:0}
+.bcd-card h2{font-size:1.125rem;font-weight:700;margin:0 0 .5rem;color:#334155;display:flex;align-items:baseline;flex-wrap:wrap;gap:.2rem .6rem}
+.bcd-card h2 small,.bcd-card>summary small{font-size:.78rem;color:#64748b;font-weight:400}
+.bcd-card h2 .right{margin-left:auto}
+details.bcd-card>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:.2rem .6rem;cursor:pointer;list-style:none;font-size:1.125rem;font-weight:700;color:#334155}
+details.bcd-card>summary::-webkit-details-marker{display:none}
+details.bcd-card>summary::before{content:"▸";color:#94a3b8;font-size:.8rem}
+details.bcd-card[open]>summary::before{content:"▾"}
+details.bcd-card[open]>summary{margin-bottom:.5rem}
+.ai-two{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:0 1rem;align-items:start}
+.ai-two>div{min-width:0}
+.ai-lnk{background:none;border:0;padding:0;font:inherit;font-size:.8rem;font-weight:400;color:#2563eb;cursor:pointer;text-decoration:none}
+.ai-lnk:hover{text-decoration:underline}
+.ai-lnk.set{margin-left:.75rem}
+button:focus-visible,summary:focus-visible,#ai-chart svg:focus-visible,.info-tip:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.info-tip{position:relative;display:inline-block;width:1.05rem;height:1.05rem;line-height:1.05rem;text-align:center;border-radius:50%;background:#e2e8f0;color:#475569;font-size:.7rem;font-weight:400;cursor:help;flex:none}
+.info-tip .info-popup{display:none;position:absolute;left:0;top:1.4rem;z-index:20;width:26rem;max-width:80vw;padding:.6rem .8rem;background:#0f172a;color:#f1f5f9;border-radius:.3rem;font-size:.8rem;font-weight:400;line-height:1.6;text-align:left}
+.info-tip:hover .info-popup,.info-tip:focus .info-popup{display:block}
+/* The four figures. */
+.ai-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.8rem;margin:0 0 1rem}
+.ai-tile{background:#fff;border:1px solid #e2e8f0;border-radius:.4rem;padding:.85rem 1.1rem .9rem;display:flex;flex-direction:column;gap:.15rem}
+.ai-tile .label{font-size:.85rem;color:#475569;font-weight:600}
+.ai-tile .value{font-size:2.1rem;font-weight:800;line-height:1.15;color:#0f172a}
+.ai-tile.lead .value{font-size:3rem;line-height:1.05}
+.ai-tile .value small{font-size:1rem;font-weight:600;color:#475569}
+.ai-tile .value small.unit{margin-left:.25rem}
+.ai-tile .value small.about{margin-right:.2rem}
+.ai-tile .grow{flex:1}
+.ai-tile .sub{font-size:.8rem;color:#64748b;line-height:1.5}
+.ai-tile .sub b{color:#0f172a;font-weight:700}
+/* The purposes. */
+.ai-sw{display:inline-block;width:.7rem;height:.7rem;border-radius:.15rem;flex:none;align-self:center}
+.ai-dot{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;margin-right:.35rem;vertical-align:.02em}
+.c-train{background:var(--ai-train)}.c-search{background:var(--ai-search)}.c-answer{background:var(--ai-answer)}
+.ai-legend{display:grid;grid-template-columns:repeat(3,minmax(0,auto));justify-content:start;gap:.2rem 2.2rem;margin:0 0 .5rem;font-size:.85rem;color:#0f172a}
+.ai-legend>div{display:flex;align-items:baseline;gap:.45rem}
+.ai-legend b,.ai-legend .nm{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ai-legend .why{color:#64748b;font-size:.8rem}
+/* The daily chart. */
+#ai-chart{position:relative}
+#ai-chart svg{display:block;width:100%;touch-action:pan-y}
+#ai-chart text{font-size:.75rem;fill:#64748b;font-variant-numeric:tabular-nums}
+#ai-chart text.peak{fill:#0f172a;font-weight:700}
+#ai-chart .band{fill:transparent}
+#ai-chart .band.none{fill:#f8fafc}
+#ai-chart .band.on{fill:#f1f5f9}
+#ai-tip{position:absolute;pointer-events:none;z-index:10;min-width:11rem;padding:.55rem .75rem;background:#fff;border:1px solid #cbd5e1;border-radius:.35rem;box-shadow:0 .3rem 1rem rgba(15,23,42,.14);font-size:.8rem;color:#475569;display:none}
+#ai-tip .d{display:flex;justify-content:space-between;gap:1rem;color:#0f172a;font-weight:700;margin-bottom:.2rem}
+#ai-tip .r{display:flex;align-items:center;gap:.45rem}
+#ai-tip .r i{width:.9rem;height:.1875rem;border-radius:.125rem;flex:none}
+#ai-tip .r b{margin-left:auto;color:#0f172a;font-variant-numeric:tabular-nums}
+#ai-days{max-height:21rem;overflow:auto}
+#ai-days th{position:sticky;top:0}
+/* The tables. */
+.ai-scroll{overflow-x:auto;max-width:100%}
+.ai-table{font-size:.9rem;width:100%;border-collapse:collapse}
+.ai-table th,.ai-table td{padding:.42rem .65rem;text-align:left;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+.ai-table th{background:#f8fafc;color:#64748b;font-weight:600;font-size:.8rem;white-space:nowrap}
+.ai-table .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ai-table .w{white-space:nowrap}
+.ai-table .when{color:#64748b;font-size:.82rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ai-table tr.zero td,.ai-table tr.zero b{color:#94a3b8}
+.ai-table .came{font-weight:700}
+.ai-table .clamp-v{display:inline-block;max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.ai-table .path{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.84rem}
+.ai-table .sub-best .clamp-v{max-width:16rem}
+#ai-visits .clamp-v{max-width:14rem}
+/* The site and the path of a list: whole where there is room, and the ones to
+   give way where there is not, so that the columns after them stay in sight. */
+.ai-where{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,max-content);justify-content:start;align-items:baseline;min-width:12rem}
+.ai-table .cp-site{display:inline-block;max-width:11rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;margin-right:.35rem;padding:0 .3em;border-radius:.2rem;background:#eef2ff;color:#4338ca;font-size:.72rem;font-weight:600}
+.ai-table .cp-site.cp-ghost{background:#fef3c7;color:#92400e}
+.muted{color:#64748b}
+.ai-count{display:flex;align-items:center;gap:.6rem}
+.ai-count b{min-width:2.2rem;text-align:right;font-variant-numeric:tabular-nums}
+.ai-count .track{flex:1;min-width:5rem;height:.5rem;display:flex}
+.ai-count .fill{display:flex;gap:.125rem;height:.5rem;border-radius:.25rem;overflow:hidden}
+.ai-count .fill i{display:block;height:.5rem;min-width:.125rem}
+.ai-count .fill .plain{background:#cbd5e1;flex:1}
+.ai-count .fill .hit{background:var(--ai-train);flex:1}
+.ai-co{display:inline-flex;align-items:center;gap:.45rem;line-height:1.5;vertical-align:middle;background:none;border:0;padding:0;font:inherit;font-weight:700;color:#0f172a;white-space:nowrap}
+button.ai-co{cursor:pointer}
+.ai-co .ar{color:#94a3b8;font-size:.8rem;width:.8rem}
+.ai-co .ar::before{content:"▸"}
+.ai-co[aria-expanded="true"] .ar::before{content:"▾"}
+.ai-co span.also{font-weight:400;font-size:.82rem;color:#64748b}
+span.ai-co .ar::before{content:""}
+.ai-bots{display:flex;flex-wrap:wrap;gap:.1rem 1.1rem;font-size:.84rem;color:#475569}
+.ai-bots span{white-space:nowrap}
+.ai-bots b{color:#0f172a;font-variant-numeric:tabular-nums;margin-left:.3rem}
+tr.ai-sub>td{background:#f8fafc;padding:.3rem .65rem .8rem 2rem}
+tr.ai-sub .ai-table{background:#fff;border:1px solid #e2e8f0;border-collapse:separate;border-spacing:0;font-size:.84rem}
+tr.ai-sub .ai-table tr:last-child td{border-bottom:0}
+.ai-after{margin:.6rem 0 0;color:#64748b;font-size:.8rem;line-height:1.6}
+ul.ai-after{padding-left:1.2rem}
+/* .ai-table's cells are laid out, so [hidden] needs saying again. */
+[hidden]{display:none!important}
+@media (max-width:64rem){.ai-two{grid-template-columns:minmax(0,1fr)}.ai-legend{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:48rem){.ai-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.unmask-main{padding:1rem}.ai-tile.lead .value{font-size:2.4rem}.bcd-card{padding:.9rem}}
+.user-menu{position:relative;display:inline-flex;outline:none;user-select:none}
+.user-menu-trigger{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .55rem;border:1px solid #334155;border-radius:.25rem;font-size:.8rem;color:#cbd5e1;transition:background .1s;cursor:pointer}
+.user-menu.open .user-menu-trigger{background:#1e293b;color:#fff}
+.user-menu-name{font-weight:600}
+.user-menu-arrow{font-size:.7rem;opacity:.7}
+.user-menu-pop{display:none;position:absolute;top:calc(100% + .35rem);right:0;min-width:11rem;background:#1e293b;border:1px solid #334155;border-radius:.3rem;padding:.3rem;z-index:200;box-shadow:0 .35rem 1rem rgba(0,0,0,.25)}
+.user-menu.open .user-menu-pop{display:block}
+.user-menu-pop a{display:block;padding:.4rem .7rem;color:#cbd5e1;text-decoration:none;font-size:.85rem;border-radius:.2rem;font-weight:normal}
+.user-menu-pop a:hover{background:#334155;color:#fff}
+.picker{display:flex;align-items:center;gap:.4rem;font-size:.78rem;color:#cbd5e1}
+.picker label{color:#94a3b8}
+.picker select{font-size:.75rem;color:#cbd5e1;background:#1e293b;border:1px solid #334155;border-radius:.2rem;padding:.15rem .35rem;cursor:pointer}
+.picker select option{color:#0f172a;background:#fff}
+</style>
+{{ template "popover_pin_assets" . }}
+</head>
+<body>
+<header class="unmask-header">
+  <a href="{{.BasePath}}/admin/" class="logo">
+    <img src="/unmask/static/icon.png" alt="" width="22" height="22" style="display:block;border-radius:.25rem;flex:none">
+    unmask
+  </a>
+  {{ template "main_nav" . }}
+  <span class="spacer"></span>
+  {{ template "header_tools" . }}
+</header>
+{{- /* A figure with its bar, the part of each purpose in it. */ -}}
+{{ define "ai_bar" }}<div class="ai-count"><b>{{ comma .N }}</b><div class="track">{{ if .N }}<div class="fill" style="width:{{ .Width }}%">{{ range .Shares }}{{ if .N }}<i class="c-{{ .Purpose }}" style="flex:{{ .N }} 1 0"></i>{{ end }}{{ end }}</div>{{ end }}</div></div>{{ end }}
+{{- /* One of the four figures: its number, and the period before. */ -}}
+{{ define "ai_value" }}<div class="value">{{ if .F.Unread }}—{{ else }}{{ if .F.Estimated }}<small class="about">{{ t .Lang "ai_reads.about" }}</small>{{ end }}{{ comma .F.N }}<small class="unit">{{ .F.Unit }}</small>{{ end }}</div><div class="grow"></div>{{ end }}
+{{- /* A page's path, with its site beside it where the list holds several.
+       The whole address, to open or to copy, is in the popover. */ -}}
+{{ define "ai_path" }}{{ if and .Show .Site }}<span class="cp-site cellpop{{ if and .Ghosts (index .Ghosts .Site) }} cp-ghost{{ end }}">{{ .Site }}</span>{{ end }}{{ if .Path }}<span class="path clamp-v cellpop{{ if .Whole }} url{{ end }}" data-site="{{ .Site }}" data-full-value="{{ .Full }}">{{ .Path }}</span>{{ else }}<span class="muted">—</span>{{ end }}{{ end }}
+{{ $v := .V }}{{ $L := .Lang }}
+<main class="unmask-main">
+  <h1>{{ t $L "ai_reads.title" }}<span class="info-tip" tabindex="0" aria-label="help">?<span class="info-popup">{{ t $L "ai_reads.help" }}</span></span></h1>
+  <div class="meta" id="ai-meta">
+    <span>{{ if .Site }}{{ .Site }}{{ else }}{{ t $L "ai_reads.all_sites" }}{{ end }}</span>
+    <span>{{ $v.From }} ({{ weekday $v.From $L }}) – {{ $v.To }} ({{ weekday $v.To $L }})</span>
+    <span>{{ $v.Zone }}</span>
+    {{ if $v.SinceShown }}<span id="ai-since">{{ t $L "ai_reads.since" }} <time class="js-datetime js-datetime-short" data-ts="{{ $v.Since }}"></time></span>{{ end }}
+  </div>
+  {{ if .QueryErr }}<div class="banner bad" id="ai-query-err">{{ t $L "ai_reads.query_err" }}: {{ .QueryErr }}</div>{{ end }}
+
+  <nav class="bcd-controls" id="ai-range" aria-label="{{ t $L "ai_reads.period" }}">
+    <span>{{ t $L "ai_reads.period" }}</span>
+    {{ range $v.Ranges }}<a href="?days={{ . }}"{{ if eq . $v.Days }} class="active" aria-current="true"{{ end }}>{{ tf $L "ai_reads.days" . }}</a>{{ end }}
+  </nav>
+
+  {{ if not $v.Since }}{{ if not .QueryErr }}
+  <section class="bcd-card" id="ai-empty">
+    <h2>{{ t $L "ai_reads.empty.h" }}</h2>
+    <p style="margin:0">{{ if .GatewayActive }}{{ t $L "ai_reads.empty.gateway" }}{{ else }}{{ t $L "ai_reads.empty" }}{{ end }}</p>
+  </section>
+  {{ end }}{{ else }}
+
+  <section class="ai-tiles" id="ai-tiles" aria-label="{{ t $L "ai_reads.summary" }}">
+    <div class="ai-tile lead" data-tile="reads">
+      <div class="label">{{ t $L "ai_reads.tile.reads" }}</div>
+      {{ template "ai_value" (dict "F" $v.Reads "Lang" $L) }}
+      <div class="sub">{{ $v.Reads.Against }}</div>
+    </div>
+    <div class="ai-tile" data-tile="pages">
+      <div class="label">{{ t $L "ai_reads.tile.pages" }}</div>
+      {{ template "ai_value" (dict "F" $v.Pages "Lang" $L) }}
+      <div class="sub">{{ $v.Pages.Against }}</div>
+    </div>
+    <div class="ai-tile" data-tile="people">
+      <div class="label">{{ t $L "ai_reads.tile.people" }}</div>
+      {{ template "ai_value" (dict "F" $v.People "Lang" $L) }}
+      {{ if $v.PerVisit }}<div class="sub">{{ safeHTML (tf $L "ai_reads.tile.per_visit" (comma $v.PerVisit)) }}</div>{{ end }}
+      <div class="sub">{{ $v.People.Against }}</div>
+    </div>
+    <div class="ai-tile" data-tile="spoofed">
+      <div class="label">{{ t $L "ai_reads.tile.spoofed" }}</div>
+      {{ template "ai_value" (dict "F" $v.Spoofed "Lang" $L) }}
+      <div class="sub">{{ t $L "ai_reads.tile.spoofed_note" }}</div>
+      <div class="sub">{{ $v.Spoofed.Against }}</div>
+    </div>
+  </section>
+
+  <section class="bcd-card">
+    <h2>{{ t $L "ai_reads.daily.h" }}<small>{{ t $L "ai_reads.daily.sub" }}</small>{{ if not $v.Reads.Unread }}<button type="button" class="ai-lnk right" id="ai-as-table" aria-pressed="false" data-chart="{{ t $L "ai_reads.daily.table" }}" data-table="{{ t $L "ai_reads.daily.chart" }}">{{ t $L "ai_reads.daily.table" }}</button>{{ end }}</h2>
+    {{ if $v.Reads.Unread }}<p class="ai-after unread">{{ t $L "ai_reads.unread" }}</p>{{ else }}
+    <div class="ai-legend" id="ai-legend">
+      {{ range $v.ByPurpose }}<div data-purpose="{{ .Purpose }}"><span class="ai-sw c-{{ .Purpose }}"></span><span class="nm">{{ t $L (printf "ai_reads.purpose.%s" .Purpose) }}</span><b>{{ if eq .N 1 }}{{ tf $L "ai_reads.n.reads.one" (comma .N) }}{{ else }}{{ tf $L "ai_reads.n.reads" (comma .N) }}{{ end }}</b><span class="why">{{ t $L (printf "ai_reads.purpose.%s.why" .Purpose) }}</span></div>{{ end }}
+    </div>
+    <div id="ai-chart" data-aria="{{ t $L "ai_reads.daily.aria" }}" data-none="{{ t $L "ai_reads.daily.no_record" }}" data-read="{{ t $L "ai_reads.n.reads.one" }}" data-reads="{{ t $L "ai_reads.n.reads" }}"></div>
+    <div id="ai-days" hidden>
+      <table class="ai-table">
+        <thead><tr><th>{{ t $L "ai_reads.col.day" }}</th>{{ range $v.ByPurpose }}<th class="n">{{ t $L (printf "ai_reads.purpose.%s" .Purpose) }}</th>{{ end }}<th class="n">{{ t $L "ai_reads.col.total" }}</th></tr></thead>
+        <tbody>
+          {{ range reverse $v.DayRows }}
+          <tr data-day="{{ .Date }}"{{ if not .N }} class="zero"{{ end }}><td class="w">{{ .Date }} <span class="muted">({{ weekday .Date $L }})</span></td>{{ $known := .Known }}{{ range .Shares }}<td class="n">{{ if $known }}{{ comma .N }}{{ else }}—{{ end }}</td>{{ end }}<td class="n"><b>{{ if .Known }}{{ comma .N }}{{ else }}—{{ end }}</b></td></tr>
+          {{ end }}
+        </tbody>
+      </table>
+    </div>
+    {{ end }}
+  </section>
+
+  <section class="bcd-card">
+    <h2>{{ t $L "ai_reads.who.h" }}</h2>
+    <div class="ai-scroll" id="ai-companies">
+      {{ if $v.Reads.Unread }}<p class="ai-after unread">{{ t $L "ai_reads.unread" }}</p>{{ else if $v.Companies }}
+      <table class="ai-table">
+        <thead><tr>
+          <th style="width:13rem">{{ t $L "ai_reads.col.company" }}</th>
+          <th style="width:26%">{{ t $L "ai_reads.col.reads" }}</th>
+          <th>{{ t $L "ai_reads.col.crawlers" }}</th>
+          <th class="n">{{ tf $L "ai_reads.col.before" $v.Days }}</th>
+          <th class="n">{{ t $L "ai_reads.col.people" }}</th>
+          <th>{{ t $L "ai_reads.col.last" }}</th>
+        </tr></thead>
+        <tbody>
+          {{ range $i, $c := $v.Companies }}
+          <tr data-company="{{ .Name }}"{{ if and (not .Reads.N) (not .People) }} class="zero"{{ end }}>
+            <td>{{ if .Crawlers }}<button type="button" class="ai-co" aria-expanded="{{ if .Open }}true{{ else }}false{{ end }}" aria-controls="ai-co-{{ $i }}"><span class="ar"></span>{{ .Name }}{{ if .Also }}<span class="also">{{ .Also }}</span>{{ end }}</button>{{ else }}<span class="ai-co"><span class="ar"></span>{{ .Name }}{{ if .Also }}<span class="also">{{ .Also }}</span>{{ end }}</span>{{ end }}</td>
+            <td>{{ template "ai_bar" .Reads }}</td>
+            <td><div class="ai-bots">{{ range .Crawlers }}{{ if .Reads }}<span><span class="ai-dot c-{{ .Purpose }}"></span>{{ .Name }}<b>{{ comma .Reads }}</b></span>{{ end }}{{ end }}</div></td>
+            <td class="n">{{ if $v.Reads.PrevKnown }}{{ .Before }}{{ else }}—{{ end }}</td>
+            <td class="n{{ if .People }} came{{ end }}">{{ if $v.People.Unread }}—{{ else }}{{ .PeopleText }}{{ end }}</td>
+            <td class="when">{{ if .LastRead }}<time class="js-datetime js-datetime-short" data-ts="{{ .LastRead }}"></time>{{ else }}—{{ end }}</td>
+          </tr>
+          {{ if .Crawlers }}
+          <tr class="ai-sub" id="ai-co-{{ $i }}"{{ if not .Open }} hidden{{ end }}><td colspan="6">
+            <table class="ai-table">
+              <thead><tr>
+                <th>{{ t $L "ai_reads.col.crawler" }}</th>
+                <th>{{ t $L "ai_reads.col.purpose" }}</th>
+                <th class="n">{{ t $L "ai_reads.col.reads" }}</th>
+                <th class="n">{{ tf $L "ai_reads.col.before" $v.Days }}</th>
+                <th>{{ t $L "ai_reads.col.ident" }}</th>
+                <th>{{ t $L "ai_reads.col.best" }}</th>
+                <th>{{ t $L "ai_reads.col.mode" }}</th>
+              </tr></thead>
+              <tbody>
+                {{ range .Crawlers }}
+                <tr data-crawler="{{ .Name }}"{{ if not .Reads }} class="zero"{{ end }}>
+                  <td class="w"><b>{{ .Name }}</b></td>
+                  <td class="w"><span class="ai-dot c-{{ .Purpose }}"></span>{{ t $L (printf "ai_reads.purpose.%s" .Purpose) }}</td>
+                  <td class="n">{{ comma .Reads }}</td>
+                  <td class="n">{{ if $v.Reads.PrevKnown }}{{ comma .Prev }}{{ else }}—{{ end }}</td>
+                  <td class="w">{{ if .Ident }}{{ .Ident }}{{ else }}—{{ end }}</td>
+                  <td class="w sub-best">{{ if .Best.Reads }}{{ if gt .Best.Pages 1 }}<span class="muted">{{ tf $L "ai_reads.best.ties" (comma .Best.Pages) (comma .Best.Reads) }}</span>{{ else }}{{ template "ai_path" (dict "Show" $v.ShowSite "Site" .Best.Site "Path" .Path "Full" .Best.Path "Whole" (lt (len .Best.Path) 200) "Ghosts" $.GhostSites) }} <span class="muted">{{ .BestReads }}</span>{{ end }}{{ else }}—{{ end }}</td>
+                  <td class="w">{{ t $L (printf "settings.ua.upstream.mode.%s" .Mode) }}{{ if $.CanWrite }}<a class="ai-lnk set" href="{{ $.BasePath }}/admin/settings/ua-filter/">{{ t $L "ai_reads.settings" }}</a>{{ end }}</td>
+                </tr>
+                {{ end }}
+              </tbody>
+            </table>
+          </td></tr>
+          {{ end }}
+          {{ end }}
+        </tbody>
+      </table>
+      {{ else }}<p class="ai-after">{{ t $L "ai_reads.none.reads" }}</p>{{ end }}
+    </div>
+    {{ if and $v.QuietText (not $v.Reads.Unread) }}<p class="ai-after" id="ai-quiet">{{ tf $L "ai_reads.quiet" $v.QuietText }}</p>{{ end }}
+  </section>
+
+  <div class="ai-two">
+    <section class="bcd-card">
+      <h2>{{ t $L "ai_reads.pages.h" }}</h2>
+      <div class="ai-scroll" id="ai-pages">
+        {{ if $v.Pages.Unread }}<p class="ai-after unread">{{ t $L "ai_reads.unread" }}</p>{{ else if $v.PageRows }}
+        <table class="ai-table">
+          <thead><tr>
+            <th>{{ t $L "ai_reads.col.page" }}</th>
+            <th style="width:{{ if $v.ShowSite }}22%{{ else }}32%{{ end }}">{{ t $L "ai_reads.col.reads" }}</th>
+            <th>{{ t $L "ai_reads.col.by" }}</th>
+            <th>{{ t $L "ai_reads.col.last" }}</th>
+          </tr></thead>
+          <tbody>
+            {{ range $v.PageRows }}
+            <tr{{ if .Extra }} class="extra" hidden{{ end }}>
+              <td class="w"><div class="ai-where">{{ template "ai_path" (dict "Show" $v.ShowSite "Site" .Site "Path" .Path "Full" .FullPath "Whole" (lt (len .FullPath) 200) "Ghosts" $.GhostSites) }}</div></td>
+              <td>{{ template "ai_bar" .Reads }}</td>
+              <td class="w">{{ if gt .Ties 1 }}<span class="muted">{{ tf $L "ai_reads.by.ties" (comma .Ties) (comma .ByReads) }}</span>{{ else }}<span class="ai-dot c-{{ .ByPurpose }}"></span>{{ .By }} <span class="muted">{{ .ByText }}</span>{{ end }}</td>
+              <td class="when">{{ if .LastRead }}<time class="js-datetime js-datetime-short" data-ts="{{ .LastRead }}"></time>{{ else }}—{{ end }}</td>
+            </tr>
+            {{ end }}
+          </tbody>
+        </table>
+        {{ else }}<p class="ai-after">{{ t $L "ai_reads.none.reads" }}</p>{{ end }}
+      </div>
+      {{ if $v.PagesMore }}<p class="ai-after"><button type="button" class="ai-lnk js-more" aria-expanded="false" aria-controls="ai-pages" data-more="{{ tf $L "ai_reads.pages.more" (comma $v.PagesMore) }}" data-less="{{ t $L "ai_reads.less" }}">{{ tf $L "ai_reads.pages.more" (comma $v.PagesMore) }}</button></p>{{ end }}
+      {{ if $v.PagesUnlisted }}<p class="ai-after" id="ai-pages-unlisted">{{ if $v.Pages.Estimated }}{{ tf $L "ai_reads.pages.unlisted_about" (comma $v.PagesUnlisted) }}{{ else }}{{ tf $L "ai_reads.pages.unlisted" (comma $v.PagesUnlisted) }}{{ end }}</p>{{ end }}
+    </section>
+    <div>
+      <section class="bcd-card">
+        <h2>{{ t $L "ai_reads.people.h" }}<span class="info-tip" tabindex="0" aria-label="help">?<span class="info-popup" style="left:auto;right:-6rem">{{ t $L "ai_reads.people.help" }}</span></span></h2>
+        <div class="ai-scroll" id="ai-visits">
+          {{ if $v.VisitsUnread }}<p class="ai-after unread">{{ t $L "ai_reads.unread" }}</p>{{ else if $v.VisitRows }}
+          <table class="ai-table">
+            <thead><tr><th>{{ t $L "ai_reads.col.when" }}</th><th>{{ t $L "ai_reads.col.from" }}</th><th>{{ t $L "ai_reads.col.landing" }}</th></tr></thead>
+            <tbody>
+              {{ range $v.VisitRows }}
+              <tr{{ if .Extra }} class="extra" hidden{{ end }}><td class="when"><time class="js-datetime js-datetime-short" data-ts="{{ .SeenAt }}"></time></td><td class="w">{{ .Service }}</td><td class="w"><div class="ai-where">{{ template "ai_path" (dict "Show" $v.ShowSite "Site" .Site "Path" .Path "Full" .FullPath "Whole" (lt (len .FullPath) 200) "Ghosts" $.GhostSites) }}</div></td></tr>
+              {{ end }}
+            </tbody>
+          </table>
+          {{ else }}<p class="ai-after">{{ t $L "ai_reads.none.people" }}</p>{{ end }}
+        </div>
+        {{ if $v.VisitsMore }}<p class="ai-after"><button type="button" class="ai-lnk js-more" aria-expanded="false" aria-controls="ai-visits" data-more="{{ tf $L "ai_reads.people.more" (comma $v.VisitsMore) }}" data-less="{{ t $L "ai_reads.less" }}">{{ tf $L "ai_reads.people.more" (comma $v.VisitsMore) }}</button></p>{{ end }}
+        {{ if $v.VisitsUnlisted }}<p class="ai-after">{{ tf $L "ai_reads.people.unlisted" (comma $v.VisitsUnlisted) }}</p>{{ end }}
+      </section>
+      <section class="bcd-card">
+        <h2>{{ t $L "ai_reads.spoof.h" }}<small>{{ t $L "ai_reads.spoof.sub" }}</small></h2>
+        <div class="ai-scroll" id="ai-spoofs">
+          {{ if $v.Spoofed.Unread }}<p class="ai-after unread">{{ t $L "ai_reads.unread" }}</p>{{ else if $v.Spoofs }}
+          <table class="ai-table">
+            <thead><tr><th>{{ t $L "ai_reads.col.name" }}</th><th class="n">{{ t $L "ai_reads.col.requests" }}</th><th class="n">{{ t $L "ai_reads.col.held" }}</th><th class="n">{{ t $L "ai_reads.col.passed" }}</th></tr></thead>
+            <tbody>
+              {{ range $v.Spoofs }}<tr data-crawler="{{ .Name }}"><td class="w">{{ .Name }}</td><td class="n"><b>{{ comma .Requests }}</b></td><td class="n">{{ comma .Held }}</td><td class="n">{{ comma .Pass }}</td></tr>{{ end }}
+            </tbody>
+          </table>
+          {{ else }}<p class="ai-after">{{ t $L "ai_reads.none.requests" }}</p>{{ end }}
+        </div>
+        {{ if $v.SpoofPassed }}<p class="ai-after">{{ t $L "ai_reads.spoof.passed" }}{{ if .CanWrite }} <a class="ai-lnk" href="{{ .BasePath }}/admin/let-through/">{{ t $L "ai_reads.spoof.link" }}</a>{{ end }}</p>{{ end }}
+      </section>
+      <details class="bcd-card" id="ai-how">
+        <summary>{{ t $L "ai_reads.how.h" }}{{ if not $v.Reads.Unread }}<small>{{ tf $L "ai_reads.how.lead" (comma $v.Requests) (comma $v.Reads.N) }}</small>{{ end }}</summary>
+        {{ if $v.Reads.Unread }}<p class="ai-after unread">{{ t $L "ai_reads.unread" }}</p>{{ else }}
+        <div class="ai-scroll">
+          <table class="ai-table">
+            <thead><tr><th>{{ t $L "ai_reads.col.outcome" }}</th><th style="width:58%">{{ t $L "ai_reads.col.requests" }}</th></tr></thead>
+            <tbody>
+              {{ range $v.How }}<tr data-how="{{ .Key }}"{{ if not .N }} class="zero"{{ end }}><td class="w">{{ if eq .Key "page" }}<b>{{ t $L "ai_reads.how.page" }}</b>{{ else }}{{ t $L (printf "ai_reads.how.%s" .Key) }}{{ end }}</td><td><div class="ai-count"><b>{{ comma .N }}</b><div class="track">{{ if .N }}<div class="fill" style="width:{{ .Width }}%"><i class="{{ if eq .Key "page" }}hit{{ else }}plain{{ end }}"></i></div>{{ end }}</div></div></td></tr>{{ end }}
+            </tbody>
+          </table>
+        </div>
+        {{ end }}
+        <ul class="ai-after">
+          <li>{{ t $L "ai_reads.note.shared" }}</li>
+          <li>{{ t $L "ai_reads.note.claim" }}</li>
+          <li>{{ t $L "ai_reads.note.own" }}</li>
+          <li>{{ t $L "ai_reads.note.before" }}</li>
+          <li>{{ t $L "ai_reads.note.cdn" }}</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+  {{ end }}
+</main>
+<div id="cell-popover" data-popover="cell"></div>
+{{ if and $v.Since (not $v.Reads.Unread) }}<script{{ nonceAttr . }} type="application/json" id="ai-chart-data">{{ json (dict "days" $v.Chart "keys" $v.Keys "names" $v.Names) }}</script>{{ end }}
+<script{{ nonceAttr . }}>
+{{ template "cellpop_js" . }}
+
+(function(){
+  'use strict';
+  // A row that opens, and a list that shows the rest of itself.
+  document.querySelectorAll('button.ai-co').forEach(function(b){
+    b.addEventListener('click', function(){
+      var open = b.getAttribute('aria-expanded') !== 'true';
+      b.setAttribute('aria-expanded', String(open));
+      document.getElementById(b.getAttribute('aria-controls')).hidden = !open;
+    });
+  });
+  document.querySelectorAll('button.js-more').forEach(function(b){
+    b.addEventListener('click', function(){
+      var open = b.getAttribute('aria-expanded') !== 'true';
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = b.getAttribute(open ? 'data-less' : 'data-more');
+      document.querySelectorAll('#' + b.getAttribute('aria-controls') + ' tr.extra').forEach(function(tr){ tr.hidden = !open; });
+    });
+  });
+
+  // The daily chart: a bar a day, the purposes stacked in it.
+  var src = document.getElementById('ai-chart-data'), box = document.getElementById('ai-chart');
+  if (!src || !box) return;
+  var D = JSON.parse(src.textContent), days = D.days, keys = D.keys, n = days.length;
+  var NS = 'http://www.w3.org/2000/svg';
+  function s(tag, at, txt){
+    var e = document.createElementNS(NS, tag);
+    for (var k in at) e.setAttribute(k, at[k]);
+    if (txt != null) e.textContent = txt;
+    return e;
+  }
+  function h(tag, cls, txt){
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  }
+  function num(v){ return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function reads(v){ return box.getAttribute(v === 1 ? 'data-read' : 'data-reads').replace('%s', num(v)); }
+  function all(d){ return d.n ? d.n.reduce(function(a, b){ return a + b; }, 0) : 0; }
+  var at = -1; // the day the keyboard is on
+
+  function draw(){
+    var W = Math.max(300, box.clientWidth), H = 206, R = 4, T = 20, B = 24;
+    var most = Math.max.apply(null, [1].concat(days.map(all)));
+    var step = 1;
+    for (var m = 1; most / step > 4; m *= 10) [1, 2, 5].forEach(function(q){ if (most / step > 4) step = q * m; });
+    var top = Math.ceil(most / step) * step;
+    var L = 14 + 7 * num(top).length, pw = W - L - R, ph = H - T - B, slot = pw / n, bw = Math.min(24, Math.max(3, slot * .62));
+    var y = function(v){ return T + ph - ph * v / top; };
+    var total = days.reduce(function(a, d){ return a + all(d); }, 0), peak = days.reduce(function(a, d){ return all(d) > all(a) ? d : a; }, days[0]);
+    var g = s('svg', {viewBox: '0 0 ' + W + ' ' + H, height: H, tabindex: 0, role: 'img',
+      'aria-label': box.getAttribute('data-aria').replace('%s', reads(total)).replace('%s', reads(all(peak)))});
+    for (var v = 0; v <= top; v += step) {
+      g.append(s('line', {x1: L, x2: W - R, y1: y(v) + .5, y2: y(v) + .5, stroke: v ? '#e8edf3' : '#cbd5e1', 'stroke-width': 1}),
+        s('text', {x: L - 8, y: y(v) + 4, 'text-anchor': 'end'}, num(v)));
+    }
+    var every = [1, 5, 10, 15, 30].filter(function(x){ return x * slot >= 60; })[0] || 30, bands = [];
+    days.forEach(function(d, k){
+      var x0 = L + slot * k, x = x0 + (slot - bw) / 2;
+      var b = s('rect', {'class': 'band' + (d.n ? '' : ' none'), x: x0, y: T - 14, width: slot, height: ph + 14});
+      bands.push(b); g.append(b);
+      var base = 0, last = -1;
+      if (d.n) d.n.forEach(function(c, q){ if (c) last = q; });
+      if (d.n) d.n.forEach(function(c, q){
+        if (!c) return;
+        // A gap of the surface between two parts, and the end of the bar round.
+        var y0 = y(base), y1 = y(base + c), end = q === last, yt = end ? y1 : Math.min(y0 - 1.5, y1 + 2), r = end ? Math.min(4, bw / 2, y0 - yt) : 0;
+        g.append(s('path', {d: 'M' + x + ',' + y0 + 'V' + (yt + r) + 'Q' + x + ',' + yt + ' ' + (x + r) + ',' + yt + 'H' + (x + bw - r) + 'Q' + (x + bw) + ',' + yt + ' ' + (x + bw) + ',' + (yt + r) + 'V' + y0 + 'Z',
+          fill: 'var(--ai-' + keys[q] + ')', 'pointer-events': 'none'}));
+        base += c;
+      });
+      if ((n - 1 - k) % every === 0) g.append(s('text', {x: k === n - 1 && slot < 40 ? W - R : x0 + slot / 2, y: H - 6, 'text-anchor': k === n - 1 && slot < 40 ? 'end' : 'middle'}, d.s));
+      if (d === peak && all(d)) g.append(s('text', {'class': 'peak', x: x0 + slot / 2, y: y(all(d)) - 6, 'text-anchor': 'middle'}, num(all(d))));
+    });
+    var tip = h('div'); tip.id = 'ai-tip';
+    function show(k){
+      bands.forEach(function(b, j){ b.classList.toggle('on', j === k); });
+      at = k;
+      if (k < 0) { tip.style.display = 'none'; return; }
+      var d = days[k], head = h('div', 'd');
+      head.append(h('span', '', d.l), h('span', '', d.n ? reads(all(d)) : box.getAttribute('data-none')));
+      tip.replaceChildren(head);
+      if (d.n) for (var q = keys.length - 1; q >= 0; q--) {
+        var r = h('div', 'r');
+        r.append(h('i', 'c-' + keys[q]), D.names[q], h('b', '', num(d.n[q])));
+        tip.append(r);
+      }
+      tip.style.display = 'block';
+      var cx = (L + slot * (k + .5)) * box.clientWidth / W, tw = tip.offsetWidth;
+      tip.style.left = (cx + 14 + tw > box.clientWidth ? Math.max(0, cx - 14 - tw) : cx + 14) + 'px';
+      tip.style.top = '.375rem';
+    }
+    g.addEventListener('pointermove', function(e){
+      var r = g.getBoundingClientRect(), k = Math.floor(((e.clientX - r.left) * W / r.width - L) / slot);
+      show(k >= 0 && k < n ? k : -1);
+    });
+    g.addEventListener('pointerleave', function(){ show(-1); });
+    g.addEventListener('blur', function(){ show(-1); });
+    g.addEventListener('keydown', function(e){
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        show(Math.min(n - 1, Math.max(0, at < 0 ? n - 1 : at + (e.key === 'ArrowRight' ? 1 : -1))));
+      } else if (e.key === 'Escape') show(-1);
+    });
+    box.replaceChildren(g, tip);
+  }
+  draw();
+
+  var sw = document.getElementById('ai-as-table'), table = document.getElementById('ai-days');
+  sw.addEventListener('click', function(){
+    var on = table.hidden;
+    table.hidden = !on; box.hidden = on;
+    sw.setAttribute('aria-pressed', String(on));
+    sw.textContent = sw.getAttribute(on ? 'data-table' : 'data-chart');
+    if (!on) draw();
+  });
+  var wait;
+  window.addEventListener('resize', function(){ clearTimeout(wait); wait = setTimeout(function(){ if (!box.hidden) draw(); }, 120); });
+})();
+</script>
+</body>
+</html>

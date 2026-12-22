@@ -977,6 +977,11 @@ func (d *DB) CardIndexHint(name string) string {
 	return d.indexHint(name)
 }
 
+// AIPageIndexHint pins the read of what AI crawlers read to its table's index
+// by site (migration 0057): the read takes the rows in that index's order, and
+// left to itself the planner takes them by day and sorts them.
+func (d *DB) AIPageIndexHint() string { return d.indexHint("idx_ai_page_site_day") }
+
 // PayloadReadable is the payload test in the WHERE of every card index that
 // reads the payload: a row whose payload is not JSON stays out of the index,
 // where json_extract would otherwise fail its write.  The writer only ever

@@ -53,7 +53,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.64** | -- | -- | -- | -- |
+| **0.1.64** | Reload | -- | -- | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
@@ -101,6 +101,17 @@ render.
   unmask.sh's list of model prices and default efforts.  `sync_disabled`
   stops the second, as it does the crawler ranges.  With the advisor off,
   neither is requested.
+- **The admin counts the pages AI crawlers read.  Reload nginx once for it
+  to begin.**  "Read by AI", linked from the "AI / crawler traffic" card on
+  the Stats page, shows how often a page went out to an AI's crawler, which
+  pages, for what, and how many people came from a link in an AI's answer.
+  It rests on two fields the access-log line nginx sends the daemon gains
+  with this release's configuration: nothing is counted before nginx has
+  loaded it, nor after the fact, and a period is compared with the one
+  before it once the record reaches back that far.  The counts are kept for
+  93 days, in three new tables (0057) the daemon creates when it starts; of
+  a person who came from an AI a digest is kept, not the address.  Nothing
+  is decided by them: who is let through, challenged or banned is as before.
 
 ### 0.1.63
 
