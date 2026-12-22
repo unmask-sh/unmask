@@ -123,6 +123,8 @@ func cmdUserCreate(args []string) error {
 	}
 	if *passwordLocked {
 		if err := repo.SetPasswordLocked(context.Background(), u.ID, true); err != nil {
+			// The account exists, so the audit log has it.
+			auditCLI(repo, "user_create", u.Username, fmt.Sprintf(`{"role":%q,"password_locked":false}`, u.Role))
 			return fmt.Errorf("created user %s, but the password lock was not set: %w", u.Username, err)
 		}
 	}

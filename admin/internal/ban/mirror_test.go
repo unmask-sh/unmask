@@ -380,3 +380,59 @@ func TestEditsReachTheMirrorAtOnce(t *testing.T) {
 		t.Error("a lifted row is still in force")
 	}
 }
+
+// unchangedEditSaves: an operator's ban saved from its edit form as it was is
+// saved.  MariaDB answers such an UPDATE with "no rows" -- it counts the rows
+// it changed, SQLite those it matched -- which is not "no such row".  A row
+// that is not there, and one the operator did not write, are still refused.
+func unchangedEditSaves(t *testing.T, d *db.DB, mgr *Manager) {
+	ctx := context.Background()
+	const mine, auto = "198.18.15.1", "198.18.15.2"
+	wipe := func() {
+		if _, err := d.Exec(`DELETE FROM unmask_ban WHERE ip IN (?, ?)`, mine, auto); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wipe()
+	t.Cleanup(wipe)
+	id := func(ip string) (n int64) {
+		t.Helper()
+		if err := d.QueryRow(`SELECT id FROM unmask_ban WHERE ip = ?`, ip).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := mgr.AddManualWithScope(ctx, mine, "", ScopeIPOnly, "noisy", "op", "deny", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.UpdateManual(ctx, id(mine), mine, "", ScopeIPOnly, "noisy", "deny", 0); err != nil {
+		t.Errorf("an edit with nothing changed: %v", err)
+	}
+	if err := mgr.UpdateManual(ctx, id(mine), mine, "", ScopeIPOnly, "quiet", "deny", 0); err != nil {
+		t.Errorf("an edit of the reason: %v", err)
+	}
+	var reason string
+	if err := d.QueryRow(`SELECT reason FROM unmask_ban WHERE ip = ?`, mine).Scan(&reason); err != nil || reason != "quiet" {
+		t.Errorf("the reason after the edits: %q (%v)", reason, err)
+	}
+	if _, err := d.Exec(`INSERT INTO unmask_ban (ip, ja4, source, reason, banned_at, expires_at, banned_by, action, scope)
+		VALUES (?, '', ?, 'trap', ?, 0, '', 'deny', ?)`, auto, SourceHoneypot, time.Now().Unix(), ScopeIPOnly); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.UpdateManual(ctx, id(auto), auto, "", ScopeIPOnly, "trap", "deny", 0); err == nil {
+		t.Error("an automatic ban was accepted for an edit")
+	}
+	if err := mgr.UpdateManual(ctx, 1<<40, "198.18.15.3", "", ScopeIPOnly, "x", "deny", 0); err == nil {
+		t.Error("an edit of a row that is not there was accepted")
+	}
+}
+
+func TestAnUnchangedEditIsSaved(t *testing.T) {
+	d, mgr, _ := openMirrorTest(t)
+	unchangedEditSaves(t, d, mgr)
+}
+
+func TestMariaDB_AnUnchangedEditIsSaved(t *testing.T) {
+	d := mariadbFromEnv(t)
+	unchangedEditSaves(t, d, New(d, filepath.Join(t.TempDir(), "ban.list"), time.Hour))
+}

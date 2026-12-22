@@ -14,6 +14,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -243,45 +244,25 @@ func (h *Handler) AdminUsersSave(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// Call SetRole if the role differs from the current one.  The
-		// "cannot demote the last superadmin" check is done inside SetRole.
 		current, err := h.UserRepo.GetByID(r.Context(), uid)
 		if err != nil {
 			redir("user not found")
 			return
 		}
-		if current.Role != newRole {
-			if err := h.UserRepo.SetRole(r.Context(), uid, newRole); err != nil {
-				redir(roleErrMsg(err))
-				return
-			}
-		}
-		// profile (= email / alert_opt_out) is always SetProfile-d.
-		if err := h.UserRepo.SetProfile(r.Context(), uid, email, alertOptOut); err != nil {
-			redir("set profile: " + err.Error())
+		// One change, all of it or nothing, and one audit record of it.  The
+		// "cannot demote the last superadmin" check is done inside.
+		edit := user.AccountEdit{Role: newRole, Email: email, AlertOptOut: alertOptOut, PasswordLocked: passwordLocked, NewPassword: newPass}
+		was, err := h.UserRepo.Update(r.Context(), uid, edit)
+		if err != nil {
+			redir(roleErrMsg(err))
 			return
 		}
-		if current.PasswordLocked != passwordLocked {
-			if err := h.UserRepo.SetPasswordLocked(r.Context(), uid, passwordLocked); err != nil {
-				redir("set password lock: " + err.Error())
-				return
-			}
-		}
-		// Apply password if non-empty.  Track via a bool for audit branching.
-		passChanged := false
 		if newPass != "" {
-			if err := h.UserRepo.SetPassword(r.Context(), uid, newPass); err != nil {
-				redir("reset password: " + err.Error())
-				return
-			}
-			// SetPassword ended the account's sessions.  A superadmin editing
-			// their own row keeps this one (no-op for anyone else's).
+			// The new password ended the account's sessions.  A superadmin
+			// editing their own row keeps this one (no-op for anyone else's).
 			h.reissueSessionAfterPasswordChange(w, r, uid)
-			passChanged = true
 		}
-		targetUsername := current.Username
-		h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "user_update", targetUsername,
-			fmt.Sprintf(`{"role":%q,"email":%q,"alert_opt_out":%v,"password_locked":%v,"password_changed":%v}`, newRole, email, alertOptOut, passwordLocked, passChanged))
+		h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "user_update", current.Username, userUpdateDetail(was, edit))
 		redir("")
 		return
 
@@ -336,6 +317,9 @@ func (h *Handler) AdminUsersSave(w http.ResponseWriter, r *http.Request) {
 		}
 		if passwordLocked {
 			if err := h.UserRepo.SetPasswordLocked(r.Context(), u.ID, true); err != nil {
+				// The account exists, so the audit log has it.
+				h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "user_create", username,
+					fmt.Sprintf(`{"role":%q,"email":%q,"password_locked":false,"invite_sent":false}`, role, email))
 				redir("user created, but the password lock was not set: " + err.Error())
 				return
 			}
@@ -513,6 +497,34 @@ func (h *Handler) AdminUsersSave(w http.ResponseWriter, r *http.Request) {
 	default:
 		redir("unknown op: " + op)
 	}
+}
+
+// userUpdateDetail is the audit detail of one save of the edit page: the
+// fields as saved, and under "before" what each one the save changed held.
+// Of a password it says only that there is a new one.
+func userUpdateDetail(was, now user.AccountEdit) string {
+	before := map[string]any{}
+	if was.Role != now.Role {
+		before["role"] = was.Role
+	}
+	if was.Email != now.Email {
+		before["email"] = was.Email
+	}
+	if was.AlertOptOut != now.AlertOptOut {
+		before["alert_opt_out"] = was.AlertOptOut
+	}
+	if was.PasswordLocked != now.PasswordLocked {
+		before["password_locked"] = was.PasswordLocked
+	}
+	b, _ := json.Marshal(struct {
+		Role            string         `json:"role"`
+		Email           string         `json:"email"`
+		AlertOptOut     bool           `json:"alert_opt_out"`
+		PasswordLocked  bool           `json:"password_locked"`
+		PasswordChanged bool           `json:"password_changed"`
+		Before          map[string]any `json:"before,omitempty"`
+	}{now.Role, now.Email, now.AlertOptOut, now.PasswordLocked, now.NewPassword != "", before})
+	return string(b)
 }
 
 // roleErrMsg: convert business errors like "the last superadmin" into a user-facing message.

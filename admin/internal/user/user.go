@@ -31,6 +31,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 )
@@ -427,19 +428,28 @@ func (r *Repository) createRow(ctx context.Context, username, passwordHash, role
 		cols = append(cols, "AlertOptOut")
 	}
 	if err := r.DB.Gorm.WithContext(ctx).Select(cols).Create(&row).Error; err != nil {
-		// Both SQLite and MariaDB produce driver-specific UNIQUE violation
-		// messages, so do a coarse string check: which constraint it was is
-		// in the message too (SQLite names the column, MariaDB the index).
-		msg := err.Error()
-		if strings.Contains(msg, "UNIQUE constraint") || strings.Contains(msg, "Duplicate entry") {
-			if strings.Contains(msg, "unmask_user.email") || strings.Contains(msg, "uk_user_email") {
-				return nil, ErrEmailTaken
-			}
-			return nil, ErrUsernameTaken
-		}
-		return nil, err
+		return nil, takenErr(err)
 	}
 	return r.GetByUsername(ctx, username)
+}
+
+// takenErr says what a write to unmask_user was refused for when another
+// account holds it: ErrEmailTaken or ErrUsernameTaken; any other error, and
+// nil, as it is.  Both SQLite and MariaDB produce driver-specific UNIQUE
+// violation messages, so do a coarse string check: which constraint it was
+// is in the message too (SQLite names the column, MariaDB the index).
+func takenErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "UNIQUE constraint") || strings.Contains(msg, "Duplicate entry") {
+		if strings.Contains(msg, "unmask_user.email") || strings.Contains(msg, "uk_user_email") {
+			return ErrEmailTaken
+		}
+		return ErrUsernameTaken
+	}
+	return err
 }
 
 // GetByUsername: primary lookup used during authentication.
@@ -736,29 +746,92 @@ func (r *Repository) SetPasswordLocked(ctx context.Context, userID int64, locked
 	return nil
 }
 
-// SetProfile: superadmin updates a user's email + alert_opt_out.  Also
-// invoked when a user updates their own profile page.
-func (r *Repository) SetProfile(ctx context.Context, userID int64, email string, alertOptOut bool) error {
-	email = strings.TrimSpace(email)
+// profileColumns is an account's e-mail address ("" for none) and alert
+// setting as an update of its row stores them.
+func profileColumns(email string, alertOptOut bool) map[string]any {
 	var emailVal any
-	if email == "" {
-		emailVal = nil
-	} else {
+	if email = strings.TrimSpace(email); email != "" {
 		emailVal = email
 	}
 	optOut := 0
 	if alertOptOut {
 		optOut = 1
 	}
+	return map[string]any{"email": emailVal, "alert_opt_out": optOut}
+}
+
+// SetProfile: superadmin updates a user's email + alert_opt_out.  Also
+// invoked when a user updates their own profile page.
+func (r *Repository) SetProfile(ctx context.Context, userID int64, email string, alertOptOut bool) error {
 	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).
-		Updates(map[string]any{"email": emailVal, "alert_opt_out": optOut})
+		Updates(profileColumns(email, alertOptOut))
 	if res.Error != nil {
-		return res.Error
+		return takenErr(res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return ErrNotFound
+		// Also a profile saved as it was: MariaDB counts the rows an UPDATE
+		// changed, SQLite those it matched.
+		if _, err := r.GetByID(ctx, userID); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// AccountEdit is one save of the users page's edit form: every field it
+// holds, as it is to be stored.
+type AccountEdit struct {
+	Role           string
+	Email          string // "" for none
+	AlertOptOut    bool
+	PasswordLocked bool
+	// NewPassword: "" keeps the password the account has.
+	NewPassword string
+}
+
+// Update stores one save of the users page's edit form and returns what
+// those fields held before (never a password).  All of it or nothing: the
+// form has one button, and a role stored beside an address that was refused
+// would leave an account changed by a save the page says has failed.  A new
+// password ends the account's sessions, as SetPassword does.
+// ErrLastSuperadmin when the role would leave nobody to administer the
+// install, ErrEmailTaken for another account's address.
+func (r *Repository) Update(ctx context.Context, userID int64, e AccountEdit) (was AccountEdit, err error) {
+	if !IsValidRole(e.Role) {
+		return was, fmt.Errorf("invalid role: %q", e.Role)
+	}
+	locked := 0
+	if e.PasswordLocked {
+		locked = 1
+	}
+	values := profileColumns(e.Email, e.AlertOptOut)
+	values["role"], values["password_locked"] = e.Role, locked
+	if e.NewPassword != "" {
+		// Before the transaction: hashing is slow on purpose, and SQLite's
+		// one writer would stand still for it.
+		hash, err := HashPassword(e.NewPassword)
+		if err != nil {
+			return was, err
+		}
+		values["password_hash"] = hash
+		if values, err = endSessionsColumns(values); err != nil {
+			return was, err
+		}
+	}
+	err = r.guardedChange(ctx, userID,
+		func(role string, _ bool) bool { return role == RoleSuperadmin && e.Role != RoleSuperadmin },
+		func(tx *gorm.DB) error {
+			var row db.User
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row, userID).Error; err != nil {
+				return err
+			}
+			was = AccountEdit{Role: row.Role, AlertOptOut: row.AlertOptOut != 0, PasswordLocked: row.PasswordLocked != 0}
+			if row.Email != nil {
+				was.Email = *row.Email
+			}
+			return takenErr(tx.Model(&db.User{}).Where("id = ?", userID).Updates(values).Error)
+		})
+	return was, err
 }
 
 // CreateWithProfile: create a new user including email + alert_opt_out, as

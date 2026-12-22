@@ -1003,7 +1003,16 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return errors.New("not found or row is not editable (= non-manual source)")
+		// Also an edit saved as it was: MariaDB counts the rows an UPDATE
+		// changed, SQLite those it matched.
+		var n int64
+		if err := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
+			Where("id = ? AND source = ?", id, SourceManual).Count(&n).Error; err != nil {
+			return err
+		}
+		if n == 0 {
+			return errors.New("not found or row is not editable (= non-manual source)")
+		}
 	}
 	m.reloadMirror()
 	m.markDirty()
