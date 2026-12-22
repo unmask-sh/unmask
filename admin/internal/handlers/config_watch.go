@@ -190,8 +190,8 @@ func (h *Handler) applyLiveSettings(cur settings.Settings) {
 	if h.IPGeo != nil {
 		h.IPGeo.Reload(cur.IPGeo.MMDBPath, cur.IPGeo.MMDBASNPath)
 	}
-	// classify hot-swap: rebuild the filter of crawlers set one by one so
-	// the next IsBot call reflects the settings.
+	// classify hot-swap: rebuild the filter of crawlers taken out of the
+	// pass so the next IsBot call reflects the settings.
 	classify.SetUpstreamUnrescued(nginxconf.UpstreamUnrescued(cur.Nginx))
 	// notifier hot-swap (= picks up URL / format / threshold changes immediately)
 	if h.Notifier != nil {

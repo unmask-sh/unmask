@@ -513,7 +513,7 @@ func IsSearchAI(ua string) bool {
 	if !res.searchGatePasses(ua) || !res.searchAI.MatchString(ua) {
 		return false
 	}
-	// Honor the crawlers set one by one (= settings UI): a search_ai hit
+	// Honor the settings UI's groups and single crawlers: a search_ai hit
 	// that matches one set to "none" or "black" is not rescued.
 	upstreamUnrescuedMu.RLock()
 	unrescued := upstreamUnrescuedRE
@@ -808,10 +808,10 @@ func aiSubcategory(pattern string) string {
 
 // upstreamUnrescuedRE holds the compiled regex of UA patterns that should
 // NOT be auto-rescued via the upstream list, even if they match the
-// search_ai category: the crawlers the operator set one by one to "none" or
-// "black".  Set via SetUpstreamUnrescued by the settings handler whenever
-// settings change.  nil means "none set" (= default behavior: all upstream
-// matches pass).
+// search_ai category: the crawlers the operator set to "none" or "black", on
+// their own or with their group.  Set via SetUpstreamUnrescued by the
+// settings handler whenever settings change.  nil means "none set" (= default
+// behavior: all upstream matches pass).
 var (
 	upstreamUnrescuedMu sync.RWMutex
 	upstreamUnrescuedRE *regexp.Regexp
@@ -938,10 +938,10 @@ func ResolveActionForUA(ua string, groupModes, patternModes, actionOverrides map
 	return ""
 }
 
-// SetUpstreamUnrescued rebuilds the filter of crawlers the operator set one
-// by one to "none" or "black".  Patterns listed here are removed from the
-// search_ai pass path: they will fall through to ja4 / old-ua / user_dev /
-// service / human classification instead.
+// SetUpstreamUnrescued rebuilds the filter of crawlers the operator set to
+// "none" or "black" (nginxconf.UpstreamUnrescued).  Patterns listed here are
+// removed from the search_ai pass path: they will fall through to ja4 /
+// old-ua / user_dev / service / human classification instead.
 func SetUpstreamUnrescued(patterns []string) {
 	upstreamUnrescuedMu.Lock()
 	defer upstreamUnrescuedMu.Unlock()
@@ -958,9 +958,9 @@ func SetUpstreamUnrescued(patterns []string) {
 // been removed).
 func IsBot(ua, ja4Action string) Category {
 	res := getCategoryREs()
-	// A search_ai hit that matches a crawler set to "none" or "black" one by
-	// one (= settings UI) falls through to the other classification branches
-	// instead of pass.
+	// A search_ai hit that matches a crawler set to "none" or "black" (=
+	// settings UI, on its own or with its group) falls through to the other
+	// classification branches instead of pass.
 	if IsSearchAI(ua) {
 		return SearchAI
 	}

@@ -145,6 +145,49 @@ func TestRangeVerifiedIgnoresTheRowsOwnMode(t *testing.T) {
 	}
 }
 
+// Normal checks and Stop mean the same for the honeypot's ban whether they
+// are set on a crawler or on its group: the name is no longer exempt.  A
+// scanner that calls itself AhrefsBot could trip every trap unbanned with the
+// SEO group on Stop.
+func TestAGroupTakenOutOfThePassLosesTheTrapExemption(t *testing.T) {
+	t.Cleanup(func() { classify.SetUpstreamUnrescued(nil) })
+	// What the daemon wires, and what the access-log reader asks before a
+	// trap bans (nginxlog's honeypotBanAllowed).
+	exempt := func(n settings.Nginx, ua string) bool {
+		classify.SetUpstreamUnrescued(UpstreamUnrescued(n))
+		return classify.IsSearchAI(ua)
+	}
+	const (
+		ahrefs = "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)"
+		yandex = "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
+		// A crawler that names its library as well.
+		century = "Mozilla/5.0 (compatible; Go-http-client/1.1; +centurybot9@gmail.com)"
+	)
+	for _, mode := range []string{classify.GroupModeNone, classify.GroupModeBlack} {
+		var n settings.Nginx
+		n.SearchBots.UpstreamGroupMode = map[string]string{"seo": mode}
+		if exempt(n, ahrefs) {
+			t.Errorf("seo set to %s: AhrefsBot is still exempt from the trap's ban", mode)
+		}
+		if !exempt(n, yandex) {
+			t.Errorf("seo set to %s: YandexBot is of another group and keeps its exemption", mode)
+		}
+		// One crawler of the group set back to pass.
+		n.SearchBots.UpstreamPatternMode = map[string]string{`Ahrefs(Bot|SiteAudit)`: classify.GroupModeWhite}
+		if !exempt(n, ahrefs) {
+			t.Errorf("seo set to %s, AhrefsBot to pass: it is not exempt", mode)
+		}
+	}
+	// As shipped: the groups that are stopped then take nothing from a
+	// crawler that passes.
+	if got := UpstreamUnrescued(settings.Nginx{}); len(got) != 0 {
+		t.Errorf("as shipped, taken out of the pass: %q", got)
+	}
+	if !exempt(settings.Nginx{}, century) {
+		t.Error("as shipped: a crawler that names its library is no longer exempt")
+	}
+}
+
 // The badge reports one thing: is this bot's range preset enabled.  It must
 // not move for any other reason -- the legend states it as an absolute, and a
 // badge that also tracked the row's own setting is what made an earlier

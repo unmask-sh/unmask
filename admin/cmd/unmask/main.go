@@ -643,7 +643,7 @@ func cmdServe(args []string) error {
 		events.StartFlusher(conn, s.EventsBatchSize, s.EventsBatchIntervalMs)
 	}
 
-	// classify init: apply the crawlers set one by one to "none" / "black"
+	// classify init: apply the crawlers and groups set to "none" / "black"
 	// once at startup so the first request already sees the saved settings.
 	classify.SetUpstreamUnrescued(nginxconf.UpstreamUnrescued(s.Nginx))
 

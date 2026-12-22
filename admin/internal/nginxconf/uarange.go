@@ -27,6 +27,7 @@ package nginxconf
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
@@ -221,18 +222,38 @@ func RangeVerifiedUAMatch(n settings.Nginx, ua string) bool {
 	return false
 }
 
-// UpstreamUnrescued: the crawlers the operator set one by one to "none" or
-// "black", sorted -- the patterns classify.IsBot must not report as a
-// rescued search_ai hit (classify.SetUpstreamUnrescued).
+// UpstreamUnrescued: the crawlers the operator took out of the pass, one by
+// one or with their group ("none" or "black"), sorted -- the patterns
+// classify.IsBot must not report as a rescued search_ai hit
+// (classify.SetUpstreamUnrescued).  Both switches of the UA filter tab count:
+// read from the crawlers' own alone, a group set to stop left its names
+// exempt from the honeypot's ban, which nothing else in the configuration
+// agreed with.
+//
+// The groups that ship stopped (libraries, scanners) stay out of it: a name
+// of theirs is no search_ai hit to begin with, and a crawler that passes and
+// whose User-Agent names its library as well would lose its exemption here.
 func UpstreamUnrescued(n settings.Nginx) []string {
+	sb := n.SearchBots
 	var out []string
-	for pat, mode := range n.SearchBots.UpstreamPatternMode {
+	for pat, mode := range sb.UpstreamPatternMode {
 		if mode == classify.GroupModeNone || mode == classify.GroupModeBlack {
 			out = append(out, pat)
 		}
 	}
+	for cat, crawlers := range classify.UpstreamRescueList() {
+		if classify.DefaultGroupMode(cat) != classify.GroupModeWhite ||
+			classify.ResolveGroupMode(cat, sb.UpstreamGroupMode) == classify.GroupModeWhite {
+			continue
+		}
+		for _, e := range crawlers {
+			if e.Pattern != "" && classify.ResolvePatternMode(cat, e.Pattern, sb.UpstreamGroupMode, sb.UpstreamPatternMode) != classify.GroupModeWhite {
+				out = append(out, e.Pattern)
+			}
+		}
+	}
 	sort.Strings(out)
-	return out
+	return slices.Compact(out)
 }
 
 // RangeVerifiedPresetIDs returns the preset IDs backing pattern, or nil when
