@@ -881,15 +881,6 @@ func cmdServe(args []string) error {
 			nlog.SetRenderSeen(func(id string) { renderWatch.Saw(id, time.Now()) })
 			nlog.SetModuleSeen(func(id, caps string) { renderWatch.SawModule(id, caps, time.Now()) })
 			workers.Go("render-watch-save", func(ctx context.Context) { saveRenderWatch(ctx, renderWatch) })
-			// A banned client whose action is deny is refused before its
-			// cookie is looked at, so a line of it showing one is no pass.
-			nlog.SetDeniedCheck(func(ip, ja4 string) bool {
-				if banMgr == nil {
-					return false
-				}
-				action, _, banned := banMgr.IsBannedActionSource(context.Background(), ip, ja4)
-				return banned && action == "deny"
-			})
 			// With the site list in "defined" mode, a Host off the list
 			// is filed under nginxlog.OtherSite rather than given minute
 			// buckets and rows of its own.  Live settings, so a change of

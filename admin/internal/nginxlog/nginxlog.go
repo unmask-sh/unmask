@@ -15,10 +15,11 @@
 // One req is recorded as **one row**.  total is separate.  The
 // classification goes into the kind column:
 //   - "total"            : all reqs.  always +1
-//   - "captcha"          : repeater carrying a 3-seg _bv with HMAC OK
-//   - "pow"              : repeater carrying a 4-seg _bv with SHA-256 OK
-//   - "challenge_served" : fc=1 (= the req was rejected).  fc= is a gate's
-//     decision, not the judgement alone: http.inc logs $final_challenge only
+//   - "captcha"          : let in on a 3-seg _bv with HMAC OK
+//   - "pow"              : let in on a 4-seg _bv with SHA-256 OK
+//   - "challenge_served" : fc=1 (= the req was stopped: the challenge page, or
+//     the page a ban, a deny rule or a rate limit answers with).  fc= is what
+//     a gate did, not the judgement alone: http.inc logs $final_challenge only
 //     for a request protect.inc (or server.inc's ban / deny rewrite) saw, so
 //     a location without protect.inc -- which serves its content whatever the
 //     judgement says -- logs fc=0 and bp=1, passed without judgement.
@@ -26,10 +27,11 @@
 //     "webauthn" / "passkey" etc.), it gets recorded as a new
 //     row automatically with no schema change.
 //
-// Mutual exclusion: a req where kind="captcha" or "pow" doesn't become
-// challenge_served (= bv_any_valid=1 on the nginx side ->
-// final_challenge=0).  Each req is exactly total +1 + (one
-// classification +1).
+// Mutual exclusion: each req is exactly total +1 + (one classification +1).
+// A valid pass does not keep a req out of challenge_served: a ban, a deny
+// rule, a rate limit and a path that asks for a CAPTCHA stop a client that
+// holds one too, and its line says kind="pow" and fc=1.  So fc=1 is read
+// first, and the pass counts where it let the req in.
 //
 // nginx sends one datagram per req.  The Reader in this package binds
 // via `net.ListenUnixgram` and receives them, ++ing the counter in an
@@ -151,11 +153,6 @@ type Reader struct {
 	// the module file nginx loaded, "" when the line has none); nil until
 	// set.  Set before Receive, read unlocked.
 	moduleSeen func(id, caps string)
-	// isDenied answers whether a client is banned with an action that refuses
-	// it outright.  The access-log line does not say that nginx denied the
-	// request, and the line of a refused client can still carry a pass
-	// cookie: the live strip must not count it as passed.
-	isDenied func(ip, ja4 string) bool
 
 	// onHoneypot: callback for honeypot-path-trip events (= hp=1 lines).  site
 	// (= $host from the access log) lets the callback resolve a per-site custom
@@ -484,18 +481,6 @@ func (r *Reader) SetLive(c *live.Counter) {
 	r.mu.Unlock()
 }
 
-// SetDeniedCheck registers how to tell a client nginx refuses outright (a ban
-// whose action is deny), so the live strip does not count its requests as
-// passed; the deny page's serve event counts them as refused.
-func (r *Reader) SetDeniedCheck(f func(ip, ja4 string) bool) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.isDenied = f
-	r.mu.Unlock()
-}
-
 // SetRuleHit installs the custom-rule counter: f is called with the id of
 // the rule that decided a request (the line's cr= field), once per line.
 func (r *Reader) SetRuleHit(f func(id string)) {
@@ -725,7 +710,7 @@ type bucket struct {
 	// Per-minute HyperLogLog sketches of client IPs, persisted to
 	// unmask_traffic_hll so the overview can show non-human traffic by unique
 	// client (not request volume).  ipAll = every request; ipChal = fc=1
-	// (challenged); ipPass = carried a pow/captcha _bv cookie (passed before).
+	// (stopped); ipPass = let in on a pow/captcha _bv cookie.
 	ipAll  hll.Sketch
 	ipChal hll.Sketch
 	ipPass hll.Sketch
@@ -1378,11 +1363,10 @@ func (p parsed) request() Request {
 // onLine: called from the recv goroutine.  Just increments the
 // counter in the in-memory map.
 //
-// kind and fc are mutually exclusive in principle (= bv_any_valid=1
-// implies final_challenge=0), but as a safety we prefer kind != "".
-// Counting priority:
+// A line can carry both a pass (kind) and a stop (fc=1): a ban, a deny rule
+// and a rate limit answer a client whatever it holds.  Counting priority:
 //
-//	kind != "" (= "captcha" / "pow" / future additions)  > fc (= challenge served)
+//	fc (= stopped)  > kind != "" (= let in on "captcha" / "pow" / future additions)
 //	> white (= no signals tripped.  Dashboard computes via total - sum(kinds))
 func (r *Reader) onLine(line string) {
 	p, ok := r.parse(line)
@@ -1406,7 +1390,9 @@ func (r *Reader) onLine(line string) {
 	// (OtherSite past the cap, or off the defined list).
 	site := r.aggSite(p.site)
 	kind := p.kind
-	if kind == "" && p.fc {
+	if p.fc {
+		// What came of the request, not what it carried: a pass that did not
+		// get it past a ban, a deny rule or a rate limit let nobody in.
 		kind = "challenge_served"
 		if p.observe {
 			// Monitor mode: the judgement fired and nothing was served.  Its
@@ -1418,22 +1404,24 @@ func (r *Reader) onLine(line string) {
 	r.bumpLine(site, kind)
 	// crawler_pass / bypass_pass are shares of the same total the composition
 	// card divides up, so exactly one of them may fire per request -- and
-	// neither may fire for a request that already counted as a pass cookie
-	// above, or the human remainder is stolen from.
+	// neither may fire for a request that already counted above, as stopped or
+	// on a pass cookie, or that share is stolen from.
 	//
 	// Precedence, strongest statement first:
 	//
-	//   1. carries a valid _bv (p.kind "pow" / "captcha") -- somebody already
+	//   1. stopped (fc=1) -- the one thing that happened to it.  Who it was,
+	//      and what it held, did not get it in.
+	//   2. let in on a valid _bv (p.kind "pow" / "captcha") -- somebody already
 	//      cleared a challenge for this client.  That it also happened to
 	//      match a bypass rule says nothing extra: it would have passed
 	//      regardless.
-	//   2. a listed crawler -- we know what this client IS, and the card's
+	//   3. a listed crawler -- we know what this client IS, and the card's
 	//      benign share is a statement about the client, not about which code
 	//      path let it past.  The crawler funnel further down the same page
 	//      counts it as a crawler no matter what path it asked for, so filing
 	//      it as "passed through" here made one page disagree with itself by
 	//      3.2x: 239,996 against 775,973 over a day.
-	//   3. bypassed -- the fallback, and it has to be last, because it is the
+	//   4. bypassed -- the fallback, and it has to be last, because it is the
 	//      one bucket that says nothing about the traffic.  It means "exempted
 	//      from judgement", so anything we can actually name should be named
 	//      first and this should keep only what is left (a package manager, a
@@ -1455,18 +1443,19 @@ func (r *Reader) onLine(line string) {
 		cat = r.classifyCrawler(p.uaClass)
 	}
 	isCrawler := cat != ""
+	filed := kind
 	switch {
-	case p.kind != "":
-		// counted by bumpLine above as "pow" / "captcha"; nothing further.
-	case p.fc:
-		// counted above as "challenge_served" (or "observe_pass" on a site in
-		// monitor mode).
+	case kind != "":
+		// counted by bumpLine above, as stopped ("observe_pass" on a site in
+		// monitor mode) or on its pass; nothing further.
 	case isCrawler:
-		r.bumpKind(site, "crawler_pass")
+		filed = "crawler_pass"
+		r.bumpKind(site, filed)
 	case p.bypassed:
-		r.bumpKind(site, "bypass_pass")
+		filed = "bypass_pass"
+		r.bumpKind(site, filed)
 	}
-	r.liveHit(p, isCrawler)
+	r.liveHit(p, filed)
 	if r.renderSeen != nil {
 		r.renderSeen(p.rv)
 	}
@@ -1482,9 +1471,10 @@ func (r *Reader) onLine(line string) {
 		}
 	}
 	// Fold the client IP into the per-minute HLL sketches (= unique-client
-	// stats).  Uses the raw bv_kind (p.kind), not the "challenge_served"
-	// alias, so ipPass only counts a genuine pow/captcha cookie.
-	r.bumpTrafficHLL(site, p.ip, p.fc, p.kind, p.ua)
+	// stats).  Takes what came of the request (kind), not the pass it carried
+	// (p.kind): a client whose every request was stopped is a blocked one,
+	// whatever it holds.
+	r.bumpTrafficHLL(site, p.ip, p.fc, kind, p.ua)
 	// Country-hourly aggregation for the 30-day chart's country breakdown.
 	// The kind passed here matches the unmask_cookie_minute kind: "" / pow /
 	// captcha / challenge_served — keep the catalogue aligned so the two
@@ -1493,10 +1483,9 @@ func (r *Reader) onLine(line string) {
 	// Per-IP cookie-reuse ranking: only lines carrying a valid _bv cookie
 	// (kind="captcha" / "pow") are recorded; bumpCookieIP no-ops for every other
 	// kind, so this is at most two string compares on the common path.  Uses the
-	// raw p.kind (not the challenge_served alias) so only genuine reuse is
-	// counted, mirroring bumpTrafficHLL's pass detection.  A line the gate
-	// judged (bp=0) is what the reuse cap counts; the ranking shows that
-	// figure beside the whole.
+	// raw p.kind (not the challenge_served alias): a pass shown once too often
+	// is reuse, let in or not.  A line the gate judged (bp=0) is what the reuse
+	// cap counts; the ranking shows that figure beside the whole.
 	r.bumpCookieIP(site, p.ip, p.ja4, p.ua, p.kind, !p.bypassed)
 	// The passes behind that reuse: which cookie the line rode on, per
 	// address and day (pass_ip.go).  The host as logged is what the cookie is
@@ -1526,41 +1515,33 @@ func (r *Reader) onLine(line string) {
 	}
 }
 
-// liveHit counts one access-log line for the dashboard's live strip, under
-// the same precedence the minute buckets use: a pass cookie, else a crawler or
-// a bypass.  A request a gate handed to the daemon -- a challenge, a honeypot
-// trip, a client the ban list refuses, an ASN or country rule's deny -- is
-// none of those, and which page the daemon answered with the line does not
-// say: its serve event does, and live.ObserveEvent counts it as a challenge
-// or a refusal.  Country comes from the same lookup the hourly country buckets
-// use, which ipgeo caches.
-func (r *Reader) liveHit(p parsed, isCrawler bool) {
+// liveHit counts one access-log line for the dashboard's live strip, by the
+// kind the minute buckets filed it under ("" for none), so the two pages file
+// a request alike.  Country comes from the same lookup the hourly country
+// buckets use, which ipgeo caches.
+func (r *Reader) liveHit(p parsed, kind string) {
 	r.mu.Lock()
-	c, denied, geo := r.live, r.isDenied, r.geo
+	c, geo := r.live, r.geo
 	r.mu.Unlock()
 	if c == nil {
 		return
 	}
 	m := live.Of(live.Requests)
-	switch {
-	case p.observe && (p.fc || p.hp):
-		// A site in monitor mode let it through: filed with the other requests
-		// that went past without enforcement.
-		m |= live.Of(live.Bypass)
-	case p.hp || (denied != nil && p.ip != "" && denied(p.ip, p.ja4)):
-		// Answered by the daemon, a cookie or not: its serve event counts it.
-	case p.kind != "":
-		m |= live.Of(live.Pass)
-	case p.fc:
-		// Answered by the daemon: its serve event counts it.
-	case isCrawler:
-		// A listed crawler let through on purpose, the dashboard's benign
-		// bot.  Before bypassed, as the minute buckets have it: a crawler
-		// asking from its vendor's published addresses is a bypassed one, and
-		// what it is says more than the rule that let it past.
+	switch kind {
+	case "":
+		// Judged and let through, on nothing the strip has a tile for.
+	case "challenge_served":
+		// Answered by the daemon, and with which page the line does not say:
+		// its serve event does, and live.ObserveEvent counts it as a challenge
+		// or a refusal.
+	case "crawler_pass":
 		m |= live.Of(live.Crawler)
-	case p.bypassed:
+	case "bypass_pass", "observe_pass":
+		// Past without enforcement: on a bypass, or on a site in monitor mode.
 		m |= live.Of(live.Bypass)
+	default:
+		// In on a pass, whichever kind it is.
+		m |= live.Of(live.Pass)
 	}
 	cc := ""
 	if geo != nil && geo.Loaded() && p.ip != "" {
@@ -1611,11 +1592,12 @@ func (r *Reader) bumpKind(site, kind string) {
 // sketches.  ip="" (= the log line carried no ip= field) is a no-op.
 //
 //	ipAll  <- every request
-//	ipChal <- fc == 1 (= a challenge fired)
-//	ipPass <- bv_kind is pow / captcha (= the client holds a pass cookie)
+//	ipChal <- fc == 1 (= the request was stopped)
+//	ipPass <- kind is pow / captcha (= let in on a pass cookie)
 //
+// kind is what the request is counted under (onLine), not the pass it carried.
 // nil-safe (= no-op when the Reader isn't running).
-func (r *Reader) bumpTrafficHLL(site, ip string, fc bool, bvKind, ua string) {
+func (r *Reader) bumpTrafficHLL(site, ip string, fc bool, kind, ua string) {
 	if r == nil || r.d == nil || ip == "" {
 		return
 	}
@@ -1631,7 +1613,7 @@ func (r *Reader) bumpTrafficHLL(site, ip string, fc bool, bvKind, ua string) {
 	if fc {
 		b.ipChal.Add(ipb)
 	}
-	if bvKind == "pow" || bvKind == "captcha" {
+	if kind == "pow" || kind == "captcha" {
 		b.ipPass.Add(ipb)
 	}
 	r.mu.Unlock()

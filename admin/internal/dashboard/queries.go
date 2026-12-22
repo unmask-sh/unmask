@@ -1536,16 +1536,17 @@ func buildVerdictRows(by map[string]VerdictCount) []VerdictCount {
 	return out
 }
 
-// CookieStatusRow: 4-way breakdown of cookie presence across all nginx requests.
+// CookieStatusRow: 4-way breakdown of all nginx requests by the pass cookie that
+// let them in.
 //
 // Data source: unmask_cookie_minute table (= aggregated from nginx access_log
 // over a unix socket). If /var/lib/unmask/nginx/http.inc is not included in
 // http {}, everything returns 0 (= the access_log directive never fires).
 //
 //	total          : all nginx-received requests
-//	captcha_passed : _bv cookie HMAC verified OK (= bv=1)
-//	pow_passed     : _br cookie present (= bv=0 & bp=1)
-//	none           : neither cookie
+//	captcha_passed : let in on a pass cookie a CAPTCHA earned
+//	pow_passed     : let in on a pass cookie a proof-of-work earned
+//	none           : neither -- no such cookie, or stopped with one in hand
 type CookieStatusRow struct {
 	Kind        string // "total" / "captcha_passed" / "pow_passed" / "none"
 	Label       string // display label ("total" / "CAPTCHA passed" / "PoW passed" / "no cookie")
@@ -3398,9 +3399,10 @@ const KindRateLimit = 99
 // pass kind: 4-way breakdown for the 30-day chart (= derived from unmask_cookie_minute).
 //
 //	KindWhitePass  : passed through with no signal (= cnt_total - bv - bp - fc)
-//	KindCaptchaPass: holds CAPTCHA-passed cookie (= cnt_bv / _bv cookie)
-//	KindPoWPass    : holds PoW-passed cookie (= cnt_bp / _br cookie)
-//	KindNotPass    : received a challenge (= cnt_fc)
+//	KindCaptchaPass: let in on a CAPTCHA-passed cookie (= cnt_bv)
+//	KindPoWPass    : let in on a PoW-passed cookie (= cnt_bp)
+//	KindNotPass    : received a challenge, or was stopped with a pass in hand
+//	                 (= cnt_fc)
 //
 // Numeric order = stacked-bar stack order, so white → captcha → pow → not_pass.
 const (
@@ -4711,9 +4713,10 @@ func Pinger(d *db.DB) error {
 //	          judged, and going live would have challenged or denied them.
 //	benign  = requests from listed crawlers we passed on purpose
 //	          ('crawler_pass')
-//	passed  = requests that ARRIVED holding a valid pass cookie ('pow' /
-//	          'captcha').  Not the act of clearing one -- that is an event, and
-//	          the caller adds it.
+//	passed  = requests let in on a valid pass cookie they arrived with ('pow' /
+//	          'captcha'); one stopped with a pass in hand is challenged.  Not
+//	          the act of clearing one -- that is an event, and the caller adds
+//	          it.
 //	unchallenged = every request the counters did not name: judged, let through,
 //	          and neither challenged nor bypassed nor a listed crawler.  An
 //	          Operating-mode bucket set to pass produces these; the default

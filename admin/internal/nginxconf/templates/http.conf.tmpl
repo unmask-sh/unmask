@@ -2515,24 +2515,31 @@ map $remote_addr $unmask_failopen {
 map $remote_addr $unmask_gated {
     default "";
 }
-# The rate route is a gate's answer too: over a zone the request is rewritten
-# (classic) or redirected (compose) to /unmask/_rl<uri>, and the daemon answers
-# with a CAPTCHA or a deny page -- but the challenge decision itself was 0, so
-# the line used to read as a pass, and the composition card and the crawler
-# drill-down counted a refused request among the passes.  The final $uri says
-# which route answered.
-map $uri $unmask_rl_served {
-    default        0;
-    "~^/unmask/_rl" 1;
+# The judgement is not the only thing that stops a request.  A ban, a deny rule
+# and a rate limit answer a client whatever it holds, while $final_challenge is
+# 0 for one with a valid pass, or in a bucket the Operating mode lets through:
+# by the judgement alone, a request that got a "blocked" page reads as a pass.
+# Each of them sends the request to a page of its own, so the final $uri says
+# what answered.  With protect.inc at server scope the flag above is set for
+# unmask's own files as well -- the challenge page's script and calls -- which
+# that file's machinery bypass then lets through: no gate decided on those.
+map $uri $unmask_answered {
+    default                      "";  # the site or the admin UI: the judgement says
+    "~^/unmask/_rl"              1;   # over a rate limit, or the reuse cap of a pass
+    "~^/unmask/_ban"             1;   # a ban whose action is deny
+    "~^/unmask/_deny"            1;   # a deny rule: network, country, User-Agent, custom ...
+    "/unmask/challenge/"         1;   # the challenge page, a ban's included
+    "~^/unmask/(?!admin(?:/|$))" 0;   # unmask's own files and API
 }
-map "$unmask_gated:$unmask_rl_served" $unmask_fc_log {
-    default   0;
-    "~^1::1$" 1;   # the rate route answered: served, not passed
-    "~^1::0$" {{ if or .WebBotAuthEnabled .PrivacyPassEnabled }}$final_challenge_eff{{ else }}$final_challenge{{ end }};
+map "$unmask_gated:$unmask_answered" $unmask_fc_log {
+    default 0;
+    "1::1"  1;
+    "1::"   {{ if or .WebBotAuthEnabled .PrivacyPassEnabled }}$final_challenge_eff{{ else }}$final_challenge{{ end }};
 }
-map $unmask_gated $unmask_bp_log {
+map "$unmask_gated:$unmask_answered" $unmask_bp_log {
     default 1;
-    "1:"    $unmask_bypassed;
+    "1::1"  $unmask_bypassed;
+    "1::"   $unmask_bypassed;
 }
 
 # why=: what let the request through, for a request the site answered without
@@ -2557,7 +2564,7 @@ map $unmask_gated $unmask_bp_log {
 #   none     judged a challenge and answered by a file or a backend all the
 #            same; or passed by no row of the chain
 #
-# Which page answered is read off the final $uri, as $unmask_rl_served is;
+# Which page answered is read off the final $uri, as $unmask_answered is;
 # $unmask_bounced is set by server.inc where it answers a plaintext request
 # with the redirect to HTTPS (only its empty default lives here, the idiom
 # $unmask_gated uses).

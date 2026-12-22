@@ -34,9 +34,9 @@ func TestNamedRescueRender(t *testing.T) {
 		// the log carries the claim ...
 		` sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$http_user_agent'`,
 		// ... and a request the rate route answered is served, not passed
-		`map $uri $unmask_rl_served {`,
-		`map "$unmask_gated:$unmask_rl_served" $unmask_fc_log {`,
-		`"~^1::1$" 1;`,
+		`map $uri $unmask_answered {`,
+		`"~^/unmask/_rl"              1;`,
+		`map "$unmask_gated:$unmask_answered" $unmask_fc_log {`,
 	} {
 		if !strings.Contains(httpInc, want) {
 			t.Errorf("http.inc lacks %q", want)

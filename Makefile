@@ -1160,7 +1160,10 @@ test-mariadb-env:
 # (TestNginxFailsOpenOnlyForADaemonItCouldNotReach), and the daemon's log line
 # has to carry the status a request was answered with, and the path beside it
 # for a pass holder the site answered 4xx -- what the automatic bans count
-# (TestNginxLogsWhatAPassHolderWasRefused), and the line has to trip no trap
+# (TestNginxLogsWhatAPassHolderWasRefused), and the line has to say of every
+# request unmask stopped that it was stopped, the pass it carried
+# notwithstanding, since the dashboards count by it
+# (TestNginxLogsWhatUnmaskStopped), and the line has to trip no trap
 # on a bypass path, which nginx let through before it asked the trap, since
 # the daemon bans from the line alone (TestNginxTripsNoTrapOnABypassPath),
 # and an answer that is a download has to go out with the cookie that tells

@@ -294,8 +294,8 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		currentBans = h.BanMgr.Count("")
 	}
 
-	// Human is COUNTED, not left over: requests that arrived already holding a
-	// pass cookie, plus the ones that cleared a challenge inside the window
+	// Human is COUNTED, not left over: requests let in on a pass cookie they
+	// arrived with, plus the ones that cleared a challenge inside the window
 	// (those arrived without a cookie, so the counters filed them under
 	// challenge_served and the blocked figure above has already given them
 	// back).  As a remainder it silently absorbed everything the other three
@@ -505,7 +505,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		"KPIReqKnown":    comp.OK, // the requests tile: a figure only with the access-log feed
 		"KPIReqBenign":   comp.Benign,
 		"KPIReqNonHuman": rNonHuman,
-		// Requests holding a pass cookie plus the challenges cleared inside the
+		// Requests let in on a pass cookie plus the challenges cleared inside the
 		// window: a count, not a remainder, so the label means what it says.
 		"KPIReqHuman":    rHuman,
 		"KPIReqRebound":  rRebound,
@@ -1091,8 +1091,8 @@ func resolveSiteFilter(r *http.Request) string {
 // the unmask_traffic_hll HLL sketches written by the nginx-log pipeline.
 //
 //	total   = distinct client IPs across all traffic
-//	blocked = distinct IPs that were challenged but never seen carrying a
-//	          pass cookie  (= est(ipc ∪ ipp) − est(ipp))
+//	blocked = distinct IPs that were challenged or stopped, and never let in
+//	          on a pass cookie  (= est(ipc ∪ ipp) − est(ipp))
 //
 // The overview's non-human tile counts requests (dashboard.TrafficRequests);
 // this stays for the hero's "from an estimated N distinct clients", which is

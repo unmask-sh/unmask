@@ -586,7 +586,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 </style>
 {{ end }}{{/* captcha_reuse_card -- rendered in the watchlist group below */}}
 
-<!-- 3) cookie-pass status (= 4 buckets across all nginx requests by cookie presence) -->
+<!-- 3) cookie-pass status (= 4 buckets across all nginx requests, by the pass cookie that let them in) -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.cookie_status" }} <span class="src-badge db src-badge-tip" tabindex="0">{{ t .Lang "src_badge.unix" }}<span class="info-popup">{{ safeHTML (t .Lang "src_badge.unix_desc") }}</span></span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.cookie.desc") }}</span></span></h2>
   <table class="bcd-table">
