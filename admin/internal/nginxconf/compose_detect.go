@@ -250,7 +250,7 @@ func HasDenyRateZone(s settings.Settings) bool {
 		if z.Disabled || strings.TrimSpace(z.Name) == "" {
 			continue // never rendered -> must not drive the warning
 		}
-		if z.ResolvedChallengeMode() == settings.RateChallengeDeny {
+		if s.RateLimit.ZoneMode(z) == settings.RateChallengeDeny {
 			return true
 		}
 	}

@@ -745,30 +745,13 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 	// short-circuit before any challenge render -- otherwise a flooding client
 	// (including a _bv holder, whom the deny zone counts via $rate_limit_key_deny)
 	// could keep solving CAPTCHAs to buy itself more requests.
-	if i := strings.Index(r.URL.Path, "/_rl/"); i >= 0 {
-		orig := r.URL.Path[i+len("/_rl"):]
-		if orig == "" {
-			orig = "/"
-		}
+	if strings.Contains(r.URL.Path, "/_rl/") {
 		site := siteFromRequest(r)
 		// Any matching deny zone short-circuits: zones now stack (a URI can sit
 		// under a challenge zone AND a deny cap at once), and a hard cap must
 		// win regardless of which counter nginx tripped first.
-		// orig is the path nginx routes the request by (the module's
-		// redirect and the classic rewrite both name the mount by $uri);
-		// with its query it is one of the two forms the conf holds a zone's
-		// patterns against, and X-Original-URI, the request line's URI as
-		// the client sent it, is the other.
-		routed := orig
-		if q := r.URL.RawQuery; q != "" {
-			routed += "?" + q
-		}
-		sent := strings.TrimSpace(r.Header.Get("X-Original-URI"))
-		if !strings.HasPrefix(sent, "/") {
-			sent = ""
-		}
 		rlDeny := false
-		for _, z := range h.cfg().RateLimit.ResolveZonesAll(routed, site, sent) {
+		for _, z := range h.rateZonesOf(r, site) {
 			if z.ResolvedChallengeMode() == settings.RateChallengeDeny {
 				rlDeny = true
 				break

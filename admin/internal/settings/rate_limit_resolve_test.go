@@ -2,6 +2,7 @@ package settings
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -37,28 +38,37 @@ func TestRateLimitResolveZonesSiteSpecific(t *testing.T) {
 	}
 }
 
-// TestRateLimitResolveZoneMatch: ResolveZone(path, site) returns the first
-// matching zone (= PathPatterns + Site both match), else Default.
-func TestRateLimitResolveZoneMatch(t *testing.T) {
+// TestRateLimitResolveZonesAllMatch: a request is in every zone whose paths
+// and site it falls in, and in the default rows as well; a zone without a mode
+// of its own has the default's.
+func TestRateLimitResolveZonesAllMatch(t *testing.T) {
 	c := RateLimitConfig{
-		Default: RateLimitValues{RequestsPerMin: 100, Burst: 50},
+		Default:  RateLimitValues{Name: "def", RequestsPerMin: 100, Burst: 50, ChallengeMode: RateChallengePoWOnly},
+		JA4Limit: AxisLimitConfig{Enabled: true, RequestsPerMin: 600, ChallengeMode: RateChallengeCaptchaOnly},
 		Zones: []RateZone{
-			{Name: "shop_api", RequestsPerMin: 200, PathPatterns: []string{"/api/"}, Site: "shop.example.com"},
-			{Name: "blog_strict", RequestsPerMin: 30, PathPatterns: []string{"/api/"}, Site: "blog.example.com"},
-			{Name: "api", RequestsPerMin: 50, PathPatterns: []string{"/api/"}},
+			{Name: "shop_api", PathPatterns: []string{"/api/"}, Site: "shop.example.com", ChallengeMode: RateChallengeCaptchaOnly},
+			{Name: "blog", Site: "blog.example.com", ChallengeMode: RateChallengeDeny},
+			{Name: "api", PathPatterns: []string{"/api/"}},
+			{Name: "all"},
 		},
 	}
-	if got := c.ResolveZone("/api/v1", "shop.example.com"); got.RequestsPerMin != 200 {
-		t.Fatalf("shop /api/: want 200, got %d", got.RequestsPerMin)
-	}
-	if got := c.ResolveZone("/api/v1", "blog.example.com"); got.RequestsPerMin != 30 {
-		t.Fatalf("blog /api/: want 30, got %d", got.RequestsPerMin)
-	}
-	if got := c.ResolveZone("/api/v1", "other.example.com"); got.RequestsPerMin != 50 {
-		t.Fatalf("other /api/: want 50 (default zone), got %d", got.RequestsPerMin)
-	}
-	if got := c.ResolveZone("/", "shop.example.com"); got.RequestsPerMin != 100 {
-		t.Fatalf("shop /: want 100 (install default), got %d", got.RequestsPerMin)
+	for _, c2 := range []struct{ path, site, want string }{
+		{"/api/v1", "shop.example.com", "shop_api:captcha_only api:pow_only all:pow_only* def:pow_only* unmask_rate_ja4:captcha_only*"},
+		{"/api/v1", "blog.example.com", "blog:deny api:pow_only all:pow_only* def:pow_only* unmask_rate_ja4:captcha_only*"},
+		{"/", "blog.example.com", "blog:deny all:pow_only* def:pow_only* unmask_rate_ja4:captcha_only*"},
+		{"/", "shop.example.com", "all:pow_only* def:pow_only* unmask_rate_ja4:captcha_only*"},
+	} {
+		var got []string
+		for _, z := range c.ResolveZonesAll(c2.path, c2.site) {
+			row := z.Name + ":" + z.ChallengeMode
+			if z.Everywhere {
+				row += "*"
+			}
+			got = append(got, row)
+		}
+		if s := strings.Join(got, " "); s != c2.want {
+			t.Errorf("%s%s:\n got %s\nwant %s", c2.site, c2.path, s, c2.want)
+		}
 	}
 }
 

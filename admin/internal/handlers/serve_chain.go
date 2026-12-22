@@ -34,7 +34,8 @@ type serveChainInputs struct {
 //  1. the rate-limit default (the fallback every path starts from);
 //  2. the attributed axis's own chain -- the operating mode's pick for a
 //     plain serve, the protected path's mode, the network / honeypot / JA4
-//     rule's action, the UA black list's default, row, group or preset;
+//     rule's action, the zones of a request over a rate limit, the UA black
+//     list's default, row, group or preset;
 //  3. a community-list hit's action;
 //  4. the stale-browser, header-integrity and UA-TLS tiers, none of which
 //     softens a deny;
@@ -112,15 +113,14 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		// Only a CAPTCHA: a PoW would hand the client one more pass to reuse.
 		chMode = settings.RateChallengeCaptchaOnly
 	} else if forceReason == "rate_limit" {
-		// Native rate zones carry only "you hit a zone", not which ASN/geo rule
-		// -- re-derive the client's network from the IP and, if it matches a
-		// rate-mode rule, serve that rule's per-rule action instead of the base
-		// default (the plumbing this branch used to lack).  A path-zone deny was
-		// already short-circuited to serveRateDeny upstream, so only ASN/geo
-		// per-rule actions land here; "" (no network rule) leaves chMode alone.
-		// The client is the one nginx counted (clientIP), not the connection's
-		// peer, which behind a remote nginx is that nginx.
-		if act := h.netRateOverageAction(clientIP(r), *h.cfg()); act != "" && settings.IsValidRateChallengeMode(act) {
+		// nginx says "over a limit", not which: the zones are worked out from
+		// the path again, and an ASN / country rule that throttles from the
+		// client's network.  Until 0.1.64 the zones were asked for a deny
+		// alone, so a zone that picked a CAPTCHA for its paths was answered
+		// with the default row's proof of work.  The client is the one nginx
+		// counted (clientIP), not the connection's peer, which behind a remote
+		// nginx is that nginx.
+		if act := rateOverageChain(h.rateZonesOf(r, siteFromRequest(r)), h.netRateOverageAction(clientIP(r), *h.cfg())); settings.IsValidRateChallengeMode(act) {
 			chMode = act
 		}
 	} else if forceReason == "ja4_bot" {

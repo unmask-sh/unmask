@@ -2453,7 +2453,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			// $rate_limit_key (which exempts them).  Trusted sources (search
 			// bot / bypass IP / bypass path) stay exempt in either map.
 			baseKey := "$rate_limit_key"
-			if z.ResolvedChallengeMode() == settings.RateChallengeDeny {
+			if s.RateLimit.ZoneMode(z) == settings.RateChallengeDeny {
 				// Deny zones count _bv holders too (a hard cap ignores the pass
 				// cookie).  ComposeMode itself is decided once above by nginx
 				// capability, not per-zone.

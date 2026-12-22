@@ -4674,11 +4674,24 @@ func (rl RateLimitConfig) ZoneKeyResolved(z RateZone) string {
 	return rl.ResolvedKey()
 }
 
+// ZoneMode: what a named zone answers over its limit -- its own mode when it
+// has one, the default card's primary row's otherwise ("follows the IP row"
+// on the page).
+func (rl RateLimitConfig) ZoneMode(z RateZone) string {
+	if IsValidRateChallengeMode(z.ChallengeMode) {
+		return z.ChallengeMode
+	}
+	return rl.Default.ResolvedChallengeMode()
+}
+
 // ResolvedRateZone: one enforcement row for a request -- the zone's values
-// plus its resolved counter-key kind.
+// (its mode resolved) plus its resolved counter-key kind.
 type ResolvedRateZone struct {
 	RateLimitValues
 	Key string
+	// Everywhere: it counts on every path of every site -- a row of the
+	// default card, or a named zone that names neither.
+	Everywhere bool
 }
 
 // ResolveZonesAll returns every enforcement row that applies to (path, site):
@@ -4710,9 +4723,10 @@ func (rl RateLimitConfig) ResolveZonesAll(path, site string, also ...string) []R
 				Name:           z.Name,
 				RequestsPerMin: z.RequestsPerMin,
 				Burst:          z.Burst,
-				ChallengeMode:  z.ChallengeMode,
+				ChallengeMode:  rl.ZoneMode(z),
 			},
-			Key: rl.ZoneKeyResolved(z),
+			Key:        rl.ZoneKeyResolved(z),
+			Everywhere: z.Site == "" && len(z.PathPatterns) == 0,
 		})
 	}
 	rows := rl.DefaultAxisRows()
@@ -4751,7 +4765,8 @@ func (rl RateLimitConfig) ResolveZonesAll(path, site string, also ...string) []R
 					Burst:          row.Burst,
 					ChallengeMode:  mode,
 				},
-				Key: row.Kind,
+				Key:        row.Kind,
+				Everywhere: true,
 			})
 		}
 	}
@@ -4774,19 +4789,16 @@ func IsValidDenyTheme(s string) bool {
 	return false
 }
 
-// RateZone: definition of one named path-scoped rate-limit zone.  Zones
-// are install-wide (= no per-site overlay) -- the visitor's site does not
-// influence which zone the path falls into.  Per-site scalar parameters
-// live in RateLimitValues.
+// RateZone: definition of one named rate-limit zone.  It is a limit of its
+// own beside the default card's: a request counts in every zone whose paths
+// and site it falls in, and in the default rows as well (ResolveZonesAll), so
+// a zone cannot give its paths more room than the default.
 //
 // Name: nginx `limit_req_zone` name syntax (= alnum + "_").
-// PathPatterns: simple prefix match. e.g. "/api/" matches "/api/foo".
-//   - empty list = applies to all paths (= unusual; normally a path zone
-//     carries at least one pattern, otherwise it would swallow every
-//     request before the default kicks in).
-//   - multiple entries: a match against any one selects this zone.
+// PathPatterns: regular expressions (MatchPath); a match against any one puts
+// the request in the zone, and an empty list is every path.
 //
-// ChallengeMode: empty → "pow_then_captcha" (= recommended chain).
+// ChallengeMode: empty → the default card's primary row's (ZoneMode).
 type RateZone struct {
 	Name           string   `yaml:"name,omitempty"`
 	RequestsPerMin int      `yaml:"requests_per_min"`
@@ -4830,14 +4842,6 @@ func IsValidRateChallengeMode(mode string) bool {
 		return true
 	}
 	return false
-}
-
-// ResolvedChallengeMode: returns pow_then_captcha (= recommended chain) when empty.
-func (z RateZone) ResolvedChallengeMode() string {
-	if !IsValidRateChallengeMode(z.ChallengeMode) {
-		return RateChallengePoWThenCaptcha
-	}
-	return z.ChallengeMode
 }
 
 // MatchPath: whether any of the zone's PathPatterns matches the path.
@@ -4912,35 +4916,6 @@ func cachedPathRe(pat string) *regexp.Regexp {
 	}
 	pathReCache[pat] = re
 	return re
-}
-
-// ResolveZone returns the effective rate-limit triple for the (path, site)
-// pair as a RateLimitValues.  Resolution order:
-//  1. Scan Zones in index order.  The first zone whose PathPatterns match
-//     AND whose Site filter matches wins ("" Site applies to every host).
-//  2. Otherwise return the install-wide Default verbatim.
-//
-// Per-site rate variations are expressed by adding zones with a Site
-// column; the pre-v2 per-site Sites map was dropped because the same
-// effect was reachable through zones with less mental overhead.
-func (c RateLimitConfig) ResolveZone(path, site string) RateLimitValues {
-	for _, z := range c.Zones {
-		if z.Disabled {
-			continue
-		}
-		if z.Site != "" && z.Site != site {
-			continue
-		}
-		if z.MatchPath(path) {
-			return RateLimitValues{
-				Name:           z.Name,
-				RequestsPerMin: z.RequestsPerMin,
-				Burst:          z.Burst,
-				ChallengeMode:  z.ChallengeMode,
-			}
-		}
-	}
-	return c.Default
 }
 
 // DefaultBanFilePath is nginx.honeypot.ban_file_path when config.yml names

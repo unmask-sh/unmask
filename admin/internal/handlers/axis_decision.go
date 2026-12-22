@@ -117,6 +117,64 @@ func (h *Handler) netRateOverageAction(ip string, cfg settings.Settings) string 
 	return action
 }
 
+// rateZonesOf is the rate zones a request over a limit falls in, or nil for a
+// request that did not come off the rate path.  nginx sends it to
+// /unmask/_rl<path>, by the path it routes the request by (the module's
+// redirect and the classic rewrite both name the mount by $uri): with its
+// query, one of the two forms the conf holds a zone's patterns against.
+// X-Original-URI, the request line's URI as the client sent it, is the other.
+func (h *Handler) rateZonesOf(r *http.Request, site string) []settings.ResolvedRateZone {
+	i := strings.Index(r.URL.Path, "/_rl/")
+	if i < 0 {
+		return nil
+	}
+	routed := r.URL.Path[i+len("/_rl"):]
+	if q := r.URL.RawQuery; q != "" {
+		routed += "?" + q
+	}
+	sent := strings.TrimSpace(r.Header.Get("X-Original-URI"))
+	if !strings.HasPrefix(sent, "/") {
+		sent = ""
+	}
+	return h.cfg().RateLimit.ResolveZonesAll(routed, site, sent)
+}
+
+// rateOverageChain is the chain a client over a rate limit is served.  nginx
+// counts a request in every zone it falls in and does not say which of the
+// limits it was over, so the answer goes by where the request went: the mode
+// of the zones made for its path or its site, and of the ones that count
+// everywhere -- the default card's rows -- where there are none.  A country
+// or ASN rule that throttles this client (netAct) stands in for the latter,
+// and beside the former.  Of several modes the strongest is served: anything
+// less would be the answer to a client that was over the stricter one's
+// limit.
+//
+// "" when there is nothing to go by.  A zone that denies does not get here
+// (ServeChallengeOrJSON).
+func rateOverageChain(zones []settings.ResolvedRateZone, netAct string) string {
+	var own, everywhere string
+	for _, z := range zones {
+		if z.Everywhere {
+			everywhere = strongerAction(everywhere, z.ResolvedChallengeMode())
+		} else {
+			own = strongerAction(own, z.ResolvedChallengeMode())
+		}
+	}
+	if act := strongerAction(own, netAct); act != "" {
+		return act
+	}
+	return everywhere
+}
+
+// strongerAction is the more restrictive of two actions, b where they are
+// level.
+func strongerAction(a, b string) string {
+	if severityFromAction(a) > severityFromAction(b) {
+		return a
+	}
+	return b
+}
+
 // asnResolve is the pure ASN resolution: the matched rule/provider -> an action
 // decision, plus the network key (per-AS-number counter) and the rule's
 // RatePerMin.  netKey is "asn:AS<n>" (or "asn:<org>" when the AS number is

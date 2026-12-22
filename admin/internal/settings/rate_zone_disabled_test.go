@@ -15,17 +15,13 @@ func TestDisabledZoneIsNotResolved(t *testing.T) {
 		},
 	}
 
-	// A path that only the disabled zone matches falls through to the default.
-	got := c.ResolveZone("/api/x", "")
-	if got.Name == "off_zone" {
-		t.Error("a disabled zone still matched; the row is shown as off but is being enforced")
-	}
-	if got.RequestsPerMin != 100 {
-		t.Errorf("expected the default zone's threshold after the disabled row was skipped, got %d", got.RequestsPerMin)
+	// A path that only the disabled zone matches is in the default alone.
+	if got := c.ResolveZonesAll("/api/x", ""); len(got) != 1 || got[0].RequestsPerMin != 100 {
+		t.Errorf("a disabled zone still matched, the row is shown as off but is being enforced: %+v", got)
 	}
 	// The enabled row is untouched.
-	if got := c.ResolveZone("/admin/y", ""); got.Name != "on_zone" {
-		t.Errorf("the enabled zone stopped matching, got %q", got.Name)
+	if got := c.ResolveZonesAll("/admin/y", ""); len(got) != 2 || got[0].Name != "on_zone" {
+		t.Errorf("the enabled zone stopped matching: %+v", got)
 	}
 	// ResolveZones (the per-site listing) hides it too.
 	for _, z := range c.ResolveZones("") {
@@ -41,7 +37,7 @@ func TestDisabledZoneKeepsItsSettings(t *testing.T) {
 	z := RateZone{Name: "z", PathPatterns: []string{"/api/"}, RequestsPerMin: 5, Burst: 3, ChallengeMode: RateChallengeDeny, Disabled: true}
 	c := RateLimitConfig{Zones: []RateZone{z}}
 	c.Zones[0].Disabled = false
-	got := c.ResolveZone("/api/x", "")
+	got := c.ResolveZonesAll("/api/x", "")[0]
 	if got.Name != "z" || got.RequestsPerMin != 5 || got.Burst != 3 || got.ChallengeMode != RateChallengeDeny {
 		t.Errorf("re-enabling did not restore the row verbatim: %+v", got)
 	}
