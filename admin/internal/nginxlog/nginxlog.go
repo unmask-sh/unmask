@@ -1553,13 +1553,14 @@ func (r *Reader) liveHit(p parsed, isCrawler bool) {
 		m |= live.Of(live.Pass)
 	case p.fc:
 		// Answered by the daemon: its serve event counts it.
+	case isCrawler:
+		// A listed crawler let through on purpose, the dashboard's benign
+		// bot.  Before bypassed, as the minute buckets have it: a crawler
+		// asking from its vendor's published addresses is a bypassed one, and
+		// what it is says more than the rule that let it past.
+		m |= live.Of(live.Crawler)
 	case p.bypassed:
 		m |= live.Of(live.Bypass)
-	case isCrawler:
-		// A listed crawler let through on purpose: judged and admitted, the
-		// dashboard's benign bot.  After bypassed, as the minute buckets have
-		// it: a crawler on a bypassed path was never judged.
-		m |= live.Of(live.Crawler)
 	}
 	cc := ""
 	if geo != nil && geo.Loaded() && p.ip != "" {

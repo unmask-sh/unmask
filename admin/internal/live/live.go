@@ -39,8 +39,9 @@ const (
 	Abandon
 	// Crawler: a listed crawler this configuration let through on purpose
 	// (named in the crawler list, and past the IP-range check where that is
-	// on).  Judged and admitted, not bypassed: the dashboard's benign bots,
-	// so the judged requests keep it while the bypassed ones leave.
+	// on), also where a bypass rule names its address or its path.  The
+	// dashboard's benign bots, not its bypassed share: the judged requests
+	// keep it while the bypassed ones leave.
 	Crawler
 	NumKinds
 )
