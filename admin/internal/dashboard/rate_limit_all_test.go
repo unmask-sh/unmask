@@ -83,3 +83,32 @@ func TestRateLimitAllEmpty(t *testing.T) {
 		t.Errorf("empty DB: got total=%d ips=%d paths=%d byPathNil=%v", summary.Total, len(ips), len(paths), byPath == nil)
 	}
 }
+
+// TestRateLimitQueriesAreOfTheShownPaths: the card gives the page the queries
+// of the paths its table has.  A crawler over the limit asks for each URL
+// once, and the query of every one of them was written into the page.
+func TestRateLimitQueriesAreOfTheShownPaths(t *testing.T) {
+	d := hiTestDB(t)
+	const paths, shown = 80, 30
+	for i := 0; i < paths; i++ {
+		if _, err := d.Exec(`INSERT INTO unmask_event
+			(site, host, scheme, port, ip_address, user_agent, ja4, ja4_verdict, ja4_verdict_id,
+			 phase, flags, reload_count, cookie_bv, cookie_br, payload_json, date_created)
+			VALUES ('','','',0,?,'UA','','',0,'serve',0,0,'','',?,datetime('now','-10 minutes'))`,
+			[]byte{10, 0, 0, 1}, fmt.Sprintf(`{"rl":1,"orig_path":"/item/%d?from=list"}`, i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, rows, byPath, err := RateLimitAll(context.Background(), d, "", nil, 24, 30, shown, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != shown || len(byPath) != shown {
+		t.Fatalf("%d paths in the table and the queries of %d, want %d of both", len(rows), len(byPath), shown)
+	}
+	for _, r := range rows {
+		if q := byPath[r.Path]; len(q) != 1 || q[0].Query != "from=list" {
+			t.Errorf("%s: queries %+v, want the one it was asked with", r.Path, q)
+		}
+	}
+}

@@ -2399,7 +2399,7 @@ func RateLimitAll(ctx context.Context, d *db.DB, site string, hosts []string, ho
 		if err != nil {
 			return s, ips, nil, nil, err
 		}
-		q, err := RateLimitQueriesByPath(ctx, d, site, hosts, hours, perPathQ)
+		q, err := RateLimitQueriesByPath(ctx, d, site, hosts, hours, perPathQ, paths)
 		return s, ips, paths, q, err
 	}
 
@@ -2518,8 +2518,14 @@ func RateLimitAll(ctx context.Context, d *db.DB, site string, hosts []string, ho
 		pathRows = pathRows[:pathLimit]
 	}
 
+	// Of the paths shown, not of every path in the window: a crawler over the
+	// limit asks for each URL once, and all of them went into the page.
 	queriesByPath := map[string][]RLQueryCount{}
-	for p, qm := range queryCount {
+	for _, shown := range pathRows {
+		p, qm := shown.Path, queryCount[shown.Path]
+		if len(qm) == 0 {
+			continue
+		}
 		qs := make([]RLQueryCount, 0, len(qm))
 		for q, c := range qm {
 			qs = append(qs, RLQueryCount{Query: q, Count: c})
@@ -3016,10 +3022,19 @@ type RLQueryCount struct {
 	Count int
 }
 
-// RateLimitQueriesByPath: returns the top-N frequent query strings per path.
+// RateLimitQueriesByPath: returns the top-N frequent query strings of each of
+// the paths shown (RateLimitPaths' rows).
 // Result: path string → []RLQueryCount (= count desc, up to perPathLimit entries).
 // Empty queries (= requests with no query string) are skipped.
-func RateLimitQueriesByPath(ctx context.Context, d *db.DB, site string, hosts []string, hours, perPathLimit int) (map[string][]RLQueryCount, error) {
+func RateLimitQueriesByPath(ctx context.Context, d *db.DB, site string, hosts []string, hours, perPathLimit int, shown []RLPathRow) (map[string][]RLQueryCount, error) {
+	if len(shown) == 0 {
+		return map[string][]RLQueryCount{}, nil
+	}
+	in := make([]string, 0, len(shown))
+	args := make([]any, 0, len(shown))
+	for _, p := range shown {
+		in, args = append(in, "?"), append(args, p.Path)
+	}
 	jsonRL := jsonExtract(d, "payload_json", "$.rl")
 	jsonPath := jsonExtract(d, "payload_json", "$.orig_path")
 	// Split path / query in SQL.
@@ -3038,12 +3053,12 @@ func RateLimitQueriesByPath(ctx context.Context, d *db.DB, site string, hosts []
         SELECT %s AS p, %s AS q, COUNT(*) AS n
         FROM unmask_event
         WHERE %s%s AND phase='serve' AND %s IN ('1', 1)
-          AND %s IS NOT NULL AND %s <> ''
+          AND %s IS NOT NULL AND %s <> '' AND %s IN (%s)
         GROUP BY p, q
         HAVING q <> ''
         ORDER BY p, n DESC`,
-		pathExpr, queryExpr, tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts), jsonRL, jsonPath, jsonPath)
-	rows, err := d.QueryContext(ctx, stmt)
+		pathExpr, queryExpr, tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts), jsonRL, jsonPath, jsonPath, pathExpr, strings.Join(in, ", "))
+	rows, err := d.QueryContext(ctx, stmt, args...)
 	if err != nil {
 		return nil, err
 	}
