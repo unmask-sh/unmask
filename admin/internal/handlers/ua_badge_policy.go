@@ -51,6 +51,11 @@ func crawlerBadgeNote(ua, tag string, n settings.Nginx) string {
 	if uaRangeVerified(ua, n) {
 		return botNoteRange
 	}
+	// The operator's own black rows and the stopped groups name it, whatever
+	// passes it otherwise: the genuine crawler is stopped by them as well.
+	if _, category, _ := lookupUAListed(ua, n); category == "challenge" {
+		return botNoteChallenged
+	}
 	if crawlerBadgeChallenged(ua, tag, n.SearchBots) {
 		return botNoteChallenged
 	}
@@ -67,10 +72,8 @@ func crawlerBadgeNote(ua, tag string, n settings.Nginx) string {
 // verification.
 //
 // An enabled SearchBots Extra pattern rescues the UA no matter what the
-// upstream config says.
-// ChallengeTargets entries are ignored on purpose: an upstream-white crawler
-// listed there is still rescued by the search-bot axis (it wins in the
-// decision map), so those rows cannot reach the log in the first place.
+// upstream config says.  The black list's own rows are not looked at here:
+// they come first, for the caller to ask (lookupUAListed).
 //
 // tag is the UA's primary upstream category (classify.LookupTag); callers that
 // already ran LookupCrawler pass it through to avoid a second scan.  Display

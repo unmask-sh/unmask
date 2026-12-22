@@ -80,18 +80,6 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 	if ua == "" {
 		return "", "", ""
 	}
-	// SearchBots rescue list.  The built-in Googlebot / GPTBot / ... presets
-	// were removed (the crawler-user-agents.json upstream path in
-	// classify.IsBot already covers them); only the operator's own extra
-	// patterns remain here.
-	for i, p := range n.SearchBots.Extra {
-		if i < len(n.SearchBots.ExtraDisabled) && n.SearchBots.ExtraDisabled[i] {
-			continue
-		}
-		if matchedRegex(p, ua) {
-			return "extra", "search_ai", ""
-		}
-	}
 	// ChallengeTargets: the block list (= curl / Python-Requests / Headless etc.)
 	disabledCT := map[string]bool{}
 	for _, id := range n.ChallengeTargets.DisabledPresets {
@@ -150,6 +138,19 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 				// SearchBots.UpstreamGroupAction, so this must too.
 				return cat, "challenge", strings.TrimSpace(n.SearchBots.UpstreamGroupAction[cat])
 			}
+		}
+	}
+	// SearchBots rescue list, last: what a stop list names is stopped, on the
+	// white list or not ("named crawler the operator also stops" in http.inc's
+	// $final_challenge).  The built-in Googlebot / GPTBot / ... presets were
+	// removed (the crawler-user-agents.json upstream path in classify.IsBot
+	// already covers them); only the operator's own extra patterns remain here.
+	for i, p := range n.SearchBots.Extra {
+		if i < len(n.SearchBots.ExtraDisabled) && n.SearchBots.ExtraDisabled[i] {
+			continue
+		}
+		if matchedRegex(p, ua) {
+			return "extra", "search_ai", ""
 		}
 	}
 	return "", "", ""

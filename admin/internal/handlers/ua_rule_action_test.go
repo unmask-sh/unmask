@@ -52,6 +52,37 @@ func TestUARowActionOverridesTheListDefault(t *testing.T) {
 	}
 }
 
+// A name on both lists is stopped, as http.inc's decision map has it ("named
+// crawler the operator also stops").  The daemon read the white list first: it
+// logged such a visitor as one no rule had named, and the hunt told of a
+// genuine crawler, stopped by the operator's own row, that it had failed the
+// check of its addresses.
+func TestAStoppedNameIsStoppedOnTheWhiteListToo(t *testing.T) {
+	var cfg settings.Settings
+	n := &cfg.Nginx
+	n.SearchBots.Extra = []string{"partner-sync"}
+	n.ChallengeTargets.DefaultAction = settings.RateChallengeCaptchaOnly
+	const both = "partner-sync/1.2 python-requests/2.31.0" // the shipped http-library group stops the second
+	if listed, cat, _ := lookupUAListed(both, *n); cat != "challenge" {
+		t.Errorf("%q: %q/%q, want the group that stops it", both, listed, cat)
+	}
+	if !uaRequiresCaptchaGrade(both, cfg) {
+		t.Errorf("%q: the list's chain ends in a CAPTCHA, and nginx asks for one", both)
+	}
+	if listed, cat, _ := lookupUAListed("partner-sync/1.2", *n); listed != "extra" || cat != "search_ai" {
+		t.Errorf("the white-listed name alone: %q/%q, want the white row", listed, cat)
+	}
+
+	const yandex = "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
+	if got := crawlerBadgeNote(yandex, "search-engine", *n); got != botNoteListed {
+		t.Fatalf("YandexBot, passed on its name: note %q, want %q", got, botNoteListed)
+	}
+	n.ChallengeTargets.Extra = []string{"bot/"}
+	if got := crawlerBadgeNote(yandex, "search-engine", *n); got != botNoteChallenged {
+		t.Errorf("YandexBot, stopped by the operator's own row: note %q, want %q", got, botNoteChallenged)
+	}
+}
+
 // The serve path picks a row's own chain from the published settings, not the
 // list default.
 func TestUARowActionReachesTheServeLookup(t *testing.T) {
