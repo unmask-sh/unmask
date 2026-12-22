@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"log"
 	"net"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -151,6 +152,76 @@ func PackIP(s string) []byte {
 	out := make([]byte, 16)
 	copy(out, ip.To16())
 	return out
+}
+
+// ParseIPFilter reads an address filter: one address, a network with its
+// length (203.0.113.0/24, 2001:db8::/32), or the first octets or groups of an
+// address (203.0.113. is 203.0.113.0/24, 2001:db8: is 2001:db8::/32).  One
+// address is the network that holds only it, and an IPv4-mapped one its IPv4,
+// as PackIP stores it.  The error says what is accepted: the AI tools hand it
+// to the model, which asks again by it.
+func ParseIPFilter(s string) (netip.Prefix, error) {
+	s = strings.TrimSpace(s)
+	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), nil
+	}
+	cidr := s
+	switch {
+	case strings.Contains(s, "/"):
+	case strings.Contains(s, ":"):
+		head := strings.TrimSuffix(s, ":")
+		if n := strings.Count(head, ":") + 1; head != "" && n < 8 && !strings.Contains(s, "::") {
+			cidr = fmt.Sprintf("%s::/%d", head, 16*n)
+		}
+	case strings.Contains(s, "."):
+		head := strings.TrimSuffix(s, ".")
+		if n := strings.Count(head, ".") + 1; n < 4 {
+			cidr = fmt.Sprintf("%s%s/%d", head, strings.Repeat(".0", 4-n), 8*n)
+		}
+	}
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("cannot read %q as an address: give one address (203.0.113.7), a network with its length (203.0.113.0/24, 2001:db8::/32), or the first octets or groups of an address (203.0.113., 2001:db8:)", s)
+	}
+	if a := p.Addr(); a.Is4In6() && p.Bits() >= 96 {
+		p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+	}
+	return p.Masked(), nil
+}
+
+// CanonicalIPFilter returns an address filter in the form the rows and the
+// rules write it: the address, or the network with its length.  Returns ""
+// when it cannot be read, which callers treat as CanonicalPhaseFilter's "".
+func CanonicalIPFilter(v string) string {
+	p, err := ParseIPFilter(v)
+	if err != nil {
+		return ""
+	}
+	if p.IsSingleIP() {
+		return p.Addr().String()
+	}
+	return p.String()
+}
+
+// packRange returns the first and the last address of a network as PackIP
+// packs them.
+func packRange(p netip.Prefix) (lo, hi []byte) {
+	lo = p.Masked().Addr().AsSlice()
+	hi = append(hi, lo...)
+	for i := p.Bits(); i < 8*len(hi); i++ {
+		hi[i/8] |= byte(0x80) >> (i % 8)
+	}
+	return lo, hi
+}
+
+// wideNetwork: a network of many sites or lines (wider than a /24, or a /48),
+// which may hold a good part of all the events there are.
+func wideNetwork(p netip.Prefix) bool {
+	if p.Addr().Is4() {
+		return p.Bits() < 24
+	}
+	return p.Bits() < 48
 }
 
 type Event struct {
@@ -1468,7 +1539,7 @@ func dateCreatedWindow(ctx context.Context, d *db.DB, sinceMin int) string {
 
 // FetchPaged fetches the most recent rows id DESC, limit per page from offset.  Used by the hunt tab UI.
 //
-//	filter: ipSubstr (LIKE on IP), ja4Substr (LIKE on JA4), phase, sinceMin (now - sinceMin minutes; 0 for unlimited)
+//	filter: ipSubstr (one address or a network, ParseIPFilter), ja4Substr (LIKE on JA4), phase, sinceMin (now - sinceMin minutes; 0 for unlimited)
 //	site  : "" for all sites; non-empty narrows to that one site (single-select filter).
 //	hosts : nil/empty for all hosts; non-empty narrows via IN (...) (multi-select filter).
 //
@@ -1578,12 +1649,30 @@ func filterClause(ctx context.Context, d *db.DB, ipSubstr, ja4Substr, uaSubstr, 
 		stmt += " AND ref_id = ?"
 		args = append(args, ref)
 	}
-	// IP is packed binary ([]byte 4 / 16 bytes), so LIKE cannot narrow it.
-	// Only exact match is supported (pass a valid IP as ipSubstr).
+	// IP is packed binary ([]byte 4 / 16 bytes), so LIKE cannot narrow it: a
+	// network is the range from its first packed address to its last, which
+	// the address index reads as it does one address.  The length is part of
+	// it, because the two families sort into each other byte by byte
+	// (2001:db8::1 lies between 32.1.13.0 and 32.1.13.255).
 	if ipSubstr != "" {
-		if pkt := PackIP(ipSubstr); pkt != nil {
+		if p, err := ParseIPFilter(ipSubstr); err != nil {
+			// Nothing, as for a phase that is none: the filter still shows.
+			stmt += " AND 1=0"
+		} else if lo, hi := packRange(p); p.IsSingleIP() {
 			stmt += " AND ip_address = ?"
-			args = append(args, pkt)
+			args = append(args, lo)
+		} else {
+			col := "ip_address"
+			if win != "" && wideNetwork(p) {
+				// By the date: past a range of addresses the index is in no
+				// order of time, so every row of the network was read and
+				// sorted, however short the period.  The plus is what keeps
+				// SQLite off that index; to MariaDB it is nothing, and its
+				// planner goes by the number of rows.
+				col = "+ip_address"
+			}
+			stmt += " AND " + col + " >= ? AND " + col + " <= ? AND LENGTH(ip_address) = ?"
+			args = append(args, lo, hi, len(lo))
 		}
 	}
 	// An ASN drill-down arrives as the set of addresses that resolved to the

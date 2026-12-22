@@ -646,7 +646,7 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
   <h2>{{ t .Lang "hunt.events_h" }}</h2>
   <form method="GET" class="filter-bar">
     {{ range .PeriodPairs }}<input type="hidden" name="{{ .Key }}" value="{{ .Value }}">{{ end }}
-    <input type="text" name="ip"  placeholder="IP {{ t .Lang "hunt.filter.exact" }}" value="{{ .IPFilter }}">
+    <input type="text" name="ip"  placeholder="IP / CIDR" value="{{ .IPFilter }}">
     <input type="text" name="ja4" placeholder="JA4 substring" value="{{ .JA4Filter }}">
     <input type="text" name="ua"  placeholder="{{ t .Lang "hunt.filter.ua_placeholder" }}" value="{{ .UAFilter }}" style="width:14rem">
     <input type="text" name="ref" placeholder="Ref ID" value="{{ .RefFilter }}" style="width:11rem">
@@ -730,8 +730,9 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
          ranking row has one key, and a rule of one condition is what BAN
          and the per-axis buttons beside it already make, so the entry is
          here and not on the rows.  New tab, so the page keeps its state. */}}
-    {{ if and .CustomRuleDraftHref .CanWrite }}<a href="{{ .BasePath }}/admin/settings/custom-rules/{{ .CustomRuleDraftHref }}" target="_blank" rel="noopener" class="rank-act cr-from-filter">{{ t .Lang "hunt.filter.custom_rule" }} ↗</a>{{ end }}
+    {{ if and .CustomRuleDraftHref .CanWrite (not .IPUnread) }}<a href="{{ .BasePath }}/admin/settings/custom-rules/{{ .CustomRuleDraftHref }}" target="_blank" rel="noopener" class="rank-act cr-from-filter">{{ t .Lang "hunt.filter.custom_rule" }} ↗</a>{{ end }}
   </form>
+  {{ if .IPUnread }}<div class="banner bad" id="hunt-ip-unread">{{ tf .Lang "hunt.filter.ip_unread" .IPFilter }}</div>{{ end }}
   <div class="events-scroll">
   {{ template "pager_seek" .PagerSeek }}
   {{ template "events_table_block" . }}

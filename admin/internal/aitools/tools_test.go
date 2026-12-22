@@ -311,6 +311,39 @@ func TestEventsPageAndCount(t *testing.T) {
 	}
 }
 
+// The event tools' address filter takes one address or a network.  Anything
+// else is refused with the forms it takes: a filter that is dropped answers
+// with every visitor's events, as if they were that address's.
+func TestEventToolsFilterByAddressOrNetwork(t *testing.T) {
+	d := testDeps(t) // three serves from 203.0.113.9
+	ctx := context.Background()
+	for _, ip := range []string{"198.51.100.7", "2001:db8::7"} {
+		if err := events.Insert(ctx, d.DB, &events.Event{IPPacked: events.PackIP(ip), Phase: "serve", UserAgent: "Mozilla/5.0"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tool, figure := range map[string]string{"events": "count", "events_count": "total"} {
+		for ip, want := range map[string]int{
+			"": 5, "203.0.113.9": 3, "203.0.113.": 3, "203.0.113": 3, "203.0.113.0/24": 3,
+			"2001:db8:": 1, "2001:db8::/32": 1, "192.0.2.0/24": 0,
+		} {
+			res, err := d.Run(ctx, tool, map[string]any{"ip": ip})
+			if err != nil {
+				t.Errorf("%s of %q: %v", tool, ip, err)
+				continue
+			}
+			if js := MarshalResult(res, 1<<20); !strings.Contains(js, fmt.Sprintf(`"%s":%d,`, figure, want)) {
+				t.Errorf("%s of %q: want %d: %s", tool, ip, want, js)
+			}
+		}
+		for _, ip := range []string{"203.0.113.777", "203", "the office"} {
+			if res, err := d.Run(ctx, tool, map[string]any{"ip": ip}); err == nil || !strings.Contains(err.Error(), "203.0.113.0/24") {
+				t.Errorf("%s of %q: want an error that says what it takes, got %v: %s", tool, ip, err, MarshalResult(res, 1<<20))
+			}
+		}
+	}
+}
+
 // crawlers is listed, and without the admin's figures it says so rather than
 // answering empty.
 func TestCrawlersTool(t *testing.T) {

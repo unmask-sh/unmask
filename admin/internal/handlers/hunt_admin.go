@@ -232,6 +232,15 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	if canon := events.CanonicalPhaseFilter(phaseFilter); canon != "" {
 		phaseFilter = canon
 	}
+	// The address filter the same way: the box, the links and a rule made
+	// from the filter carry the network it names, and one that cannot be
+	// read stays as typed, over no rows and a line that says why.
+	ipUnread := false
+	if canon := events.CanonicalIPFilter(ipFilter); canon != "" {
+		ipFilter = canon
+	} else {
+		ipUnread = ipFilter != ""
+	}
 	// Which rank cards the operator has folded away.  Resolved server-side, not
 	// in JS, so the row does not render at full width and then jump -- the same
 	// reason the host / site pickers read their cookies here.
@@ -686,6 +695,7 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		"Range":       rng,
 		"SinceMin":    sinceMin,
 		"IPFilter":    ipFilter,
+		"IPUnread":    ipUnread,
 		// The beacons the per-address limit refused from the filtered address
 		// (pass_trace.go): what the rows below cannot show about it.
 		"BeaconDropped":    beaconDropped,

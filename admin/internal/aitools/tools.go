@@ -121,9 +121,9 @@ func (d Deps) List() []Tool {
 				"window_hours": hoursProp("trailing window in hours; 24 by default"),
 				"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "rows to return; 20 by default"},
 			}, "kind")},
-		{Name: "events", Description: "Rows of the event log (challenge served, loaded, solved, abandoned, passed on a cookie...), newest first, with optional filters: the newest `limit` rows of the window, not the window.  Substring filters on ip, ja4 and ua.  reason narrows serves to why they were forced -- rate_limit for who hit the rate limit, honeypot for what tripped the honeypot.  The result says the span the rows cover (oldest_at, newest_at) and whether the window holds more (has_more); to count anything over a window use events_count, never a page of rows.",
+		{Name: "events", Description: "Rows of the event log (challenge served, loaded, solved, abandoned, passed on a cookie...), newest first, with optional filters: the newest `limit` rows of the window, not the window.  ip takes one address or a network, ja4 and ua a substring.  reason narrows serves to why they were forced -- rate_limit for who hit the rate limit, honeypot for what tripped the honeypot.  The result says the span the rows cover (oldest_at, newest_at) and whether the window holds more (has_more); to count anything over a window use events_count, never a page of rows.",
 			Schema: obj(map[string]any{
-				"ip":           map[string]any{"type": "string", "description": "address or its prefix"},
+				"ip":           map[string]any{"type": "string", "description": "one address, a network with its length (203.0.113.0/24, 2001:db8::/32), or the first octets or groups of an address (203.0.113., 2001:db8:)"},
 				"ja4":          map[string]any{"type": "string", "description": "JA4 fingerprint or its prefix"},
 				"ua":           map[string]any{"type": "string", "description": "a substring of the user agent"},
 				"phase":        map[string]any{"type": "string", "description": "one phase, or several comma-separated: serve, load, abandon, bv_pow_only, bv_captcha_only, bv_pow_then_captcha, bv_rebind, check"},
@@ -134,7 +134,7 @@ func (d Deps) List() []Tool {
 			})},
 		{Name: "events_count", Description: "The event log counted over a window, under the same filters as events: every matching event by phase (serve, load, abandon, bv_pow_only, bv_captcha_only, bv_pow_then_captcha, bv_rebind, check...), the distinct addresses, and the same split hour by hour in the operator's time zone.  The way to say how many challenges a fingerprint, a user agent, a site or a reason drew, how many passed, how many addresses were behind it, and when: it counts the whole window, where events shows a page.  Compare a rule's effect by counting the hours before and after it.  With no filter but phase the answer comes from the hourly rollup at once (folded every minute); a filtered count reads the window's events, and a window of more than about two million events is refused: narrow it.",
 			Schema: obj(map[string]any{
-				"ip":           map[string]any{"type": "string", "description": "address or its prefix"},
+				"ip":           map[string]any{"type": "string", "description": "one address, a network with its length (203.0.113.0/24, 2001:db8::/32), or the first octets or groups of an address (203.0.113., 2001:db8:)"},
 				"ja4":          map[string]any{"type": "string", "description": "JA4 fingerprint or its prefix"},
 				"ua":           map[string]any{"type": "string", "description": "a substring of the user agent"},
 				"phase":        map[string]any{"type": "string", "description": "one phase, or several comma-separated, to count only those; empty counts every phase"},
@@ -411,6 +411,9 @@ func (d Deps) events(ctx context.Context, ip, ja4, ua, phase, reason, site strin
 	if d.DB == nil {
 		return nil, errors.New("no database")
 	}
+	if _, err := events.ParseIPFilter(ip); ip != "" && err != nil {
+		return nil, err
+	}
 	rows, err := events.FetchPaged(ctx, d.DB, ip, ja4, ua, "", phase, reason, site, nil, hours*60, limit+1, 0)
 	if err != nil {
 		return nil, err
@@ -444,6 +447,9 @@ var eventsCountScanMax int64 = 2_000_000
 func (d Deps) eventsCount(ctx context.Context, ip, ja4, ua, phase, reason, site string, hours int) (any, error) {
 	if d.DB == nil {
 		return nil, errors.New("no database")
+	}
+	if _, err := events.ParseIPFilter(ip); ip != "" && err != nil {
+		return nil, err
 	}
 	note := "phases counts events, not requests: a browser that runs a challenge page writes several (serve, load, then a pass or an abandon); " + untrusted
 	if ip == "" && ja4 == "" && ua == "" && reason == "" && site == "" {

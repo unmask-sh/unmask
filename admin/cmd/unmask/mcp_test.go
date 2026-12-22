@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -89,6 +92,36 @@ func TestMCPUnknownMethodAndTool(t *testing.T) {
 	res, _ := resps[1].Result.(map[string]any)
 	if res["isError"] != true {
 		t.Errorf("unknown tool should set isError, got %v", res)
+	}
+}
+
+// TestMCPEventsFilterByAddressOrNetwork: the address filter takes one address
+// or a network, and anything else is an error that says so: a filter that is
+// dropped answers with every visitor's events, as if they were that address's.
+func TestMCPEventsFilterByAddressOrNetwork(t *testing.T) {
+	ctx := context.Background()
+	srv := &mcpServer{conn: openStatsTestDB(t)}
+	for _, ip := range []string{"203.0.113.7", "203.0.113.9", "198.51.100.9", "2001:db8::7"} {
+		if err := events.Insert(ctx, srv.conn, &events.Event{IPPacked: events.PackIP(ip), Phase: "serve"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for ip, want := range map[string]int{
+		"": 4, "203.0.113.7": 1, "203.0.113.": 2, "203.0.113.0/24": 2, "2001:db8::/32": 1, "192.0.2.0/24": 0,
+	} {
+		res, err := srv.runTool(ctx, "unmask_events", json.RawMessage(fmt.Sprintf(`{"ip":%q}`, ip)))
+		if err != nil {
+			t.Errorf("events of %q: %v", ip, err)
+			continue
+		}
+		if got := res.(map[string]any)["count"]; got != want {
+			t.Errorf("events of %q: %v, want %d", ip, got, want)
+		}
+	}
+	for _, ip := range []string{"203.0.113.777", "203", "the office"} {
+		if res, err := srv.runTool(ctx, "unmask_events", json.RawMessage(fmt.Sprintf(`{"ip":%q}`, ip))); err == nil || !strings.Contains(err.Error(), "203.0.113.0/24") {
+			t.Errorf("events of %q: want an error that says what it takes, got %v: %v", ip, err, res)
+		}
 	}
 }
 

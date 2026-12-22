@@ -183,9 +183,9 @@ func mcpToolList() []map[string]any {
 			"name": "unmask_events",
 			"description": "Raw challenge events (the hunt log): per-request rows with IP, JA4, " +
 				"verdict, phase, path and user agent. Filters combine with AND; substring " +
-				"matching for ip/ja4/ua." + untrustedNote,
+				"matching for ja4/ua." + untrustedNote,
 			"inputSchema": obj(map[string]any{
-				"ip":    str("substring filter on the client IP"),
+				"ip":    str("the client IP: one address, a network with its length (203.0.113.0/24, 2001:db8::/32), or the first octets or groups of an address (203.0.113., 2001:db8:)"),
 				"ja4":   str("substring filter on the JA4 fingerprint"),
 				"ua":    str("substring filter on the user agent"),
 				"phase": str("exact phase (e.g. serve, bv_pow_only, bv_captcha_only)"),
@@ -351,6 +351,9 @@ func (s *mcpServer) toolStats(ctx context.Context, kind, since, site string, lim
 func (s *mcpServer) toolEvents(ctx context.Context, ip, ja4, ua, phase, site, since string, limit int) (any, error) {
 	minutes, err := parseLookback(since)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := events.ParseIPFilter(ip); ip != "" && err != nil {
 		return nil, err
 	}
 	rows, err := events.FetchPaged(ctx, s.conn, ip, ja4, ua, "", phase, "", site, nil, minutes, limit, 0)
