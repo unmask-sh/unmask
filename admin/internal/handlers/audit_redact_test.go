@@ -212,6 +212,49 @@ func TestAuditRestorePutsLiveSecretsBack(t *testing.T) {
 	mustHaveNoSecret(t, "restore row after", rd.After)
 }
 
+// A site's record deleted since the snapshot comes back without its CAPTCHA
+// provider's secret key: the audit log holds the mask, and the live settings
+// have none to refill it from.  The restore said "restored", and visitors of
+// that site then had a widget whose every answer was refused.
+func TestAuditRestoreNamesTheSecretsItCouldNotRefill(t *testing.T) {
+	h, cfgPath, uid := auditHandler(t)
+	before := h.snapshotSettings()
+	before.Challenge.Sites = map[string]settings.ChallengeValues{"shop.example.com": {
+		CaptchaProvider: settings.Captcha{Provider: "turnstile", TurnstileSiteKey: "0xSITE", TurnstileSecretKey: "LEAK-shop"},
+	}}
+	body, err := settings.MarshalYAML(before.WithSecretsRedacted())
+	if err != nil {
+		t.Fatal(err)
+	}
+	det, _ := json.Marshal(AuditSettingsDetail{Section: "challenge", Before: body, After: body, Diff: "(no changes)"})
+	h.UserRepo.Record(context.Background(), uid, "auditor", "settings_save", "challenge@shop.example.com", string(det))
+	row, _ := latestAudit(t, h, "settings_save")
+
+	req := asAdmin(httptest.NewRequest(http.MethodPost, "/unmask/admin/audit/restore?id="+strconv.FormatInt(row.ID, 10), nil), uid)
+	rr := httptest.NewRecorder()
+	h.AdminAuditRestore(rr, req)
+	var said string
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == flashCookiePrefix+"err" {
+			said, _ = url.QueryUnescape(c.Value)
+		}
+	}
+	const key = "challenge.sites.shop.example.com.captcha.turnstile_secret_key"
+	if !strings.Contains(said, key) || strings.Contains(said, "smtp.password") {
+		t.Errorf("the restore says %q, want the one value it could not refill, %s", said, key)
+	}
+	got, err := settings.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := got.Challenge.Sites["shop.example.com"].CaptchaProvider; c.Provider != "turnstile" || c.TurnstileSecretKey != "" {
+		t.Errorf("the site's record after the restore: %+v", c)
+	}
+	if page := settingsPage(t, h, "captcha", ""); !strings.Contains(page, "challenge.sites.shop.example.com.captcha</code>") {
+		t.Error("the CAPTCHA tab does not say that the site runs the built-in CAPTCHA")
+	}
+}
+
 // A row written before the redaction holds the secrets in the clear, and
 // restoring it applies them as written -- the refill only touches the marker.
 func TestAuditRestoreAppliesLegacyClearRow(t *testing.T) {

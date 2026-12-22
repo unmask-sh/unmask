@@ -364,19 +364,6 @@ func pickSite(r *http.Request) (site string, ok bool) {
 	return s, true
 }
 
-// captchaSecretFor returns the secret_key for the given provider (internal routing).
-func captchaSecretFor(c settings.Captcha) string {
-	switch c.Provider {
-	case "turnstile":
-		return c.TurnstileSecretKey
-	case "hcaptcha":
-		return c.HCaptchaSecretKey
-	case "recaptcha":
-		return c.RecaptchaSecretKey
-	}
-	return ""
-}
-
 // captchaPreconnect: the <head> links that warm the external CAPTCHA
 // provider's connection during parse, for the provider the page will use.
 // Only Turnstile has a known host worth warming; nothing for the built-in
@@ -398,20 +385,9 @@ func captchaPreconnect(c settings.Captcha) string {
 // 3rd party returns { provider, site_key }.  Never emit secret_key (only the
 // server is allowed to hold it).
 func captchaInjectJSON(c settings.Captcha) string {
-	if c.Provider == "" || c.Provider == "builtin" {
-		return "null"
-	}
-	var siteKey string
-	switch c.Provider {
-	case "turnstile":
-		siteKey = c.TurnstileSiteKey
-	case "hcaptcha":
-		siteKey = c.HCaptchaSiteKey
-	case "recaptcha":
-		siteKey = c.RecaptchaSiteKey
-	}
-	if siteKey == "" {
-		// site_key unset = provider config incomplete -> fall back to builtin.
+	siteKey, _ := c.Keys()
+	if siteKey == "" || len(c.MissingKeys()) > 0 {
+		// Built-in, or a provider without its key pair: the built-in one.
 		return "null"
 	}
 	// Simple string escaping suffices (site_key validation should only accept base64-style).
@@ -3205,7 +3181,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// A configured 3rd-party CAPTCHA provider is the only way through this
 	// handler.  The page shows that provider's widget exactly when
 	// captchaInjectJSON hands it a site key, so the same test decides here;
-	// a provider without its site key falls back to builtin on both sides.
+	// a provider without its key pair falls back to builtin on both sides.
 	// This used to be gated on the token being PRESENT, which let a client
 	// simply omit it and walk the builtin behavioral / math paths below --
 	// the ones the operator picked a provider to replace.
@@ -3218,7 +3194,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		if !takeBudget() {
 			return
 		}
-		secret := captchaSecretFor(cc)
+		_, secret := cc.Keys()
 		res, err := captcha.VerifyExternal(r.Context(), cc.Provider, secret, payload.ProviderToken, ip)
 		if err != nil {
 			log.Printf("captcha provider %s siteverify error: %v", cc.Provider, err)

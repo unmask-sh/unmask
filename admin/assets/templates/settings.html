@@ -3506,6 +3506,9 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
 {{ end }}
 
 {{ if eq .Tab "captcha" }}
+{{ range .CaptchaKeysMissing }}
+<div class="banner warn">{{ safeHTML (tf $.Lang "settings.captcha.keys_missing" .Key .Provider .MissingNames) }}</div>
+{{ end }}
 {{ if .AdminCaptchaGate }}
 <div class="captcha-admin-gate" style="background:#fff8e1;border:1px solid #f0c36d;border-radius:.4rem;padding:.7rem .9rem;margin-bottom:1rem;font-size:.85rem;line-height:1.7;color:#5c4400">
   {{ safeHTML (t .Lang "settings.captcha.admin_gate_warn") }}
@@ -3540,8 +3543,8 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
         <button type="button" class="ua-help-trigger" data-help-target="captcha-turnstile-help" aria-label="?">?</button>
         <span class="captcha-tag">{{ t .Lang "settings.captcha.tag.free" }}</span>
         <div class="captcha-keys">
-          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.site_key" }}<input type="text"     name="turnstile_site_key"   value="{{ .Captcha.TurnstileSiteKey }}" autocomplete="off" placeholder="0x4AAAAAAA..."></label>
-          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.secret_key" }}<input type="text" name="turnstile_secret_key" value="" autocomplete="off" placeholder="{{ if .Captcha.TurnstileSecretKey }}{{ t .Lang "settings.captcha.secret_kept" }}{{ else }}0x4AAAAAAA...{{ end }}"></label>
+          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.site_key" }}<input type="text"     name="turnstile_site_key"   value="{{ .Captcha.TurnstileSiteKey }}" data-captcha-key autocomplete="off" placeholder="0x4AAAAAAA..."></label>
+          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.secret_key" }}<input type="text" name="turnstile_secret_key" value="" {{ if not .Captcha.TurnstileSecretKey }}data-captcha-key {{ end }}autocomplete="off" placeholder="{{ if .Captcha.TurnstileSecretKey }}{{ t .Lang "settings.captcha.secret_kept" }}{{ else }}0x4AAAAAAA...{{ end }}"></label>
         </div>
         <script{{ nonceAttr . }} type="text/html" id="captcha-turnstile-help">{{ safeHTML (t .Lang "settings.captcha.provider.turnstile_desc") }}</script>
       </label>
@@ -3551,8 +3554,8 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
         <button type="button" class="ua-help-trigger" data-help-target="captcha-hcaptcha-help" aria-label="?">?</button>
         <span class="captcha-tag">{{ t .Lang "settings.captcha.tag.free" }}</span>
         <div class="captcha-keys">
-          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.site_key" }}<input type="text"     name="hcaptcha_site_key"   value="{{ .Captcha.HCaptchaSiteKey }}" autocomplete="off" placeholder="00000000-0000-..."></label>
-          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.secret_key" }}<input type="text" name="hcaptcha_secret_key" value="" autocomplete="off" placeholder="{{ if .Captcha.HCaptchaSecretKey }}{{ t .Lang "settings.captcha.secret_kept" }}{{ else }}ES_...{{ end }}"></label>
+          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.site_key" }}<input type="text"     name="hcaptcha_site_key"   value="{{ .Captcha.HCaptchaSiteKey }}" data-captcha-key autocomplete="off" placeholder="00000000-0000-..."></label>
+          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.secret_key" }}<input type="text" name="hcaptcha_secret_key" value="" {{ if not .Captcha.HCaptchaSecretKey }}data-captcha-key {{ end }}autocomplete="off" placeholder="{{ if .Captcha.HCaptchaSecretKey }}{{ t .Lang "settings.captcha.secret_kept" }}{{ else }}ES_...{{ end }}"></label>
         </div>
         <script{{ nonceAttr . }} type="text/html" id="captcha-hcaptcha-help">{{ safeHTML (t .Lang "settings.captcha.provider.hcaptcha_desc") }}</script>
       </label>
@@ -3562,8 +3565,8 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
         <button type="button" class="ua-help-trigger" data-help-target="captcha-recaptcha-help" aria-label="?">?</button>
         <span class="captcha-tag captcha-tag-warn">{{ t .Lang "settings.captcha.tag.privacy" }}</span>
         <div class="captcha-keys">
-          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.site_key" }}<input type="text"     name="recaptcha_site_key"   value="{{ .Captcha.RecaptchaSiteKey }}" autocomplete="off" placeholder="6Lc..."></label>
-          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.secret_key" }}<input type="text" name="recaptcha_secret_key" value="" autocomplete="off" placeholder="{{ if .Captcha.RecaptchaSecretKey }}{{ t .Lang "settings.captcha.secret_kept" }}{{ else }}6Lc...{{ end }}"></label>
+          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.site_key" }}<input type="text"     name="recaptcha_site_key"   value="{{ .Captcha.RecaptchaSiteKey }}" data-captcha-key autocomplete="off" placeholder="6Lc..."></label>
+          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.secret_key" }}<input type="text" name="recaptcha_secret_key" value="" {{ if not .Captcha.RecaptchaSecretKey }}data-captcha-key {{ end }}autocomplete="off" placeholder="{{ if .Captcha.RecaptchaSecretKey }}{{ t .Lang "settings.captcha.secret_kept" }}{{ else }}6Lc...{{ end }}"></label>
           <label class="captcha-keylabel">{{ t .Lang "settings.captcha.recaptcha_min_score" }}<input type="number" name="recaptcha_min_score" min="0" max="1" step="0.05" value="{{ if gt .Captcha.RecaptchaMinScore 0.0 }}{{ .Captcha.RecaptchaMinScore }}{{ else }}0.5{{ end }}" style="width:6rem"></label>
         </div>
         <script{{ nonceAttr . }} type="text/html" id="captcha-recaptcha-help">{{ safeHTML (t .Lang "settings.captcha.provider.recaptcha_desc") }}</script>
@@ -3572,6 +3575,22 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
   </div>
   <button type="submit" class="btn">{{ t .Lang "settings.save" }}</button>
 </form>
+<script{{ nonceAttr . }}>
+/* The keys of the provider chosen are required (the server refuses a save
+   without them): the browser stops at the empty field, and what was typed
+   stays.  A secret key that is stored needs no entry. */
+(function(){
+  var opts = document.querySelectorAll('.captcha-opt');
+  function mark(){
+    opts.forEach(function(o){
+      var on = o.querySelector('input[name="provider"]').checked;
+      o.querySelectorAll('[data-captcha-key]').forEach(function(i){ i.required = on; });
+    });
+  }
+  opts.forEach(function(o){ o.querySelector('input[name="provider"]').addEventListener('change', mark); });
+  mark();
+})();
+</script>
 <style>
 .captcha-opt{display:block;padding:1rem 1.2rem;border:.0625rem solid #e2e8f0;border-radius:.5rem;margin-bottom:.6rem;cursor:pointer;transition:background .15s,border-color .15s}
 .captcha-opt:hover{background:#f8fafc}

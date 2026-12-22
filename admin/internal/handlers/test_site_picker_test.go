@@ -20,7 +20,7 @@ import (
 func pickerSettings(h *Handler) settings.Settings {
 	s := *h.cfg()
 	s.Challenge.Sites = map[string]settings.ChallengeValues{
-		"shop.example.jp": {PowDifficulty: 9, CaptchaProvider: settings.Captcha{Provider: "turnstile", TurnstileSiteKey: "0xSITEKEY"}},
+		"shop.example.jp": {PowDifficulty: 9, CaptchaProvider: settings.Captcha{Provider: "turnstile", TurnstileSiteKey: "0xSITEKEY", TurnstileSecretKey: "0xSECRET"}},
 	}
 	s.Branding.Sites = map[string]settings.BrandingValues{
 		"shop.example.jp": {LogoPath: "/tmp/shop-logo.png", SiteName: "Shop"},

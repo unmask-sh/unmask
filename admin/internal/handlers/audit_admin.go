@@ -317,11 +317,15 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// The live values are taken under the settings lock, from the file this
 	// restore replaces, so a save that lands between reading them and writing
 	// the snapshot is not what gets overwritten, and no secret of it is lost.
+	// A secret the live settings do not have either -- a site's CAPTCHA key,
+	// the site's record deleted since -- comes back empty, and is named.
 	var curBefore string
+	var notRefilled []string
 	restored, err = h.mutateSettings(func(live *settings.Settings) error {
 		// Capture current state for the new audit row (= "restore" is itself a save).
 		curBefore, _ = auditSnapshotYAML(*live)
 		*live = restored.WithSecretsFrom(*live)
+		notRefilled = live.SecretsNotRefilled(restored)
 		return nil
 	})
 	if err != nil {
@@ -353,6 +357,10 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		blob, _ := json.Marshal(det)
 		h.UserRepo.Record(r.Context(), pay.UserID, username,
 			"settings_save", "_restore:from_audit_"+strconv.FormatInt(id, 10), string(blob))
+	}
+	if len(notRefilled) > 0 {
+		redir(i18n.Tf(i18n.Resolve(r), "audit.restored_without", strings.Join(notRefilled, ", ")))
+		return
 	}
 	redir("")
 }

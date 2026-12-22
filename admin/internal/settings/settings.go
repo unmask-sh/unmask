@@ -5258,6 +5258,7 @@ func LoadOver(path string, have Settings) (Settings, error) {
 		warnRemovedForwardAuthKeys(resolved, raw)
 		warnReusePassWindow(resolved, s)
 		warnPowDifficultyRange(resolved, s)
+		warnCaptchaKeys(resolved, s)
 		warnPatternIssues(resolved, s)
 	}
 	switch strings.TrimSpace(s.Secret.SigHash) {

@@ -37,17 +37,26 @@ func TestVerifyJSONRequiresTheConfiguredProvider(t *testing.T) {
 	}
 }
 
-// A provider whose site key is unset never reaches the page (captchaInjectJSON
+// A provider without its key pair never reaches the page (captchaInjectJSON
 // hands the page "null" and it runs the builtin check), so the server falls
 // back to builtin for the same configuration rather than locking everyone out.
-func TestVerifyJSONProviderWithoutSiteKeyIsBuiltin(t *testing.T) {
-	h := newTestHandler(t)
-	h.updateSettingsInMemory(func(s *settings.Settings) {
-		s.Challenge.Default.CaptchaProvider = settings.Captcha{Provider: "hcaptcha", HCaptchaSecretKey: "0xSECRET"}
-	})
-	answer, tok, ct := mathAnswerFor(t, h, "198.51.100.23")
-	res, out := postMath(t, h, "198.51.100.23", map[string]any{"answer": answer, "token": tok, "ct": ct, "iv": 3, "dt": 2000})
-	if res.StatusCode != http.StatusOK || fmt.Sprint(out["ok"]) != "1" {
-		t.Fatalf("builtin fallback refused: status=%d out=%v", res.StatusCode, out)
+// Without the secret key it used to show the widget and refuse every answer.
+func TestVerifyJSONProviderWithoutItsKeysIsBuiltin(t *testing.T) {
+	for name, c := range map[string]settings.Captcha{
+		"no site key":   {Provider: "hcaptcha", HCaptchaSecretKey: "0xSECRET"},
+		"no secret key": {Provider: "hcaptcha", HCaptchaSiteKey: "0xSITE", TurnstileSecretKey: "0xOTHER"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHandler(t)
+			h.updateSettingsInMemory(func(s *settings.Settings) { s.Challenge.Default.CaptchaProvider = c })
+			if got := captchaInjectJSON(c); got != "null" {
+				t.Errorf("the page gets %s, want the built-in CAPTCHA", got)
+			}
+			answer, tok, ct := mathAnswerFor(t, h, "198.51.100.23")
+			res, out := postMath(t, h, "198.51.100.23", map[string]any{"answer": answer, "token": tok, "ct": ct, "iv": 3, "dt": 2000})
+			if res.StatusCode != http.StatusOK || fmt.Sprint(out["ok"]) != "1" {
+				t.Fatalf("builtin fallback refused: status=%d out=%v", res.StatusCode, out)
+			}
+		})
 	}
 }

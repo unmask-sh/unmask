@@ -1045,6 +1045,9 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		// default only.  Per-site captcha provider override is part of the
 		// per-site card UI on the challenge tab.
 		"Captcha": h.snapshotSettings().Challenge.Default.CaptchaProvider,
+		// The records whose outside provider lacks a key, from a config.yml
+		// written by hand or a restore: the save refuses one.
+		"CaptchaKeysMissing": h.snapshotSettings().Challenge.CaptchaKeysMissing(),
 		// Settings used by the challenge tab.  The wrapper is still passed
 		// (= some helpers need .Challenge.Sites for the site pulldown) but
 		// .ChallengeValues now follows the scope picker: scope="" / "default"
@@ -1846,7 +1849,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// CAPTCHA provider edits target the Default record; per-site CAPTCHA
 			// overrides ride the per-site card endpoints (see add/edit/delete
 			// routes below).
-			if err := applyCaptchaForm(&cur.Challenge.Default.CaptchaProvider, r); err != nil {
+			if err := applyCaptchaForm(&cur.Challenge.Default.CaptchaProvider, r, lang); err != nil {
 				redirBack(err.Error())
 				return errSettingsAnswered
 			}
@@ -5002,7 +5005,14 @@ func parseChallengeCustomColors(r *http.Request) map[string]settings.ChallengeTh
 	return out
 }
 
-func applyCaptchaForm(c *settings.Captcha, r *http.Request) error {
+// captchaProviderName: the outside providers as the CAPTCHA tab calls them.
+var captchaProviderName = map[string]string{
+	"turnstile": "Cloudflare Turnstile",
+	"hcaptcha":  "hCaptcha",
+	"recaptcha": "Google reCAPTCHA v3",
+}
+
+func applyCaptchaForm(c *settings.Captcha, r *http.Request, lang i18n.Lang) error {
 	provider := strings.TrimSpace(r.FormValue("provider"))
 	switch provider {
 	case "", "builtin", "turnstile", "hcaptcha", "recaptcha":
@@ -5031,6 +5041,12 @@ func applyCaptchaForm(c *settings.Captcha, r *http.Request) error {
 	}
 	if v := strings.TrimSpace(r.FormValue("recaptcha_secret_key")); v != "" {
 		c.RecaptchaSecretKey = v
+	}
+	// A provider cannot be asked without both of its keys.  The secret key's
+	// field is empty for one that is stored too, so a forgotten one looks no
+	// different: say it, and save nothing.
+	if missing := c.MissingKeys(); missing != nil {
+		return errors.New(i18n.Tf(lang, "err.captcha_keys", captchaProviderName[provider], strings.Join(missing, ", ")))
 	}
 
 	// reCAPTCHA v3 min_score (0.0..1.0). Empty / invalid falls back to 0.5.
@@ -7271,7 +7287,7 @@ func (h *Handler) AdminChallengeSiteSave(w http.ResponseWriter, r *http.Request)
 		// theme is NOT read here either: it belongs to the branding record,
 		// and picking one must not create a challenge override.
 		if _, ok := r.Form["provider"]; ok {
-			if err := applyCaptchaForm(&cv.CaptchaProvider, r); err != nil {
+			if err := applyCaptchaForm(&cv.CaptchaProvider, r, i18n.Resolve(r)); err != nil {
 				return err
 			}
 		}
