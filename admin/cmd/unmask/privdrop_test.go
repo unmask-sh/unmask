@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -109,7 +110,9 @@ func TestOwnershipProblemsFindsUnwritableFiles(t *testing.T) {
 
 // The placer's directory is root's by design: its notes say which files root
 // removes, so doctor must not list them as residue (and advise a chown that
-// hands them to the daemon's user).  Everything else stays listed.
+// hands them to the daemon's user).  So is the marker its fail-safe leaves in
+// the render's directory, whose other files are the daemon's.  Everything
+// else stays listed.
 func TestOwnershipCheckLeavesThePlacersDirectoryToRoot(t *testing.T) {
 	data := "/var/lib/unmask"
 	in := []string{
@@ -119,10 +122,12 @@ func TestOwnershipCheckLeavesThePlacersDirectoryToRoot(t *testing.T) {
 		data + "/plugin/ngx_http_unmask_module.so",
 		data + "/plugins-of-mine/x",
 		data + "/ipgeo/dbip-country.mmdb",
+		data + "/nginx/.native-failsafe",
+		data + "/nginx/http.inc",
 	}
 	got := withoutRootsOwn(in, data)
-	want := []string{data + "/plugins-of-mine/x", data + "/ipgeo/dbip-country.mmdb"}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	want := []string{data + "/plugins-of-mine/x", data + "/ipgeo/dbip-country.mmdb", data + "/nginx/http.inc"}
+	if !slices.Equal(got, want) {
 		t.Errorf("withoutRootsOwn = %v, want %v", got, want)
 	}
 	if left := withoutRootsOwn([]string{data + "/plugin/.wired"}, data); len(left) != 0 {

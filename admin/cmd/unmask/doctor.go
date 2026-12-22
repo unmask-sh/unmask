@@ -1125,22 +1125,24 @@ func checkDataOwnership(s settings.Settings, addOK, addWarn func(t, m string)) {
 		len(bad), name, strings.Join(show, ", "), suffix, name, strings.Join(paths, " ")))
 }
 
-// rootsOwnDirs are the directories under the data dir that are root's by
-// design, not residue: plugin/ is where unmask-plugin-nginx's placer (run as
-// root by the package and before every nginx start) keeps its notes of what
-// it placed and for which nginx, and the module itself on a host whose /usr
-// is read-only.  root removes files by what those notes say, so the daemon's
-// user must not be able to write them -- and the `chown -R` this check
-// advises for real residue would hand it exactly that.
-var rootsOwnDirs = []string{"plugin"}
+// rootsOwn is what is root's by design under the data dir, not residue:
+// plugin/ is where unmask-plugin-nginx's placer (run as root by the package
+// and before every nginx start) keeps its notes of what it placed and for
+// which nginx, and the module itself on a host whose /usr is read-only.  root
+// removes files by what those notes say, so the daemon's user must not be
+// able to write them -- and the `chown -R` this check advises for real
+// residue would hand it exactly that.  The marker of the placer's fail-safe
+// is written by it too, and the check of its own (checkNativeFailsafe) says
+// what it means; a chown would not take it away.
+var rootsOwn = []string{"plugin", filepath.Join("nginx", nginxconf.FailsafeMarker)}
 
-// withoutRootsOwn drops from paths what lies in one of rootsOwnDirs under
+// withoutRootsOwn drops from paths what is, or lies in, one of rootsOwn under
 // dataDir.
 func withoutRootsOwn(paths []string, dataDir string) []string {
 	var out []string
 next:
 	for _, p := range paths {
-		for _, d := range rootsOwnDirs {
+		for _, d := range rootsOwn {
 			root := filepath.Join(dataDir, d)
 			if p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
 				continue next
