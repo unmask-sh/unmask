@@ -72,10 +72,22 @@ func TestConfPath(t *testing.T) {
 		t.Errorf("nginx -V was run %d times for two questions inside the cache's lifetime", asked)
 	}
 
+	if WithoutHTTPCache() || asked != 1 {
+		t.Errorf("an nginx that has its cache reads as one without (asked %d times)", asked)
+	}
+
+	versionOutput = func() (string, bool) {
+		return "configure arguments: --prefix=/opt/nginx --without-http-cache --with-compat", true
+	}
+	resetProbe()
+	if !WithoutHTTPCache() {
+		t.Error("--without-http-cache is not seen")
+	}
+
 	// No nginx to ask: the distributions' path, as before there was a probe.
 	versionOutput = func() (string, bool) { return "", false }
 	resetProbe()
-	if got := ConfPath(""); got != Packaged || SelfBuilt("") {
+	if got := ConfPath(""); got != Packaged || SelfBuilt("") || WithoutHTTPCache() {
 		t.Errorf("no nginx: %q", got)
 	}
 }

@@ -158,3 +158,84 @@ func TestNginxHoldsThePathRulesOfTheRequestedPath(t *testing.T) {
 		}
 	}
 }
+
+// TestNginxAnswersForUnmaskFromNoCacheOfTheSites: a proxy_cache the site
+// names for the whole server reached unmask's own locations as well.  Keyed
+// by the URL the visitor asked for -- $request_uri stays what it was when the
+// request is sent on to the challenge -- it answered whoever was challenged
+// or banned with the page a pass holder had left in it.
+//
+// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
+// `make test-nginx-accepts` sets both.
+func TestNginxAnswersForUnmaskFromNoCacheOfTheSites(t *testing.T) {
+	const banned = "127.0.0.2"
+	banFile := filepath.Join(t.TempDir(), "banned.txt")
+	if err := os.WriteFile(banFile, []byte(banned+"||manual|deny\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	site := freePorts(t, 1)[0]
+	ask := startSite(t, "nginx:\n  honeypot:\n    ban_file_path: \""+banFile+"\"\n",
+		"    proxy_cache_path DIR/pages keys_zone=pages:1m;\n"+
+			fmt.Sprintf("    server { listen 127.0.0.1:%d; location / { return 200 \"PAGE\"; } }\n", site),
+		"        proxy_cache pages;\n        proxy_cache_valid 200 1m;\n        proxy_cache_key \"$host$request_uri\";\n"+
+			fmt.Sprintf("        location / { include DIR/protect.inc; proxy_pass http://127.0.0.1:%d; }\n", site))
+	for _, c := range []struct{ what, from, header, status, body string }{
+		{"no pass, nothing stored", siteVisitor, "X-None: 1", "403", "DAEMON"},
+		{"a pass holder", siteVisitor, sitePass(t), "200", "PAGE"},
+		{"no pass, the page stored", siteVisitor, "X-None: 1", "403", "DAEMON"},
+		{"a banned address, the page stored", banned, "X-None: 1", "403", "DAEMON"},
+	} {
+		if status, body := ask(c.from, "/list", c.header); status != c.status || body != c.body {
+			t.Errorf("%s: answered %s %q, want %s %q", c.what, status, body, c.status, c.body)
+		}
+	}
+}
+
+// Every location of server.inc that asks the daemon turns the site's cache
+// off, the two that have a signature or a token verified included: an answer
+// of the site's for the same URL is no verdict, and the verdict no page.
+func TestEveryDaemonLocationTurnsTheSitesCacheOff(t *testing.T) {
+	srv := renderServerInc(t, func(s *settings.Settings) {
+		s.Nginx.AdvancedEnabled = true
+		s.Nginx.WebBotAuth.Enabled = true
+		s.Nginx.PrivacyPass.Enabled = true
+	})
+	asks := 0
+	for _, block := range strings.Split(srv, "\n}") {
+		if !strings.Contains(block, "proxy_pass http://unmask_daemon") && !strings.Contains(block, "proxy_pass         http://unmask_daemon") {
+			continue
+		}
+		asks++
+		if !strings.Contains(block, "proxy_cache off;") && !strings.Contains(block, "proxy_cache        off;") {
+			t.Errorf("a location asks the daemon with the site's cache in between:\n%s", block)
+		}
+	}
+	if asks < 4 {
+		t.Errorf("%d locations ask the daemon, want the admin's, the catch-all and the two verifications", asks)
+	}
+}
+
+// An nginx built without its cache (--without-http-cache) knows no
+// proxy_cache, and refused the whole configuration for the line that turns it
+// off.
+func TestNoCacheDirectiveForAnNginxWithoutOne(t *testing.T) {
+	var s settings.Settings
+	s.Nginx.OutputDir = t.TempDir()
+	s.Nginx.AdvancedEnabled = true
+	s.Nginx.WebBotAuth.Enabled = true
+	s.Nginx.PrivacyPass.Enabled = true
+	d, err := buildRenderData(s, s.Nginx.OutputDir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, has := range []bool{true, false} {
+		d.ProxyCache = has
+		srv, err := renderToString("templates/server.inc.tmpl", d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(withoutComments(srv), "proxy_cache"); (n > 0) != has {
+			t.Errorf("a cache in nginx: %v, and %d lines name it", has, n)
+		}
+	}
+}

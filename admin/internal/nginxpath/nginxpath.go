@@ -45,8 +45,8 @@ const probeTTL = time.Minute
 
 var (
 	mu       sync.Mutex
-	probedAt time.Time
-	probed   string
+	probedAt time.Time // zero: nginx was not asked yet
+	probed   string    // what it printed, "" with no nginx to ask
 
 	// versionOutput is `nginx -V`; a test puts its own in its place.
 	versionOutput = func() (string, bool) {
@@ -70,17 +70,26 @@ func ConfPath(configured string) string {
 	if c := strings.TrimSpace(configured); c != "" {
 		return c
 	}
+	return FromVersionOutput(versionText())
+}
+
+// versionText is what `nginx -V` printed, asked again after probeTTL.
+func versionText() string {
 	mu.Lock()
 	defer mu.Unlock()
-	if probed != "" && time.Since(probedAt) < probeTTL {
-		return probed
+	if probedAt.IsZero() || time.Since(probedAt) >= probeTTL {
+		probed, _ = versionOutput()
+		probedAt = time.Now()
 	}
-	p := Packaged
-	if out, ok := versionOutput(); ok {
-		p = FromVersionOutput(out)
-	}
-	probed, probedAt = p, time.Now()
-	return p
+	return probed
+}
+
+// WithoutHTTPCache reports whether the nginx on PATH was built without the
+// HTTP cache: it refuses a configuration that names proxy_cache, if only to
+// turn it off.  The packaged ones have it, and so is an nginx taken that
+// could not be asked.
+func WithoutHTTPCache() bool {
+	return strings.Contains(versionText(), "--without-http-cache")
 }
 
 // SelfBuilt reports whether the nginx on PATH is one built from source:

@@ -264,6 +264,9 @@ location @unmask_signed_continue {
 # never consulted).
 location = /_unmask/_signed_verify {
     internal;
+{{- if .ProxyCache }}
+    proxy_cache off; # the site's own, inherited: see unmask_daemon_proxy
+{{- end }}
     proxy_pass http://unmask_daemon/unmask/api/check;
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
@@ -339,6 +342,9 @@ location @unmask_pat_continue {
 # $unmask_uri_is_unmask=1 for this URI keeps the pat gate from hijacking it.
 location = /_unmask/_pat_verify {
     internal;
+{{- if .ProxyCache }}
+    proxy_cache off; # the site's own, inherited: see unmask_daemon_proxy
+{{- end }}
     proxy_pass http://unmask_daemon/unmask/api/check;
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
@@ -410,6 +416,15 @@ location @unmask_rate_challenge {
     # ~2s instead of hanging on the 60s default.  read/send stay at default so
     # slow challenge renders and the SSE stream are unaffected.
     proxy_connect_timeout 2s;
+    # A cache the site names at server or http scope reaches in here as well,
+    # and one keyed by the URL the visitor asked for ($request_uri stays what
+    # it was through the rewrite to the challenge) answered whoever was
+    # challenged or banned with the page a pass holder had left in it.
+{{- if .ProxyCache }}
+    proxy_cache        off;
+{{- else }}
+    # (This nginx was built without the cache, and knows no directive for it.)
+{{- end }}
     proxy_pass         http://unmask_daemon;
     proxy_set_header   Host             $host;
     proxy_set_header   X-Real-IP        $remote_addr;

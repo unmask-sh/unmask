@@ -1219,6 +1219,9 @@ type renderData struct {
 	// error_page-429 + rewrite flow (the only valid flow on nginx < 1.17.1, where
 	// limit_req_dry_run would fail `nginx -t`).
 	ComposeMode bool
+	// ProxyCache: the host's nginx has its HTTP cache, which server.inc turns
+	// off in unmask's own locations.  One built without it refuses the line.
+	ProxyCache bool
 	// DaemonDownTest: what server.inc's @unmask_daemon_down tells a daemon
 	// that is down by -- DaemonDownByConnect, DaemonDownByBytes or
 	// DaemonDownByStatus, resolved from the host nginx's version
@@ -2352,6 +2355,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// hard-blocks un-challenged traffic; it just can't preempt a challenge (that
 	// gap is surfaced as a startup / doctor warning, HasDenyRateZone && !capable).
 	d.ComposeMode = ComposeCapable(s)
+	d.ProxyCache = !nginxpath.WithoutHTTPCache()
 	d.DaemonDownTest = DaemonDownTest(s)
 	axisRows := s.RateLimit.DefaultAxisRows()
 	globalKind := s.RateLimit.ResolvedKey()
