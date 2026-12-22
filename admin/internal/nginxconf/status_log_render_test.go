@@ -15,16 +15,17 @@ func TestLogCarriesTheStatusAndARefusedPassHoldersPath(t *testing.T) {
 	var s settings.Settings
 	http := renderHTTP(t, s)
 	for _, want := range []string{
-		// Keyed on what let the request through and on the status, read as
-		// the line is written.
-		`map "$unmask_why_log:$status" $unmask_lp_log {`,
-		"    default       $unmask_req_path;\n",
+		// Keyed on what let the request through, on the status, read as the
+		// line is written, and on the AI service that sent the visitor.
+		`map "$unmask_why_log:$status:$unmask_ai_log" $unmask_lp_log {`,
+		"    default              $unmask_req_path;\n",
 		// unmask answered: no path.
-		"    \"~^:\"         \"\";\n",
-		// A pass holder: the path beside a 4xx, none otherwise -- the 4xx
-		// row first, since nginx takes the first expression that matches.
-		"    \"~^cookie:4\"  $unmask_req_path;\n    \"~^cookie:\"   \"\";\n",
-		" why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log ua=$http_user_agent';",
+		"    \"~^:\"                \"\";\n",
+		// A pass holder: the path beside a 4xx, and for one an AI service
+		// sent; none otherwise -- those two rows first, since nginx takes
+		// the first expression that matches.
+		"    \"~^cookie:4\"         $unmask_req_path;\n    \"~^cookie:[0-9]+:.\"  $unmask_req_path;\n    \"~^cookie:\"          \"\";\n",
+		" why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$http_user_agent';",
 	} {
 		if !strings.Contains(http, want) {
 			t.Errorf("http.inc lacks %q", want)

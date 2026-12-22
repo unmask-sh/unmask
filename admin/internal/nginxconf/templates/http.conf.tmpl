@@ -2563,17 +2563,20 @@ map "$unmask_bounced$unmask_own_uri:$unmask_gated:$unmask_fc_log" $unmask_why_lo
 # A pass holder's line carries it too when the site answered 4xx: the
 # automatic bans count the different paths a client was refused (BAN > Auto
 # ban), and a client that solved the challenge and then works through a list
-# of paths is one of the clients that count is for.  Every other line of a
+# of paths is one of the clients that count is for.  So does the line of one
+# an AI service sent (ai=, below): the page it opened first is what the
+# admin's "read by AI" page shows beside the visit.  Every other line of a
 # pass holder -- nearly all of them -- stays without it.
 map $request_uri $unmask_req_path {
     default                          "";
     "~^(?<req_path_v>[^ ?]{1,200})"  $req_path_v;
 }
-map "$unmask_why_log:$status" $unmask_lp_log {
-    default       $unmask_req_path;
-    "~^:"         "";
-    "~^cookie:4"  $unmask_req_path;
-    "~^cookie:"   "";
+map "$unmask_why_log:$status:$unmask_ai_log" $unmask_lp_log {
+    default              $unmask_req_path;
+    "~^:"                "";
+    "~^cookie:4"         $unmask_req_path;
+    "~^cookie:[0-9]+:."  $unmask_req_path;
+    "~^cookie:"          "";
 }
 # st=: the status the request was answered with, as nginx logs it (three
 # digits: 404 for a file that is not there, 444 for a connection the site's
@@ -2637,6 +2640,47 @@ map $http_origin $unmask_origin_log {
     default "1";
     ""      "";
 }
+# rq=: what was asked for and what kind of answer went back, for the count of
+# the pages AI crawlers read ("read by AI" in the admin): "doc" is a GET
+# answered with something to read (HTML, plain text, Markdown, PDF), "file"
+# any other GET (an image, a stylesheet, a feed, an answer with no type),
+# "head" a HEAD, "other" the rest.  The path alone does not tell a page from a
+# file, and an address without an extension can be either.  Never empty: a
+# line without the field comes from a configuration rendered before it, and
+# the daemon counts none of those, so one count never mixes two ways of
+# counting.
+map "$request_method:$sent_http_content_type" $unmask_rq_log {
+    default    other;
+    "~*^GET:(?:text/(?:html|plain|markdown|x-markdown)|application/(?:xhtml\+xml|pdf))(?:[ ;]|$)"  doc;
+    "~^GET:"   file;
+    "~^HEAD:"  head;
+}
+# ai=: the AI service whose link the visitor opened, by the host its Referer
+# names -- or the Android app, android-app://<package>/ -- and else by the
+# utm_source the service writes on its links.  Only the names listed here are
+# logged, never the header or the parameter itself.
+map $http_referer $unmask_ref_app {
+    default                                           "";
+    "~*^android-app://(?<ref_app_v>[A-Za-z0-9._]{1,128})"  $ref_app_v;
+}
+map $arg_utm_source $unmask_ai_utm {
+    default "";
+{{- range $s := .AIServices }}{{ range .UTM }}
+    "{{ . }}" {{ $s.ID }};
+{{- end }}{{ end }}
+}
+map "$unmask_ref_host$unmask_ref_app" $unmask_ai_log {
+    default $unmask_ai_utm;
+{{- range $s := .AIServices }}
+{{- range .Hosts }}
+    "{{ . }}" {{ $s.ID }};
+    "www.{{ . }}" {{ $s.ID }};
+{{- end }}
+{{- range .Apps }}
+    "{{ . }}" {{ $s.ID }};
+{{- end }}
+{{- end }}
+}
 # bv=: the pass cookie as the request carried it, for the daemon's count of
 # the distinct passes behind each address (unmask_pass_ip_day).  Only once the
 # plugin verified it (kind set), and only the cookie's own alphabet -- digits,
@@ -2687,7 +2731,7 @@ map $unmask_hp_uri $unmask_hp_uri_log {
 map "" $unmask_module_caps {
     default "";
 }
-log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$unmask_hp_log ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log ua=$http_user_agent';
+log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$unmask_hp_log ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$http_user_agent';
 {{- if .NginxLogEnabled }}
 # if=$unmask_log_keep drops nginx.stats_exclude_ips from the dashboard feed.
 access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_log_keep;

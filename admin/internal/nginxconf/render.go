@@ -39,6 +39,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/aiagents"
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/nginxpath"
@@ -1144,6 +1145,10 @@ type renderData struct {
 	NginxLogEnabled bool
 	NginxLogSocket  string
 
+	// AIServices: the AI services an access-log line names as the sender of
+	// a visitor (ai=), by the host of the Referer or by utm_source.
+	AIServices []aiagents.Service
+
 	// Admin / metrics IP allowlists are NOT rendered into nginx config: both
 	// are enforced at the admin HTTP layer (AdminIPAllowMiddleware /
 	// handlers.Metrics).  They used to be copied into this struct anyway,
@@ -1818,6 +1823,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		BanFilePath:           trimSpaceAndQuotes(s.Nginx.Honeypot.BanFilePath),
 		NginxLogSocket:        s.NginxLog.SocketPath,
 		NginxLogEnabled:       s.NginxLog.Enabled && s.NginxLog.SocketPath != "",
+		AIServices:            aiagents.Services,
 		LBIPRanges:            effectiveLBs(s.Nginx.TrustedLBPresets, s.Nginx.TrustedLBExtra),
 		TrustedLBRealIP:       realIPEmission(s),
 		WebBotAuthEnabled:     s.Nginx.WebBotAuthActive(),
