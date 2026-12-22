@@ -3,7 +3,6 @@ package handlers
 import (
 	"html/template"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -228,26 +227,15 @@ func uaListedEntry(ua string, n settings.Nginx) string {
 	return ""
 }
 
-// protectedPathEntry: the protected path the URI falls under, matched the way
-// the rendered maps match (a case-insensitive regex on the path; the host's
-// own rows before the global ones): its pattern.
+// protectedPathEntry: the protected path the URI falls under, the one whose
+// mode applies to it (nginxconf.ProtectedRuleFor): its pattern.
 func protectedPathEntry(uri, site string, s settings.Settings) string {
 	path := protectedMatchPath(uri)
 	if path == "" {
 		return ""
 	}
-	rules := nginxconf.EffectiveProtectedPathRules(s)
-	for _, own := range []bool{true, false} {
-		for _, r := range rules {
-			if own != (r.Site != "") || (own && r.Site != site) {
-				continue
-			}
-			if re, err := regexp.Compile("(?i)" + r.Pattern); err == nil && re.MatchString(path) {
-				return r.Pattern
-			}
-		}
-	}
-	return ""
+	r, _ := nginxconf.ProtectedRuleFor(s.Nginx.ProtectedPaths, site, path, protectedPatternMatches)
+	return r.Pattern
 }
 
 // staleBrowserEntry: the browser and major the stale-browser axis judged.

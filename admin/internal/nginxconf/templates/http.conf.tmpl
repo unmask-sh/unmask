@@ -896,11 +896,14 @@ map $unmask_first_path $unmask_path {
 # A captcha-ending mode is grade-enforced: a PoW cookie does not satisfy it
 # (see $unmask_needs_captcha_grade above).
 #
+# Where rules overlap, the strongest mode applies: a map takes the first of
+# its patterns that matches, and they are written strongest first.
+#
 # Per-host rules go through the same four-stage pattern as Bypass paths:
 # stage A emits the global path map, stage B emits one path map per unique
-# Site, stage C dispatches by $host, and stage D picks per-host first with
-# fall-back to global (= map values can reference variables in nginx so the
-# dispatcher reads through to the actual per-host map's result).
+# Site, stage C dispatches by $host, and stage D takes the stronger of the
+# per-host and the global answer (= map values can reference variables in
+# nginx so the dispatcher reads through to the actual per-host map's result).
 
 # Stage A: global rules (= rule.Site == "").  Applied to every host.
 map $unmask_path $unmask_pp_global {
@@ -933,12 +936,13 @@ map $host $unmask_pp_per_host {
 {{- end }}
 }
 
-# Stage D: per-host wins.  Empty per-host result -> use global.
-map $unmask_pp_per_host $protected_mode {
-    default $unmask_pp_global;
-    "captcha"          "captcha";
-    "pow"              "pow";
-    "pow_then_captcha" "pow_then_captcha";
+# Stage D: the stronger of the two.  A site's own row can ask for more than
+# a rule for every site, and does not take its place to ask for less.
+map "$unmask_pp_per_host:$unmask_pp_global" $protected_mode {
+    default "";
+    "~pow_then_captcha" "pow_then_captcha";
+    "~captcha"          "captcha";
+    "~pow"              "pow";
 }
 {{- else }}
 

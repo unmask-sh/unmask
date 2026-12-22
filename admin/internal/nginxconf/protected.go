@@ -45,12 +45,25 @@ func ModeEndsInCaptcha(mode string) bool {
 	return mode == ProtectedModeCaptcha || mode == ProtectedModePoWThenCaptcha
 }
 
+// protectedModeStrength orders the modes by what they ask of a visitor.
+func protectedModeStrength(mode string) int {
+	switch mode {
+	case ProtectedModePoWThenCaptcha:
+		return 3
+	case ProtectedModeCaptcha:
+		return 2
+	case ProtectedModePoW:
+		return 1
+	}
+	return 0
+}
+
 // ResolveProtectedMode fills in a blank mode from the operator's tab-level
 // default, and the tab default from the shipped floor.  THE single place a
 // blank becomes concrete: both wires (the nginx render via
-// EffectiveProtectedPathRules, and the daemon via protectedModeForOrig) call
-// it, so a path cannot resolve one way for the challenge it is served and
-// another for the CAPTCHA grade its cookie must carry.
+// EffectiveProtectedPathRules, and the daemon via ProtectedRuleFor) go
+// through it, so a path cannot resolve one way for the challenge it is served
+// and another for the CAPTCHA grade its cookie must carry.
 //
 // An explicit mode always wins -- the default only fills a blank.  That is the
 // difference from the default_action this replaces, which overrode the row.
@@ -145,18 +158,38 @@ var ProtectedPathPresetGroups = []ProtectedPathPresetGroup{
 }
 
 // EffectiveProtectedPathRules composes the protected-path rule set the render
-// actually enforces: enabled presets plus non-disabled custom rows, deduped on
-// (site, pattern) and sorted.  Extracted from the render so the settings UI
-// can reason about the same set (the rate-limit tab warns when a deny zone
+// actually enforces: enabled presets plus non-disabled custom rows, the
+// strongest mode first.  Extracted from the render so the settings UI can
+// reason about the same set (the rate-limit tab warns when a deny zone
 // overlaps a protected path) without keeping a second copy of the composition
 // that would drift.
 func EffectiveProtectedPathRules(s settings.Settings) []ProtectedPathRule {
+	return protectedRules(s.Nginx.ProtectedPaths)
+}
+
+// ProtectedRuleFor is the rule that decides path on site: of all that cover
+// it, the one that asks the most, a row of the site's own and a row for every
+// site alike.  It is what nginx's maps answer in $protected_mode; the daemon
+// asks it which chain to serve, what a pass has to be worth and which rule to
+// name.  match says whether a rule's pattern covers the path.
+func ProtectedRuleFor(p settings.ProtectedPathsConfig, site, path string, match func(pattern, path string) bool) (ProtectedPathRule, bool) {
+	for _, r := range protectedRules(p) {
+		if (r.Site == "" || r.Site == site) && match(r.Pattern, path) {
+			return r, true
+		}
+	}
+	return ProtectedPathRule{}, false
+}
+
+// protectedRules is the rule set, in the order the rules are asked in: nginx
+// takes the first pattern of a map that matches, and ProtectedRuleFor the
+// first of this list.  The strongest mode stands first, so that where rules
+// overlap -- a proof of work for the whole site and a CAPTCHA for its login --
+// the weaker does not answer for the stronger.  In the order of the patterns'
+// text, which it was until 0.1.64, "^/" came before every other.
+func protectedRules(cfg settings.ProtectedPathsConfig) []ProtectedPathRule {
 	pp := []ProtectedPathRule{}
-	// Dedup key is (site, pattern) so a path can carry different modes per
-	// host without one row silently shadowing the other.  Preset rules are
-	// always global (Site="").
-	ppSeen := map[string]bool{}
-	enabledPP := toSet(s.Nginx.ProtectedPaths.EnabledPresets)
+	enabledPP := toSet(cfg.EnabledPresets)
 	for _, g := range ProtectedPathPresetGroups {
 		if !enabledPP[g.ID] {
 			continue
@@ -164,7 +197,7 @@ func EffectiveProtectedPathRules(s settings.Settings) []ProtectedPathRule {
 		// A preset-level mode override applies to every rule in the group
 		// (the UI exposes one mode picker per preset, not per rule).
 		override := ""
-		if m, ok := s.Nginx.ProtectedPaths.PresetMode[g.ID]; ok && IsValidProtectedMode(m) {
+		if m, ok := cfg.PresetMode[g.ID]; ok && IsValidProtectedMode(m) {
 			override = m
 		}
 		for _, r := range g.Rules {
@@ -172,47 +205,53 @@ func EffectiveProtectedPathRules(s settings.Settings) []ProtectedPathRule {
 			if pat == "" {
 				continue
 			}
-			key := "|" + pat
-			if ppSeen[key] {
-				continue
-			}
-			ppSeen[key] = true
 			mode := r.Mode
 			if override != "" {
 				mode = override
 			}
 			// A preset with no override, or one whose shipped rule carries no
 			// mode, falls to the operator's tab default (then the floor).
-			mode = ResolveProtectedMode(mode, s.Nginx.ProtectedPaths)
+			mode = ResolveProtectedMode(mode, cfg)
 			pp = append(pp, ProtectedPathRule{Pattern: pat, Mode: mode})
 		}
 	}
 	// Custom rows carry a per-row Site (= empty = global, non-empty = only
 	// for that $host).
-	for _, r := range s.Nginx.ProtectedPaths.Paths {
+	for _, r := range cfg.Paths {
 		if r.Disabled {
 			continue
 		}
 		p := trimPattern(r.Path)
+		if p == "" {
+			continue
+		}
 		// The Site as written: one that cannot key a host map is left out
 		// with a warning (dropUnkeyableSites), never widened to every host --
 		// trimSpaceAndQuotes turned a quoted one into "" (global).
 		site := strings.TrimSpace(r.Site)
-		key := site + "|" + p
-		if p == "" || ppSeen[key] {
-			continue
-		}
-		ppSeen[key] = true
-		mode := ResolveProtectedMode(r.Mode, s.Nginx.ProtectedPaths)
+		mode := ResolveProtectedMode(r.Mode, cfg)
 		pp = append(pp, ProtectedPathRule{Pattern: p, Mode: mode, Site: site})
 	}
-	sort.Slice(pp, func(i, j int) bool {
+	sort.SliceStable(pp, func(i, j int) bool {
+		if a, b := protectedModeStrength(pp[i].Mode), protectedModeStrength(pp[j].Mode); a != b {
+			return a > b
+		}
 		if pp[i].Site != pp[j].Site {
 			return pp[i].Site < pp[j].Site
 		}
 		return pp[i].Pattern < pp[j].Pattern
 	})
-	return pp
+	// One pattern twice for one site is one rule, the stronger.
+	type key struct{ site, pattern string }
+	seen := map[key]bool{}
+	out := pp[:0]
+	for _, r := range pp {
+		if k := (key{r.Site, r.Pattern}); !seen[k] {
+			seen[k] = true
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ProtectedPatternLiteralPrefix reduces a protected-path pattern (an nginx

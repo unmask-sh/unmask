@@ -2590,18 +2590,6 @@ type ProtectedPath struct {
 	Site      string `yaml:"site,omitempty"`
 }
 
-// ResolvePaths returns ProtectedPath rows whose Site matches `site`.
-// Same semantics as BypassPathsConfig.ResolvePaths.
-func (p ProtectedPathsConfig) ResolvePaths(site string) []ProtectedPath {
-	out := make([]ProtectedPath, 0, len(p.Paths))
-	for _, r := range p.Paths {
-		if r.Site == "" || r.Site == site {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 // HoneypotConfig: honeypot path configuration + persistent BAN list management.
 //
 // Behavior:

@@ -1432,54 +1432,24 @@ func banProbedOrigPath(r *http.Request, basePath string) string {
 }
 
 // protectedModeForOrig resolves the protected-path mode ("pow" / "captcha" /
-// "pow_then_captcha") for the original URI a challenge is being served for,
-// scanning the enabled preset groups (honoring a preset-level mode override)
-// and then the per-site custom rows the same way the rendered $protected_mode
-// map does (case-insensitive, first match wins).  Returns "" when the URI hits
-// no protected rule.  Used where the daemon has the URI but not nginx's map:
-// to serve the right chain and to decide the grade a pass needs.
+// "pow_then_captcha") for the original URI a challenge is being served for:
+// what the rendered $protected_mode map says of it (nginxconf.ProtectedRuleFor,
+// case-insensitive as the map is).  Returns "" when the URI hits no protected
+// rule.  Used where the daemon has the URI but not nginx's map: to serve the
+// right chain and to decide the grade a pass needs.
 func protectedModeForOrig(n settings.Nginx, site, orig string) string {
 	if orig == "" {
 		return ""
 	}
-	orig = protectedMatchPath(orig)
-	// Same resolver the render uses, so a blank mode cannot become one thing in
-	// the nginx map and another in the served challenge / grade requirement.
-	modeOr := func(m string) string {
-		return nginxconf.ResolveProtectedMode(m, n.ProtectedPaths)
-	}
-	enabled := make(map[string]bool, len(n.ProtectedPaths.EnabledPresets))
-	for _, id := range n.ProtectedPaths.EnabledPresets {
-		enabled[id] = true
-	}
-	for _, g := range nginxconf.ProtectedPathPresetGroups {
-		if !enabled[g.ID] {
-			continue
-		}
-		// A preset-level override replaces the rule's own mode (matches
-		// EffectiveProtectedPathRules so both wires agree).
-		override := ""
-		if m, ok := n.ProtectedPaths.PresetMode[g.ID]; ok && nginxconf.IsValidProtectedMode(m) {
-			override = m
-		}
-		for _, rule := range g.Rules {
-			if re := compileCachedRe("(?i)" + rule.Pattern); re != nil && re.MatchString(orig) {
-				if override != "" {
-					return override
-				}
-				return modeOr(rule.Mode)
-			}
-		}
-	}
-	for _, row := range n.ProtectedPaths.ResolvePaths(site) {
-		if row.Disabled {
-			continue
-		}
-		if re := compileCachedRe("(?i)" + settings.PatternRegex(row.Path)); re != nil && re.MatchString(orig) {
-			return modeOr(row.Mode)
-		}
-	}
-	return ""
+	r, _ := nginxconf.ProtectedRuleFor(n.ProtectedPaths, site, protectedMatchPath(orig), protectedPatternMatches)
+	return r.Mode
+}
+
+// protectedPatternMatches: a protected-path pattern, its "contains:" or
+// "exact:" mark included, held against a path the way nginx's map holds it.
+func protectedPatternMatches(pattern, path string) bool {
+	re := compileCachedRe("(?i)" + settings.PatternRegex(pattern))
+	return re != nil && re.MatchString(path)
 }
 
 // ServeChallenge: GET {base}/challenge/

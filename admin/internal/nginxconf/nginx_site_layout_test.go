@@ -159,6 +159,42 @@ func TestNginxHoldsThePathRulesOfTheRequestedPath(t *testing.T) {
 	}
 }
 
+// TestNginxTakesTheStrongestProtectedMode: where protected rows overlap, the
+// strongest of their modes is what nginx asks for, whatever the order of the
+// patterns' text and whether the row is the site's own or for every site.
+// The daemon's answers for the same rules: TestOverlappingProtectedRules in
+// the handlers package.
+//
+// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
+// `make test-nginx-accepts` sets both.
+func TestNginxTakesTheStrongestProtectedMode(t *testing.T) {
+	ask := startSite(t, "nginx:\n  protected_paths:\n    enabled_presets: [common-admin]\n    paths:\n"+
+		"      - {path: \"^/\", mode: pow}\n"+
+		"      - {path: \"^/members/login\", mode: captcha}\n"+
+		"      - {path: \"contains:/vault/\", mode: captcha}\n"+
+		"      - {path: \"^/admin/\", mode: pow, site: "+siteHost+"}\n"+
+		"      - {path: \"^/shop/\", mode: captcha, site: "+siteHost+"}\n"+
+		"      - {path: \"^/list\", mode: pow_then_captcha, site: other.example}\n"+
+		"      - {path: \"^/twice/\", mode: pow}\n"+
+		"      - {path: \"^/twice/\", mode: captcha}\n"+
+		"      - {path: \"^/off/\", mode: pow_then_captcha, disabled: true}\n", "",
+		"        location / { return 200 \"$protected_mode:$unmask_needs_captcha_grade\"; }\n")
+	for path, want := range map[string]string{
+		"/list":          "pow:0",
+		"/members/login": "captcha:1",
+		"/a/VAULT/b":     "captcha:1",
+		"/wp-login.php":  "pow_then_captcha:1",
+		"/admin/login":   "pow_then_captcha:1",
+		"/shop/cart":     "captcha:1",
+		"/twice/x":       "captcha:1",
+		"/off/x":         "pow:0",
+	} {
+		if _, got := ask(siteVisitor, path); got != want {
+			t.Errorf("GET %s: mode and grade %q, want %q", path, got, want)
+		}
+	}
+}
+
 // TestNginxAnswersForUnmaskFromNoCacheOfTheSites: a proxy_cache the site
 // names for the whole server reached unmask's own locations as well.  Keyed
 // by the URL the visitor asked for -- $request_uri stays what it was when the
