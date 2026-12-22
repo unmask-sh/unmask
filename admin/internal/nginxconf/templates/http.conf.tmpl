@@ -2108,6 +2108,16 @@ map {{ .MatchVar }} {{ .KeyVar }} {
     "1" {{ .BaseKey }};
 }
 {{- end }}
+{{- range .RatePlainZones }}
+{{- if .KeyVar }}
+# {{ .ZoneName }}: a named zone without paths.  The variable is the zone's own
+# and stays when what it counts changes: nginx refuses to reload a zone whose
+# key variable changed.
+map "" {{ .KeyVar }} {
+    default {{ .BaseKey }};
+}
+{{- end }}
+{{- end }}
 
 # Zone definitions: auto-rendered from settings.rate_limit.  Users just
 # `include /var/lib/unmask/nginx/protect.inc;` and every zone applies to each
@@ -2115,7 +2125,7 @@ map {{ .MatchVar }} {{ .KeyVar }} {
 # and the built-in JA4 companion next to the default.  A named zone can still
 # be referenced per-location manually, but that is no longer required.
 {{- range .RateZones }}
-limit_req_zone {{ .KeyVar }} zone={{ .Name }}:10m rate={{ .RequestsPerMin }}r/m;
+limit_req_zone {{ .KeyVar }} zone={{ .Name }}:{{ .Size }} rate={{ .RequestsPerMin }}r/m;
 {{- end }}
 {{- with .ReuseZone }}
 

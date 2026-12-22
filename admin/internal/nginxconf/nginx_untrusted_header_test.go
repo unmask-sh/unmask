@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -191,7 +192,21 @@ func startNginx(t *testing.T, bin, mod, yaml, answer string) nginxAsker {
 // back: its error.log (at notice level) is there.
 func startNginxWith(t *testing.T, bin, mod, yaml, answer, httpTop string) (nginxAsker, string) {
 	t.Helper()
-	plainPort, tlsPort, dir := startNginxOn(t, bin, mod, yaml, answer, httpTop)
+	plainPort, tlsPort, dir := startNginxOn(t, bin, mod, yaml, answer, httpTop, "off")
+	return askNginx(t, plainPort, tlsPort, dir), dir
+}
+
+// startNginxToReload is startNginxWith for a test that has nginx read its
+// files again.  That takes a master process: an nginx without one takes the
+// signal, reads the files and answers nothing after it.
+func startNginxToReload(t *testing.T, bin, mod, yaml, answer string) (nginxAsker, string) {
+	t.Helper()
+	plainPort, tlsPort, dir := startNginxOn(t, bin, mod, yaml, answer, "", "on")
+	return askNginx(t, plainPort, tlsPort, dir), dir
+}
+
+// askNginx is the asker for an nginx startNginxOn started.
+func askNginx(t *testing.T, plainPort, tlsPort int, dir string) nginxAsker {
 	client := &http.Client{
 		Timeout:   nginxUpWait,
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}, //nolint:gosec // a certificate made for this test
@@ -222,7 +237,7 @@ func startNginxWith(t *testing.T, bin, mod, yaml, answer, httpTop string) (nginx
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
 		return string(body)
-	}, dir
+	}
 }
 
 // startNginxPaths is startNginx for a test that asks by the request line: the
@@ -230,7 +245,7 @@ func startNginxWith(t *testing.T, bin, mod, yaml, answer, httpTop string) (nginx
 // resolve a ".." or to rewrite an escape -- and gives back the body.
 func startNginxPaths(t *testing.T, bin, mod, yaml, answer string) func(target string) string {
 	t.Helper()
-	plainPort, _, dir := startNginxOn(t, bin, mod, yaml, answer, "")
+	plainPort, _, dir := startNginxOn(t, bin, mod, yaml, answer, "", "off")
 	return func(target string) string {
 		t.Helper()
 		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", plainPort), nginxUpWait)
@@ -252,10 +267,10 @@ func startNginxPaths(t *testing.T, bin, mod, yaml, answer string) func(target st
 	}
 }
 
-// startNginxOn starts the nginx under test for startNginxWith and
-// startNginxPaths and hands back the two ports it listens on (plain HTTP and
-// TLS) and the directory it runs in.
-func startNginxOn(t *testing.T, bin, mod, yaml, answer, httpTop string) (plainPort, tlsPort int, dir string) {
+// startNginxOn starts the nginx under test for the functions above, with
+// master_process as given ("on" or "off"), and hands back the two ports it
+// listens on (plain HTTP and TLS) and the directory it runs in.
+func startNginxOn(t *testing.T, bin, mod, yaml, answer, httpTop, master string) (plainPort, tlsPort int, dir string) {
 	t.Helper()
 	dir = t.TempDir()
 	s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"0123456789abcdef0123456789abcdef\"\nnginx_log:\n  enabled: false\ncommunity_bans:\n  subscribe_mode: \"off\"\n" + yaml)
@@ -267,7 +282,7 @@ func startNginxOn(t *testing.T, bin, mod, yaml, answer, httpTop string) (plainPo
 	plainPort, tlsPort = ports[0], ports[1]
 	var b strings.Builder
 	b.WriteString("load_module " + mod + ";\n")
-	b.WriteString("daemon off;\nmaster_process off;\npid " + dir + "/nginx.pid;\nerror_log " + dir + "/error.log notice;\nevents { worker_connections 64; }\nhttp {\n")
+	b.WriteString("daemon off;\nmaster_process " + master + ";\npid " + dir + "/nginx.pid;\nerror_log " + dir + "/error.log notice;\nevents { worker_connections 64; }\nhttp {\n")
 	for _, p := range []string{"client_body", "proxy", "fastcgi", "uwsgi", "scgi"} {
 		b.WriteString("    " + p + "_temp_path " + dir + "/tmp-" + p + ";\n")
 	}
@@ -291,6 +306,11 @@ func startNginxOn(t *testing.T, bin, mod, yaml, answer, httpTop string) (plainPo
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, bin, "-p", dir, "-c", conf)
+	if master == "on" {
+		// Asked to stop: a master that is killed leaves its worker behind.
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = nginxUpWait
+	}
 	// What nginx says of a configuration it refuses goes to stderr, before
 	// it has opened the error log named above.
 	var stderr bytes.Buffer

@@ -1369,13 +1369,53 @@ type renderData struct {
 }
 
 // RateZoneRender: zone values used to generate the nginx config.  KeyVar is
-// the limit_req_zone key variable: "$rate_limit_key" for install-wide zones,
-// or a path-conditional "$rl_<zone>_key" for zones restricted to PathPatterns.
+// the limit_req_zone key variable: "$rate_limit_key" for the default zone, one
+// per kind for the default card's other rows, and "$rl_<zone>_key" for a named
+// zone, whatever the zone counts and on whichever paths.
+//
+// A zone keeps its key variable for good: nginx refuses to reload a zone whose
+// variable changed (`limit_req "api" uses the "$b" key while previously it used
+// the "$a" key`), and with it the whole configuration.  `nginx -t` knows
+// nothing of the zones in use and passes, `nginx -s reload` says nothing and
+// exits 0, and every setting saved after that waited for a restart as well.
+// What a zone counts is in the variable's map, which a reload may change.
 type RateZoneRender struct {
 	Name           string
 	RequestsPerMin int
 	Burst          int
 	KeyVar         string
+	Size           string
+}
+
+// rateZoneSize is the memory of every zone but the named ones, which take
+// namedZoneSize.  Until 0.1.63 a named zone's key variable went by what the
+// zone counted; a zone of another size is a new zone to nginx, and is the one
+// thing that lets the reload of the upgrade take the new variable.
+const (
+	rateZoneSize  = "10m"
+	namedZoneSize = "11m"
+)
+
+// zoneVarName is what stands for a named zone in its variables' names.  nginx
+// reads a variable's name without regard to case and a zone's with it: the
+// zones "api" and "API" had one pair of maps between them, and the first was
+// not counted.  A name that is not a plain lower-case one carries a digest of
+// how it is written.
+func zoneVarName(zone string) string {
+	plain := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r - 'A' + 'a'
+		}
+		return '_'
+	}, zone)
+	if plain == zone {
+		return zone
+	}
+	sum := sha256.Sum256([]byte(zone))
+	return plain + "_" + hex.EncodeToString(sum[:4])
 }
 
 // rateKeyExpr / rateKeySuffix: the nginx counter expression and the map-name
@@ -1409,6 +1449,11 @@ type RatePlainZoneRender struct {
 	ZoneName string
 	Burst    int
 	Label    string // comment label: "zone" for operator rows, "JA4 companion" for the built-in
+	// KeyVar / BaseKey: for an operator's zone, its own key variable and the
+	// smart key the variable's map hands on (RateZoneRender says why it has
+	// one).  "" for the built-in zones, whose variables are fixed already.
+	KeyVar  string
+	BaseKey string
 }
 
 // NamedRescueZoneRender: the name-only crawler budget zone.  Name is the zone,
@@ -1568,6 +1613,8 @@ type RateKeyVariantRender struct {
 // limit_req sits in protect.inc next to the default zone, so a rate-limited
 // path keeps every other protection -- the two features compose in one
 // location.  MatchVar / KeyVar name the two maps emitted in http.inc.
+// A named zone without paths has the same key variable, from BaseKey alone
+// (RatePlainZoneRender).
 type RatePathZoneRender struct {
 	ZoneName string
 	Burst    int
@@ -2295,6 +2342,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		RequestsPerMin: defaultRPM,
 		Burst:          defaultBurst,
 		KeyVar:         "$rate_limit_key",
+		Size:           rateZoneSize,
 	})
 	d.DefaultRateZoneName = defaultName
 	d.DefaultRateZoneBurst = defaultBurst
@@ -2399,14 +2447,8 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			}
 		}
 		zoneKind := s.RateLimit.ZoneKeyResolved(z)
-		keyVar := "$rate_limit_key"
-		if len(patterns) == 0 && zoneKind != globalKind {
-			// Path zones never feed the plain keyVar into the render (their
-			// key is the $rl_* conditional), so the variant map is registered
-			// only where it is actually referenced -- here, or in the baseKey
-			// picks below.
-			keyVar = addKeyVariant(zoneKind, false)
-		}
+		zoneVar := "$rl_" + zoneVarName(rendered)
+		keyVar := zoneVar + "_key" // one for good: RateZoneRender
 		if len(patterns) > 0 {
 			// A "deny" zone is a hard cap: on a URI match it feeds in
 			// $rate_limit_key_deny (counts _bv holders) rather than
@@ -2424,21 +2466,26 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			} else if zoneKind != globalKind {
 				baseKey = addKeyVariant(zoneKind, false)
 			}
-			keyVar = "$rl_" + rendered + "_key"
 			d.RatePathZones = append(d.RatePathZones, RatePathZoneRender{
 				ZoneName: rendered,
 				Burst:    burst,
-				MatchVar: "$rl_" + rendered + "_match",
+				MatchVar: zoneVar + "_match",
 				KeyVar:   keyVar,
 				BaseKey:  baseKey,
 				Patterns: patterns,
 			})
 		}
 		if len(patterns) == 0 {
+			baseKey := "$rate_limit_key"
+			if zoneKind != globalKind {
+				baseKey = addKeyVariant(zoneKind, false)
+			}
 			d.RatePlainZones = append(d.RatePlainZones, RatePlainZoneRender{
 				ZoneName: rendered,
 				Burst:    burst,
 				Label:    "zone",
+				KeyVar:   keyVar,
+				BaseKey:  baseKey,
 			})
 		}
 		d.RateZones = append(d.RateZones, RateZoneRender{
@@ -2446,6 +2493,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			RequestsPerMin: rpm,
 			Burst:          burst,
 			KeyVar:         keyVar,
+			Size:           namedZoneSize,
 		})
 	}
 	// Non-primary axis rows of the default card (the JA4 / IP+JA4 / IP
@@ -2480,6 +2528,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			RequestsPerMin: rpm,
 			Burst:          burst,
 			KeyVar:         axisKey,
+			Size:           rateZoneSize,
 		})
 		d.RatePlainZones = append(d.RatePlainZones, RatePlainZoneRender{
 			ZoneName: name,
