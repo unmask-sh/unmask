@@ -449,6 +449,9 @@ func TestInertRenderLeavesNothingForNginxToRead(t *testing.T) {
 	if _, reason, _ := FailsafeState(dir); reason != "the nginx binary changed" {
 		t.Errorf("the reason beside the inert line reads %q", reason)
 	}
+	if why := FailsafeInertWhy(dir); why != "nginx does not read unmask's http directory" {
+		t.Errorf("the inert line gives %q as the cause", why)
+	}
 	renderInto(t, dir, "test", withLogAndBans)
 	for _, name := range []string{"server.inc", "protect.inc"} {
 		body := read(name)
@@ -459,8 +462,8 @@ func TestInertRenderLeavesNothingForNginxToRead(t *testing.T) {
 	if !strings.Contains(read("server.inc"), "unmask: INERT") {
 		t.Error("inert server.inc does not say so at its top")
 	}
-	// http.inc is the degraded one: when nginx does read it (the http line
-	// is there and the module line is not), it must load without the module.
+	// When nginx does read http.inc (the http line is there and the module
+	// line is not), it must load without the module.
 	inc := read("http.inc")
 	for _, d := range moduleDirectives {
 		if n := directives(inc, d); n != 0 {

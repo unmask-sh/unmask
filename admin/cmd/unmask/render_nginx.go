@@ -171,8 +171,9 @@ func cmdRenderNginx(args []string) error {
 		fmt.Fprintln(os.Stderr, "      Run `unmask doctor` for the cause; place-module.sh renders the full configuration once")
 		fmt.Fprintln(os.Stderr, "      nginx -t passes with the module wired again.")
 		if nginxconf.FailsafeInert(dst) {
-			fmt.Fprintln(os.Stderr, "      The marker also says nginx does not read http.inc: server.inc and protect.inc are rendered")
-			fmt.Fprintln(os.Stderr, "      INERT (no directive in them), so the sites start as they would without unmask.")
+			fmt.Fprintln(os.Stderr, "      The marker also says nginx does not read http.inc, or refuses it without the module too:")
+			fmt.Fprintln(os.Stderr, "      the files are rendered INERT (nothing in them to act on or to refuse), so the sites start")
+			fmt.Fprintln(os.Stderr, "      as they would without unmask.")
 		}
 	}
 	fmt.Fprintln(os.Stderr, "")

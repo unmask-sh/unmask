@@ -208,6 +208,32 @@ nginx:
 		// host's nginx down with it.
 		{name: "failsafe", degraded: true},
 		{name: "failsafe-compose", degraded: true, compose: true},
+		// ... and its last step, for an nginx that refuses those files too.
+		// Here it is a size of the host's own in a file nginx reads after
+		// http.inc: refused after any map, and http.inc was full of them in
+		// this step as well.  A site that names unmask's log format and
+		// variables has to start.
+		{name: "failsafe-inert", inert: true, mutate: everyPresetOn},
+		{name: "failsafe-inert-host-map-hash-later", inert: true, confD: map[string]string{
+			"tuning.conf": "map_hash_max_size 4096;\nmap_hash_bucket_size 128;\nmap $http_upgrade $connection_upgrade { default upgrade; '' close; }\n",
+			"site.conf": "server {\n    listen 127.0.0.1:18090;\n    server_name site.local;\n    access_log off;\n    access_log logs/site.log unmask_minimal;\n" +
+				"    location / {\n        add_header X-JA4 $effective_ja4;\n        return 200 \"$unmask_why_log$bv_kind$unmask_bv_id\";\n    }\n}\n",
+		}},
+		// The map hash and the order nginx reads the host's files in: a map
+		// ahead of http.inc settles the size, a size ahead of it is set.
+		// http.inc went by nginx.conf alone and set it after both.
+		{name: "host-map-in-a-file-before", confD: map[string]string{
+			"00-maps.conf": "map $http_upgrade $connection_upgrade { default upgrade; '' close; }\n"}},
+		{name: "host-map-in-a-file-before-community-bans", yaml: "\ncommunity_bans:\n  subscribe_mode: fetch_apply\n", confD: map[string]string{
+			"00-maps.conf": "map $http_upgrade $connection_upgrade { default upgrade; '' close; }\n"}},
+		{name: "host-map-in-a-file-after", confD: map[string]string{
+			"upgrade.conf": "map $http_upgrade $connection_upgrade { default upgrade; '' close; }\n"}},
+		{name: "host-map-hash-in-a-file-before", confD: map[string]string{
+			"00-hash.conf": "map_hash_bucket_size 128;\n"}},
+		{name: "host-map-hash-in-a-file-before-community-bans", yaml: "\ncommunity_bans:\n  subscribe_mode: fetch_apply\n", confD: map[string]string{
+			"00-hash.conf": "map_hash_bucket_size 256;\n"}},
+		{name: "host-map-hash-and-map-in-a-file-before-community-bans", yaml: "\ncommunity_bans:\n  subscribe_mode: fetch_apply\n", confD: map[string]string{
+			"00-hash.conf": "map_hash_bucket_size 256;\nmap $http_upgrade $connection_upgrade { default upgrade; '' close; }\n"}},
 		// Rate zones with path patterns: each has two maps, one of them read
 		// at the top of server.inc -- in every flow, and in the render nginx
 		// reads without the module.
@@ -269,6 +295,9 @@ type acceptCase struct {
 	// http.inc (the stock websocket map), where map_hash_bucket_size can no
 	// longer be set.
 	hostMapBlock bool
+	// confD: the host reads http.inc the way the packages wire it, as
+	// conf.d/00-unmask.conf among files of its own; these are the others.
+	confD map[string]string
 	// compose: render the compose flow (nginx 1.17.6 and later).
 	compose bool
 	// files: written into the output directory after the render (the
@@ -279,6 +308,9 @@ type acceptCase struct {
 	// degraded: the fail-safe is active -- its marker is in the output
 	// directory before the render, and nginx.conf loads no module.
 	degraded bool
+	// inert: its last step -- the marker says that nginx refuses unmask's
+	// files without the module as well.
+	inert bool
 	// freshRanges: the address data is an hour old, not the package's "too
 	// old to verify by".  The case must then draw a held name's gate, or it
 	// asks nginx nothing the others do not.
@@ -327,9 +359,12 @@ func nginxTestRender(t *testing.T, bin string, c acceptCase) (string, error) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	if c.degraded {
-		if err := os.WriteFile(filepath.Join(dir, FailsafeMarker),
-			[]byte("native wiring stripped by place-module fail-safe\nreason: a test of the render nginx reads without the module\n"), 0o644); err != nil {
+	if c.degraded || c.inert {
+		marker := "native wiring stripped by place-module fail-safe\nreason: a test of the render nginx reads without the module\n"
+		if c.inert {
+			marker += "inert: a test\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, FailsafeMarker), []byte(marker), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	} else if mod := os.Getenv("UNMASK_TEST_NGINX_MODULE"); mod != "" {
@@ -343,9 +378,29 @@ func nginxTestRender(t *testing.T, bin string, c acceptCase) (string, error) {
 	if c.hostMapBlock {
 		b.WriteString("    map $http_upgrade $connection_upgrade { default upgrade; '' close; }\n")
 	}
-	b.WriteString("    include " + dir + "/http.inc;\n")
-	b.WriteString("    include " + dir + "/upstream.conf;\n")
-	b.WriteString("    include " + dir + "/forward-auth-lbtrust.conf;\n")
+	if c.confD != nil {
+		confD := filepath.Join(dir, "conf.d")
+		if err := os.Mkdir(confD, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range c.confD {
+			if err := os.WriteFile(filepath.Join(confD, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for link, file := range map[string]string{
+			"00-unmask.conf": "http.inc", "unmask-web.conf": "upstream.conf", "zz-unmask-fa-lbtrust.conf": "forward-auth-lbtrust.conf",
+		} {
+			if err := os.Symlink(filepath.Join(dir, file), filepath.Join(confD, link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.WriteString("    include " + confD + "/*.conf;\n")
+	} else {
+		b.WriteString("    include " + dir + "/http.inc;\n")
+		b.WriteString("    include " + dir + "/upstream.conf;\n")
+		b.WriteString("    include " + dir + "/forward-auth-lbtrust.conf;\n")
+	}
 	b.WriteString("    server {\n        listen 127.0.0.1:18089;\n        server_name test.local;\n")
 	b.WriteString("        include " + dir + "/server.inc;\n")
 	b.WriteString("        location / {\n            include " + dir + "/protect.inc;\n            return 200 \"ok\\n\";\n        }\n")

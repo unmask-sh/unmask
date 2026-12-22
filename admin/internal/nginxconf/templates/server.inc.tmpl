@@ -44,9 +44,9 @@
 {{- end }}
 {{- if .Inert }}
 #
-# unmask: INERT -- nginx does not read unmask's http scope (http.inc), where
-# the log format, the maps and the upstream this file names are defined.  So
-# this file carries no directive: a server that includes it starts, and serves
+# unmask: INERT -- nginx does not read unmask's http scope (http.inc), or
+# refused it.  The log format, the maps and the upstream this file names are
+# defined there, so it carries no directive: a server that includes it starts, and serves
 # as if unmask were not installed -- no challenge, no ban, no /unmask/ (the
 # admin UI answers on the daemon's own port, see server.bind / server.port in
 # config.yml).  The cause is in {{ .OutputDir }}/.native-failsafe and in

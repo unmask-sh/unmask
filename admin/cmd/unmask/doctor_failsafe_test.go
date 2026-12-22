@@ -31,6 +31,20 @@ func TestDoctorNativeFailsafeIsAnError(t *testing.T) {
 	if len(errs) != 1 || !strings.Contains(errs[0], "no bundled module for host nginx 1.99.0") || !strings.Contains(errs[0], "place-module.sh") {
 		t.Errorf("marker: %v", errs)
 	}
+	// The last step of the fail-safe has two causes, and the marker says which.
+	for line, want := range map[string]string{
+		"inert: nginx does not read unmask's http directory; server.inc and protect.inc carry no directive": "INERT (nginx does not read unmask's http directory)",
+		"inert: nginx refuses unmask's files without the module as well; they hold nothing it could refuse": "INERT (nginx refuses unmask's files without the module as well)",
+		"inert: x": "INERT (x)",
+		"inert:":   "INERT (nginx does not read unmask's http directory)",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, nginxconf.FailsafeMarker), []byte("reason: a test\n"+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if errs := run(); len(errs) != 1 || !strings.Contains(errs[0], want) {
+			t.Errorf("%q: the report does not say %q: %v", line, want, errs)
+		}
+	}
 }
 
 // A marker that is there for a build of nginx is a warning, not an error: the

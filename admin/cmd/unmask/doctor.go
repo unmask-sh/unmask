@@ -1495,9 +1495,15 @@ func checkNativeFailsafe(outputDir string, addWarn, addErr func(t, m string)) {
 		// nginx reads nothing of unmask at the http level either: the
 		// nginx.conf of an nginx built from source without the include
 		// lines, a build that came after them, or a build that cannot read
-		// unmask's files at all (no realip module), which gets none.
-		// server.inc and protect.inc carry no directive.
-		msg += " nginx reads nothing of unmask's http directory (the include line is missing, or the plugin left nothing there for a build that cannot read it), so server.inc and protect.inc are rendered INERT (no directive in them): the sites serve as they would without unmask, nothing is challenged, banned or rate-limited, and the admin UI answers on the daemon's own port only."
+		// unmask's files at all (no realip module), which gets none.  Or it
+		// reads them and refuses them with the module out as well: a size of
+		// the map hash set by the host's own files behind http.inc.  The
+		// marker says which.
+		why := nginxconf.FailsafeInertWhy(dir)
+		if why == "" {
+			why = "nginx does not read unmask's http directory"
+		}
+		msg += " The configuration is rendered INERT (" + why + "): http.inc, server.inc and protect.inc hold nothing for nginx to act on or to refuse, so the sites serve as they would without unmask, nothing is challenged, banned or rate-limited, and the admin UI answers on the daemon's own port only."
 	} else if degraded {
 		msg += " The configuration is rendered DEGRADED (module not loaded): nginx starts and the admin UI is reachable, but nothing is challenged, banned or rate-limited."
 	} else {

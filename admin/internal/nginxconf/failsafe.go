@@ -80,14 +80,17 @@ func failsafeMarkerLine(path, key string) (value string, ok bool) {
 // FailsafeInert reports whether the marker that applies to dir says more
 // than "the module is not loaded": an `inert:` line, written when nginx does
 // not read unmask's http scope either -- the log format, the maps and the
-// upstream that server.inc names are defined there.  It happens to an nginx
-// built from source, whose nginx.conf carries the two include lines by the
-// operator's hand: a panel that installs another build writes that file anew,
-// or brings an older copy back, and tests the result before it starts nginx.
-// A server.inc with a single directive in it would stop that nginx; rendered
-// inert (renderData.Inert) it carries none, and the sites start as they would
-// without unmask.  place-module writes the line and takes it away with the
-// marker.
+// upstream that server.inc names are defined there -- or refuses it with the
+// module out.  The first happens to an nginx built from source, whose
+// nginx.conf carries the two include lines by the operator's hand: a panel
+// that installs another build writes that file anew, or brings an older copy
+// back, and tests the result before it starts nginx.  The second happens when
+// something in http.inc is what nginx will not take, or will not take together
+// with a directive of the host's own.  A server.inc with a single directive in
+// it would stop the first nginx, a map in http.inc the second; rendered inert
+// (renderData.Inert) the files carry neither, and the sites start as they
+// would without unmask.  place-module writes the line and takes it away with
+// the marker.
 func FailsafeInert(dir string) bool {
 	p, ok := failsafeMarkerPath(dir)
 	if !ok {
@@ -95,6 +98,18 @@ func FailsafeInert(dir string) bool {
 	}
 	_, inert := failsafeMarkerLine(p, "inert:")
 	return inert
+}
+
+// FailsafeInertWhy is what the marker's `inert:` line gives as the cause, up to
+// the semicolon behind which it says what follows from it; "" without the line.
+func FailsafeInertWhy(dir string) string {
+	p, ok := failsafeMarkerPath(dir)
+	if !ok {
+		return ""
+	}
+	line, _ := failsafeMarkerLine(p, "inert:")
+	why, _, _ := strings.Cut(line, ";")
+	return strings.TrimSpace(why)
 }
 
 // failsafeBuildingMax is how long a marker's `building:` line is taken at

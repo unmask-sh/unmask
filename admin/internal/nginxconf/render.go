@@ -191,7 +191,7 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 
 	// http scope: JA4 maps / log_format / rate-zone.  The postinstall
 	// drops a symlink to /etc/nginx/conf.d/00-unmask.conf to auto-load it.
-	if err := stage("http.inc", "templates/http.conf.tmpl", 0o640); err != nil { // 0640: carries bv_secret
+	if err := stage("http.inc", httpTemplate(data), 0o640); err != nil { // 0640: carries bv_secret
 		return err
 	}
 	// upstream.conf was retired -- the `upstream unmask { ... }` block
@@ -580,7 +580,7 @@ func RenderSignature(s settings.Settings, outDir, version string) (string, error
 // renderedTemplates: every template Render writes, in a fixed order.
 func renderedTemplates(data renderData) []string {
 	tmpls := []string{
-		"templates/http.conf.tmpl",
+		httpTemplate(data),
 		"templates/server.inc.tmpl",
 		"templates/protect.inc.tmpl",
 		"templates/forward-auth-lbtrust.conf.tmpl",
@@ -592,6 +592,40 @@ func renderedTemplates(data renderData) []string {
 		}
 	}
 	return tmpls
+}
+
+// httpTemplate is the template http.inc is rendered from.
+func httpTemplate(data renderData) string {
+	if data.Inert {
+		return "templates/http-inert.conf.tmpl"
+	}
+	return "templates/http.conf.tmpl"
+}
+
+// inertDefinitions reads, from the http.inc a degraded render writes, what an
+// inert one keeps: the name of every variable it defines, and the directives a
+// site can depend on -- the log formats, by name, and the real_ip block, which
+// says whose address $remote_addr is.
+func inertDefinitions(d renderData) (vars, keep []string, err error) {
+	full, err := renderToString("templates/http.conf.tmpl", d)
+	if err != nil {
+		return nil, nil, err
+	}
+	seen := map[string]bool{}
+	for _, n := range ParseConf(full) {
+		switch n.Words[0] {
+		case "map", "geo":
+			if v := n.Words[len(n.Words)-1]; !seen[v] {
+				seen[v] = true
+				vars = append(vars, v)
+			}
+		case "log_format":
+			keep = append(keep, "log_format "+n.Words[1]+" '"+strings.Join(n.Words[2:], "")+"';")
+		case "set_real_ip_from", "real_ip_header", "real_ip_recursive":
+			keep = append(keep, strings.Join(n.Words, " ")+";")
+		}
+	}
+	return vars, keep, nil
 }
 
 // renderMu serialises Render within the process.
@@ -918,12 +952,17 @@ type renderData struct {
 	// is off until place-module clears the marker and renders again.  Each
 	// file says so in a banner at its top.
 	Degraded bool
-	// Inert: the marker also says that nginx does not read http.inc
-	// (FailsafeInert).  server.inc then carries no directive at all --
-	// everything it names is defined in http.inc -- and protect.inc is the
-	// inert file the degraded render already writes.  A server that
-	// includes them starts and serves as if unmask were not installed.
+	// Inert: the marker also says that nginx does not read http.inc, or
+	// refuses it (FailsafeInert).  server.inc then carries no directive at
+	// all -- everything it names is defined in http.inc -- protect.inc is the
+	// inert file the degraded render already writes, and http.inc is
+	// templates/http-inert.conf.tmpl: the names of unmask's variables
+	// (InertVars) and what else is kept (InertKeep), with nothing nginx could
+	// refuse.  A server that includes them starts and serves as if unmask
+	// were not installed.
 	Inert                 bool
+	InertVars             []string
+	InertKeep             []string
 	BVSecret              string
 	BVPowValidSeconds     int // unmask_bv_pow_valid_seconds     (= per-kind seconds)
 	BVCaptchaValidSeconds int // unmask_bv_captcha_valid_seconds (= per-kind seconds)
@@ -1285,9 +1324,9 @@ type renderData struct {
 	// a long host name in a per-site map, a long exact path -- makes nginx refuse
 	// the configuration; a large feed also exceeds the default
 	// map_hash_max_size (2048).  The bucket is set whenever it is known to be
-	// safe (the host nginx.conf declares neither it nor a map before http.inc),
-	// the max with fetch_apply; never when the host conf declares the directive
-	// (a duplicate is a fatal `nginx -t` error).  See buildRenderData.
+	// safe (the host's files neither set it nor open a map before http.inc),
+	// the max with fetch_apply; never when the host's files set the directive
+	// (a duplicate is a fatal `nginx -t` error).  See hostMapHash.
 	CommunityBansMapHashBucket bool
 	CommunityBansMapHashMax    bool
 
@@ -2769,13 +2808,15 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// Without the community-bans maps the bucket still matters: a host name
 	// or an exact path over 46 bytes in any of unmask's maps overflows nginx's
 	// default bucket and nginx refuses the whole configuration.  Size it when
-	// that is known to be safe -- the host conf was read, declares no
-	// map_hash_bucket_size and opens no map before http.inc (an unreadable
-	// conf might declare it, and a duplicate is fatal).
-	if !d.CommunityBansMapHashBucket {
-		if hb, _, hasMap, readable := readHostMapHash(nginxpath.ConfPath(s.Nginx.ConfPath)); readable && hb == 0 && !hasMap {
-			d.CommunityBansMapHashBucket = true
-		}
+	// that is known to be safe -- the host conf was read, and neither it nor a
+	// file it includes sets map_hash_bucket_size or opens a map before http.inc
+	// (an unreadable conf might set it, and a duplicate is fatal).
+	hostHash := readHostMapHash(s)
+	if !d.CommunityBansMapHashBucket && hostHash.settable() && hostHash.bucket == 0 {
+		d.CommunityBansMapHashBucket = true
+	}
+	if d.mapHashWarning == "" {
+		d.mapHashWarning = hostHash.lateWarning(nginxpath.ConfPath(s.Nginx.ConfPath))
 	}
 	// A host-keyed map with a key the bucket in force cannot hold: the key is
 	// written as a regular expression, which nginx keeps outside the hash
@@ -2784,8 +2825,14 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// reload or start, with "could not build map_hash", an error that names
 	// no file: the plugin's fail-safe took it for a fault of the host's own
 	// configuration and left it standing.
-	regexHostKeys(&d, hostKeyLimit(d, s))
+	regexHostKeys(&d, hostKeyLimit(d, hostHash))
 
+	if d.Inert {
+		var err error
+		if d.InertVars, d.InertKeep, err = inertDefinitions(d); err != nil {
+			return d, err
+		}
+	}
 	return d, nil
 }
 
@@ -2795,12 +2842,12 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 // it declares one, else nginx's default (64).  Unlike hostMapKeyMax it goes
 // by what http.inc was decided to emit: a host configuration that could not
 // be read is sized by http.inc only where the community-bans maps are on.
-func hostKeyLimit(d renderData, s settings.Settings) int {
+func hostKeyLimit(d renderData, h hostMapHash) int {
 	if d.CommunityBansMapHashBucket {
 		return bucketKeyMax(256)
 	}
-	if hb, _, _, readable := readHostMapHash(nginxpath.ConfPath(s.Nginx.ConfPath)); readable && hb > 0 {
-		return bucketKeyMax(hb)
+	if h.bucket > 0 {
+		return bucketKeyMax(h.bucket)
 	}
 	return bucketKeyMax(64)
 }
@@ -2953,70 +3000,70 @@ func HostDeclaresRealIPHeader(s settings.Settings) bool {
 	return false
 }
 
-// resolveMapHash probes the host nginx.conf (Nginx.ConfPath, default
-// /etc/nginx/nginx.conf) and decides which map_hash_* directives http.inc must
-// emit for the community-bans maps: only those the host has not already declared,
-// because map_hash_bucket_size / map_hash_max_size are single-occurrence http{}
-// directives and a duplicate is a fatal `nginx -t` error.  warning is non-empty
-// when a host value is present but smaller than the community-bans keys need
-// (~76 chars / 256), or the conf could not be read.  Callers gate on
-// community-bans enforcement being active.
+// resolveMapHash decides which map_hash_* directives http.inc sets for the
+// community-bans maps: only those the host's configuration has not settled by
+// the time nginx reads http.inc (hostMapHash), because each may be set once,
+// before the first map.  warning is non-empty when nginx will refuse the
+// configuration over one, when the size in force is smaller than the
+// community-bans keys need (76 bytes / 256), or when nginx.conf could not be
+// read.  Callers gate on community-bans enforcement being active.
 func resolveMapHash(s settings.Settings) (emitBucket, emitMax bool, warning string) {
-	confPath := nginxpath.ConfPath(s.Nginx.ConfPath)
 	const wantBucket = 256
-	hb, hmax, hasMapBlock, readable := readHostMapHash(confPath)
-	if !readable {
+	confPath := nginxpath.ConfPath(s.Nginx.ConfPath)
+	h := readHostMapHash(s)
+	tooSmall := func() string {
+		return fmt.Sprintf("the host's nginx configuration sets map_hash_bucket_size %d (keys up to %d bytes), but community-bans ip:ja4 keys "+
+			"reach 76 bytes (IPv6) and need >= %d.  Raise it to %d (or remove it so unmask manages it); entries that do "+
+			"not fit are left out of the map files until then.", h.bucket, bucketKeyMax(h.bucket), wantBucket, wantBucket)
+	}
+	switch {
+	case !h.readable:
 		// Missing or unreadable (e.g. 0600-hardened) host config: emit ours and
 		// note it -- any duplicate surfaces as a clear `nginx -t` error.
 		return true, true, fmt.Sprintf("could not read %s to check for an existing map_hash_bucket_size; "+
 			"emitting map_hash_bucket_size %d + map_hash_max_size 4096 in http.inc. If you set them in nginx.conf "+
 			"yourself, ensure map_hash_bucket_size >= %d and remove the duplicate.", confPath, wantBucket, wantBucket)
-	}
-	if hasMapBlock && hb == 0 {
-		// The host nginx.conf opens a map / geo / split_clients block (e.g.
-		// Alpine 3.23's stock `map $http_upgrade $connection_upgrade {}` for
-		// websocket proxying) BEFORE unmask's http.inc include, which lands late
-		// in http{} via http.d/conf.d.  nginx requires map_hash_bucket_size to
-		// precede EVERY map block, so emitting ours from http.inc -- after the
-		// host's block -- is a fatal "directive is duplicate" `nginx -t` error
-		// (the placer's fail-safe then strips the whole module).  Skip emission:
-		// the maps keep nginx's default bucket (64 bytes, keys up to 46), which
+	case h.late != "":
+		return false, false, h.lateWarning(confPath)
+	case h.mapIn != "" && h.bucket == 0:
+		// A map of the host's own is read before http.inc -- in nginx.conf
+		// (Alpine 3.23's stock `map $http_upgrade $connection_upgrade {}` for
+		// websocket proxying) or in a file whose name sorts ahead of the link.
+		// The maps keep nginx's default bucket (64 bytes, keys up to 46), which
 		// no ip:ja4 key fits (44-76 bytes), so the map writer leaves the
 		// entries that do not fit out of the files (CommunityBansMapKeyMax)
 		// and this warning says how to apply them.
-		return false, false, fmt.Sprintf("%s opens a map/geo/split_clients block before unmask's http.inc include; "+
+		return false, false, fmt.Sprintf("%s opens a map block that nginx reads before unmask's http.inc; "+
 			"nginx forbids map_hash_bucket_size after a map block, so unmask cannot size its maps from http.inc "+
 			"(they keep nginx's default bucket, 64 bytes: keys up to 46).  Community-bans ip:ja4 keys are 44-76 bytes, "+
 			"so most such entries are left out of the map files.  Add `map_hash_bucket_size %d;` + `map_hash_max_size 4096;` "+
-			"to the TOP of your nginx.conf http{} block (before the first map) to apply them.", confPath, wantBucket)
+			"to the TOP of your nginx.conf http{} block (before the first map) to apply them.", h.mapIn, wantBucket)
+	case h.mapIn != "":
+		// Both sizes are settled, the one the host left out included.
+		if h.bucket < wantBucket {
+			warning = tooSmall()
+		}
+		return false, false, warning
 	}
-	if hb > 0 && hb < wantBucket {
-		warning = fmt.Sprintf("%s sets map_hash_bucket_size %d (keys up to %d bytes), but community-bans ip:ja4 keys "+
-			"reach 76 bytes (IPv6) and need >= %d.  Raise it to %d (or remove it so unmask manages it); entries that do "+
-			"not fit are left out of the map files until then.", confPath, hb, bucketKeyMax(hb), wantBucket, wantBucket)
+	if h.bucket > 0 && h.bucket < wantBucket {
+		warning = tooSmall()
 	}
-	return hb == 0, hmax == 0, warning
+	return h.bucket == 0, h.max == 0, warning
 }
 
-// MapHashAdvice returns a non-empty operator warning when community-bans
-// enforcement is active and the host nginx.conf's map_hash sizing is inadequate
-// (present but too small, or unreadable so unmask can't verify it).  Empty
-// otherwise.  `unmask doctor` surfaces this; Render logs the same string.
+// MapHashAdvice returns the operator warning about the map hash that `unmask
+// doctor` shows and Render logs: always when nginx will refuse the host's
+// configuration over it, and with community-bans enforcement active when the
+// size in force is inadequate (too small, or unreadable so unmask can't verify
+// it).  Empty otherwise.
 func MapHashAdvice(s settings.Settings) string {
 	if !s.CommunityBans.ApplyActive() {
-		return ""
+		return readHostMapHash(s).lateWarning(nginxpath.ConfPath(s.Nginx.ConfPath))
 	}
 	_, _, w := resolveMapHash(s)
 	return w
 }
 
-// readHostMapHash scans an nginx config file for top-level map_hash_bucket_size
-// / map_hash_max_size declarations (returning their values, 0 when absent) and
-// whether the file opens any map / geo / split_clients block (hasMapBlock) --
-// these finalize the map-hash params, so a later map_hash_bucket_size is a fatal
-// duplicate.  readable is false when the file can't be read (missing / permission
-// denied), letting the caller fall back to emitting its own.  Best-effort line
-// scan: it does not follow include directives, matching the postinstall's old grep.
 // bucketKeyMax: the longest key a map_hash bucket of the given size holds.
 // An element takes a pointer plus the key and its 2-byte length rounded up to
 // a pointer, and a bucket keeps room for its terminating pointer: with 8-byte
@@ -3030,13 +3077,13 @@ func bucketKeyMax(bucket int) int {
 // not be read and http.inc emits them), the host's own size when it declares
 // one, else nginx's default (64).
 func hostMapKeyMax(s settings.Settings) int {
-	hb, _, hasMap, readable := readHostMapHash(nginxpath.ConfPath(s.Nginx.ConfPath))
+	h := readHostMapHash(s)
 	switch {
-	case !readable:
+	case !h.readable:
 		return bucketKeyMax(256)
-	case hb > 0:
-		return bucketKeyMax(hb)
-	case !hasMap:
+	case h.bucket > 0:
+		return bucketKeyMax(h.bucket)
+	case h.settable():
 		return bucketKeyMax(256)
 	}
 	return bucketKeyMax(64)
@@ -3126,36 +3173,59 @@ func longestHostKey(d renderData) string {
 	return longest
 }
 
-func readHostMapHash(path string) (bucket, maxsz int, hasMapBlock, readable bool) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return 0, 0, false, false
+// hostMapHash: what the host's own configuration does to the map hash around
+// http.inc.  nginx settles both sizes at the first map it reads and takes each
+// directive once, before that map; http.inc is full of maps.
+type hostMapHash struct {
+	readable    bool   // nginx.conf could be read
+	bucket, max int    // set before http.inc is read; 0 = not set there
+	mapIn       string // the file that opens a map before http.inc is read; "" = none
+	late        string // a map_hash_* directive read after http.inc: nginx refuses it
+	lateAt      string // <file>:<line> of that one
+}
+
+// settable: http.inc may still set the sizes.
+func (h hostMapHash) settable() bool {
+	return h.readable && h.mapIn == "" && h.late == ""
+}
+
+// lateWarning: what the operator has to do about a directive nginx refuses,
+// "" when there is none.
+func (h hostMapHash) lateWarning(confPath string) string {
+	if h.late == "" {
+		return ""
 	}
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 || strings.HasPrefix(f[0], "#") {
+	return fmt.Sprintf("nginx refuses this configuration (\"%s\" directive is duplicate): %s sets %s, and nginx reads that file after "+
+		"unmask's http.inc.  nginx takes the directive only before the first map block, and http.inc has many.  Move the line to the "+
+		"top of the http {} block in %s, above its include lines.", h.late, h.lateAt, h.late, confPath)
+}
+
+func readHostMapHash(s settings.Settings) hostMapHash {
+	list, readable := hostHTTPStatements(s)
+	h := hostMapHash{readable: readable}
+	after := false
+	for _, st := range list {
+		if st.ours {
+			after = true
 			continue
 		}
-		// map / geo / split_clients are always block directives in nginx; their
-		// opener line (e.g. `map $http_upgrade $connection_upgrade {`) marks the
-		// point after which map_hash_bucket_size can no longer be set.
-		switch f[0] {
-		case "map", "geo", "split_clients":
-			hasMapBlock = true
-		}
-		val := strings.TrimRight(f[1], ";")
-		switch f[0] {
-		case "map_hash_bucket_size":
-			if n, err := strconv.Atoi(val); err == nil {
-				bucket = n
+		switch name := st.words[0]; {
+		case name == "map" && !after && h.mapIn == "":
+			h.mapIn = st.file
+		case name != "map_hash_bucket_size" && name != "map_hash_max_size":
+		case after:
+			if h.late == "" {
+				h.late, h.lateAt = name, fmt.Sprintf("%s:%d", st.file, st.line)
 			}
-		case "map_hash_max_size":
-			if n, err := strconv.Atoi(val); err == nil {
-				maxsz = n
+		case len(st.words) == 2:
+			if n, err := strconv.Atoi(st.words[1]); err == nil && name == "map_hash_bucket_size" {
+				h.bucket = n
+			} else if err == nil {
+				h.max = n
 			}
 		}
 	}
-	return bucket, maxsz, hasMapBlock, true
+	return h
 }
 
 func toSet(xs []string) map[string]bool {

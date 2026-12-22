@@ -38,11 +38,11 @@
 # http{} directives that must precede the map blocks they size (nginx builds the
 # map hash at parse time), so they are emitted HERE at the top of http.inc --
 # which sits above every map below -- not in nginx.conf.  The bucket is emitted
-# when the host nginx.conf was read and neither declares it nor opens a map
-# before this include (a duplicate, or one after a map, is a fatal `nginx -t`
-# error); the max when community-bans enforcement is active and the host does
-# not declare it.  buildRenderData probes nginx.conf and warns where a key
-# cannot fit.
+# when the host's nginx.conf was read and neither it nor a file it includes
+# sets it, or opens a map before this include (a duplicate, or one after a map,
+# is a fatal `nginx -t` error); the max when community-bans enforcement is
+# active and the host does not set it.  A file read after this one can set
+# neither: the directives belong at the top of http {} in nginx.conf.
 # -----------------------------------------------------------------------------
 {{- if .CommunityBansMapHashBucket }}
 map_hash_bucket_size 256;  # unmask: keys over 46 bytes (ip:ja4, long hosts / exact paths) overflow the default 64

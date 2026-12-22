@@ -47,7 +47,7 @@ func TestCommunityBansMapHashSizing(t *testing.T) {
 	})
 
 	t.Run("host_adequate_bucket_skip_no_warn", func(t *testing.T) {
-		d := build(t, "map_hash_bucket_size 256;\nhttp {\n}\n", settings.SubscribeFetchApply)
+		d := build(t, "http {\n  map_hash_bucket_size 256;\n}\n", settings.SubscribeFetchApply)
 		if d.CommunityBansMapHashBucket {
 			t.Error("must not emit bucket when host already declares 256 (would duplicate)")
 		}
@@ -57,7 +57,7 @@ func TestCommunityBansMapHashSizing(t *testing.T) {
 	})
 
 	t.Run("host_low_bucket_skip_but_warn", func(t *testing.T) {
-		d := build(t, "map_hash_bucket_size 64;\nhttp {\n}\n", settings.SubscribeFetchApply)
+		d := build(t, "http {\n  map_hash_bucket_size 64;\n}\n", settings.SubscribeFetchApply)
 		if d.CommunityBansMapHashBucket {
 			t.Error("must not emit bucket when host already declares one (would duplicate)")
 		}
@@ -99,7 +99,7 @@ func TestCommunityBansMapHashSizing(t *testing.T) {
 	})
 
 	t.Run("host_set_only_max_emit_only_bucket", func(t *testing.T) {
-		d := build(t, "map_hash_max_size 8192;\nhttp {\n}\n", settings.SubscribeFetchApply)
+		d := build(t, "http {\n  map_hash_max_size 8192;\n}\n", settings.SubscribeFetchApply)
 		if !d.CommunityBansMapHashBucket {
 			t.Error("host lacks bucket -> must emit bucket")
 		}

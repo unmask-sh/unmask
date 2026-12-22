@@ -28,6 +28,12 @@
 #  Always emitted (a no-op `default ""` when no LB is configured) so server.inc's
 #  reference to $unmask_fa_ja4 always resolves and `nginx -t` passes.  It carries
 #  no plugin variables, so it loads fine with or without the native module.
+{{- if .Inert }}
+#
+# unmask: INERT -- as http.inc is (see its banner): the two names, both empty.
+geo $unmask_fa_lb_vendor { default ""; }
+geo $unmask_fa_ja4 { default ""; }
+{{- else }}
 
 # 1) original source IP -> vendor name.  Non-LB IPs get "" (their JA4 header is
 #    ignored).  Evaluated on $realip_remote_addr (= the peer before the realip
@@ -58,3 +64,4 @@ map $unmask_fa_lb_vendor $unmask_fa_ja4 {
 {{- end }}
 {{- end }}
 }
+{{- end }}
