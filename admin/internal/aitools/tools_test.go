@@ -3,14 +3,16 @@ package aitools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/live"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -395,6 +397,61 @@ func TestBansInForce(t *testing.T) {
 	if js := MarshalResult(look, 1<<20); !strings.Contains(js, `"active":false`) {
 		t.Errorf("lookup_ip keeps a lapsed ban as history, inactive: %s", js)
 	}
+}
+
+// lookup_ip answers whether an address is banned, so it finds the ban on the
+// network that holds it -- the /64 an automatic ban on an IPv6 client is on, a
+// range an operator banned -- however the address is written, with the action
+// the ban is enforced with, a row with none of its own included.
+func TestLookupIPNamesTheBanOnTheNetwork(t *testing.T) {
+	noNameLookups(t)
+	d := testDeps(t)
+	now := time.Now().Unix()
+	for _, b := range []db.Ban{
+		{IP: "2001:db8:1:2::/64", Source: "rate_limit_abuse", Reason: "pass budget", Action: "captcha_only", Scope: "ip_only", BannedAt: now, ExpiresAt: now + 86400},
+		{IP: "192.0.2.0/24", Source: "manual", Reason: "a scanner's range", Scope: "ip_only", BannedAt: now, BannedBy: "op"},
+	} {
+		if err := d.DB.Gorm.Create(&b).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for ip, want := range map[string]map[string]any{
+		"2001:db8:1:2::5":       {"ip": "2001:db8:1:2::/64", "action": "captcha_only", "active": true},
+		"2001:DB8:1:2:0:0:0:05": {"ip": "2001:db8:1:2::/64", "action": "captcha_only", "active": true},
+		"192.0.2.77":            {"ip": "192.0.2.0/24", "action": "pow_then_captcha", "active": true}, // the manual bans' default
+	} {
+		got, err := d.Run(t.Context(), "lookup_ip", map[string]any{"ip": ip})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bans, _ := got.(map[string]any)["bans"].([]map[string]any)
+		if len(bans) != 1 {
+			t.Errorf("%s is banned with its network, and lookup_ip answers %d bans", ip, len(bans))
+			continue
+		}
+		for k, v := range want {
+			if bans[0][k] != v {
+				t.Errorf("%s: %s = %v, want %v", ip, k, bans[0][k], v)
+			}
+		}
+	}
+	got, err := d.Run(t.Context(), "lookup_ip", map[string]any{"ip": "2001:db8:1:3::5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bans, _ := got.(map[string]any)["bans"].([]map[string]any); len(bans) != 0 {
+		t.Errorf("the /64 beside a banned one is not banned: %v", bans)
+	}
+}
+
+// noNameLookups keeps a test's reverse lookups off the network.
+func noNameLookups(t *testing.T) {
+	t.Helper()
+	old := net.DefaultResolver
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no network in a test")
+	}}
+	t.Cleanup(func() { net.DefaultResolver = old })
 }
 
 // The share of a country is its share of the window's challenges, however many

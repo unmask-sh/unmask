@@ -276,18 +276,42 @@ func (m *Manager) SetActionResolver(r ActionResolver) {
 // the source's default via the resolver, else "deny" (the safe hard-ban
 // fallback).  Used by the hunt UI to show an operator how a ban acts.
 func (m *Manager) EffectiveAction(action, source string) string {
-	if a := strings.TrimSpace(action); a != "" {
-		return a
-	}
 	m.mu.Lock()
 	resolver := m.actionResolver
 	m.mu.Unlock()
-	if resolver != nil {
-		if a := strings.TrimSpace(resolver(source)); a != "" {
+	return ActionOf(action, source, resolver)
+}
+
+// ActionOf is EffectiveAction where no Manager runs: the row's own action,
+// else its source's by bySource (settings.BansConfig.ResolveAction; nil when
+// there is none to ask), else "deny".
+func ActionOf(action, source string, bySource func(source string) string) string {
+	if a := strings.TrimSpace(action); a != "" {
+		return a
+	}
+	if bySource != nil {
+		if a := strings.TrimSpace(bySource(source)); a != "" {
 			return a
 		}
 	}
 	return "deny"
+}
+
+// RowsFor reads from the table the bans an address falls under: the rows on
+// the address, in either spelling, and on every prefix that holds it -- the
+// /64 most automatic bans on an IPv6 client are on, a range an operator
+// banned.  At most limit rows, those in force first and each group newest
+// first; a row on a fingerprint alone names no address and is not among them.
+func RowsFor(ctx context.Context, d *db.DB, ip string, limit int) ([]db.Ban, error) {
+	keys := keysHolding(ip)
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("not an IP address: %q", ip)
+	}
+	var rows []db.Ban
+	err := d.Gorm.WithContext(ctx).Where("ip IN ?", keys).
+		Order(fmt.Sprintf("CASE WHEN expires_at = 0 OR expires_at > %d THEN 0 ELSE 1 END", time.Now().Unix())).
+		Order("banned_at DESC").Order("id DESC").Limit(limit).Find(&rows).Error
+	return rows, err
 }
 
 // SetWhitelist installs the bypass-allowlist test.  Safe to call after Start

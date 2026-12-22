@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
@@ -197,7 +198,8 @@ func mcpToolList() []map[string]any {
 		{
 			"name": "unmask_lookup_ip",
 			"description": "Everything the install knows about one IP: reverse DNS, GeoIP " +
-				"country/city, ASN, its active BAN entries and its most recent events." + untrustedNote,
+				"country/city, ASN, its BAN entries -- on the address or on a network that holds it, " +
+				"Active = in force now -- and its most recent events." + untrustedNote,
 			"inputSchema": obj(map[string]any{
 				"ip": str("the IP address to look up"),
 			}, "ip"),
@@ -205,7 +207,7 @@ func mcpToolList() []map[string]any {
 		{
 			"name": "unmask_bans",
 			"description": "The persistent BAN list: ip / ja4 / scope, source (manual, honeypot, " +
-				"community, ...), action and expiry.",
+				"community, ...), action, expiry and whether it is in force (Active).",
 			"inputSchema": obj(map[string]any{
 				"source": str("filter by ban source (default: every source)"),
 				"limit":  num("max rows (default 100, max 500)"),
@@ -392,11 +394,11 @@ func (s *mcpServer) toolLookupIP(ctx context.Context, ip string) (any, error) {
 	info := geo.LookupInfo(ip)
 	out["geo"] = info
 
-	var bans []db.Ban
-	if err := s.conn.Gorm.WithContext(ctx).Where("ip = ?", ip).Find(&bans).Error; err != nil {
+	bans, err := ban.RowsFor(ctx, s.conn, ip, 50)
+	if err != nil {
 		return nil, fmt.Errorf("ban lookup: %w", err)
 	}
-	out["bans"] = bans
+	out["bans"] = s.banViews(bans)
 
 	rows, err := events.FetchPaged(ctx, s.conn, ip, "", "", "", "", "", "", nil, 7*24*60, 20, 0)
 	if err != nil {
@@ -415,7 +417,27 @@ func (s *mcpServer) toolBans(ctx context.Context, source string, limit int) (any
 	if err := q.Find(&bans).Error; err != nil {
 		return nil, err
 	}
-	return map[string]any{"count": len(bans), "bans": bans}, nil
+	return map[string]any{"count": len(bans), "bans": s.banViews(bans)}, nil
+}
+
+// mcpBan is a row of the ban list with what the row alone does not say: the
+// action it is enforced with, where its own is empty, and whether it is in
+// force.
+type mcpBan struct {
+	db.Ban
+	Active bool
+}
+
+func (s *mcpServer) banViews(bans []db.Ban) []mcpBan {
+	now := time.Now().Unix()
+	out := make([]mcpBan, 0, len(bans))
+	for _, b := range bans {
+		b.Action = ban.ActionOf(b.Action, b.Source, func(source string) string {
+			return s.settings.Nginx.Bans.ResolveAction(source, s.settings.Nginx.Honeypot.DefaultAction)
+		})
+		out = append(out, mcpBan{b, b.ExpiresAt == 0 || b.ExpiresAt > now})
+	}
+	return out
 }
 
 // toolDoctor runs the full doctor pass by re-invoking this same binary: the

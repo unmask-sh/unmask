@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -151,5 +156,57 @@ func TestMCPSettingsSummaryRedaction(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "google-common") {
 		t.Errorf("expected preset names in summary: %s", body)
+	}
+}
+
+// unmask_lookup_ip finds the ban on the network that holds the address, and
+// both ban answers say how a row is enforced and whether it is in force: a
+// row keeps an empty action for its source's default, and a lapsed one stays
+// in the table.
+func TestMCPBansNameTheNetworkAndTheirStanding(t *testing.T) {
+	old := net.DefaultResolver // no name lookup leaves this test
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no network in a test")
+	}}
+	t.Cleanup(func() { net.DefaultResolver = old })
+
+	srv := &mcpServer{conn: openStatsTestDB(t)}
+	srv.settings.Nginx.Bans.ManualDefaultAction = "captcha_only"
+	now := time.Now().Unix()
+	for _, b := range []db.Ban{
+		{IP: "2001:db8:1:2::/64", Source: "manual", Reason: "network", Scope: "ip_only", BannedAt: now - 60},
+		{IP: "2001:db8:1:2::5", Source: "honeypot", Reason: "address", Action: "deny", Scope: "ip_only", BannedAt: now - 30, ExpiresAt: now - 10},
+	} {
+		if err := srv.conn.Gorm.Create(&b).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := `[{"Reason":"network","Action":"captcha_only","Active":true},{"Reason":"address","Action":"deny","Active":false}]`
+	for _, c := range []struct {
+		tool string
+		args string
+	}{
+		{"unmask_lookup_ip", `{"ip":"2001:DB8:1:2::5"}`},
+		{"unmask_bans", `{}`},
+	} {
+		got, err := srv.runTool(t.Context(), c.tool, json.RawMessage(c.args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		js, err := json.Marshal(got.(map[string]any)["bans"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []struct {
+			Reason, Action string
+			Active         bool
+		}
+		if err := json.Unmarshal(js, &rows); err != nil {
+			t.Fatal(err)
+		}
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Active && !rows[j].Active })
+		if js, _ = json.Marshal(rows); string(js) != want {
+			t.Errorf("%s: %s, want %s", c.tool, js, want)
+		}
 	}
 }

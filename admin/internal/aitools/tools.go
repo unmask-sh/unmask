@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
@@ -142,7 +143,7 @@ func (d Deps) List() []Tool {
 				"site":         map[string]any{"type": "string", "description": "one site (host name) on a multi-site install"},
 				"window_hours": hoursProp("trailing window in hours; 24 by default"),
 			})},
-		{Name: "lookup_ip", Description: "One address in detail: reverse DNS, country and network (ASN), whether it is banned and why, and its last events.",
+		{Name: "lookup_ip", Description: "One address in detail: reverse DNS, country and network (ASN), whether it is banned and why (a ban on its network, a /64 or a range, included), and its last events.",
 			Schema: obj(map[string]any{"ip": map[string]any{"type": "string", "description": "an IPv4 or IPv6 address"}}, "ip")},
 		{Name: "bans", Description: "The bans in force, newest first: address, fingerprint, source (manual, honeypot, ...), reason, action, when it expires and how long it has left (expires_in).  A lapsed ban is not listed; lookup_ip gives an address's past ones, with active=false.",
 			Schema: obj(map[string]any{
@@ -596,11 +597,11 @@ func (d Deps) lookupIP(ctx context.Context, ip string) (any, error) {
 		out["country"] = "unknown: no IP geo database"
 	}
 	if d.DB != nil {
-		var bans []db.Ban
-		if err := d.DB.Gorm.WithContext(ctx).Where("ip = ?", ip).Order("banned_at DESC").Limit(10).Find(&bans).Error; err != nil {
+		bans, err := ban.RowsFor(ctx, d.DB, ip, 10)
+		if err != nil {
 			return nil, fmt.Errorf("ban lookup: %w", err)
 		}
-		out["bans"] = banViews(bans, d.loc(), time.Now())
+		out["bans"] = d.banViews(bans, time.Now())
 		rows, err := events.FetchPaged(ctx, d.DB, ip, "", "", "", "", "", "", nil, 7*24*60, 20, 0)
 		if err != nil {
 			return nil, fmt.Errorf("event lookup: %w", err)
@@ -610,13 +611,23 @@ func (d Deps) lookupIP(ctx context.Context, ip string) (any, error) {
 	return out, nil
 }
 
-// banViews: each ban with its times in the operator's zone, and whether it is
-// still in force (active) and for how long (expires_in) -- worked out here,
-// since a model comparing an expiry with the time named a running ban lapsed.
-func banViews(bans []db.Ban, loc *time.Location, now time.Time) []map[string]any {
+// banViews: each ban with the action it is enforced with, its times in the
+// operator's zone, and whether it is still in force (active) and for how long
+// (expires_in) -- worked out here, since a model comparing an expiry with the
+// time named a running ban lapsed, and a row whose action is empty takes its
+// source's from the settings.
+func (d Deps) banViews(bans []db.Ban, now time.Time) []map[string]any {
+	loc := d.loc()
+	var bySource func(source string) string
+	if d.Settings != nil {
+		s := d.Settings()
+		bySource = func(source string) string {
+			return s.Nginx.Bans.ResolveAction(source, s.Nginx.Honeypot.DefaultAction)
+		}
+	}
 	out := make([]map[string]any, 0, len(bans))
 	for _, b := range bans {
-		v := map[string]any{"ip": b.IP, "ja4": b.JA4, "source": b.Source, "reason": b.Reason, "action": b.Action, "scope": b.Scope,
+		v := map[string]any{"ip": b.IP, "ja4": b.JA4, "source": b.Source, "reason": b.Reason, "action": ban.ActionOf(b.Action, b.Source, bySource), "scope": b.Scope,
 			"banned_at": time.Unix(b.BannedAt, 0).In(loc).Format(time.RFC3339), "banned_by": b.BannedBy, "active": true}
 		if b.ExpiresAt > 0 {
 			v["expires_at"] = time.Unix(b.ExpiresAt, 0).In(loc).Format(time.RFC3339)
@@ -648,7 +659,7 @@ func (d Deps) bans(ctx context.Context, source string, limit int) (any, error) {
 	if err := q.Find(&bans).Error; err != nil {
 		return nil, err
 	}
-	return map[string]any{"count": len(bans), "bans": banViews(bans, d.loc(), now), "note": untrusted}, nil
+	return map[string]any{"count": len(bans), "bans": d.banViews(bans, now), "note": untrusted}, nil
 }
 
 func (d Deps) liveNow() any {

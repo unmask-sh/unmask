@@ -84,6 +84,36 @@ func parsePrefixKey(ip string) (netip.Prefix, bool) {
 	return p.Masked(), true
 }
 
+// keysHolding lists the texts a row that holds the address ip can have in its
+// ip column: the address in both spellings, and every prefix it is in, as
+// normalizeIP writes them.  They are looked up in the table's index, where
+// asking which prefixes hold an address would read every row.  nil for what
+// is no address.
+func keysHolding(ip string) []string {
+	a, err := netip.ParseAddr(normalizeIP(ip))
+	if err != nil {
+		return nil
+	}
+	keys := []string{a.String()}
+	if alt := altSpelling(a.String()); alt != "" {
+		keys = append(keys, alt)
+	}
+	in := []netip.Addr{a}
+	if a.Is4In6() { // held by an IPv4 prefix as well (addrInPrefix)
+		in = append(in, a.Unmap())
+	}
+	for _, a := range in {
+		for bits := 0; bits <= a.BitLen(); bits++ {
+			p, err := a.Prefix(bits)
+			if err != nil {
+				return keys
+			}
+			keys = append(keys, p.String())
+		}
+	}
+	return keys
+}
+
 // addrInPrefix reports whether the address text ip lies in p.  A v4-mapped
 // address is unmapped first so "::ffff:203.0.113.5" lies in 203.0.113.0/24
 // the way nginx's dual-stack listener would present it.
