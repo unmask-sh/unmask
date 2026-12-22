@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -150,7 +151,8 @@ func TestApplyRateLimitFormJA4Companion(t *testing.T) {
 		t.Error("all axis rows off must be rejected")
 	}
 	// The reserved names cannot be taken by an operator zone.
-	for _, name := range []string{settings.JA4LimitZoneName, settings.IPLimitZoneName, settings.IPJA4LimitZoneName} {
+	for _, name := range []string{settings.JA4LimitZoneName, settings.IPLimitZoneName, settings.IPJA4LimitZoneName,
+		settings.ReuseZoneName, settings.NamedRescueZoneName, "georate_0", "asnrate_1", "crrate_1"} {
 		if err := applyRateLimitForm(&fresh, form(url.Values{
 			"axis_ip_on":    {"1"},
 			"zone_0_name":   {name},
@@ -204,5 +206,53 @@ func TestApplyRateLimitFormPrimaryFlip(t *testing.T) {
 	}
 	if rows[0].On || rows[0].RequestsPerMin != 100 {
 		t.Errorf("IP row wrong after flip: %+v", rows[0])
+	}
+}
+
+// nginx takes no burst of 0 and the render put the default's fifty in its
+// place, while the page went on saying 0: a sign-in page capped at "five a
+// minute, no burst" let fifty tries through at once.  A 0 is refused, and a
+// zone config.yml gives no burst shows the figure it runs with.
+func TestBurstOfZero(t *testing.T) {
+	form := func(vals url.Values) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/unmask/admin/settings/save?section=rate-limit",
+			strings.NewReader(vals.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		_ = r.ParseForm()
+		return r
+	}
+	zone := func(burst string) url.Values {
+		return url.Values{"axis_ip_on": {"1"}, "zone_0_name": {"login"}, "zone_0_paths": {"^/login"}, "zone_0_rpm": {"5"}, "zone_0_burst": {burst}, "zone_0_on": {"1"}}
+	}
+	var c settings.RateLimitConfig
+	for name, vals := range map[string]url.Values{
+		"a named zone":     zone("0"),
+		"the default row":  {"axis_ip_on": {"1"}, "axis_ip_burst": {"0"}},
+		"a second row":     {"axis_ip_on": {"1"}, "axis_ja4_on": {"1"}, "axis_ja4_burst": {"0"}},
+		"a zone without":   zone(""),
+		"a zone, negative": zone("-1"),
+	} {
+		if err := applyRateLimitForm(&c, form(vals)); err == nil || !strings.Contains(err.Error(), "1-100000") {
+			t.Errorf("%s: %v, want a refusal that names the range", name, err)
+		}
+	}
+	if err := applyRateLimitForm(&c, form(zone("1"))); err != nil || c.Zones[0].Burst != 1 {
+		t.Errorf("a burst of 1: %v, %+v", err, c.Zones)
+	}
+
+	var s settings.Settings
+	s.Server.BasePath = "/unmask"
+	s.RateLimit.Default = settings.RateLimitValues{Name: "unmask_rate", RequestsPerMin: 100, Burst: 30}
+	s.RateLimit.Zones = []settings.RateZone{{Name: "login", PathPatterns: []string{"^/login"}, RequestsPerMin: 5}}
+	h := newTestHandler(t)
+	h.SetSettings(s)
+	r := httptest.NewRequest(http.MethodGet, "/unmask/admin/settings/?tab=rate-limit", nil)
+	r.SetPathValue("tab", "rate-limit")
+	rr := httptest.NewRecorder()
+	h.AdminSettingsIndex(rr, r)
+	page := rr.Body.String()
+	if !strings.Contains(page, `<span class="z-view z-mono zv-burst">30</span>`) ||
+		!regexp.MustCompile(`name="zone_0_burst" min="1" max="100000" value="30"`).MatchString(page) {
+		t.Error("the page does not show the burst the zone runs with (the default row's 30)")
 	}
 }

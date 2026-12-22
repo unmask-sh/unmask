@@ -170,6 +170,38 @@ func TestAZoneKeepsItsKeyVariable(t *testing.T) {
 	}
 }
 
+// TestUnmasksOwnZonesAreTakenNames: nginx refuses a second zone of a name, so
+// the page has to refuse each one unmask renders by itself.
+func TestUnmasksOwnZonesAreTakenNames(t *testing.T) {
+	throttle, on := 30, settings.AxisLimitConfig{Enabled: true}
+	own := map[string]bool{}
+	for _, primary := range []string{"ip", "ja4", "ip+ja4"} {
+		conf := renderHTTPInc(t, func(s *settings.Settings) {
+			s.RateLimit.Key = primary
+			s.RateLimit.IPLimit, s.RateLimit.JA4Limit, s.RateLimit.IPJA4Limit = on, on, on
+			s.RateLimit.Zones = []settings.RateZone{{Name: "login", PathPatterns: []string{"^/login"}, RequestsPerMin: 10, Burst: 5}}
+			s.Nginx.CustomRules = []settings.CustomRule{{ID: "cr1", Enabled: true, Action: settings.CustomRuleMonitor, RatePerMin: throttle,
+				Conditions: []settings.CustomCondition{{Kind: settings.CustomCondUA, Values: []string{"curl"}}}}}
+		})
+		for _, m := range zoneDeclRE.FindAllStringSubmatch(conf, -1) {
+			if name := m[2]; name != "login" && name != "unmask_rate" {
+				own[name] = true
+			}
+		}
+	}
+	for name := range own {
+		if !settings.RateZoneNameTaken(name) {
+			t.Errorf("a named zone may be called %s, and nginx then refuses the configuration", name)
+		}
+	}
+	// The two rows beside the primary one (the IP row, where it is on, is the
+	// primary: unmask_rate), the three of the reuse cap, the crawlers' own and
+	// the rule's.  With fewer, a kind of zone is missing from this test.
+	if len(own) < 7 {
+		t.Errorf("only %d zones of unmask's own rendered: %v", len(own), own)
+	}
+}
+
 // TestNginxReloadsAZoneThatCountsSomethingElse has a real nginx reload a named
 // zone through every change that used to stop it, and through the upgrade from
 // a render that named the variable by what the zone counted.

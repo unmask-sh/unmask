@@ -5241,7 +5241,9 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 		if p.rpm, err = readInt("axis_"+ax.field+"_rpm", 1, 100000); err != nil {
 			return err
 		}
-		if p.bur, err = readInt("axis_"+ax.field+"_burst", 0, 100000); err != nil {
+		// No burst of 0: nginx takes none, and what ran in its place was the
+		// row's default (AxisRow.BurstInForce).
+		if p.bur, err = readInt("axis_"+ax.field+"_burst", 1, 100000); err != nil {
 			return err
 		}
 		p.mode = strings.TrimSpace(r.FormValue("axis_" + ax.field + "_chmode"))
@@ -5344,10 +5346,7 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			return fmt.Errorf("zone name %q is duplicated", name)
 		}
 		zoneNamesSeen[name] = true
-		if name == c.Default.Name || name == settings.JA4LimitZoneName ||
-			name == settings.IPLimitZoneName || name == settings.IPJA4LimitZoneName ||
-			name == settings.ReuseZoneName || name == settings.ReuseZoneName+"_captcha" ||
-			name == settings.ReuseZoneName+"_pass" {
+		if name == c.Default.Name || settings.RateZoneNameTaken(name) {
 			return fmt.Errorf("zone name %q is reserved", name)
 		}
 		// validation: alnum + "_" only.
@@ -5359,8 +5358,8 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			return fmt.Errorf("zone %s: requests_per_min must be in 1-100000 (got %q)", name, r.FormValue(prefix+"rpm"))
 		}
 		burst, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "burst")))
-		if err != nil || burst < 0 || burst > 100000 {
-			return fmt.Errorf("zone %s: burst must be in 0-100000 (got %q)", name, r.FormValue(prefix+"burst"))
+		if err != nil || burst < 1 || burst > 100000 {
+			return fmt.Errorf("zone %s: burst must be in 1-100000 (got %q)", name, r.FormValue(prefix+"burst"))
 		}
 		chmode := strings.TrimSpace(r.FormValue(prefix + "chmode"))
 		if chmode != "" && !settings.IsValidRateChallengeMode(chmode) {

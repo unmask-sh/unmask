@@ -4524,6 +4524,23 @@ func AxisSeedRPM(kind string) int {
 	return 100
 }
 
+// RateZoneNameTaken reports whether name is one of the zones unmask renders by
+// itself: nginx refuses a second zone of the name ("is already bound to key").
+// The default zone's own name is a setting (RateLimitConfig.Default.Name).
+func RateZoneNameTaken(name string) bool {
+	switch name {
+	case JA4LimitZoneName, IPLimitZoneName, IPJA4LimitZoneName,
+		ReuseZoneName, ReuseZoneName + "_captcha", ReuseZoneName + "_pass",
+		NamedRescueZoneName:
+		return true
+	}
+	return numberedZoneRE.MatchString(name)
+}
+
+// numberedZoneRE: the zones of the throttling country, network and custom
+// rules, one per rule.
+var numberedZoneRE = regexp.MustCompile(`^(?:georate|asnrate|crrate)_[0-9]+$`)
+
 func AxisSeedBurst(kind string) int {
 	if kind == RateLimitKeyJA4 {
 		return 100
@@ -4544,6 +4561,35 @@ type AxisRow struct {
 	RequestsPerMin int
 	Burst          int
 	ChallengeMode  string
+}
+
+// BurstInForce is the burst nginx is given for the row: the stored figure, or
+// where that is 0 (left out of config.yml) the row's default.  nginx takes no
+// burst of 0.
+func (r AxisRow) BurstInForce() int {
+	switch {
+	case r.Burst > 0:
+		return r.Burst
+	case r.Primary:
+		return AxisSeedBurst(RateLimitKeyIP)
+	}
+	return AxisSeedBurst(r.Kind)
+}
+
+// ZoneBurst is the burst nginx is given for a named zone: the zone's own, or
+// where that is 0 (left out of config.yml) the one of the default card's
+// primary row.  The page shows this figure and takes none of 0: the row said
+// "0" while nginx let fifty requests through at once.
+func (rl RateLimitConfig) ZoneBurst(z RateZone) int {
+	if z.Burst > 0 {
+		return z.Burst
+	}
+	for _, row := range rl.DefaultAxisRows() {
+		if row.Primary {
+			return row.BurstInForce()
+		}
+	}
+	return AxisSeedBurst(RateLimitKeyIP)
 }
 
 // DefaultAxisRows resolves the three axis rows in display order (IP, JA4,

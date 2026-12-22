@@ -2324,18 +2324,15 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// (the save path keeps them in sync), but a hand-edited config where a
 	// per-axis struct overrides the Key axis resolves through the row.
 	defaultRPM := s.RateLimit.Default.RequestsPerMin
-	defaultBurst := s.RateLimit.Default.Burst
+	defaultBurst := 0
 	for _, row := range s.RateLimit.DefaultAxisRows() {
 		if row.Primary {
 			defaultRPM = row.RequestsPerMin
-			defaultBurst = row.Burst
+			defaultBurst = row.BurstInForce()
 		}
 	}
 	if defaultRPM <= 0 {
 		defaultRPM = 100
-	}
-	if defaultBurst <= 0 {
-		defaultBurst = 50
 	}
 	d.RateZones = append(d.RateZones, RateZoneRender{
 		Name:           defaultName,
@@ -2423,10 +2420,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		if rpm <= 0 {
 			rpm = defaultRPM
 		}
-		burst := z.Burst
-		if burst <= 0 {
-			burst = defaultBurst
-		}
+		burst := s.RateLimit.ZoneBurst(z)
 		// PathPatterns wiring: instead of a dedicated nginx location (which
 		// would shadow protect.inc and strip the challenge / honeypot / ban /
 		// geo protections for that path), the zone is applied with a
@@ -2519,10 +2513,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// A burst left at 0 takes the axis's seed, as the rate does and as
 		// the primary row and the named zones take theirs: nginx refuses
 		// `burst=0` ("invalid burst value"), and this row rendered it.
-		burst := row.Burst
-		if burst <= 0 {
-			burst = settings.AxisSeedBurst(row.Kind)
-		}
+		burst := row.BurstInForce()
 		d.RateZones = append(d.RateZones, RateZoneRender{
 			Name:           name,
 			RequestsPerMin: rpm,

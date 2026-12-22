@@ -4054,7 +4054,7 @@ function secToHuman(s){
         <tr class="axis-row{{ if not .On }} axis-off{{ end }}" data-axis="{{ .Field }}">
           <td class="ax-name"><label><input type="checkbox" class="ax-on" name="axis_{{ .Field }}_on" value="1" {{ if .On }}checked{{ end }}> {{ .Label }}</label></td>
           <td style="text-align:right"><input type="number" name="axis_{{ .Field }}_rpm" aria-label="{{ .Label }}: {{ t $.Lang "settings.rate_limit.requests_per_min" }}" min="1" max="100000" step="1" placeholder="{{ axisSeedRPM .Kind }}" value="{{ if gt .RequestsPerMin 0 }}{{ .RequestsPerMin }}{{ end }}" style="width:6rem"></td>
-          <td style="text-align:right"><input type="number" name="axis_{{ .Field }}_burst" aria-label="{{ .Label }}: {{ t $.Lang "settings.rate_limit.burst" }}" min="0" max="100000" step="1" placeholder="{{ axisSeedBurst .Kind }}" value="{{ if or (gt .Burst 0) .Primary }}{{ .Burst }}{{ end }}" style="width:6rem"></td>
+          <td style="text-align:right"><input type="number" name="axis_{{ .Field }}_burst" aria-label="{{ .Label }}: {{ t $.Lang "settings.rate_limit.burst" }}" min="1" max="100000" step="1" placeholder="{{ axisSeedBurst .Kind }}" value="{{ if or (gt .Burst 0) .Primary }}{{ .BurstInForce }}{{ end }}" style="width:6rem"></td>
           <td>
             {{/* Always a concrete mode: with only three rows, "follow row X"
                  indirection costs more than it saves (an empty stored value
@@ -4309,7 +4309,7 @@ function secToHuman(s){
             </select>
           </td>
           <td class="z-num"><span class="z-view z-mono zv-rpm">{{ $z.RequestsPerMin }}</span><input class="z-in" type="number" name="zone_{{ $i }}_rpm" min="1" max="100000" value="{{ $z.RequestsPerMin }}" style="width:2.2rem;text-align:right;font-size:.8rem"></td>
-          <td class="z-num"><span class="z-view z-mono zv-burst">{{ $z.Burst }}</span><input class="z-in" type="number" name="zone_{{ $i }}_burst" min="0" max="100000" value="{{ $z.Burst }}" style="width:2.2rem;text-align:right;font-size:.8rem"></td>
+          <td class="z-num"><span class="z-view z-mono zv-burst">{{ $.RateLimit.ZoneBurst $z }}</span><input class="z-in" type="number" name="zone_{{ $i }}_burst" min="1" max="100000" value="{{ $.RateLimit.ZoneBurst $z }}" style="width:2.2rem;text-align:right;font-size:.8rem"></td>
           <td><span class="z-view z-mono zv-mode{{ if eq $z.ChallengeMode "" }} zv-muted{{ end }}">{{ if $z.ChallengeMode }}{{ $z.ChallengeMode }}{{ else }}{{ $inheritLabel }}{{ end }}</span>
             <select class="z-in" name="zone_{{ $i }}_chmode" style="font-family:ui-monospace,Menlo,monospace;font-size:.8rem">
               <option value="" {{ if eq $z.ChallengeMode "" }}selected{{ end }} class="opt-inherit">{{ $inheritLabel }}</option>
@@ -4362,7 +4362,7 @@ function secToHuman(s){
             </select>
           </td>
           <td class="z-num"><span class="z-view z-mono zv-rpm"></span><input class="z-in" type="number" name="zone_X_rpm" min="1" max="100000" value="30" style="width:2.2rem;text-align:right;font-size:.8rem"></td>
-          <td class="z-num"><span class="z-view z-mono zv-burst"></span><input class="z-in" type="number" name="zone_X_burst" min="0" max="100000" value="10" style="width:2.2rem;text-align:right;font-size:.8rem"></td>
+          <td class="z-num"><span class="z-view z-mono zv-burst"></span><input class="z-in" type="number" name="zone_X_burst" min="1" max="100000" value="10" style="width:2.2rem;text-align:right;font-size:.8rem"></td>
           <td><span class="z-view z-mono zv-mode zv-muted"></span>
             <select class="z-in" name="zone_X_chmode" style="font-family:ui-monospace,Menlo,monospace;font-size:.8rem">
               <option value="" selected class="opt-inherit">{{ $inheritLabel }}</option>
