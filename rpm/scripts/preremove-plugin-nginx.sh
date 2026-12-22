@@ -71,32 +71,71 @@ command -v nginx >/dev/null 2>&1 || PATH=$PATH:/usr/local/sbin:/usr/local/bin
 # What a test overrides: `nginx -V`, and the configuration as nginx reads it
 # (every included file; nothing when the configuration does not load).
 _nl_nginx_v() { nginx -V 2>&1; }
-_nl_nginx_dump() { nginx -T 2>/dev/null; }
+_nl_nginx_dump() { nginx_test -T 2>/dev/null; }
 
-# nginx_conf_path: the main configuration file of the nginx on PATH, as that
-# nginx was built: --conf-path, or conf/nginx.conf under --prefix, or under
-# nginx's own default prefix.  The distributions' path when there is no nginx
-# to ask, or none that answers like one.
-nginx_conf_path() {
-    command -v nginx >/dev/null 2>&1 || { echo "$PACKAGED_NGINX_CONF"; return 0; }
-    _nl_v=$(_nl_nginx_v)
+# nginx_built: where the nginx on PATH looks for its files, as it was built:
+# _nl_conf, the main configuration file (--conf-path, or conf/nginx.conf), and
+# _nl_pid, the pid file (--pid-path, or logs/nginx.pid), each under _nl_prefix
+# (--prefix, or nginx's own default) unless it is absolute.  The distributions'
+# nginx.conf, and no pid file, when there is no nginx to ask, or none that
+# answers like one.  Asks once, and reads the answer without another process:
+# the placer runs before every start of nginx.
+nginx_built() {
+    _nl_prefix=/usr/local/nginx _nl_conf=conf/nginx.conf _nl_pid=logs/nginx.pid
+    _nl_v=""
+    if command -v nginx >/dev/null 2>&1; then _nl_v=$(_nl_nginx_v); fi
     case "$_nl_v" in
         *"configure arguments:"*) ;;
-        *) echo "$PACKAGED_NGINX_CONF"; return 0 ;;
+        *) _nl_conf=$PACKAGED_NGINX_CONF _nl_pid=""; return 0 ;;
     esac
-    _nl_args=$(printf '%s\n' "$_nl_v" | tr ' ' '\n')
-    _nl_conf=$(printf '%s\n' "$_nl_args" | sed -n 's|^--conf-path=||p' | head -1)
-    _nl_prefix=$(printf '%s\n' "$_nl_args" | sed -n 's|^--prefix=||p' | head -1)
-    [ -n "$_nl_prefix" ] || _nl_prefix=/usr/local/nginx
-    case "$_nl_conf" in
-        /*) echo "$_nl_conf" ;;
-        "") echo "$_nl_prefix/conf/nginx.conf" ;;
-        *)  echo "$_nl_prefix/$_nl_conf" ;;
-    esac
+    for _nl_arg in $_nl_v; do
+        case "$_nl_arg" in
+            --prefix=?*)    _nl_prefix=${_nl_arg#*=} ;;
+            --conf-path=?*) _nl_conf=${_nl_arg#*=} ;;
+            --pid-path=?*)  _nl_pid=${_nl_arg#*=} ;;
+        esac
+    done
+    case "$_nl_conf" in /*) ;; *) _nl_conf=$_nl_prefix/$_nl_conf ;; esac
+    case "$_nl_pid" in /*) ;; *) _nl_pid=$_nl_prefix/$_nl_pid ;; esac
 }
+
+# nginx_conf_path: that nginx's main configuration file.
+nginx_conf_path() { nginx_built; echo "$_nl_conf"; }
 
 # nginx_is_packaged: 0 when that file is the one the distributions use.
 nginx_is_packaged() { [ "$(nginx_conf_path)" = "$PACKAGED_NGINX_CONF" ]; }
+
+# nginx_pid_path: the file that nginx keeps its process id in: the one its main
+# configuration file names, or the one it was built with.
+nginx_pid_path() {
+    nginx_built
+    _nl_named=$(sed -n -e 's/#.*//' \
+        -e "s/^\(.*[;{}]\)\{0,1\}[[:space:]]*pid[[:space:]][[:space:]]*[\"']\{0,1\}\([^\"';[:space:]]*\).*/\2/p" \
+        "$_nl_conf" 2>/dev/null | head -1)
+    case "$_nl_named" in
+        "") echo "$_nl_pid" ;;
+        /*) echo "$_nl_named" ;;
+        *)  echo "$_nl_prefix/$_nl_named" ;;
+    esac
+}
+
+# nginx_test <-t|-T>: run nginx with that, and leave no pid file where there
+# was none.  nginx opens its pid file for a test as well, and where there is
+# none -- it is stopped, or has never run -- it makes one, empty.  On a host
+# with SELinux that file has the type of what a package's script makes in
+# /run.  The nginx service may not open it, and the next start of nginx fails
+# on its own pid file (13: Permission denied) until somebody removes it.
+nginx_test() {
+    _nl_made=$(nginx_pid_path)
+    if [ -e "$_nl_made" ] || [ -L "$_nl_made" ]; then _nl_made=""; fi
+    nginx "$@"
+    _nl_rc=$?
+    # One with something in it is that of an nginx started meanwhile.
+    if [ -n "$_nl_made" ] && [ -f "$_nl_made" ] && [ ! -L "$_nl_made" ] && [ ! -s "$_nl_made" ]; then
+        rm -f "$_nl_made" 2>/dev/null
+    fi
+    return "$_nl_rc"
+}
 
 # nginx_missing: what this nginx was built without, of what unmask's
 # configuration needs from it besides the module -- "realip", or nothing.
@@ -466,7 +505,7 @@ nginx_t_report() {
     # Alpine keeps nginx's pid file in /run/nginx, a directory its service
     # makes when it starts; without it nginx -t fails on a valid configuration.
     [ -d /run/nginx ] || mkdir -p /run/nginx 2>/dev/null || true
-    if _nt_out=$(nginx -t 2>&1); then
+    if _nt_out=$(nginx_test -t 2>&1); then
         echo "$1: 'nginx -t' passes."
         return 0
     fi
@@ -519,7 +558,7 @@ unwire_module remove
 MODULE_GONE=1
 if [ -n "$UNWIRE_FOREIGN" ]; then
     MODULE_GONE=0
-    if command -v nginx >/dev/null 2>&1 && ! FOREIGN_T=$(nginx -t 2>&1); then
+    if command -v nginx >/dev/null 2>&1 && ! FOREIGN_T=$(nginx_test -t 2>&1); then
         case "$FOREIGN_T" in
             *"dlopen()"*ngx_http_unmask_module*) MODULE_GONE=1 ;;
         esac

@@ -82,7 +82,8 @@ case "${1:-}" in
         realip=" --with-http_realip_module"; [ -f "$ROOT/no-realip" ] && realip=""
         echo "configure arguments: --user=www --group=www --prefix=$PREFIX --with-http_ssl_module$realip$compat" >&2
         exit 0 ;;
-    -T) cat "$PREFIX/conf/nginx.conf"
+    -T) mkdir -p "$PREFIX/logs"; : >> "$PREFIX/logs/nginx.pid"      # as nginx does, for -t as well
+        cat "$PREFIX/conf/nginx.conf"
         for f in "$ROOT"/site/*.conf; do [ -f "$f" ] && { echo "# configuration file $f:"; cat "$f"; }; done
         # A long configuration: what reads it must read all of it.
         [ -f "$ROOT/long-dump" ] && { i=0; while [ $i -lt 4000 ]; do echo "    # a line of some site, number $i, long enough to fill a pipe before its reader is done"; i=$((i+1)); done; }
@@ -105,6 +106,7 @@ if [ -n "$asked" ]; then
     echo "nginx: configuration file $conf test is successful" >&2
     exit 0
 fi
+mkdir -p "$PREFIX/logs"; : >> "$PREFIX/logs/nginx.pid"
 # The configuration itself.  An error of the operator's own ($ROOT/broken)
 # comes first: it is in no file of unmask's.
 [ ! -f "$ROOT/broken" ] || fail "unknown directive \"bogus\" in $ROOT/site/shop.conf:1"
@@ -220,7 +222,7 @@ check "1 its loader is in unmask's own directory" "load_module \"$OWN/modules/$S
 check "1 http.inc is linked into unmask's own http directory" "$T/var/lib/unmask/nginx/http.inc" "$(readlink "$OWN/conf.d/00-unmask.conf" 2>/dev/null)"
 check "1 the note of where things went names both" "so $OWN/modules/$SO|conf $OWN/modules-enabled/50-mod-unmask.conf|" "$(tr '\n' '|' < "$T/var/lib/unmask/plugin/.wired")"
 check "1 nginx.conf is as it was" same "$(conf_same "$T/nginx.conf.orig")"
-check "1 nothing was added under the prefix" "conf/nginx.conf" "$(under_prefix)"
+check "1 nothing was added under the prefix, by nginx's own tests either" "conf/nginx.conf" "$(under_prefix)"
 check "1 the stream block's include directory got no loader" absent "$([ -e "$T/site/tcp/50-mod-unmask.conf" ] && echo present || echo absent)"
 check "1 no /etc/nginx was made" absent "$([ -e "$T/etc/nginx" ] && echo present || echo absent)"
 check "1 the module include is named, and where" yes "$(out_has "include $OWN/modules-enabled/*.conf;     <- as the first line of the file")"

@@ -79,12 +79,14 @@ new_root() {
     # line in nginx.conf itself.
     if [ -n "$MODDIR" ]; then WIRES=conf; else WIRES=line; fi
     mkdir -p "$T/stub" "$T/tools" "$T/pkg" "$N/conf.d" "$HTTPD" "$MP" "$RD" \
-             "$T/etc/unmask/forward-auth" "$T/usr/sbin" "$T/usr/share/unmask"
+             "$T/etc/unmask/forward-auth" "$T/usr/sbin" "$T/usr/share/unmask" "$T/run"
+    PIDF=$T/run/nginx.pid
     [ -n "$MODDIR" ] && mkdir -p "$MODDIR"
     : > "$T/calls.log"
     printf 'server:\n  port: 9477\n' > "$T/etc/unmask/config.yml"
     {
         echo "user nginx;"
+        echo "pid $PIDF;"
         case "$LAYOUT" in
             alpine) echo "include $MODDIR/*.conf;"; echo "include $N/conf.d/*.conf;" ;;
             custom) echo "include $N/dyn-a/*.conf;"; echo "include $N/dyn-b/*.conf;" ;;
@@ -116,6 +118,9 @@ echo "nginx $*" 2>/dev/null >> "$ROOT/calls.log"
 conf=$ROOT/etc/nginx/nginx.conf
 ver=$(cat "$ROOT/nginx-version")
 says=$ver; [ ! -e "$ROOT/names-no-version" ] || says=""
+# What nginx does with its pid file for -t and -T: it opens it, and makes the
+# one that is not there.
+pid_file() { : >> "$ROOT/run/nginx.pid"; }
 case "${1:-}" in
     -v) echo "nginx version: nginx/$says" >&2; exit 0 ;;
     -V) echo "nginx version: nginx/$says" >&2
@@ -126,6 +131,7 @@ case "${1:-}" in
         echo "configure arguments: --prefix=$ROOT/etc/nginx --conf-path=$ROOT/etc/nginx/nginx.conf --modules-path=$ROOT/usr/lib64/nginx/modules --with-compat --with-http_realip_module" >&2
         exit 0 ;;
     -t) ;;
+    -T) pid_file; exit 0 ;;
     *)  exit 0 ;;
 esac
 # nginx -t, for what matters here.  Read nginx.conf and what it includes in
@@ -201,6 +207,7 @@ for w in $need_var; do
     [ "$loaded" = 1 ] && break
     case "$vars" in *" $w "*) ;; *) die "unknown \"$w\" variable" ;; esac
 done
+pid_file
 echo "nginx: the configuration file $conf syntax is ok" >&2
 echo "nginx: configuration file $conf test is successful" >&2
 exit 0
@@ -1164,6 +1171,37 @@ check "without the plugin: no link to http.inc, nginx loads, and the plugin is n
 echo "# the operator's own" > "$HTTPD/00-unmask.conf"
 update web
 check "without the plugin: a file of that name stays" "# the operator's own" "$(cat "$HTTPD/00-unmask.conf" 2>/dev/null)"
+rm -rf "$T"
+
+# --- nginx's pid file ------------------------------------------------------------
+# nginx opens it for a test too, and makes the one that is not there.  With
+# nginx stopped, a script that asked `nginx -t` left an empty one, and where
+# SELinux is on nginx could not start on it.
+packages() { # <word for the checks>: both packages in, updated and out, and the pid file after each
+    _w=$1; _want=$2; _got=""
+    _pf() { _got="$_got $([ -e "$PIDF" ] && echo "[$(cat "$PIDF")]" || echo none)"; }
+    plugin_install; _pf
+    web_install; site_with_includes; _pf
+    run postinstall-plugin-nginx-fat.sh 2; _pf
+    run postinstall-web-nginx.sh 2; _pf
+    run place-module.sh; _pf
+    plugin_prerm 0; _pf
+    site_without_includes; web_postrm 0; _pf
+    check "$_w" "$_want" "${_got# }"
+}
+new_root rhel
+packages "nginx is stopped: no script of the packages leaves a pid file" "none none none none none none none"
+rm -rf "$T"
+# The operator's own load_module: the removal asks nginx what it makes of it.
+new_root rhel
+echo "load_module $MP/$SO;" > "$MODDIR/90-mine.conf"
+install_all
+plugin_prerm 0
+check "... nor does the removal that names a load_module of the operator's" none "$([ -e "$PIDF" ] && echo there || echo none)"
+rm -rf "$T"
+new_root rhel
+echo 4711 > "$PIDF"
+packages "nginx is running: its pid file stays as it is" "[4711] [4711] [4711] [4711] [4711] [4711] [4711]"
 rm -rf "$T"
 
 # --- the single-nginx variant: no placer on disk, the same preremove -----------

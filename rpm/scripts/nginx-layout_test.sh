@@ -209,6 +209,49 @@ check "nginx_missing: an nginx that answers nothing is not judged" "" "$(nginx_m
 v 'sh: nginx: Permission denied'
 check "nginx_missing: nor one that cannot be asked" "" "$(nginx_missing)"
 
+# ---- nginx_pid_path: where this nginx keeps its process id ----
+mkdir -p "$T/pf"
+pid_conf() { printf "$1" > "$T/pf/nginx.conf"; }
+v "configure arguments: --prefix=$T/pf --conf-path=$T/pf/nginx.conf --pid-path=/run/built.pid --with-compat"
+pid_conf 'user nginx;\npid        /run/nginx.pid;\nevents { }\n'
+check "nginx_pid_path: the one nginx.conf names, whatever it was built with" /run/nginx.pid "$(nginx_pid_path)"
+pid_conf '#pid /run/old.pid;\nuser nginx; pid "/run/www/nginx.pid" ; # pid /run/new.pid;\n'
+check "nginx_pid_path: quoted, on a line with another, and comments that name one" /run/www/nginx.pid "$(nginx_pid_path)"
+pid_conf 'pid run/nginx.pid;\n'
+check "nginx_pid_path: a relative one is under the prefix" "$T/pf/run/nginx.pid" "$(nginx_pid_path)"
+pid_conf 'user nginx;\nevents { }\n'
+check "nginx_pid_path: nginx.conf names none: --pid-path" /run/built.pid "$(nginx_pid_path)"
+v "configure arguments: --prefix=$T/pf --conf-path=$T/pf/nginx.conf --with-compat"
+check "nginx_pid_path: nor was it built with one: nginx's own default" "$T/pf/logs/nginx.pid" "$(nginx_pid_path)"
+# Each test of nginx's comes with this question, and the placer tests before
+# every start of nginx.
+check "nginx_pid_path: asks nginx how it was built once" 1 "$( : > "$T/pf/asked"; _nl_nginx_v() { echo asked >> "$T/pf/asked"; printf '%s\n' "configure arguments: --prefix=$T/pf"; }; nginx_pid_path >/dev/null; grep -c asked "$T/pf/asked")"
+
+# ---- nginx_test: nginx -t and -T, and no pid file left behind ----
+# The stand-in does with its pid file what nginx does for a test: it opens it,
+# and makes the one that is not there.
+PIDF=$T/pf/nginx.pid
+pid_conf "pid $PIDF;\\nevents { }\\n"
+nginx() { echo "nginx $*"; echo "in its own words" >&2; : >> "$PIDF"; [ -z "$STARTS" ] || echo "$STARTS" > "$PIDF"; return "$NGX_RC"; }
+STARTS=""; NGX_RC=0
+pid_file() { if [ -L "$PIDF" ]; then echo link; elif [ -s "$PIDF" ]; then cat "$PIDF"; elif [ -e "$PIDF" ]; then echo empty; else echo none; fi; }
+said=$(nginx_test -t 2>&1); rc=$?
+check "nginx_test: nginx has no pid file, and has none afterwards" none "$(pid_file)"
+check "nginx_test: its answer is nginx's" "0 nginx -t in its own words" "$rc $(echo $said)"
+NGX_RC=1
+said=$(nginx_test -T 2>/dev/null); rc=$?
+check "nginx_test: when it fails too" "none 1 nginx -T" "$(pid_file) $rc $said"
+NGX_RC=0
+echo 4711 > "$PIDF"; nginx_test -t >/dev/null 2>&1
+check "nginx_test: a running nginx's pid file stays" 4711 "$(pid_file)"
+: > "$PIDF"; nginx_test -t >/dev/null 2>&1
+check "nginx_test: an empty one that was there before stays" empty "$(pid_file)"
+rm -f "$PIDF"; ln -s "$T/pf/elsewhere" "$PIDF"; nginx_test -t >/dev/null 2>&1
+check "nginx_test: a link in its place stays" link "$(pid_file)"
+rm -f "$PIDF"; STARTS=4712; nginx_test -t >/dev/null 2>&1
+check "nginx_test: the pid file of an nginx started meanwhile stays" 4712 "$(pid_file)"
+nginx() { :; }
+
 # service_restart_cmd: the command a line that asks for a restart names, by
 # the host's init system.  Those lines named systemctl on every host: Alpine
 # and CentOS 6 have none.  PATH holds only the stand-ins, so what the host
