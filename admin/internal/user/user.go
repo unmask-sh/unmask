@@ -105,6 +105,13 @@ type User struct {
 	UILang string
 }
 
+// HasResetLink reports whether the account holds a link that sets its
+// password and is still good at now (ConsumeResetToken takes it).
+func (u *User) HasResetLink(now time.Time) bool {
+	return u.ResetToken.Valid && u.ResetToken.String != "" &&
+		u.ResetTokenExpiresAt.Valid && u.ResetTokenExpiresAt.Int64 >= now.Unix()
+}
+
 // ErrNotFound: user not found.  Also used for "auth failed" so that the
 // caller can treat "username doesn't exist" vs "wrong password"
 // identically to avoid a timing leak.
@@ -165,6 +172,26 @@ func endSessionsColumns(values map[string]any) (map[string]any, error) {
 	values["session_stamp"] = stamp
 	values["session_gen"] = gorm.Expr("session_gen + 1")
 	return values, nil
+}
+
+// endResetLink adds to values, an update of one account's row, what ends the
+// link the account was last mailed to set its password with (reset_token): a
+// reset's, good for an hour, or an administrator's invitation, for three
+// days.  Until it is used the link is worth the account, so it ends with
+// what it was sent for: when the password is set in any other way, when the
+// address it was mailed to is no longer the account's, when the account is
+// suspended, and when it is kept from changing its own password.  Signing
+// out does not end it: nothing about the account has changed, and its owner
+// may be waiting for that mail.
+func endResetLink(values map[string]any) map[string]any {
+	values["reset_token"], values["reset_token_expires_at"] = nil, nil
+	return values
+}
+
+// otherAddress reports whether two e-mail addresses are different ones;
+// capitals and spaces around them are not a difference.
+func otherAddress(a, b string) bool {
+	return !strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 // argon2id parameters (= OWASP 2024 baseline).  Memory is the dominant cost
@@ -492,7 +519,8 @@ func (r *Repository) List(ctx context.Context) ([]*User, error) {
 // account's sessions in the same statement (a new session stamp), so every
 // session the account holds -- on every device, however long its cookie had
 // left -- ends with the old password; the one that made the change gets a
-// fresh cookie from its handler.  Done here rather than at the callers so no
+// fresh cookie from its handler.  A link mailed to set the password ends
+// with it too (endResetLink).  Done here rather than at the callers so no
 // path that sets a password (profile page, users page, reset link, CLI) can
 // forget to.
 func (r *Repository) SetPassword(ctx context.Context, userID int64, plainPassword string) error {
@@ -500,7 +528,7 @@ func (r *Repository) SetPassword(ctx context.Context, userID int64, plainPasswor
 	if err != nil {
 		return err
 	}
-	values, err := endSessionsColumns(map[string]any{"password_hash": hash})
+	values, err := endSessionsColumns(endResetLink(map[string]any{"password_hash": hash}))
 	if err != nil {
 		return err
 	}
@@ -671,8 +699,9 @@ func (r *Repository) SetDisabled(ctx context.Context, userID int64, disabled boo
 				// already turns a suspended account away on its next request, and
 				// this keeps the cookies it held from coming back to life when the
 				// account is re-enabled -- re-enabling means signing in again.
+				// A link mailed to set its password ends as well.
 				var err error
-				if values, err = endSessionsColumns(map[string]any{"disabled": 1}); err != nil {
+				if values, err = endSessionsColumns(endResetLink(map[string]any{"disabled": 1})); err != nil {
 					return err
 				}
 			}
@@ -726,13 +755,14 @@ func scanUser(r interface {
 // own password (locked = true), or lets it again.  The flag is read where
 // the account would change it -- the profile page and the forgot-password
 // flow -- not here; SetPassword stays open to the users page and the CLI.
+// Locking ends a link the account was mailed before (endResetLink); one an
+// administrator sends to the locked account works.
 func (r *Repository) SetPasswordLocked(ctx context.Context, userID int64, locked bool) error {
-	v := 0
+	values := map[string]any{"password_locked": 0}
 	if locked {
-		v = 1
+		values = endResetLink(map[string]any{"password_locked": 1})
 	}
-	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).
-		Update("password_locked", v)
+	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).Updates(values)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -761,21 +791,23 @@ func profileColumns(email string, alertOptOut bool) map[string]any {
 }
 
 // SetProfile: superadmin updates a user's email + alert_opt_out.  Also
-// invoked when a user updates their own profile page.
+// invoked when a user updates their own profile page.  Another address ends
+// a link mailed to the one before (endResetLink).
+//
+// The account is read first, for that and to say when there is none: the
+// number of rows the UPDATE reports does not.  MariaDB counts the rows it
+// changed, SQLite those it matched, so on MariaDB a profile saved as it was
+// is no row at all.
 func (r *Repository) SetProfile(ctx context.Context, userID int64, email string, alertOptOut bool) error {
-	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).
-		Updates(profileColumns(email, alertOptOut))
-	if res.Error != nil {
-		return takenErr(res.Error)
+	cur, err := r.GetByID(ctx, userID)
+	if err != nil {
+		return err
 	}
-	if res.RowsAffected == 0 {
-		// Also a profile saved as it was: MariaDB counts the rows an UPDATE
-		// changed, SQLite those it matched.
-		if _, err := r.GetByID(ctx, userID); err != nil {
-			return err
-		}
+	values := profileColumns(email, alertOptOut)
+	if otherAddress(cur.Email.String, email) {
+		values = endResetLink(values)
 	}
-	return nil
+	return takenErr(r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).Updates(values).Error)
 }
 
 // AccountEdit is one save of the users page's edit form: every field it
@@ -793,7 +825,8 @@ type AccountEdit struct {
 // those fields held before (never a password).  All of it or nothing: the
 // form has one button, and a role stored beside an address that was refused
 // would leave an account changed by a save the page says has failed.  A new
-// password ends the account's sessions, as SetPassword does.
+// password ends the account's sessions, as SetPassword does, and a new
+// password, another address or the lock ends a link mailed before.
 // ErrLastSuperadmin when the role would leave nobody to administer the
 // install, ErrEmailTaken for another account's address.
 func (r *Repository) Update(ctx context.Context, userID int64, e AccountEdit) (was AccountEdit, err error) {
@@ -828,6 +861,11 @@ func (r *Repository) Update(ctx context.Context, userID int64, e AccountEdit) (w
 			was = AccountEdit{Role: row.Role, AlertOptOut: row.AlertOptOut != 0, PasswordLocked: row.PasswordLocked != 0}
 			if row.Email != nil {
 				was.Email = *row.Email
+			}
+			// The lock only when this save sets it: an administrator can send
+			// a link to an account that is locked already.
+			if e.NewPassword != "" || otherAddress(was.Email, e.Email) || (e.PasswordLocked && !was.PasswordLocked) {
+				values = endResetLink(values)
 			}
 			return takenErr(tx.Model(&db.User{}).Where("id = ?", userID).Updates(values).Error)
 		})
@@ -894,7 +932,7 @@ func (r *Repository) ConsumeResetToken(ctx context.Context, token string) (*User
 	if err != nil {
 		return nil, err
 	}
-	if !u.ResetTokenExpiresAt.Valid || u.ResetTokenExpiresAt.Int64 < time.Now().Unix() {
+	if !u.HasResetLink(time.Now()) {
 		// Expired.  Wipe the token and fail.
 		_ = clearResetToken(ctx, r, u.ID)
 		return nil, ErrNotFound

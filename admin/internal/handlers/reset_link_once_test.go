@@ -155,6 +155,107 @@ func TestForgotPasswordLeavesARecentLinkAlone(t *testing.T) {
 	}
 }
 
+// A link that was ended, or used, is no reason to send none: inside the
+// window the page would say that the link already mailed stays valid.
+func TestForgotPasswordReplacesAnEndedLink(t *testing.T) {
+	h, stub := newInviteTestHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
+	ctx := context.Background()
+	u, err := h.UserRepo.CreateWithProfile(ctx, "erin", "test-password-erin", "admin", "erin@example.com", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailed := func(addr string) string {
+		t.Helper()
+		forgotFrom(t, h, addr, "erin")
+		m := resetPathRE.FindStringSubmatch(stub.waitMessage(t))
+		if m == nil {
+			t.Fatal("the mail carries no reset path")
+		}
+		return m[1]
+	}
+	first := mailed("198.51.100.1:1000")
+	if err := h.UserRepo.SetPassword(ctx, u.ID, "test-password-set-by-hand"); err != nil {
+		t.Fatal(err)
+	}
+	second := mailed("198.51.100.2:1000") // the first ended with the password
+	if second == first {
+		t.Fatal("the same link again")
+	}
+	if _, err := h.UserRepo.ConsumeResetToken(ctx, second); err != nil {
+		t.Fatalf("the second link: %v", err)
+	}
+	mailed("198.51.100.3:1000") // the second was used
+}
+
+// A link mailed to set a password is good while the account is what it was
+// when the mail went out.  An invitation sent to a mistyped address must not
+// open the account once the address is corrected, nor a link in a mailbox
+// somebody else reads once its owner has set another password.
+func TestAMailedLinkEndsWithWhatItWasSentFor(t *testing.T) {
+	h, stub := newInviteTestHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
+	ctx := context.Background()
+	if _, err := h.UserRepo.Create(ctx, "root", "test-password-root", user.RoleSuperadmin); err != nil {
+		t.Fatal(err)
+	}
+	// An administrator's change on the users page, and the account's own on
+	// its profile page: each says why it was refused, "" when it was not.
+	admin := func(form url.Values) func(u *user.User) string {
+		return func(u *user.User) string {
+			form.Set("id", strconv.FormatInt(u.ID, 10))
+			return saveMessage(postUsersSave(t, h, form))
+		}
+	}
+	own := func(form url.Values) func(u *user.User) string {
+		return func(u *user.User) string { return saveMessage(postOwnProfile(h, u, form)) }
+	}
+	for i, c := range []struct {
+		name   string
+		change func(u *user.User) string
+		ends   bool
+	}{
+		{"an administrator set the password", admin(url.Values{"op": {"reset_password"}, "password": {"set-by-the-admin-1"}}), true},
+		{"an administrator corrected the address", admin(url.Values{"op": {"update"}, "role": {"admin"}, "email": {"right-1@example.com"}}), true},
+		{"the account was suspended and restored", func(u *user.User) string {
+			if msg := admin(url.Values{"op": {"set_disabled"}, "disabled": {"1"}})(u); msg != "" {
+				return msg
+			}
+			return admin(url.Values{"op": {"set_disabled"}, "disabled": {"0"}})(u)
+		}, true},
+		{"its owner changed the password", own(url.Values{"op": {"password"}, "current_password": {"test-password-first"}, "new_password": {"set-by-the-owner-1"}, "confirm_password": {"set-by-the-owner-1"}}), true},
+		{"its owner changed the address", own(url.Values{"op": {"profile"}, "email": {"right-4@example.com"}, "email_current_password": {"test-password-first"}}), true},
+
+		{"its owner turned the alerts off", own(url.Values{"op": {"profile"}, "email": {"mailed-5@example.com"}, "alert_opt_out": {"1"}}), false},
+	} {
+		n := strconv.Itoa(i)
+		u, err := h.UserRepo.CreateWithProfile(ctx, "carol"+n, "test-password-first", "admin", "mailed-"+n+"@example.com", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admin(url.Values{"op": {"send_setup_link"}})(u)
+		m := resetPathRE.FindStringSubmatch(stub.waitMessage(t))
+		if m == nil {
+			t.Fatal("the mail carries no link")
+		}
+		if msg := c.change(u); msg != "" {
+			t.Fatalf("%s: refused: %s", c.name, msg)
+		}
+		form := url.Values{"token": {m[1]}, "password": {"chosen-by-the-holder-1"}, "password2": {"chosen-by-the-holder-1"}}
+		req := httptest.NewRequest(http.MethodPost, "/unmask/admin/reset-password", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr := httptest.NewRecorder()
+		h.AdminResetPasswordPost(rr, req)
+		want := "/unmask/admin/login?reset=1"
+		if c.ends {
+			want = "/unmask/admin/reset-password?token=&err=invalid"
+		}
+		if loc := rr.Header().Get("Location"); loc != want {
+			t.Errorf("%s: the link mailed before answers %q, want %q", c.name, loc, want)
+		}
+	}
+}
+
 // The page says how often a link is sent; the number is the code's.
 func TestForgotPageNamesTheWindow(t *testing.T) {
 	want := strconv.Itoa(int(resetLinkEvery / time.Minute))

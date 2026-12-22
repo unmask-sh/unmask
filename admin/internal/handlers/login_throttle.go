@@ -84,6 +84,9 @@ func resetLinkKey(userID int64) string { return "r|" + strconv.FormatInt(userID,
 // mailbox while doing it.  Now a request inside resetEvery of the last link
 // issues nothing: the link in the owner's mailbox stays the valid one for at
 // least that long, and the account gets one mail in that time whoever asks.
+// A link that was used, or that a change to the account ended, protects
+// nothing any more, and the page does not hold a request back for it
+// (User.HasResetLink).
 func (t *loginThrottle) resetLinkRecentlySent(userID int64, now time.Time) time.Duration {
 	return t.lockedFor(resetLinkKey(userID), now)
 }

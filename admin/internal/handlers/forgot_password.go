@@ -128,8 +128,9 @@ func (h *Handler) AdminForgotPasswordPost(w http.ResponseWriter, r *http.Request
 	// (loginThrottle.resetLinkRecentlySent): the link already in the owner's
 	// mailbox stays the valid one, and no second mail follows it.  The same
 	// answer as every other branch, so the page still tells nobody whether
-	// the name is an account.
-	if d := t.resetLinkRecentlySent(u.ID, now); d > 0 {
+	// the name is an account.  Only while that link is good: used, or ended
+	// by a change to the account, it is no reason to send none.
+	if d := t.resetLinkRecentlySent(u.ID, now); d > 0 && u.HasResetLink(now) {
 		log.Printf("forgot password: user %s was sent a link less than %s ago; that one stays valid and no other is issued for another %s",
 			LogSafe(u.Username), t.resetEvery, d.Round(time.Second))
 		http.Redirect(w, r, base+"/admin/forgot-password?sent=1", http.StatusFound)
