@@ -104,3 +104,75 @@ func TestFunnelAggSite_MatchesScanForDeclaredSite(t *testing.T) {
 		}
 	}
 }
+
+// The rate_limit row is the one row of the funnel read from raw events beside
+// the aggregate.  For a range picked by its dates it covers that range like the
+// rows around it, at its first hour and at its last, in a declared site's
+// funnel and in the install-wide one, before and after the row's own rollup.
+func TestFunnelRateLimitRowFollowsTheChosenRange(t *testing.T) {
+	d := iwTestDB(t)
+	ctx := context.Background()
+	now := time.Now()
+	hoursAgo := func(n int) time.Time { return now.Add(-time.Duration(n) * time.Hour) }
+	ipn := byte(0)
+	limited := func(when time.Time, n int) {
+		t.Helper()
+		for ; n > 0; n-- {
+			ipn++
+			if _, err := d.ExecContext(ctx, `INSERT INTO unmask_event
+				(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
+				VALUES ('a.example','','',0,?,'UA','','ok',0,'serve',0,0,'','','{"rl":1}',?)`,
+				[]byte{10, 0, 0, ipn}, when.UTC().Format("2006-01-02 15:04:05")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	limited(hoursAgo(200), 16)
+	limited(hoursAgo(120), 8)
+	limited(hoursAgo(30), 4)
+	limited(hoursAgo(1), 2)
+	limited(hoursAgo(0), 1)
+
+	prev := DefinedSitesFn
+	DefinedSitesFn = func() map[string]bool { return map[string]bool{"a.example": true} }
+	defer func() { DefinedSitesFn = prev }()
+	if err := AggregateHourly(ctx, d, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer hourlyReady.Store(false)
+
+	check := func(when string) {
+		t.Helper()
+		for _, c := range []struct {
+			name string
+			ctx  context.Context
+			want int
+		}{
+			{"days in the past", WithWindow(ctx, Window{Start: hoursAgo(144).Unix(), End: hoursAgo(96).Unix()}), 8},
+			{"up to the hour before this one", WithWindow(ctx, Window{Start: hoursAgo(48).Unix(), End: hoursAgo(1).Unix()}), 4 + 2},
+			{"the last day, a preset", ctx, 2 + 1},
+		} {
+			for site, declared := range map[string]bool{"a.example": true, "": false} {
+				// What the statistics page passes with a range of dates: the
+				// window on the context, and the hours of an unknown preset.
+				rows, err := Funnel(c.ctx, d, site, nil, RangeHours("custom"), nil, nil, declared)
+				if err != nil {
+					t.Fatal(err)
+				}
+				serves := map[string]int{}
+				for _, r := range rows {
+					serves[r.Verdict] = r.Serve
+				}
+				if serves["rate_limit"] != c.want || serves["TOTAL"] != c.want {
+					t.Errorf("%s, site %q, %s: the rate_limit row counts %d and the TOTAL row %d, want %d in both",
+						when, site, c.name, serves["rate_limit"], serves["TOTAL"], c.want)
+				}
+			}
+		}
+	}
+	check("before the row's rollup")
+	if err := RollupRateLimitFunnel(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	check("after it")
+}

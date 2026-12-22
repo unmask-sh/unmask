@@ -70,10 +70,18 @@ func WithWindow(ctx context.Context, w Window) context.Context {
 	return context.WithValue(ctx, windowCtxKey{}, w)
 }
 
+// WindowFrom returns the window WithWindow attached to ctx, false when there is
+// none (a trailing preset): for the reads of a page that live outside this
+// package.
+func WindowFrom(ctx context.Context) (Window, bool) {
+	w, ok := ctx.Value(windowCtxKey{}).(Window)
+	return w, ok
+}
+
 // windowOr returns the ctx Window if one was attached, else a trailing window of
 // `trailingHours` ending now (the legacy preset behaviour).
 func windowOr(ctx context.Context, trailingHours int) Window {
-	if w, ok := ctx.Value(windowCtxKey{}).(Window); ok {
+	if w, ok := WindowFrom(ctx); ok {
 		return w
 	}
 	return WindowTrailing(time.Now(), trailingHours)
@@ -207,6 +215,15 @@ func (w Window) MinClause(col string) string {
 // (unmask_event.created_at) — used by the raw-scan query paths.
 func (w Window) TimestampClause(col string) string {
 	return fmt.Sprintf("%s >= '%s' AND %s <= '%s'", col, w.tsLo(), col, w.tsHi())
+}
+
+// HourTimestampClause is TimestampClause widened to whole hours, for a raw read
+// whose figures stand beside the hourly rollup's: it covers the hours HourClause
+// keeps, both boundary hours included.
+func (w Window) HourTimestampClause(col string) string {
+	lo := time.Unix(w.Start/3600*3600, 0).UTC().Format("2006-01-02 15:04:05")
+	hi := time.Unix((w.End/3600+1)*3600, 0).UTC().Format("2006-01-02 15:04:05")
+	return fmt.Sprintf("%s >= '%s' AND %s < '%s'", col, lo, col, hi)
 }
 
 func (w Window) tsLo() string { return time.Unix(w.Start, 0).UTC().Format("2006-01-02 15:04:05") }

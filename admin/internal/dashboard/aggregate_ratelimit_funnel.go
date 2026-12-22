@@ -217,15 +217,17 @@ func rateLimitFunnelRowAgg(ctx context.Context, d *db.DB, hours int, botVerdicts
 	}
 
 	// Live tail: the unsettled hours after the cursor, scanned raw (≤ a couple of
-	// hours).  outer = (cursor, now]; inner reaches rlfOverlapSec earlier so an
-	// interaction straddling the settled/tail boundary is still attributed here.
+	// hours).  outer = (cursor, the window's last hour]; inner reaches
+	// rlfOverlapSec earlier so an interaction straddling the settled/tail
+	// boundary is still attributed here.
 	tailFromHour := cursor + 1
 	if tailFromHour < cutoffHour {
 		tailFromHour = cutoffHour
 	}
 	if tailFromHour <= untilHour {
-		outerSince := "date_created >= '" + time.Unix(tailFromHour*3600, 0).UTC().Format("2006-01-02 15:04:05") + "'"
-		innerSince := "date_created >= '" + time.Unix(tailFromHour*3600-rlfOverlapSec, 0).UTC().Format("2006-01-02 15:04:05") + "'"
+		until := " AND date_created < '" + time.Unix((untilHour+1)*3600, 0).UTC().Format("2006-01-02 15:04:05") + "'"
+		outerSince := "date_created >= '" + time.Unix(tailFromHour*3600, 0).UTC().Format("2006-01-02 15:04:05") + "'" + until
+		innerSince := "date_created >= '" + time.Unix(tailFromHour*3600-rlfOverlapSec, 0).UTC().Format("2006-01-02 15:04:05") + "'" + until
 		tail, err := rateLimitFunnelRowRange(ctx, d, "", nil, outerSince, innerSince, botVerdicts)
 		if err != nil {
 			return FunnelRow{}, false, err

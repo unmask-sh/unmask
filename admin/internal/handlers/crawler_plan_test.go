@@ -66,8 +66,8 @@ func TestCrawlerReadsGoThroughTheirIndexes(t *testing.T) {
 	const site = "s03.example.com"
 
 	for name, plan := range map[string]string{
-		"a site's drill-down":     crawlerPlan(t, h, crawlerSiteDetailStmt, since, site),
-		"a site's categories":     crawlerPlan(t, h, crawlerSiteCategoryStmt, since, site),
+		"a site's drill-down":     crawlerPlan(t, h, crawlerSiteDetailStmt, since, nowHour, site),
+		"a site's categories":     crawlerPlan(t, h, crawlerSiteCategoryStmt, since, nowHour, site),
 		"a site's day of the CSV": crawlerPlan(t, h, crawlersCSVDaySiteStmt, since, nowHour, site),
 	} {
 		if !strings.Contains(plan, "idx_crawler_site_site_hour (site=? AND bucket_hour>") {
@@ -88,7 +88,6 @@ func TestCrawlerReadsGoThroughTheirIndexes(t *testing.T) {
 	for name, plan := range map[string]string{
 		"the per-site table's first hour":           crawlerPlan(t, h, crawlerSiteFirstHourStmt),
 		"the per-site table's last hour":            crawlerPlan(t, h, crawlerSiteNewestStmt),
-		"an install-wide row in the window":         crawlerPlan(t, h, crawlerDetailSinceStmt, since),
 		"an install-wide row before the first hour": crawlerPlan(t, h, crawlerDetailBeforeStmt, since, nowHour-2),
 	} {
 		if strings.Contains(plan, "SCAN") {

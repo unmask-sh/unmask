@@ -1749,9 +1749,11 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request, site strin
 	defer cancel()
 	// A custom range overrides the trailing-`hours` window every dashboard query
 	// would otherwise compute from now.  Presets leave ctx unset so the queries
-	// fall back to their `hours` arg and behave exactly as before.
+	// fall back to their `hours` arg and behave exactly as before.  The re-bind
+	// table's read is the events package's, which has a window key of its own.
 	if (rng == "custom" || rng == "all") && customValid {
 		ctx = dashboard.WithWindow(ctx, win)
+		ctx = events.WithHuntWindow(ctx, win.Start, win.End)
 	}
 
 	// Helper to compose a per-query timeout.  Assigns heavy queries (e.g. the

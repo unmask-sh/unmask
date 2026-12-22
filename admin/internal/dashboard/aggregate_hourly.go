@@ -187,16 +187,6 @@ func hourColExpr(d *db.DB, col string) string {
 	return "DATE_FORMAT(" + col + ", '%Y-%m-%d %H')"
 }
 
-// hourAgoTimestamp is SQL for the hour-aligned timestamp n hours before now
-// ('YYYY-MM-DD HH:00:00'), so the funnel's raw distinct-IP queries cover the
-// same window boundary as the aggregate.
-func hourAgoTimestamp(d *db.DB, n int) string {
-	if d.Driver == db.DriverSQLite {
-		return fmt.Sprintf("strftime('%%Y-%%m-%%d %%H:00:00', 'now', '-%d hours')", n)
-	}
-	return fmt.Sprintf("DATE_FORMAT(NOW() - INTERVAL %d HOUR, '%%Y-%%m-%%d %%H:00:00')", n)
-}
-
 // dayAgoExpr is SQL for the 'YYYY-MM-DD HH' bucket n days before now.
 func dayAgoExpr(d *db.DB, n int) string {
 	if d.Driver == db.DriverSQLite {

@@ -1477,8 +1477,9 @@ func FetchSince(ctx context.Context, d *db.DB, sinceID, upTo int64, site, phase 
 type huntWindowKey struct{}
 
 // WithHuntWindow attaches a custom [fromTS,toTS] window to ctx.  The hunt
-// handler calls this once for range=custom; FetchPaged / RankBy* then bound to
-// it.  A zero / inverted pair is ignored (the trailing sinceMin applies).
+// handler calls this once for range=custom, the statistics page for a range of
+// its own that is not a preset; FetchPaged / RankBy* then bound to it.  A zero /
+// inverted pair is ignored (the trailing sinceMin applies).
 func WithHuntWindow(ctx context.Context, fromTS, toTS int64) context.Context {
 	return context.WithValue(ctx, huntWindowKey{}, [2]int64{fromTS, toTS})
 }

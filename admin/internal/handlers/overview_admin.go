@@ -610,16 +610,28 @@ type AITrafficRow struct {
 // to it (crawler_plan_test.go).
 const (
 	crawlerSiteDetailStmt = `SELECT category, crawler, bucket_hour, total, served FROM unmask_crawler_site_hourly
-		 WHERE bucket_hour >= ? AND site = ?`
+		 WHERE bucket_hour >= ? AND bucket_hour <= ? AND site = ?`
 	crawlerSiteCategoryStmt = `SELECT category, SUM(total), SUM(served) FROM unmask_crawler_site_hourly
-		 WHERE bucket_hour >= ? AND site = ? GROUP BY category`
-	// The three of aiTrafficPreSplit: the hour the per-site rows begin at,
-	// and whether the install-wide table holds a row in the window at all, or
-	// one from before that hour.
+		 WHERE bucket_hour >= ? AND bucket_hour <= ? AND site = ? GROUP BY category`
+	// The two of aiTrafficPreSplit: the hour the per-site rows begin at, and
+	// whether the install-wide table holds a row in the window from before it.
 	crawlerSiteFirstHourStmt = `SELECT MIN(bucket_hour) FROM unmask_crawler_site_hourly`
-	crawlerDetailSinceStmt   = `SELECT 1 FROM unmask_crawler_detail_hourly WHERE bucket_hour >= ? LIMIT 1`
 	crawlerDetailBeforeStmt  = `SELECT 1 FROM unmask_crawler_detail_hourly WHERE bucket_hour >= ? AND bucket_hour < ? LIMIT 1`
 )
+
+// crawlerWindow is the window the crawler card reads: the range the page put on
+// ctx (the statistics page's custom one, and "all"), else the last `minutes`.
+// It ends now at the latest.  A range picked by its days ends at the last
+// second of the last one, and over the hours of today still to come the
+// card's trend line fell to nothing.
+func crawlerWindow(ctx context.Context, minutes int) dashboard.Window {
+	now := time.Now().Unix()
+	if w, ok := dashboard.WindowFrom(ctx); ok {
+		w.End = min(w.End, now)
+		return w
+	}
+	return dashboard.Window{Start: now - int64(minutes)*60, End: now}
+}
 
 // crawlerSiteFilter is the site the per-site crawler counters are read for:
 // the site picker's value, with "" for no selection and for the "default"
@@ -632,15 +644,16 @@ func crawlerSiteFilter(site string) string {
 	return site
 }
 
-// aiTrafficSummary reads the last `minutes` of the crawler counters by
-// category (fed by the nginx access-log pipeline).
+// aiTrafficSummary reads the crawler counters by category (fed by the nginx
+// access-log pipeline) over the window of crawlerWindow: the page's range, else
+// the last `minutes`.
 // This is the only source that sees rescued crawlers — they are passed
 // straight through and never recorded in unmask_event.
 //
 // With no site picked it reads unmask_crawler_minute, which is install-wide
 // and minute-granular.  With one picked it sums that site's rows of
 // unmask_crawler_site_hourly, the only crawler counters that carry a site:
-// hour-granular, the lower bound snapped down to the containing hour as the
+// hour-granular, the window snapped out to the hours that hold its ends as the
 // drill-down's is, so a category row and the crawlers under it add up.  The
 // host picker does not narrow either (the counters have no host dimension).
 // Best-effort.
@@ -653,12 +666,13 @@ func aiTrafficSummary(ctx context.Context, h *Handler, minutes int, site string)
 		byCat[k] = &AITrafficRow{Category: k}
 	}
 	if h.DB != nil {
+		win := crawlerWindow(ctx, minutes)
 		stmt := `SELECT category, SUM(total), SUM(served) FROM unmask_crawler_minute
-			 WHERE bucket_min > ? GROUP BY category`
-		args := []any{time.Now().Unix()/60 - int64(minutes)}
+			 WHERE bucket_min >= ? AND bucket_min <= ? GROUP BY category`
+		args := []any{win.Start / 60, win.End / 60}
 		if site = crawlerSiteFilter(site); site != "" {
 			stmt = crawlerSiteCategoryStmt
-			args = []any{(time.Now().Unix() - int64(minutes)*60) / 3600, site}
+			args = []any{win.Start / 3600, win.End / 3600, site}
 		}
 		rows, err := h.DB.QueryContext(ctx, stmt, args...)
 		if err != nil {
@@ -719,9 +733,10 @@ type AICrawlerRow struct {
 // equal chunks and the per-chunk volume becomes the sparkline.  The chunks are
 // label-less (a shape, not dated axes), so they need no operator TZ -- an hour
 // is an hour regardless of zone.  Total/Served are the series sums, so the
-// popover numbers and the sparkline come from one query.  The lower bound snaps
-// down to the containing hour, so the totals never under-count vs the category
-// row above.  Only crawlers actually seen produce rows.  Best-effort.
+// popover numbers and the sparkline come from one query.  The window is
+// crawlerWindow's, snapped out to the hours that hold its ends, so the totals
+// never under-count vs the category row above.  Only crawlers actually seen
+// produce rows.  Best-effort.
 //
 // site is the site picker's.  With none ("" or "default") the rows are the
 // install-wide table's, read as they always were: one row per hour and
@@ -745,11 +760,11 @@ func aiTrafficDrilldown(ctx context.Context, h *Handler, minutes int, site strin
 			rangeVerifiedNames[name] = true
 		}
 	}
-	nowHour := time.Now().Unix() / 3600
-	sinceHour := (time.Now().Unix() - int64(minutes)*60) / 3600
+	win := crawlerWindow(ctx, minutes)
+	sinceHour, untilHour := win.Start/3600, win.End/3600
 	// Downsample the window's hours into ~32 chunks for the sparkline.
 	const sparkTarget = 32
-	spanHours := nowHour - sinceHour + 1
+	spanHours := untilHour - sinceHour + 1
 	if spanHours < 1 {
 		spanHours = 1
 	}
@@ -760,8 +775,8 @@ func aiTrafficDrilldown(ctx context.Context, h *Handler, minutes int, site strin
 	nBuckets := int((spanHours + chunkHours - 1) / chunkHours) // ceil
 
 	stmt := `SELECT category, crawler, bucket_hour, total, served FROM unmask_crawler_detail_hourly
-		 WHERE bucket_hour >= ?`
-	args := []any{sinceHour}
+		 WHERE bucket_hour >= ? AND bucket_hour <= ?`
+	args := []any{sinceHour, untilHour}
 	if site = crawlerSiteFilter(site); site != "" {
 		stmt, args = crawlerSiteDetailStmt, append(args, site)
 	}
@@ -831,26 +846,27 @@ func aiTrafficDrilldown(ctx context.Context, h *Handler, minutes int, site strin
 // long as the window reaches back to them a site's figures run short of what
 // it received, and the card says so.  On a new install the two tables begin
 // together and this is never true; on an upgraded one it stops being true
-// once the older rows have been pruned.  The lower bound is the drill-down's.
+// once the older rows have been pruned.  The window is the drill-down's.
 // False with no site picked, and on a read that fails: the note is an aside,
 // and the tables it sits under report their own failures.
 func aiTrafficPreSplit(ctx context.Context, h *Handler, minutes int, site string) bool {
 	if h.DB == nil || crawlerSiteFilter(site) == "" {
 		return false
 	}
-	sinceHour := (time.Now().Unix() - int64(minutes)*60) / 3600
+	win := crawlerWindow(ctx, minutes)
+	sinceHour, before := win.Start/3600, win.End/3600+1
 	var first sql.NullInt64
 	if err := h.DB.QueryRowContext(ctx, crawlerSiteFirstHourStmt).Scan(&first); err != nil {
 		return false
 	}
-	var one int
-	switch {
-	case !first.Valid:
-		return h.DB.QueryRowContext(ctx, crawlerDetailSinceStmt, sinceHour).Scan(&one) == nil
-	case first.Int64 <= sinceHour:
+	if first.Valid {
+		before = min(before, first.Int64)
+	}
+	if before <= sinceHour {
 		return false // the per-site rows begin before the window does
 	}
-	return h.DB.QueryRowContext(ctx, crawlerDetailBeforeStmt, sinceHour, first.Int64).Scan(&one) == nil
+	var one int
+	return h.DB.QueryRowContext(ctx, crawlerDetailBeforeStmt, sinceHour, before).Scan(&one) == nil
 }
 
 // sparkPoints renders a series of per-chunk counts as the "points" attribute of

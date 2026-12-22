@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
+	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 	"github.com/unmask-sh/unmask/admin/internal/user"
@@ -247,6 +249,23 @@ func TestAITrafficPreSplit(t *testing.T) {
 		}
 	}
 
+	// A range picked by its dates ends as well as it begins: the note goes by
+	// the hours in between, whatever was counted since.
+	for _, c := range []struct {
+		name     string
+		from, to int64
+		want     bool
+	}{
+		{"hours before the per-site rows, one of them counted", nowHour - 4, nowHour - 1, true},
+		{"hours before the per-site rows, none counted", nowHour - 10, nowHour - 5, false},
+		{"the hour the per-site rows began in", nowHour, nowHour, false},
+	} {
+		in := dashboard.WithWindow(ctx, dashboard.Window{Start: c.from * 3600, End: c.to*3600 + 3599})
+		if got := aiTrafficPreSplit(in, h, 1440, "a.example.com"); got != c.want {
+			t.Errorf("upgraded install, %s: %v, want %v", c.name, got, c.want)
+		}
+	}
+
 	// Just upgraded: no per-site row yet, so every install-wide row in the
 	// window is from before.
 	h = crawlerHandler(t)
@@ -352,6 +371,85 @@ func TestCrawlerCardOnThePagesFollowsTheSite(t *testing.T) {
 		}
 		if strings.Contains(all, note) {
 			t.Errorf("%s, no site picked: the note is shown", name)
+		}
+	}
+}
+
+// A range picked by its dates holds for the whole statistics page.  Three of
+// its reads are not the dashboard package's -- the crawler card's categories,
+// the crawlers under them, and the solves carried to other addresses -- and
+// they too show the chosen days and nothing from before or after them.
+func TestStatsRangeByDatesHoldsForEveryCard(t *testing.T) {
+	h := crawlerHandler(t)
+	now := time.Now().UTC()
+	noon := func(daysAgo int) time.Time {
+		d := now.AddDate(0, 0, -daysAgo)
+		return time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, time.UTC)
+	}
+	const site = "a.example.com"
+	seed := func(at time.Time, crawler string, total int, lineage string) {
+		t.Helper()
+		if _, err := h.DB.Exec(`INSERT INTO unmask_crawler_minute (bucket_min, category, total, served) VALUES (?, 'search-engine', ?, 0)`,
+			at.Unix()/60, total); err != nil {
+			t.Fatal(err)
+		}
+		addInstallWideRow(t, h, at.Unix()/3600, "search-engine", crawler, total, 0)
+		addCrawlerRow(t, h, at.Unix()/3600, site, "search-engine", crawler, total, 0, 0, 0)
+		if _, err := h.DB.Exec(`INSERT INTO unmask_event
+			(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
+			VALUES (?,'','https',443,x'0a000001','ua','','',0,'bv_rebind',0,0,'','','{"lineage":"`+lineage+`"}',?)`,
+			site, at.Format("2006-01-02 15:04:05")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(noon(11), "DayBeforeBot", 1011, "b4b4b4b4b4b4b4b4")
+	seed(noon(10), "ChosenDayBot", 2022, "c0c0c0c0c0c0c0c0")
+	seed(noon(9), "DayAfterBot", 3033, "a4a4a4a4a4a4a4a4")
+	seed(now.Add(-10*time.Minute), "JustNowBot", 4044, "f0f0f0f0f0f0f0f0")
+	day := noon(10).Format("2006-01-02")
+
+	for _, c := range []struct {
+		query string
+		shown []string
+	}{
+		{"range=custom&from=" + day + "&to=" + day, []string{"2,022", "ChosenDayBot", "c0c0c0c0"}},
+		{"range=24h", []string{"4,044", "JustNowBot", "f0f0f0f0"}},
+	} {
+		for _, picked := range []string{"", site} {
+			body := crawlerPage(t, h.AdminStats, "/unmask/admin/stats/default/?"+c.query, picked, user.RoleViewer)
+			for _, figure := range []string{
+				"1,011", "DayBeforeBot", "b4b4b4b4",
+				"2,022", "ChosenDayBot", "c0c0c0c0",
+				"3,033", "DayAfterBot", "a4a4a4a4",
+				"4,044", "JustNowBot", "f0f0f0f0",
+			} {
+				if got, want := strings.Contains(body, figure), slices.Contains(c.shown, figure); got != want {
+					t.Errorf("%s, site %q: %s on the page: %v, want %v", c.query, picked, figure, got, want)
+				}
+			}
+		}
+	}
+}
+
+// A range picked by its days ends with the last second of the last one, which
+// is still to come when that day is today: the trend line under a crawler ends
+// now.  It ran on over the hours to come, and a crawler that comes at the same
+// rate every hour was drawn falling to nothing.
+func TestAITrafficTrendEndsNow(t *testing.T) {
+	h := crawlerHandler(t)
+	now := time.Now().Unix()
+	for back := int64(0); back <= 13; back++ {
+		addInstallWideRow(t, h, now/3600-back, "search-engine", "Googlebot", 10, 0)
+	}
+	ctx := dashboard.WithWindow(context.Background(), dashboard.Window{Start: now - 12*3600, End: now + 12*3600})
+	points := strings.Fields(crawlerOf(aiTrafficDrilldown(ctx, h, 1440, "")["search-engine"], "Googlebot").Spark)
+	if len(points) < 12 {
+		t.Fatalf("the trend has %d points: %v", len(points), points)
+	}
+	height := func(p string) string { return p[strings.IndexByte(p, ',')+1:] }
+	for _, p := range points {
+		if height(p) != height(points[0]) {
+			t.Fatalf("ten requests in every hour until now are drawn as %v", points)
 		}
 	}
 }

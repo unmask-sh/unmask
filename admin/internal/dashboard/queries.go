@@ -884,10 +884,10 @@ func funnelAgg(ctx context.Context, d *db.DB, site string, hours int, botVerdict
 	// buckets, then estimate per-key.  The same sketches feed the TOTAL row's
 	// LoadUniq via a single union pass.  No raw scan in the agg path.
 	// since is consumed by buildFunnelRowsWithUniq / rateLimitFunnelRow as a
-	// full date_created predicate.  Keep the hour-aligned bound (hourAgoTimestamp)
-	// so the raw rate-limit row covers the same boundary as the hourWindow agg
-	// buckets above; tsWindow's exact-second bound would desync the two.
-	since := "date_created > " + hourAgoTimestamp(d, hours)
+	// full date_created predicate.  Keep the hour-aligned bounds so the raw
+	// rate-limit row covers the same hours as the hourWindow agg buckets above;
+	// tsWindow's exact-second bounds would desync the two.
+	since := windowOr(ctx, hours).HourTimestampClause("date_created")
 	sRows, err := d.QueryContext(ctx, `
         SELECT bucket_key, sketch FROM unmask_aggregate_hll
         WHERE `+hourWindow(ctx, hours, "bucket")+`
@@ -1068,7 +1068,8 @@ func funnelAggSite(ctx context.Context, d *db.DB, site string, hours int, botVer
 	// Verdict rows + TOTAL from the aggregate.  skipRateLimitRow=true: with
 	// skip=false the builder would attach its own RAW-scan fr rows on top of the
 	// aggregate ones above (double rows) and always pay the per-IP rl self-join.
-	since := "date_created > " + hourAgoTimestamp(d, hours)
+	// since is hour-aligned like the aggregate's window (see funnelAgg).
+	since := windowOr(ctx, hours).HourTimestampClause("date_created")
 	vRows, err := buildFunnelRowsWithUniq(ctx, d, site, nil, since, byVP, loadByV, rlByV, botVerdicts, &totalUniq, true)
 	if err != nil {
 		return nil, err
