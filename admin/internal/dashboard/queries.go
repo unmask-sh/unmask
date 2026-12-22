@@ -3186,12 +3186,19 @@ type CookieFailRow struct {
 }
 
 func CookieSetFails(ctx context.Context, d *db.DB, site string, hosts []string, hours int) ([]CookieFailRow, error) {
-	cookieOK := jsonExtract(d, "payload_json", "$.cookie_set_ok")
+	// SQLite reads a JSON false as 0, and pins the card's index by these very
+	// words (migration 0037).  MariaDB reads it as the text 'false', and takes
+	// any other text for equal to a number 0 beside it: with the 0 in the list,
+	// everyone whose cookie was set was on the card as well.
+	failed := jsonExtract(d, "payload_json", "$.cookie_set_ok") + " IN ('false', 0)"
+	if d.Driver != db.DriverSQLite {
+		failed = jsonExtract(d, "payload_json", "$.cookie_set_ok") + " = 'false'"
+	}
 	stmt := fmt.Sprintf(`
         SELECT ip_address, COUNT(*) AS n, MAX(user_agent) AS ua, MAX(date_created) AS ls
         FROM unmask_event%s
-        WHERE %s%s AND phase='bv_pow_only'%s AND %s IN ('false', 0)
-        GROUP BY ip_address ORDER BY n DESC LIMIT 30`, d.CardIndexHint(db.IdxEventCookieFail), tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts), d.CardPayloadTerm(), cookieOK)
+        WHERE %s%s AND phase='bv_pow_only'%s AND %s
+        GROUP BY ip_address ORDER BY n DESC LIMIT 30`, d.CardIndexHint(db.IdxEventCookieFail), tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts), d.CardPayloadTerm(), failed)
 	rows, err := d.QueryContext(ctx, stmt)
 	if err != nil {
 		return nil, err
