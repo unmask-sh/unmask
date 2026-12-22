@@ -53,6 +53,7 @@ const state = () => ({
   inline: window.UNMASK ? window.UNMASK.js_inline : null,
   fileTag: !!document.getElementById('unmask-js'),
   asked: /(?:^|;\s*)_bvi=1/.test(document.cookie),
+  hash: location.hash,
   msg: document.getElementById('msg') ? document.getElementById('msg').textContent : null,
   spinner: (() => { const s = document.getElementById('spinner'); return s ? getComputedStyle(s).display : null; })(),
 });
@@ -173,13 +174,17 @@ async function open(browser, { file, doc, cookie }) {
   }
 
   // 2. The file does not arrive (the connection fails): the page asks for
-  //    itself with the script inside, once, and that page passes.
+  //    itself with the script inside, once, and that page passes.  The
+  //    address it loads again keeps its fragment: the page behind the
+  //    challenge is one the script leaves for with it (fragment-kept.test.js),
+  //    and an address changed in nothing else would load nothing.
   {
     const { ctx, page, seen } = await open(browser, { file: req => req.abort('failed') });
-    await page.goto(CHALLENGE, { waitUntil: 'domcontentloaded' });
+    await page.goto(CHALLENGE + '#/a/route', { waitUntil: 'domcontentloaded' });
     const st = await until(page, s => s.inline === 1 && s.started, 8000);
     ok(st && st.inline === 1 && st.started, '2: the page came back with the script inside and ran it, got ' + JSON.stringify(st));
     ok(st && st.asked && !st.fileTag, '2: by the cookie, and the page names no file now, got ' + JSON.stringify(st));
+    ok(st && st.hash === '#/a/route', '2: at the address with its fragment, got ' + JSON.stringify(st));
     const landed = await until(page, s => s.path === '/unmask/healthz', 30000);
     ok(landed && landed.path === '/unmask/healthz', '2: the page with the script inside passes the challenge, got ' + JSON.stringify(landed));
     ok(seen.docs === 2 && seen.files === 1, '2: one page that named the file, one with the script inside; got ' + JSON.stringify(seen));

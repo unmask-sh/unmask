@@ -407,7 +407,9 @@ body.uc-on button:disabled{opacity:.5}
   // "Loads again" is a GET of this address, the way a passed challenge loads
   // the page: a reload of a page that answered a form would ask to send the
   // form again.  The address is put together from the origin for the reason
-  // the script gives -- a path beginning "//" is another host's.
+  // the script gives -- a path beginning "//" is another host's -- and takes
+  // its fragment along the way the script has it (withHash): the entry's own
+  // address changes first, or the browser would only move within this page.
   var told=false,asked=false;
   function cannotRun(){
     if(told||window.__unmaskStarted)return;
@@ -431,7 +433,14 @@ body.uc-on button:disabled{opacity:.5}
     if(U.js_inline||document.cookie.indexOf(c)>=0){cannotRun();return;}
     try{document.cookie=c+';path=/;max-age=3600;SameSite=Lax'+(location.protocol==='https:'?';Secure':'');}catch(e){}
     if(document.cookie.indexOf(c)<0){cannotRun();return;}
-    location.replace(location.origin+location.pathname+location.search);
+    var to=location.origin+location.pathname+location.search,hash=location.hash;
+    if(hash){
+      try{
+        history.replaceState(history.state,'',to+(location.search?'&':'?'));
+        to+=hash;
+      }catch(e){}
+    }
+    location.replace(to);
   }
   if(!U.js_inline){
     // The file's own events, which do not bubble: caught on the way down.

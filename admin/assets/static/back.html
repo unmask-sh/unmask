@@ -20,7 +20,10 @@ body{margin:0}
 // fetched with.  Step back only when the previous entry is that page; else go
 // to the page directly, the way a pass always left before.
 (function () {
-  var to = location.origin + '/', mark = null;
+  // page: the page's address as its entry is compared with below.  to: the
+  // address to load it at, with the fragment the visitor asked for (a step
+  // back needs none: the entry has it).
+  var page = location.origin + '/', to = page, mark = null;
   try { mark = JSON.parse(sessionStorage.getItem('unmask_back') || 'null'); } catch (e) {}
   if (mark && typeof mark.to === 'string') {
     // Resolve against this origin and compare origins: the only check that
@@ -30,7 +33,10 @@ body{margin:0}
     // such a path on its own as a link to another host.
     try {
       var u = new URL(mark.to, location.origin);
-      if (u.origin === location.origin) to = u.origin + u.pathname + u.search;
+      if (u.origin === location.origin) {
+        to = page = u.origin + u.pathname + u.search;
+        if (typeof mark.hash === 'string' && mark.hash.charAt(0) === '#') to += mark.hash;
+      }
     } catch (e) {}
   }
   var str = function (v) { return typeof v === 'string' && v.length < 300 && !/url\(/i.test(v) ? v : ''; };
@@ -57,7 +63,7 @@ body{margin:0}
     if (nav && nav.currentEntry && nav.entries) {
       var prev = nav.entries()[nav.currentEntry.index - 1];
       var pu = prev && prev.url ? new URL(prev.url) : null;
-      back = !!pu && pu.origin === location.origin && pu.origin + pu.pathname + pu.search === to;
+      back = !!pu && pu.origin === location.origin && pu.origin + pu.pathname + pu.search === page;
     }
   } catch (e) {}
 

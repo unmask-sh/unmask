@@ -725,6 +725,15 @@ func (h *Handler) serveRebindRedirect(w http.ResponseWriter, origPath string) {
 // body, so its length is not the response header's (rebindOrigMax is the
 // only limit, the request line's own).  mode is the X-Unmask-Mode it goes
 // out under.
+//
+// The part of the address after "#" -- a section of the page, a single-page
+// app's route -- never reaches the server: a redirect header would have the
+// browser carry it over, and a script has to do it.  An address that differs
+// from this page's only in that part is a move within this page, which loads
+// nothing, so the entry first takes one that differs in its query as well (a
+// bare "?" or a trailing "&", which no request is made for); an entry that
+// will not take it goes on without the fragment.  challenge.js withHash is
+// the same.
 func (h *Handler) serveBounce(w http.ResponseWriter, origPath, mode string) {
 	base := h.basePath()
 	origJSON, _ := json.Marshal(origPath)
@@ -735,12 +744,13 @@ func (h *Handler) serveBounce(w http.ResponseWriter, origPath, mode string) {
 	}
 	body := []byte(`<!doctype html><meta charset=utf-8>` +
 		`<title>unmask: rebind</title>` + meta +
-		`<script>(function(){var o=` + string(origJSON) + `,b=` + string(baseJSON) + `,t;` +
+		`<script>(function(){var o=` + string(origJSON) + `,b=` + string(baseJSON) + `,h=location.hash,t;` +
 		`if(o){t=location.origin+o}` +
 		`else if(location.pathname.indexOf(b+"/challenge")===0||` +
 		`location.pathname.indexOf(b+"/test/")===0||` +
-		`location.pathname.indexOf(b+"/admin/test/")===0){t="/"}` +
+		`location.pathname.indexOf(b+"/admin/test/")===0){t="/";h=""}` +
 		`else{t=location.origin+location.pathname+location.search}` +
+		`if(h){try{history.replaceState(history.state,"",t+(t.indexOf("?")<0?"?":"&"));t+=h}catch(e){}}` +
 		`try{location.replace(t)}catch(e){}})()</script>` +
 		`<noscript>redirecting...</noscript>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -110,6 +110,11 @@ func TestStepBackKeySharedWithTheRelay(t *testing.T) {
 	if !strings.Contains(string(js), "location.replace('/unmask/static/back.html')") {
 		t.Error("challenge.js must step through the relay the daemon serves")
 	}
+	// The fragment of the page's address, for a relay that cannot step back
+	// and loads the address itself: under one name on each side as well.
+	if !strings.Contains(string(js), "{ to: to, hash: location.hash, ") || !strings.Contains(string(relay), "to += mark.hash;") {
+		t.Error("the mark no longer hands the relay the fragment of the page's address")
+	}
 }
 
 // The address behind a pass can be a file: the browser hands it to its

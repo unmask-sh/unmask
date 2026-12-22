@@ -15,6 +15,13 @@
 // a visit without one leaves as it always did (no reload); and a visit from
 // another site, which steps back to the entry it arrived on, keeps it too.
 //
+// Two more pages send a visitor on and have to do the same.  A visitor whose
+// address changed since the pass is handed over without a challenge: the
+// daemon re-binds the pass and answers with a small page that asks for the
+// address again (the request here carries another address, as nginx would
+// name it).  And the relay of a step back, where the entry before it is not
+// the page, loads the page itself.
+//
 // Driven by run.sh. Env: UI_E2E_BASE, CHROME_BIN.
 const puppeteer = require('puppeteer-core');
 
@@ -95,6 +102,94 @@ async function visit(browser, name, start, target) {
   return { ctx, seen, info, errors };
 }
 
+// A visitor who holds a pass, at an address the pass is not bound to: each
+// visit is answered with the daemon's hand-over page, then with the page.
+// The last visit goes through the relay, from an entry that is not the page.
+async function onTheMove(browser) {
+  const ctx = await browser.createBrowserContext();
+  const page = await ctx.newPage();
+  const ua = (await browser.userAgent()).replace('HeadlessChrome', 'Chrome');
+  await page.setUserAgent(ua);
+  let seen = [], moved = false, hop = 0;
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  const jar = async () => (await ctx.cookies()).map(c => c.name + '=' + c.value).join('; ');
+  const ask = async (orig, extra) => {
+    const r = await fetch(BASE + '/challenge/?_orig=' + encodeURIComponent(orig), {
+      headers: Object.assign({ 'Sec-Fetch-Dest': 'document', Accept: 'text/html', 'User-Agent': ua }, extra),
+    });
+    return { status: r.status, contentType: 'text/html; charset=utf-8', body: await r.text(),
+      headers: Object.assign({ 'Cache-Control': 'no-store', 'X-Unmask-Mode': r.headers.get('x-unmask-mode') || '' },
+        r.headers.getSetCookie().length ? { 'Set-Cookie': r.headers.getSetCookie() } : {}) };
+  };
+  await page.setRequestInterception(true);
+  page.on('request', async req => {
+    const u = new URL(req.url());
+    try {
+      if (u.origin !== ORIGIN) return req.abort();
+      if (u.pathname.indexOf('/api/debug') >= 0) return req.abort();
+      if (u.pathname === '/__frag/start') {
+        return req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>start</title>' });
+      }
+      if (u.pathname === '/__frag/page') {
+        const orig = u.pathname + u.search; // what reaches a server: req.url() names the fragment too
+        const passed = (await ctx.cookies()).some(c => c.name === '_bv' && c.value);
+        if (!passed) { seen.push('challenge'); return req.respond(await ask(orig, {})); }
+        if (moved) {
+          moved = false;
+          const a = await ask(orig, { Cookie: await jar(), 'X-Real-IP': '203.0.113.' + (40 + hop++), 'X-Client-JA4': 't13d1516h2_8daaf6152771_d8a2da3f94cd' });
+          seen.push(a.headers['X-Unmask-Mode'] === 'rebind' ? 'hand-over' : 'answered ' + a.status + ' ' + a.body.slice(0, 60));
+          return req.respond(a);
+        }
+        seen.push('page');
+        return req.respond({ status: 200, contentType: 'text/html; charset=utf-8', headers: { 'Cache-Control': 'no-store' }, body:
+          '<!doctype html><title>landed</title><body style="margin:0"><div style="height:2400px">top</div>' +
+          '<h2 id="sec2" style="margin:0;height:40px">two</h2><div style="height:2400px">bottom</div><script>window.__landed = 1;</script>' });
+      }
+      return req.continue();
+    } catch (e) {
+      errors.push('interception: ' + e);
+      try { await req.continue(); } catch (_) {}
+    }
+  });
+  const landed = async (name) => {
+    const at = await page.waitForFunction(() => window.__landed && document.readyState === 'complete', { timeout: 20000 }).then(() => true, () => false);
+    ok(at, `${name}: never reached the page; requests: ${JSON.stringify(seen)}`);
+    await new Promise(r => setTimeout(r, 300));
+    return page.evaluate(() => ({ href: location.href, y: Math.round(window.scrollY) })).catch(() => ({}));
+  };
+
+  // The pass, and the credential that lets it move with the visitor: the
+  // challenge page asks for that as it leaves.
+  await page.goto(PAGE);
+  await landed('a pass');
+  for (let i = 0; i < 50 && !(await ctx.cookies()).some(c => c.name === '_bvj'); i++) await new Promise(r => setTimeout(r, 100));
+
+  for (const [name, url, atAnchor] of [
+    ['a changed address, a section', PAGE + '#sec2', true],
+    ['a changed address, an app route on a plain path', ORIGIN + '/__frag/page#/orders/12', false],
+    ['a changed address, no fragment', PAGE, false],
+  ]) {
+    await page.goto('about:blank');
+    seen = []; moved = true;
+    await page.goto(url).catch(() => {});
+    const at = await landed(name);
+    ok(JSON.stringify(seen) === '["hand-over","page"]', `${name}: the requests were ${JSON.stringify(seen)}`);
+    ok(at.href === url, `${name}: landed on ${at.href}`);
+    ok(!atAnchor || at.y > 1000, `${name}: the page is not at the anchor: ${JSON.stringify(at)}`);
+  }
+
+  await page.goto(ORIGIN + '/__frag/start');
+  await page.evaluate(() => sessionStorage.setItem('unmask_back',
+    JSON.stringify({ to: '/__frag/page?x=1', hash: '#sec2', t: Date.now() })));
+  seen = [];
+  await page.goto(ORIGIN + '/unmask/static/back.html').catch(() => {});
+  const at = await landed('the relay, not from the page');
+  ok(JSON.stringify(seen) === '["page"]' && at.href === PAGE + '#sec2' && at.y > 1000,
+    'the relay, not from the page: ' + JSON.stringify(seen) + ', landed on ' + JSON.stringify(at));
+  ok(errors.length === 0, 'on the move: ' + errors.join(' | '));
+}
+
 (async () => {
   const browser = await puppeteer.launch({
     executablePath: CHROME, headless: 'new',
@@ -137,6 +232,10 @@ async function visit(browser, name, start, target) {
   ok(v.info && v.info.hash === '#sec2', 'from another site: landed with ' + JSON.stringify(v.info));
   ok(v.errors.length === 0, 'from another site: ' + v.errors.join(' | '));
   await v.ctx.close();
+
+  // 5) The hand-over after a change of address, and the relay that cannot
+  //    step back.
+  await onTheMove(browser);
 
   await browser.close();
   if (fails.length) {

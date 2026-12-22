@@ -930,37 +930,38 @@
       }
       leave(target);
     } else if (!returnToArrival(u.pathname+u.search)) {
-      // The fragment goes along -- a section of the page, a single-page
-      // app's route -- or the visitor lands at the top of the page, or on
-      // the app's first screen; it never reaches the server, so this
-      // address is the only place it is.  But an address that differs from
-      // this page's only in its fragment is a move within this page, which
-      // loads nothing.  So this page's own entry first takes an address
-      // that differs in its query as well (a bare "?" or a trailing "&",
-      // which no request is made for), and the page then loads as for any
-      // other address, fragment and all.  A reload would not do: it puts
-      // back where this page was scrolled, the top, in place of the
-      // fragment, and it would send a POST again.  Should the entry not take
-      // the new address, the page leaves without the fragment, as it always
-      // did, rather than stay where it is.
-      //
-      // The absolute URLs for the same reason as below: a page asked for as
+      // The absolute URL for the same reason as above: a page asked for as
       // https://site//other.example/x has the path "//other.example/x",
       // which on its own reads as a link to other.example.
-      var to = location.origin+u.pathname+u.search;
-      if (u.hash) {
-        if (u.pathname+u.search !== location.pathname+location.search) {
-          to += u.hash; // a test parameter was dropped: the address differs anyway
-        } else {
-          try {
-            history.replaceState(history.state, '', location.origin + location.pathname +
-              (location.search ? location.search + '&' : '?'));
-            to += u.hash;
-          } catch (_) {}
-        }
-      }
-      leave(to);
+      leave(withHash(location.origin+u.pathname+u.search));
     }
+  }
+
+  // The address to leave for, with this page's fragment on it -- a section
+  // of the page, a single-page app's route -- or the visitor lands at the
+  // top of the page, or on the app's first screen; it never reaches the
+  // server, so this address is the only place it is.  But an address that
+  // differs from this page's only in its fragment is a move within this
+  // page, which loads nothing.  So this page's own entry first takes an
+  // address that differs in its query as well (a bare "?" or a trailing "&",
+  // which no request is made for), and the page then loads as for any other
+  // address, fragment and all.  A reload would not do: it puts back where
+  // this page was scrolled, the top, in place of the fragment, and it would
+  // send a POST again.  Should the entry not take the new address, the page
+  // leaves without the fragment, as it always did, rather than stay where it
+  // is.
+  function withHash(to){
+    var hash = location.hash; // gone from here once the entry has moved on
+    if (!hash) return to;
+    // Where a test parameter was dropped the address differs anyway.
+    if (to === location.origin + location.pathname + location.search) {
+      try {
+        history.replaceState(history.state, '', to + (location.search ? '&' : '?'));
+      } catch (_) {
+        return to;
+      }
+    }
+    return to + hash;
   }
 
   // The address behind a pass can be a file.  The browser hands the answer to
@@ -1309,8 +1310,10 @@
         return false;
       }
       // Kept after the step back on purpose: it is what tells a challenge
-      // that comes back within the minute not to step back again.
-      sessionStorage.setItem(KEY, JSON.stringify({ to: to, t: Date.now(), look: lookNow(), stay: stayNow() }));
+      // that comes back within the minute not to step back again.  The
+      // fragment is the entry's own on a step back; the relay needs it where
+      // it cannot step back and loads the address itself.
+      sessionStorage.setItem(KEY, JSON.stringify({ to: to, hash: location.hash, t: Date.now(), look: lookNow(), stay: stayNow() }));
       var before = history.length;
       history.pushState(history.state, '', location.href);
       if (history.length !== before + 1) {
@@ -1323,7 +1326,7 @@
       // browser that keeps a no-store page whose cookies changed): go on to
       // the page as before.
       window.addEventListener('pageshow', function(e){
-        if (e.persisted) leave(location.origin + to);
+        if (e.persisted) leave(withHash(location.origin + to));
       });
       location.replace('/unmask/static/back.html');
       return true;

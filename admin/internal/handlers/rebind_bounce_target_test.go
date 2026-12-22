@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/cookies"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // The bounce after a silent rebind sends the visitor to the page they asked
@@ -66,6 +67,36 @@ func TestRebindBouncesToTheWholeURL(t *testing.T) {
 	for _, orig := range []string{"https://evil.example/x", "//evil.example/x", "/\t/evil.example", "/" + strings.Repeat("a", rebindOrigMax)} {
 		if target, _ := bounce(t, orig); target != "" {
 			t.Errorf("_orig=%.40q…: the bounce names %.60q as its target, want none", orig, target)
+		}
+	}
+}
+
+// The bounce sends the browser on by a script, and the part of the address
+// after "#" -- a section of the page, a single-page app's route -- is on the
+// browser's side only: the script takes it along, or the visitor comes out at
+// the top of the page, or on the app's first screen.  An address that differs
+// from the bounce page's own only in that part would load nothing, so the
+// entry takes another query first.  (What a browser makes of it:
+// e2e/ui/fragment-kept.test.js.)
+func TestTheBounceTakesTheFragmentAlong(t *testing.T) {
+	h := newRebindTestHandler(t)
+	h.SetSettings(settings.Settings{Secret: settings.Secret{BVSecret: "test-secret"}, Server: settings.Server{BasePath: "/unmask"}})
+	for _, orig := range []string{"/app?tab=1", "/app", ""} {
+		rr := httptest.NewRecorder()
+		h.serveBounce(rr, orig, "rebind")
+		body := rr.Body.String()
+		at := 0
+		for _, step := range []string{
+			"h=location.hash",
+			`t="/";h=""`, // the challenge's own address: no page's fragment
+			`if(h){try{history.replaceState(history.state,"",t+(t.indexOf("?")<0?"?":"&"));t+=h}catch(e){}}`,
+			"location.replace(t)",
+		} {
+			i := strings.Index(body[at:], step)
+			if i < 0 {
+				t.Fatalf("orig %q: the bounce page has no %q where it belongs: %s", orig, step, body)
+			}
+			at += i + len(step)
 		}
 	}
 }
