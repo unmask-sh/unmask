@@ -3666,9 +3666,10 @@ func serveKindAggRows(ctx context.Context, d *db.DB, days int, upTo string,
 }
 
 // serveKindScanRows streams the raw serve rows that satisfy where -- the
-// timestamp, the verdict, the 80-char user-agent prefix and the packed
-// address -- bucketing is the caller's, in Go, so day boundaries follow the
-// operator's cookie TZ (GROUP BY in SQL would force a server-side DATE()).
+// timestamp, the verdict, the user agent (whole, as it is stored: the rollup
+// classifies the same) and the packed address -- bucketing is the caller's,
+// in Go, so day boundaries follow the operator's cookie TZ (GROUP BY in SQL
+// would force a server-side DATE()).
 // rate_limit serve hits are excluded here: they have their own card.
 func serveKindScanRows(ctx context.Context, d *db.DB, where string, fn func(t time.Time, verdict, ua string, ip []byte)) error {
 	jsonRL := jsonExtract(d, "payload_json", "$.rl")
@@ -3676,7 +3677,7 @@ func serveKindScanRows(ctx context.Context, d *db.DB, where string, fn func(t ti
 	rows, err := d.QueryContext(ctx, fmt.Sprintf(`
         SELECT date_created,
                COALESCE(ja4_verdict, '') AS verdict,
-               COALESCE(SUBSTR(user_agent, 1, 80), '') AS ua,
+               COALESCE(user_agent, '') AS ua,
                ip_address
         FROM unmask_event
         WHERE phase='serve' AND %s AND %s`, where, notRL))

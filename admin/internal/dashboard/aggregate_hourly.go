@@ -748,7 +748,7 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 	// case below for the reasoning).
 	classifyCache := make(map[string]classify.Category, 256)
 	// tagCache mirrors classifyCache for crawler-tag lookups.  Same access
-	// pattern (= 80-char truncated UA → "" when no tag matches).
+	// pattern (= the whole UA → "" when no tag matches).
 	tagCache := make(map[string]string, 256)
 	// Operator-declared sites that get per-site funnel twins (fnls/lf0s/frfs +
 	// lvips).  Resolved once per chunk; nil / empty => write no twins.
@@ -890,10 +890,11 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 				// category (= ja4Action "") together with the raw verdict and
 				// let the read side fold in the JA4Bot promotion via the
 				// up-to-date settings.
+				//
+				// The whole name, as the decision reads it: a browser's
+				// common beginning takes 80 bytes by itself, and what tells a
+				// headless browser, an old one or a crawler comes after it.
 				uaStr := ua.String
-				if len(uaStr) > 80 {
-					uaStr = uaStr[:80]
-				}
 				kind, ok := classifyCache[uaStr]
 				if !ok {
 					kind = classify.IsBot(uaStr, "")
