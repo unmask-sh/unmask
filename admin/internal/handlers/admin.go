@@ -1386,6 +1386,12 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := h.UserRepo.GetByUsername(r.Context(), username)
+	if err != nil && !errors.Is(err, user.ErrNotFound) {
+		// Nothing is known about the name or the password: no failure of
+		// whoever is signing in, and no answer about either.
+		respondAccountUnread(w, "a sign-in", err)
+		return
+	}
 	if err != nil {
 		// Equalize timing: a non-existent username must cost the same as a real
 		// one (which runs argon2id below) so response time can't enumerate users.

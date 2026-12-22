@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -318,6 +320,167 @@ func TestStopSchemaRunCancelsTheChild(t *testing.T) {
 	h.StopSchemaRun(ctx)
 	if time.Since(t0) > time.Second {
 		t.Error("StopSchemaRun with no run waited")
+	}
+}
+
+// A start whose migrations meet another process's lock leaves the daemon on
+// the schema of the version before, where no account can be read and nobody
+// can sign in.  The daemon applies them itself once the lock is free: right
+// after a compaction or a schema update from a shell -- it makes no try before
+// those let their run lock go -- and within one of its own waits after
+// anything else.
+func TestMigrationsTheStartMissedAreAppliedOnceTheLockIsFree(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		run  func(*db.DB) (*db.SchemaRunLock, error) // the holder's run lock
+	}{
+		{"a compaction", func(d *db.DB) (*db.SchemaRunLock, error) { return d.LockVacuumRun(context.Background()) }},
+		{"a schema update", func(d *db.DB) (*db.SchemaRunLock, error) { return d.LockSchemaRun(context.Background()) }},
+		{"a process without a run lock", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := schemaHandler(t, 20, 0)
+			ctx, cancel := context.WithCancel(context.Background())
+			if _, err := h.UserRepo.Create(ctx, "boss", "test-password-boss", user.RoleSuperadmin); err != nil {
+				t.Fatal(err)
+			}
+			signIn := func() *httptest.ResponseRecorder {
+				rr := httptest.NewRecorder()
+				h.AdminLoginPost(rr, loginRequest(h, url.Values{"username": {"boss"}, "password": {"test-password-boss"}}))
+				return rr
+			}
+			accountsUnreadable(t, h)
+
+			// The other process: its run lock, if it is one that takes one,
+			// and SQLite's write lock.
+			other, err := db.Open(h.cfg().DB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			unlock := func() {}
+			if c.run != nil {
+				lock, err := c.run(other)
+				if err != nil {
+					t.Fatal(err)
+				}
+				unlock = lock.Release
+			}
+			writer, err := other.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			if _, err := writer.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+				t.Fatal(err)
+			}
+
+			// The daemon, whose start has just failed on that lock.
+			var tries, failed atomic.Int32
+			h.RetryStartMigrations(func() error {
+				tries.Add(1)
+				_, err := db.MigrateWith(h.DB, db.MigrateOptions{Defer: true, DeferOver: h.cfg().DB.SchemaUpdateDeferOver()})
+				if err != nil {
+					failed.Add(1)
+				}
+				return err
+			})
+			done := make(chan struct{})
+			go func() { defer close(done); h.RunSchemaWatch(ctx) }()
+			defer func() { cancel(); <-done }()
+
+			if c.run != nil {
+				time.Sleep(3 * time.Second) // more than one turn of the watch
+				if n := tries.Load(); n != 0 {
+					t.Errorf("%d tries while the run holds the database; each waits out the busy timeout for nothing", n)
+				}
+			} else {
+				waitFor(t, "a try that meets the lock", 30*time.Second, func() bool { return failed.Load() == 1 })
+			}
+			if rr := signIn(); rr.Code != http.StatusServiceUnavailable {
+				t.Errorf("a sign-in before the migrations: %d to %q", rr.Code, rr.Header().Get("Location"))
+			}
+
+			if _, err := writer.ExecContext(ctx, "ROLLBACK"); err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+			waitFor(t, "the migrations to be applied", 30*time.Second, func() bool {
+				pending, err := db.PendingMigrations(h.DB)
+				return err == nil && len(pending) == 0
+			})
+			waitFor(t, "the writes to be let go", 30*time.Second, func() bool { return !h.DB.WritesHeld() })
+			if rr := signIn(); rr.Code != http.StatusFound || rr.Header().Get("Location") != "/unmask/admin/" {
+				t.Errorf("a sign-in after them: %d to %q", rr.Code, rr.Header().Get("Location"))
+			}
+			time.Sleep(3 * time.Second)
+			if n, bad := tries.Load(), failed.Load(); n != bad+1 {
+				t.Errorf("%d tries, %d of them failed: the pass goes on after it went through", n, bad)
+			}
+		})
+	}
+}
+
+// One try after another on the start's migrations: the wait between them
+// doubles up to a minute, a try keeps the page from starting a run beside it
+// and the daemon's writers from waiting for the same lock, and an error that
+// is not a lock's -- it would come again, after the same statements had run
+// over the table again -- is the last.
+func TestRetryStartMigrationsPacesItself(t *testing.T) {
+	h := schemaHandler(t, 20, 0)
+	h.SchemaRefresh(context.Background()) // 0032 and 0033 wait: the page has a run to start
+	locked := errors.New("run numbered migrations: apply 0056_user_session_stamp: database is locked (5) (SQLITE_BUSY)")
+	tries, result := 0, locked
+	h.RetryStartMigrations(func() error {
+		tries++
+		if !h.DB.WritesHeld() {
+			t.Error("the daemon's writes are not held during a try")
+		}
+		if err := h.schemaReserve(); !errors.Is(err, db.ErrSchemaUpdateRunning) {
+			t.Errorf("a run from the page during a try: %v, want it told that one is going", err)
+		}
+		return result
+	})
+	try := func() (made bool, wait time.Duration) {
+		t.Helper()
+		before := tries
+		h.retryStartMigrations(context.Background())
+		if h.DB.WritesHeld() {
+			t.Fatal("the writes are still held after a try")
+		}
+		h.schema.mu.Lock()
+		defer h.schema.mu.Unlock()
+		if h.schema.going() {
+			t.Fatal("a try left its claim behind")
+		}
+		wait = time.Until(h.schema.startPassAt)
+		h.schema.startPassAt = time.Now() // the wait is over
+		return tries > before, wait
+	}
+	for i, want := range []time.Duration{2, 4, 8, 16, 32, 60, 60} {
+		made, wait := try()
+		if !made || wait > want*time.Second || wait < want*time.Second-time.Second {
+			t.Errorf("try %d: made=%v, the next in %v, want %ds", i+1, made, wait, want)
+		}
+	}
+	h.schema.mu.Lock()
+	h.schema.startPassAt = time.Now().Add(time.Minute)
+	h.schema.mu.Unlock()
+	if made, _ := try(); made {
+		t.Error("a try before its time")
+	}
+	result = errors.New("run numbered migrations: apply 0057_x: no such table: y")
+	if made, _ := try(); !made {
+		t.Error("no try when it was due")
+	}
+	result = nil
+	if made, _ := try(); made {
+		t.Error("another try after an error that is not a lock's")
+	}
+	// The page can start its run again.
+	if err := h.schemaReserve(); err != nil {
+		t.Errorf("a run from the page afterwards: %v", err)
 	}
 }
 

@@ -370,7 +370,7 @@ func cmdDoctor(args []string) error {
 		default:
 			addOK("DB planner stats", "index statistics present")
 		}
-		checkSchema(s, conn, addOK, addWarn)
+		checkSchema(s, conn, addOK, addWarn, addErr)
 		checkHostIDPinned(s, conn, addOK, addWarn)
 		checkEventsRetention(s, conn, addOK, addWarn)
 		checkRebuildIndexes(conn, addWarn)
@@ -882,9 +882,10 @@ func aggregateStatusVerdict(a dashboard.AggregateStatus, now time.Time) (warn bo
 // date on nearly every install; a schema update left for the operator (an
 // index build over a large table, which the daemon does not run at startup)
 // is a warning with the command that applies it; one that is running is said
-// to be; and a migration that is pending for any other reason means the
-// daemon's start failed to apply it, which its log explains.
-func checkSchema(s settings.Settings, conn *db.DB, addOK, addWarn func(t, m string)) {
+// to be; and a migration that is pending for any other reason is an error:
+// the daemon's start failed to apply it, which its log explains, and what
+// reads the columns it adds fails until it is.
+func checkSchema(s settings.Settings, conn *db.DB, addOK, addWarn, addErr func(t, m string)) {
 	pending, err := db.PendingMigrations(conn)
 	if err != nil {
 		addWarn("DB schema", fmt.Sprintf("could not read the migration state (%v)", err))
@@ -904,9 +905,12 @@ func checkSchema(s settings.Settings, conn *db.DB, addOK, addWarn func(t, m stri
 			left = append(left, m)
 		}
 	}
-	if warn, msg := schemaVerdict(pending, left, rec, alive, now, conn.SchemaUpdateHoldsWrites()); warn {
+	switch level, msg := schemaVerdict(pending, left, rec, alive, now, conn.SchemaUpdateHoldsWrites()); level {
+	case "err":
+		addErr("DB schema", msg)
+	case "warn":
 		addWarn("DB schema", msg)
-	} else {
+	default:
 		addOK("DB schema", msg)
 	}
 }
@@ -915,18 +919,18 @@ func checkSchema(s settings.Settings, conn *db.DB, addOK, addWarn func(t, m stri
 // holdsWrites: the run keeps the daemon's writes out while it builds
 // (db.SchemaUpdateHoldsWrites), which a reader who is about to change a
 // setting wants to know.
-func schemaVerdict(pending, left []db.PendingMigration, rec db.SchemaUpdateRecord, alive bool, now time.Time, holdsWrites bool) (warn bool, msg string) {
+func schemaVerdict(pending, left []db.PendingMigration, rec db.SchemaUpdateRecord, alive bool, now time.Time, holdsWrites bool) (level, msg string) {
 	if alive {
 		meanwhile := "the challenge is served meanwhile"
 		if holdsWrites {
 			meanwhile += "; in the admin UI, changes to users and manual bans wait (settings can be saved)"
 		}
-		return false, fmt.Sprintf("an update is being applied (started %s ago by %s on %s; expected to take %s) -- %s",
+		return "ok", fmt.Sprintf("an update is being applied (started %s ago by %s on %s; expected to take %s) -- %s",
 			humanAge(now.Sub(time.Unix(rec.StartedAt, 0))), rec.By, rec.Host,
 			db.EstimateRange(time.Duration(rec.EstLowSec)*time.Second, time.Duration(rec.EstHighSec)*time.Second), meanwhile)
 	}
 	if len(pending) == 0 {
-		return false, "up to date"
+		return "ok", "up to date"
 	}
 	var low, high time.Duration
 	var names []string
@@ -945,10 +949,10 @@ func schemaVerdict(pending, left []db.PendingMigration, rec db.SchemaUpdateRecor
 		if len(names) > 0 {
 			what = strings.Join(names, ", ") + ": " + what
 		}
-		return true, fmt.Sprintf("%d update(s) wait for you (%s) -- the daemon runs without them and did not apply them at its start; apply from the admin UI (the notice at the top of every page) or with `sudo unmask migrate`%s",
+		return "warn", fmt.Sprintf("%d update(s) wait for you (%s) -- the daemon runs without them and did not apply them at its start; apply from the admin UI (the notice at the top of every page) or with `sudo unmask migrate`%s",
 			len(left), what, last)
 	}
-	return true, fmt.Sprintf("%d migration(s) not applied, which the daemon applies when it starts -- its log says why that failed (\"db: migrate failed at startup\"); `sudo unmask migrate` applies them", len(pending)-len(left))
+	return "err", fmt.Sprintf("%d migration(s) that this version needs are not applied, so signing in to the admin, and whatever else reads what they add, can fail -- the daemon applies them when it starts, and later by itself when another process held the database then; its log says why that failed (\"db: migrate failed at startup\"); `sudo unmask migrate` applies them now, with the daemon running", len(pending)-len(left))
 }
 
 // checkAggregateWindows: every aggregate table's oldest row against the

@@ -394,6 +394,9 @@ func cmdServe(args []string) error {
 	dbWaiting := false
 	// What this start applied to the schema, for the audit log's entry.
 	var applied []db.AppliedMigration
+	// migrateAgain: the start's migrations met another process's lock on the
+	// database and are applied while the daemon runs, once it is free.
+	var migrateAgain func() error
 	if c, err := db.Open(s.DB); err != nil {
 		if handlers.SetupCompleted(settings.ResolvePath(*configPath), s.DB) {
 			dbWaiting = true
@@ -406,23 +409,32 @@ func cmdServe(args []string) error {
 		defer conn.Close()
 		// Run idempotent migrations at startup.  Even when a binary upgrade
 		// requires a new column (old schema + new binary), event insert won't
-		// break.  Serve continues on failure (don't disrupt existing
-		// operations; a UI warning surfaces it even when setup is unfinished).
+		// break.  Serve continues on failure: the challenge and the bans do
+		// without the new columns, while a page or a sign-in that reads one
+		// fails.  No page can say so -- the failure is in this log and in
+		// `unmask doctor` -- so a failure that ends by itself, another process
+		// holding the database, is made good by the daemon (migrateAgain).
 		//
 		// All but the long ones: the daemon does not listen until this
 		// returns, so an index build over a large events table is left for
 		// the operator (db.MigrateOptions.Defer) and announced -- here, by
 		// doctor, and at the top of every admin page.
-		res, err := db.MigrateWith(conn, db.MigrateOptions{
-			Defer: true, DeferOver: s.DB.SchemaUpdateDeferOver(), Logf: log.Printf,
-		})
-		if err != nil {
+		migrate := func() error {
+			res, err := db.MigrateWith(conn, db.MigrateOptions{
+				Defer: true, DeferOver: s.DB.SchemaUpdateDeferOver(), Logf: log.Printf,
+			})
+			if n := len(res.Deferred); n > 0 {
+				log.Printf("db: %d schema update(s) wait for the operator; the daemon runs without them.  Apply from the admin UI (the notice at the top of every page) or with `unmask migrate`", n)
+			}
+			applied = append(applied, res.Applied...)
+			return err
+		}
+		if err := migrate(); db.IsTransientWriteErr(err) {
+			migrateAgain = migrate
+			log.Printf("db: migrate failed at startup: another process holds the database.  Continuing with the old schema; the daemon applies the rest as soon as the database is free: %v", err)
+		} else if err != nil {
 			log.Printf("db: migrate failed at startup (continuing with old schema; recommend running `unmask migrate` manually): %v", err)
 		}
-		if n := len(res.Deferred); n > 0 {
-			log.Printf("db: %d schema update(s) wait for the operator; the daemon runs without them.  Apply from the admin UI (the notice at the top of every page) or with `unmask migrate`", n)
-		}
-		applied = res.Applied
 	}
 
 	// The initial admin user is now created via the **install wizard**
@@ -440,8 +452,12 @@ func cmdServe(args []string) error {
 	if conn != nil {
 		userRepo = user.New(conn)
 		// The audit log's own entries: an install, an update since the last
-		// start, the schema updates this start applied.
-		userRepo.RecordStart(context.Background(), Version, Commit, applied)
+		// start, the schema updates this start applied.  Written with the last
+		// of those when they are still to come: the same lock would only have
+		// each of these writes wait and fail, ahead of the listener.
+		if migrateAgain == nil {
+			userRepo.RecordStart(context.Background(), Version, Commit, applied)
+		}
 		// What the last stop carried over from a hold (package spill): kept
 		// again, and written now unless the lock is still someone's -- in
 		// the background, so a locked database does not hold up the start.
@@ -1063,6 +1079,15 @@ func cmdServe(args []string) error {
 	// Schema updates left for the operator: what waits, and the run that
 	// applies them (handlers/schema_update.go).
 	if conn != nil {
+		if migrateAgain != nil {
+			h.RetryStartMigrations(func() error {
+				err := migrateAgain()
+				if !db.IsTransientWriteErr(err) { // applied, or not tried again
+					userRepo.RecordStart(context.Background(), Version, Commit, applied)
+				}
+				return err
+			})
+		}
 		workers.Go("schema-watch", h.RunSchemaWatch)
 		// Database compactions (handlers/vacuum.go): the run lock is looked
 		// at every two seconds, so a run from a shell is handed over to at

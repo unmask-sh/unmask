@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -61,7 +62,7 @@ func (h *Handler) sessionAccount(r *http.Request, pay *SessionPayload) (sessionV
 	case errors.Is(err, user.ErrNotFound):
 		return sessionRevoked, nil
 	case err != nil || u == nil:
-		noteSessionUnchecked(pay.UserID, err)
+		noteAccountUnread(fmt.Sprintf("the session of user %d", pay.UserID), err)
 		return sessionUnchecked, nil
 	case u.Disabled || !sessionStampMatches(u.SessionStamp, pay.Stamp):
 		return sessionRevoked, u
@@ -82,18 +83,30 @@ func sessionStampMatches(row, cookie string) bool {
 	return subtle.ConstantTimeCompare([]byte(row), []byte(cookie)) == 1
 }
 
-// sessionUncheckedLogged holds the unix second of the last "cannot check the
-// session" log line: one a minute is enough to say the database is down,
-// where one per request would bury the journal.
-var sessionUncheckedLogged atomic.Int64
+// accountUnreadLogged holds the unix second of the last "cannot check ..."
+// log line: one a minute is enough to say the database is down, where one
+// per request would bury the journal.
+var accountUnreadLogged atomic.Int64
 
-func noteSessionUnchecked(userID int64, err error) {
+// noteAccountUnread logs that an account could not be read; what: the check
+// that needed it ("a sign-in").
+func noteAccountUnread(what string, err error) {
 	now := time.Now().Unix()
-	last := sessionUncheckedLogged.Load()
-	if now-last < 60 || !sessionUncheckedLogged.CompareAndSwap(last, now) {
+	last := accountUnreadLogged.Load()
+	if now-last < 60 || !accountUnreadLogged.CompareAndSwap(last, now) {
 		return
 	}
-	log.Printf("admin: cannot check the session of user %d against the database (%v); refusing the request until it answers", userID, err)
+	log.Printf("admin: cannot check %s against the database (%v); refusing the request until it answers", what, err)
+}
+
+// respondAccountUnread answers a sign-in, or a request for a reset link or
+// with one, whose account the database could not be asked for: 503 with a
+// short retry hint.  A wrong password, an unknown name and a spent link have
+// answers of their own, and none of them would be true here.
+func respondAccountUnread(w http.ResponseWriter, what string, err error) {
+	noteAccountUnread(what, err)
+	w.Header().Set("Retry-After", "5")
+	http.Error(w, "the database did not answer; try again in a moment", http.StatusServiceUnavailable)
 }
 
 // respondSessionUnchecked answers a request whose session could not be checked

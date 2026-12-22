@@ -17,6 +17,7 @@ package handlers
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -101,8 +102,14 @@ func (h *Handler) AdminForgotPasswordPost(w http.ResponseWriter, r *http.Request
 	//    the account the name belongs to could not ask for its own link.
 	ctx := r.Context()
 	u, err := h.UserRepo.GetByUsername(ctx, identifier)
-	if err != nil {
+	if errors.Is(err, user.ErrNotFound) {
 		u, err = h.UserRepo.GetByEmail(ctx, identifier)
+	}
+	if err != nil && !errors.Is(err, user.ErrNotFound) {
+		// "Sent" would be untrue, and saying so gives no name away: the
+		// answer is the same for every one.
+		respondAccountUnread(w, "a request for a reset link", err)
+		return
 	}
 	if err != nil {
 		log.Printf("forgot password: identifier %q not found", identifier)
@@ -237,6 +244,11 @@ func (h *Handler) AdminResetPasswordPost(w http.ResponseWriter, r *http.Request)
 
 	ctx := r.Context()
 	u, err := h.UserRepo.ConsumeResetToken(ctx, tok)
+	if err != nil && !errors.Is(err, user.ErrNotFound) {
+		// The link is as good as it was: not spent, and not called invalid.
+		respondAccountUnread(w, "a reset link", err)
+		return
+	}
 	if err != nil {
 		http.Redirect(w, r, base+"/admin/reset-password?token=&err=invalid", http.StatusFound)
 		return

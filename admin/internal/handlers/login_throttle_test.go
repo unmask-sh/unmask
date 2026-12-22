@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
@@ -179,6 +181,84 @@ func TestLoginPostLocksTheHammeringAddress(t *testing.T) {
 	// And it holds on the next attempt, before any credential check runs.
 	if rr := post(); rr.Code != http.StatusTooManyRequests {
 		t.Errorf("locked address answered %d, want 429", rr.Code)
+	}
+}
+
+// accountsUnreadable leaves the accounts' table as the release before
+// migration 0056 had it, which every read of an account now fails on: a
+// daemon whose start could not apply its migrations.  The function returned
+// applies the migration.
+func accountsUnreadable(t *testing.T, h *Handler) (readable func()) {
+	t.Helper()
+	for _, q := range []string{
+		`ALTER TABLE unmask_user DROP COLUMN session_stamp`,
+		`DELETE FROM schema_migrations WHERE version = 56`,
+	} {
+		if _, err := h.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		t.Helper()
+		if err := db.Migrate(h.DB); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A sign-in the database could not be asked about is not a failed sign-in:
+// "invalid username or password" would be said of the right one too, and the
+// lockout and the audit log would hold it against whoever knows it.
+func TestSignInTellsADatabaseErrorFromAWrongPassword(t *testing.T) {
+	h := installedHandler(t)
+	withBasePath(h, "/unmask")
+	const pass = "test-password-boss"
+	if _, err := h.UserRepo.Create(context.Background(), "boss", pass, user.RoleSuperadmin); err != nil {
+		t.Fatal(err)
+	}
+	post := func(name, password string) *httptest.ResponseRecorder {
+		req := loginRequest(h, url.Values{"username": {name}, "password": {password}})
+		req.RemoteAddr = "198.51.100.77:44321"
+		rr := httptest.NewRecorder()
+		h.AdminLoginPost(rr, req)
+		return rr
+	}
+	failures := func() (n int) {
+		t.Helper()
+		if err := h.DB.QueryRow(`SELECT COUNT(*) FROM unmask_user_audit WHERE action IN ('login_failed', 'login_locked')`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	readable := accountsUnreadable(t, h)
+	for i := 0; i < h.throttle().failLimit+1; i++ {
+		for _, name := range []string{"boss", "nobody"} { // the answer names no account
+			rr := post(name, pass)
+			if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") == "" || !strings.Contains(rr.Body.String(), "database did not answer") {
+				t.Fatalf("try %d as %s: %d to %q %.80q, want 503 naming the database", i+1, name, rr.Code, rr.Header().Get("Location"), rr.Body.String())
+			}
+		}
+	}
+	if n := failures(); n != 0 {
+		t.Errorf("%d failed sign-ins on record for a database that did not answer", n)
+	}
+
+	// With the account readable the password is right at once: nothing was
+	// counted against the address.
+	readable()
+	rr := post("boss", pass)
+	if loc := rr.Header().Get("Location"); rr.Code != http.StatusFound || loc != "/unmask/admin/" {
+		t.Fatalf("the right password: %d to %q", rr.Code, loc)
+	}
+	// And what is a failure stays one: a wrong password, an unknown name.
+	for i, c := range [][2]string{{"boss", "wrong"}, {"nobody", pass}} {
+		if loc := post(c[0], c[1]).Header().Get("Location"); !strings.Contains(loc, "err=invalid") {
+			t.Errorf("%s with %q: to %q, want err=invalid", c[0], c[1], loc)
+		}
+		if n := failures(); n != i+1 {
+			t.Errorf("%d failed sign-ins on record, want %d", n, i+1)
+		}
 	}
 }
 

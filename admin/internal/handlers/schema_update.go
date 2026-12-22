@@ -63,7 +63,8 @@ type schemaUpdater struct {
 	// at the last look).
 	running bool
 	// starting: a run is being started (the button's request is between its
-	// checks and the child's start).  child: the run this daemon started, from
+	// checks and the child's start), or the watch makes the start's own pass
+	// again (retryStartMigrations).  child: the run this daemon started, from
 	// the moment it is started until its process has been reaped; childPID
 	// and childStarted are its id and when.  A run is going when any of
 	// these or running says so: the child is there before its record is,
@@ -84,6 +85,13 @@ type schemaUpdater struct {
 	// shell that builds in less than the watch's two seconds.
 	wasGoing  bool
 	lastEnded int64
+	// startPass: the pass over the migrations that this daemon's start could
+	// not make, because another process held the database
+	// (RetryStartMigrations); nil when it could, and once it has been made.
+	// startPassAt: when the next try is due; startPassWait: the wait that was.
+	startPass     func() error
+	startPassAt   time.Time
+	startPassWait time.Duration
 }
 
 // going reports whether a run is in progress.  Call with mu held.
@@ -240,12 +248,100 @@ func (h *Handler) SchemaRefresh(ctx context.Context) {
 	}
 }
 
+// startPassWaitMax is the longest wait between two tries of the start's
+// migrations: how long after the lock is free, at the most, what they add is
+// still missing.
+const startPassWaitMax = time.Minute
+
+// RetryStartMigrations hands the watch the pass over the migrations that this
+// daemon's start could not make: another process held the database's write
+// lock past the busy timeout -- a compaction, an index build or an
+// `unmask db-analyze` from a shell or a cron job, while a package upgrade
+// restarted the daemon.  The daemon runs on the schema of the version before,
+// so whatever reads a new column fails (a sign-in needs one since migration
+// 0056) for as long as nobody restarts it or runs `unmask migrate`.
+//
+// Call before RunSchemaWatch.  An error of pass that is not a lock's ends the
+// tries: it would fail the same way again, and a migration that fails at its
+// last statement has run the ones before it over the table each time.
+func (h *Handler) RetryStartMigrations(pass func() error) {
+	h.schema.mu.Lock()
+	h.schema.startPass = pass
+	h.schema.mu.Unlock()
+}
+
+// retryStartMigrations makes the start's pass when it is due and no run holds
+// the write lock.  A schema update and a compaction are told by their run
+// locks, so the pass follows their end within one turn of the watch; any other
+// holder is only met by trying, at waits that double up to startPassWaitMax.
+//
+// It counts as a run while it lasts: the page starts none beside it, and the
+// daemon's writers keep what they have instead of waiting for the same lock.
+func (h *Handler) retryStartMigrations(ctx context.Context) {
+	u := &h.schema
+	u.mu.Lock()
+	pass, due := u.startPass, u.startPassAt
+	u.mu.Unlock()
+	if pass == nil {
+		return
+	}
+	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	held, _ := h.DB.SchemaRunLockHeld(lctx)
+	cancel()
+	if !held {
+		held, _ = h.DB.VacuumRunLockHeld()
+	}
+	if held || h.VacuumGoing() {
+		u.mu.Lock()
+		u.startPassAt, u.startPassWait = time.Time{}, 0 // due as soon as the run is over
+		u.mu.Unlock()
+		return
+	}
+	if time.Now().Before(due) {
+		return
+	}
+	u.mu.Lock()
+	if u.going() {
+		u.mu.Unlock()
+		return
+	}
+	u.starting, u.childStarted = true, time.Now()
+	u.startPass = nil // put back below when the lock is still someone's
+	h.DB.HoldWrites(h.DB.SchemaUpdateHoldsWrites())
+	u.mu.Unlock()
+	defer func() {
+		// Whatever the pass did, a panic included: a claim left behind would
+		// hold the daemon's writes for good.  wasGoing has the refresh that
+		// follows write what was kept.
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		u.starting, u.childStarted, u.wasGoing = false, time.Time{}, true
+		h.DB.HoldWrites(false)
+	}()
+	err := pass()
+	switch {
+	case err == nil:
+		log.Printf("db: the database is free again, and the migrations the start could not apply are applied")
+	case db.IsTransientWriteErr(err):
+		u.mu.Lock()
+		u.startPass = pass
+		u.startPassWait = min(max(2*u.startPassWait, 2*time.Second), startPassWaitMax)
+		u.startPassAt = time.Now().Add(u.startPassWait)
+		next := u.startPassWait
+		u.mu.Unlock()
+		log.Printf("db: the migrations the start could not apply still wait for the database; next try in %s: %v", next, err)
+	default:
+		log.Printf("db: the migrations the start could not apply failed, and are not tried again (run `unmask migrate` when the cause is gone): %v", err)
+	}
+}
+
 // RunSchemaWatch keeps SchemaRefresh current.  Every two seconds while an
 // update waits or runs on SQLite: a run started from a shell takes the write
 // lock the moment it starts building, and the daemon's writers should stand
 // back as soon as they can.  On MariaDB nothing is held, so a run is followed
 // every few seconds and a waiting update barely at all; with nothing waiting,
-// rarely.
+// rarely.  Migrations the start could not apply are looked after here too,
+// every two seconds on either.
 func (h *Handler) RunSchemaWatch(ctx context.Context) {
 	h.schema.mu.Lock()
 	if h.schema.poke == nil {
@@ -258,16 +354,17 @@ func (h *Handler) RunSchemaWatch(ctx context.Context) {
 		func() {
 			// Per turn: a panic in one refresh must not end the watch.
 			defer safe.Recover("schema-watch")
+			h.retryStartMigrations(ctx)
 			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			h.SchemaRefresh(rctx)
 		}()
 		wait := 5 * time.Minute
 		h.schema.mu.Lock()
-		waiting, going := len(h.schema.waiting) > 0, h.schema.going()
+		waiting, going, missed := len(h.schema.waiting) > 0, h.schema.going(), h.schema.startPass != nil
 		h.schema.mu.Unlock()
 		switch {
-		case h.DB != nil && h.DB.SchemaUpdateHoldsWrites() && (waiting || going):
+		case missed, h.DB != nil && h.DB.SchemaUpdateHoldsWrites() && (waiting || going):
 			wait = 2 * time.Second
 		case going:
 			wait = 5 * time.Second

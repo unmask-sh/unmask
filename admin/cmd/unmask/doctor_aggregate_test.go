@@ -1,12 +1,14 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // doctor's hourly-aggregate line: caught up is OK; behind, or no pass yet,
@@ -113,17 +115,17 @@ func TestAggregateWindowsVerdictTellsNotYetFromNotWorking(t *testing.T) {
 // being applied, and migrations the daemon's start failed to apply.
 func TestSchemaVerdict(t *testing.T) {
 	now := time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC)
-	if warn, msg := schemaVerdict(nil, nil, db.SchemaUpdateRecord{}, false, now, true); warn || msg != "up to date" {
-		t.Errorf("nothing pending: warn=%v msg=%q", warn, msg)
+	if level, msg := schemaVerdict(nil, nil, db.SchemaUpdateRecord{}, false, now, true); level != "ok" || msg != "up to date" {
+		t.Errorf("nothing pending: %s %q", level, msg)
 	}
 	index := db.PendingMigration{Version: 32, Name: "0032_event_ja4_index", Deferrable: true, Table: "unmask_event",
 		Rows: 3000000, Indexes: []string{"idx_unmask_event_ja4_phase"}, EstLow: 3 * time.Minute, EstHigh: 9 * time.Minute}
 	order := db.PendingMigration{Version: 33, Name: "0033_event_ja4_index_order", Deferrable: true, Table: "unmask_event"}
 	waiting := []db.PendingMigration{index, order}
-	warn, msg := schemaVerdict(waiting, waiting, db.SchemaUpdateRecord{}, false, now, true)
-	if !warn || !strings.Contains(msg, "2 update(s) wait for you") || !strings.Contains(msg, "0032_event_ja4_index") ||
+	level, msg := schemaVerdict(waiting, waiting, db.SchemaUpdateRecord{}, false, now, true)
+	if level != "warn" || !strings.Contains(msg, "2 update(s) wait for you") || !strings.Contains(msg, "0032_event_ja4_index") ||
 		!strings.Contains(msg, "estimated 3-9 min") || !strings.Contains(msg, "unmask migrate") {
-		t.Errorf("waiting: warn=%v msg=%q", warn, msg)
+		t.Errorf("waiting: %s %q", level, msg)
 	}
 	if strings.Contains(msg, "0033") {
 		t.Errorf("0033 builds nothing (0032 builds its index) and should not be named: %q", msg)
@@ -135,9 +137,9 @@ func TestSchemaVerdict(t *testing.T) {
 	// A run that is going (db.SchemaUpdateAlive says so), here on another host.
 	running := db.SchemaUpdateRecord{State: db.SchemaUpdateRunning, Host: "other", By: "alice",
 		StartedAt: now.Add(-time.Minute).Unix(), EstLowSec: 180, EstHighSec: 540}
-	if warn, msg := schemaVerdict(waiting, waiting, running, true, now, true); warn || !strings.Contains(msg, "being applied") ||
+	if level, msg := schemaVerdict(waiting, waiting, running, true, now, true); level != "ok" || !strings.Contains(msg, "being applied") ||
 		!strings.Contains(msg, "by alice on other") || !strings.Contains(msg, "3-9 min") || !strings.Contains(msg, "changes to users and manual bans wait") {
-		t.Errorf("running: warn=%v msg=%q", warn, msg)
+		t.Errorf("running: %s %q", level, msg)
 	}
 	// Where the index is built online nothing waits, and the line does not
 	// say that anything does.
@@ -145,16 +147,70 @@ func TestSchemaVerdict(t *testing.T) {
 		strings.Contains(msg, "wait") {
 		t.Errorf("running, built online: msg=%q", msg)
 	}
-	// A pending migration that is not one of those: the start failed on it.
+	// A pending migration that is not one of those: the start failed on it,
+	// and what it adds is missing.  Also beside one that may wait, and it is
+	// the one counted.
 	plain := db.PendingMigration{Version: 40, Name: "0040_new_column"}
-	if warn, msg := schemaVerdict([]db.PendingMigration{plain}, nil, db.SchemaUpdateRecord{}, false, now, true); !warn ||
-		!strings.Contains(msg, "1 migration(s) not applied") || !strings.Contains(msg, "migrate failed at startup") {
-		t.Errorf("not applied at startup: warn=%v msg=%q", warn, msg)
+	for _, c := range []struct{ pending, left []db.PendingMigration }{
+		{[]db.PendingMigration{plain}, nil},
+		{append([]db.PendingMigration{plain}, waiting...), waiting},
+	} {
+		if level, msg := schemaVerdict(c.pending, c.left, db.SchemaUpdateRecord{}, false, now, true); level != "err" ||
+			!strings.Contains(msg, "1 migration(s)") || !strings.Contains(msg, "not applied") || !strings.Contains(msg, "migrate failed at startup") || !strings.Contains(msg, "sudo unmask migrate") {
+			t.Errorf("not applied at startup, with %d that may wait: %s %q", len(c.left), level, msg)
+		}
 	}
 	// A record that still says "running" of a run that is gone: the update
 	// waits again, and the line says so rather than "being applied".
-	if warn, msg := schemaVerdict(waiting, waiting, running, false, now, true); !warn || strings.Contains(msg, "being applied") ||
+	if level, msg := schemaVerdict(waiting, waiting, running, false, now, true); level != "warn" || strings.Contains(msg, "being applied") ||
 		!strings.Contains(msg, "wait for you") {
-		t.Errorf("a dead run's record: warn=%v msg=%q", warn, msg)
+		t.Errorf("a dead run's record: %s %q", level, msg)
+	}
+}
+
+// What doctor makes of a database whose start-up migrations did not all go
+// in: a column this version reads is missing, which is an error and not a
+// warning beside "up to date" -- doctor is where an operator who cannot sign
+// in looks next.  An index left for the operator stays a warning.
+func TestDoctorSchemaLevels(t *testing.T) {
+	conn, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "d.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.Migrate(conn); err != nil {
+		t.Fatal(err)
+	}
+	level := func() string {
+		t.Helper()
+		got := ""
+		add := func(l string) func(string, string) {
+			return func(title, _ string) {
+				if title != "DB schema" || got != "" {
+					t.Errorf("unexpected line: %s %s after %q", l, title, got)
+				}
+				got = l
+			}
+		}
+		checkSchema(settings.Settings{}, conn, add("ok"), add("warn"), add("err"))
+		return got
+	}
+	if got := level(); got != "ok" {
+		t.Errorf("up to date: %q", got)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := conn.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`DELETE FROM schema_migrations WHERE version = 33`) // an index
+	if got := level(); got != "warn" {
+		t.Errorf("an index left for the operator: %q, want warn", got)
+	}
+	exec(`ALTER TABLE unmask_user DROP COLUMN session_stamp`)
+	exec(`DELETE FROM schema_migrations WHERE version = 56`)
+	if got := level(); got != "err" {
+		t.Errorf("a column the sign-in reads is missing: %q, want err", got)
 	}
 }

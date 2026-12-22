@@ -256,6 +256,59 @@ func TestAMailedLinkEndsWithWhatItWasSentFor(t *testing.T) {
 	}
 }
 
+// With the accounts unreadable the forgot-password page sends nothing, and
+// the reset page cannot tell a good link from an invalid one.  Both say that
+// the database did not answer, for a name that is an account and for one that
+// is not, and the link is good for the next try.
+func TestResetLinkPagesTellADatabaseErrorFromAnUnknownAccount(t *testing.T) {
+	h, stub := newInviteTestHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
+	ctx := context.Background()
+	u, err := h.UserRepo.CreateWithProfile(ctx, "erin", "test-password-erin", "admin", "erin@example.com", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgotFrom(t, h, "198.51.100.1:1000", "erin")
+	m := resetPathRE.FindStringSubmatch(stub.waitMessage(t))
+	if m == nil {
+		t.Fatal("the mail carries no reset path")
+	}
+	post := func(path string, form url.Values, fn http.HandlerFunc) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = "198.51.100.2:1000"
+		rr := httptest.NewRecorder()
+		fn(rr, req)
+		return rr
+	}
+	redeem := func() *httptest.ResponseRecorder {
+		return post("/unmask/admin/reset-password", url.Values{"token": {m[1]}, "password": {"chosen-by-erin-1"}, "password2": {"chosen-by-erin-1"}}, h.AdminResetPasswordPost)
+	}
+
+	readable := accountsUnreadable(t, h)
+	for what, rr := range map[string]*httptest.ResponseRecorder{
+		"a link asked for by a name that is an account": post("/unmask/admin/forgot-password", url.Values{"identifier": {"erin"}}, h.AdminForgotPasswordPost),
+		"a link asked for by a name that is none":       post("/unmask/admin/forgot-password", url.Values{"identifier": {"nobody"}}, h.AdminForgotPasswordPost),
+		"a good link": redeem(),
+	} {
+		if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: %d to %q, want 503", what, rr.Code, rr.Header().Get("Location"))
+		}
+	}
+	readable()
+	if loc := redeem().Header().Get("Location"); loc != "/unmask/admin/login?reset=1" {
+		t.Errorf("the link once the database answers: to %q, want the password set", loc)
+	}
+	if now, err := h.UserRepo.GetByID(ctx, u.ID); err != nil || user.CheckPassword(now.PasswordHash, "chosen-by-erin-1") != nil {
+		t.Errorf("the password was not set (%v)", err)
+	}
+	// The opposite: a spent link and a name nobody has keep their answers.
+	if loc := redeem().Header().Get("Location"); !strings.HasSuffix(loc, "err=invalid") {
+		t.Errorf("the link a second time: to %q, want err=invalid", loc)
+	}
+	forgotFrom(t, h, "198.51.100.3:1000", "nobody")
+}
+
 // The page says how often a link is sent; the number is the code's.
 func TestForgotPageNamesTheWindow(t *testing.T) {
 	want := strconv.Itoa(int(resetLinkEvery / time.Minute))
