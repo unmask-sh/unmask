@@ -995,13 +995,13 @@ func aggregateWindowsVerdict(ws []dashboard.AggregateWindow, rec db.AggregatePru
 		}
 		measured++
 		if w.Over {
-			over = append(over, fmt.Sprintf("%s (oldest row %dd)", w.Table, int(w.OldestAge.Hours()/24)))
+			over = append(over, fmt.Sprintf("%s (oldest row %dd, kept %dd)", w.Table, int(w.OldestAge.Hours()/24), w.KeepDays))
 		}
 	}
 	if len(over) == 0 {
-		return false, fmt.Sprintf("%d table(s) within the %d-day window", measured, dashboard.AggregateKeepDays)
+		return false, fmt.Sprintf("%d table(s) within their windows", measured)
 	}
-	what := fmt.Sprintf("%s past the %d-day window", strings.Join(over, ", "), dashboard.AggregateKeepDays)
+	what := strings.Join(over, ", ") + " past the window"
 	if hasRec && len(rec.Failed) > 0 {
 		var why []string
 		for table, e := range rec.Failed {

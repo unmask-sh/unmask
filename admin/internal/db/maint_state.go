@@ -62,6 +62,17 @@ type AggregatePruneRecord struct {
 	Failed map[string]string `json:"failed,omitempty"`
 }
 
+// MaintAIReads is the name the start of the "read by AI" record is kept
+// under.
+const MaintAIReads = "ai_reads"
+
+// AIReadsRecord says since when what AI crawlers read is counted: the time of
+// the first request nginx logged the fields of the count for, which is after
+// the reload that loaded them and not after the update of the package.
+type AIReadsRecord struct {
+	Since int64 `json:"since"` // unix seconds
+}
+
 // MaintSchemaUpdate is the task name a schema update (the migrations the
 // daemon left for the operator, applied by `unmask migrate`) records under.
 const MaintSchemaUpdate = "schema_update"

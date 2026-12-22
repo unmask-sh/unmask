@@ -45,12 +45,12 @@ func TestAggregateWindowsVerdict(t *testing.T) {
 	now := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
 	ws := []dashboard.AggregateWindow{
 		{Table: "unmask_aggregate_hourly", OldestAge: 20 * 24 * time.Hour},
-		{Table: "unmask_cookie_minute", OldestAge: 102 * 24 * time.Hour, Over: true},
+		{Table: "unmask_cookie_minute", OldestAge: 102 * 24 * time.Hour, KeepDays: 32, Over: true},
 		{Table: "unmask_crawler_minute", Empty: true},
 	}
 	justPruned := db.AggregatePruneRecord{StartedAt: now.Add(-10 * time.Minute).Unix(), CompletedAt: now.Add(-10 * time.Minute).Unix()}
 	warn, msg := aggregateWindowsVerdict(ws, justPruned, true, now)
-	if !warn || !strings.Contains(msg, "unmask_cookie_minute (oldest row 102d)") || strings.Contains(msg, "aggregate_hourly") {
+	if !warn || !strings.Contains(msg, "unmask_cookie_minute (oldest row 102d, kept 32d)") || strings.Contains(msg, "aggregate_hourly") {
 		t.Errorf("over: warn=%v msg=%q", warn, msg)
 	}
 	if !strings.Contains(msg, "is not trimming it") {
@@ -72,10 +72,10 @@ func TestAggregateWindowsVerdict(t *testing.T) {
 func TestAggregateWindowsVerdictTellsNotYetFromNotWorking(t *testing.T) {
 	now := time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC)
 	ws := []dashboard.AggregateWindow{
-		{Table: "unmask_traffic_country_hourly", OldestAge: 46 * 24 * time.Hour, Over: true},
+		{Table: "unmask_traffic_country_hourly", OldestAge: 46 * 24 * time.Hour, KeepDays: 32, Over: true},
 		{Table: "unmask_aggregate_hourly", OldestAge: 20 * 24 * time.Hour},
 	}
-	const table = "unmask_traffic_country_hourly (oldest row 46d)"
+	const table = "unmask_traffic_country_hourly (oldest row 46d, kept 32d)"
 
 	// No prune on record: the version that records them has only just started.
 	warn, msg := aggregateWindowsVerdict(ws, db.AggregatePruneRecord{}, false, now)

@@ -136,22 +136,29 @@ func RawScanHopeless(ctx context.Context, d *db.DB) (bool, int64) {
 type AggregateWindow struct {
 	Table     string
 	OldestAge time.Duration // age of the oldest row; 0 when the table is empty
+	KeepDays  int           // the window: how many days of rows the prune leaves
 	Empty     bool
 	Over      bool // oldest row is older than the window plus two days of slack
 }
 
 // AuditAggregateWindows measures the oldest row of every minute- and
-// hour-grained aggregate against the shared window (hourlyKeep days).  A
-// table past it is one the hourly prune is not trimming -- unmask_cookie_minute
-// sat months past its window on a production install before anyone looked
-// (2026-09-10), and was the slowest thing on the stats page.  Two days of slack: the prune runs hourly
-// and the cutoff moves daily.
+// hour-grained aggregate against its window: the shared one (hourlyKeep
+// days), or the one the table has to itself where that is longer.  A table
+// past it is one the hourly prune is not trimming -- unmask_cookie_minute sat
+// months past its window on a production install before anyone looked
+// (2026-09-10), and was the slowest thing on the stats page.  Two days of
+// slack: the prune runs hourly and the cutoff moves daily.
 func AuditAggregateWindows(ctx context.Context, d *db.DB) ([]AggregateWindow, error) {
 	now := time.Now().UTC()
-	limit := time.Duration(hourlyKeep+2) * 24 * time.Hour
 	type probe struct {
 		table, col string
-		unit       string // "min" (unix/60), "hour" (unix/3600), "text" ('YYYY-MM-DD HH' or 'YYYY-MM-DD')
+		unit       string // "min" (unix/60), "hour" (unix/3600), "day" (unix/86400), "text" ('YYYY-MM-DD HH' or 'YYYY-MM-DD')
+	}
+	// The windows that are longer than the shared one.
+	keep := map[string]int{
+		"unmask_ai_read_hourly":  aiKeepDays,
+		"unmask_ai_page_daily":   aiKeepDays,
+		"unmask_ai_visit_hourly": aiKeepDays,
 	}
 	probes := []probe{
 		{"unmask_aggregate_hourly", "bucket_hour", "text"},
@@ -167,10 +174,16 @@ func AuditAggregateWindows(ctx context.Context, d *db.DB) ([]AggregateWindow, er
 		{"unmask_let_hourly", "bucket_hour", "hour"},
 		{"unmask_let_ip_hourly", "bucket_hour", "hour"},
 		{"unmask_traffic_country_hourly", "bucket_hour", "hour"},
+		{"unmask_ai_read_hourly", "bucket_hour", "hour"},
+		{"unmask_ai_page_daily", "bucket_day", "day"},
+		{"unmask_ai_visit_hourly", "bucket_hour", "hour"},
 	}
 	out := make([]AggregateWindow, 0, len(probes))
 	for _, p := range probes {
-		w := AggregateWindow{Table: p.table}
+		w := AggregateWindow{Table: p.table, KeepDays: hourlyKeep}
+		if n := keep[p.table]; n > 0 {
+			w.KeepDays = n
+		}
 		var oldest sql.NullString
 		if err := d.QueryRowContext(ctx, `SELECT MIN(`+p.col+`) FROM `+p.table).Scan(&oldest); err != nil {
 			// A table this binary knows but this database does not have yet
@@ -216,12 +229,8 @@ func AuditAggregateWindows(ctx context.Context, d *db.DB) ([]AggregateWindow, er
 			continue
 		}
 		w.OldestAge = now.Sub(t)
-		w.Over = w.OldestAge > limit
+		w.Over = w.OldestAge > time.Duration(w.KeepDays+2)*24*time.Hour
 		out = append(out, w)
 	}
 	return out, nil
 }
-
-// AggregateKeepDays is the window PruneHourly enforces, for callers that
-// name it in a message.
-const AggregateKeepDays = hourlyKeep

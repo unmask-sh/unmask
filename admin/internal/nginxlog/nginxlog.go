@@ -127,6 +127,11 @@ type Reader struct {
 	// reason "none" (SetLetFaultObserver); nil until set.
 	letFault func(hour int64, count int, sites map[string]int)
 
+	// ai: what AI crawlers read and whom AI services sent (ai_reads.go);
+	// aiNoted: a line that carried the fields it counts by has been seen.
+	ai      aiState
+	aiNoted atomic.Bool
+
 	// geo: ipgeo reader for per-packet country lookup.  Drives the
 	// unmask_traffic_country_hourly aggregation that powers the 30-day chart's
 	// country breakdown.  nil-safe (= country bucket flushes with cc="").
@@ -1016,7 +1021,10 @@ var lineRE = regexp.MustCompile(
 		// gate saw).  Absent from configurations rendered before the field.
 		// og: the request carried an Origin header ("1"; "" without one).
 		// Absent from configurations rendered before the field.
-		`(?: st=([0-9]{3}))?(?: bx=([01]))?(?: og=(1?))?(?: ua=(.*))?` +
+		// rq: what was asked for and what went back (doc, file, head,
+		// other); ai: the AI service that sent the visitor ("" for none).
+		// Absent from configurations rendered before 0.1.64.
+		`(?: st=([0-9]{3}))?(?: bx=([01]))?(?: og=(1?))?(?: rq=([a-z]*))?(?: ai=([a-z0-9]*))?(?: ua=(.*))?` +
 		// The match runs to the end of the line.  Unanchored, a line whose
 		// Host carried a space and fields of its own (nginx before 1.21.1
 		// passes such a Host through) parsed as those fields, the line's
@@ -1101,7 +1109,8 @@ type parsed struct {
 	why string
 	// lp: the path the request asked for, as the configuration logged it
 	// beside a reason other than a pass cookie, and beside a pass cookie
-	// when the site answered 4xx; "" otherwise.
+	// when the site answered 4xx or an AI service sent the visitor (ai); ""
+	// otherwise.
 	lp string
 	// st: the status the request was answered with ($status); 0 on a line
 	// from a configuration that predates the field.
@@ -1116,6 +1125,15 @@ type parsed struct {
 	// line from a configuration that predates the field.  The honeypot ban
 	// reads it (TripBannable).
 	og bool
+	// rq: what was asked for and what kind of answer went back (http.inc
+	// $unmask_rq_log): ReqDoc, ReqFile, ReqHead or ReqOther.  "" on a line
+	// from a configuration that predates the field, which ai_reads.go
+	// counts nothing of.
+	rq string
+	// ai: the AI service whose link the visitor opened (http.inc
+	// $unmask_ai_log, an aiagents.Service ID); "" for none, or from a
+	// configuration that predates the field.
+	ai string
 	ua string
 	// uaClass: the head of ua the classifiers are handed (classUA).
 	uaClass string
@@ -1232,8 +1250,10 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		st:       status3(m[25]),
 		bx:       m[26] == "1",
 		og:       m[27] == "1",
-		ua:       wholeOr(uaWhole, m[28]),
-		uaClass:  classUA(m[28]),
+		rq:       m[28],
+		ai:       m[29],
+		ua:       wholeOr(uaWhole, m[30]),
+		uaClass:  classUA(m[30]),
 	}
 	if long {
 		p.ownFields()
@@ -1263,7 +1283,7 @@ const ownLineMin = 1024
 // they are the long part, and what keeps them cuts them first.
 func (p *parsed) ownFields() {
 	for _, f := range []*string{&p.site, &p.ip, &p.ja4, &p.hpuri, &p.scheme, &p.cr, &p.rv,
-		&p.sfs, &p.sfd, &p.rh, &p.bv, &p.bvid, &p.mo, &p.mc, &p.why, &p.lp, &p.kind} {
+		&p.sfs, &p.sfd, &p.rh, &p.bv, &p.bvid, &p.mo, &p.mc, &p.why, &p.lp, &p.rq, &p.ai, &p.kind} {
 		*f = strings.Clone(*f)
 	}
 }
@@ -1299,7 +1319,7 @@ type Request struct {
 	Status int
 	// Path: the path asked for, up to the query ("" where the line carries
 	// none: unmask answered, or a pass holder's request the site did not
-	// answer 4xx).
+	// answer 4xx, unless an AI service sent them).
 	Path string
 	// Why: what let the request through to the site -- one of the Let*
 	// grounds, LetPreview for a link preview the configuration checked by
@@ -1486,6 +1506,8 @@ func (r *Reader) onLine(line string) {
 	// What the site answered without a challenge, and why (let_through.go):
 	// a line whose why= names a reason.
 	r.bumpLet(site, p)
+	// What an AI read, and whom one sent (ai_reads.go).
+	r.bumpAI(site, p, isCrawler)
 	// Crawler funnel: every request carries a UA.  fc=1 (= a challenge was the
 	// final action) counts as "served"; otherwise the request passed straight
 	// through (rescued / valid cookie / a site in monitor mode, where nothing
@@ -2023,6 +2045,7 @@ func (r *Reader) flushOnce(final bool) {
 	passReady := r.collectPassLocked(time.Now())
 	// let-through buckets flush every tick too: the rows accumulate deltas.
 	letReady := r.collectLetLocked(time.Now())
+	aiReady := r.collectAILocked(time.Now())
 	r.flushingFrom = from
 	r.mu.Unlock()
 	// However the flush ends -- written, put back by restore below (which
@@ -2030,14 +2053,14 @@ func (r *Reader) flushOnce(final bool) {
 	// their way.  Left set, it would hold the rollups back for good.
 	defer r.setFlushingFrom(0)
 
-	if len(ready) == 0 && len(crawlerReady) == 0 && len(crawlerDetailReady) == 0 && len(crawlerSiteReady) == 0 && len(namedReady) == 0 && len(countryReady) == 0 && len(cookieIPReady) == 0 && len(passReady) == 0 && len(letReady) == 0 {
+	if len(ready) == 0 && len(crawlerReady) == 0 && len(crawlerDetailReady) == 0 && len(crawlerSiteReady) == 0 && len(namedReady) == 0 && len(countryReady) == 0 && len(cookieIPReady) == 0 && len(passReady) == 0 && len(letReady) == 0 && aiReady.empty() {
 		return
 	}
 
 	// Ten seconds for a minute's worth; more for the backlog of a hold, which
 	// is written in this one transaction and would otherwise miss the
 	// deadline at every try.
-	rows := len(ready)*4 + len(crawlerReady) + len(crawlerDetailReady) + len(crawlerSiteReady) + len(namedReady) + len(countryReady)*2 + len(cookieIPReady) + len(passReady) + letRows(letReady)
+	rows := len(ready)*4 + len(crawlerReady) + len(crawlerDetailReady) + len(crawlerSiteReady) + len(namedReady) + len(countryReady)*2 + len(cookieIPReady) + len(passReady) + letRows(letReady) + aiReady.rows()
 	within := 10*time.Second + time.Duration(rows)*time.Millisecond
 	if within > 2*time.Minute {
 		within = 2 * time.Minute
@@ -2153,6 +2176,7 @@ func (r *Reader) flushOnce(final bool) {
 		}
 		r.restorePassLocked(passReady)
 		r.restoreLetLocked(letReady)
+		r.restoreAILocked(aiReady)
 		r.mu.Unlock()
 	}
 
@@ -2309,6 +2333,10 @@ func (r *Reader) flushOnce(final bool) {
 		log.Printf("nginxlog: flush exec(let): %v", err)
 		return
 	}
+	if err := r.execAI(ctx, tx, aiReady); err != nil {
+		log.Printf("nginxlog: flush exec(ai): %v", err)
+		return
+	}
 	if err := r.execPass(ctx, tx, passReady); err != nil {
 		log.Printf("nginxlog: flush exec(pass-ip): %v", err)
 		return
@@ -2321,6 +2349,7 @@ func (r *Reader) flushOnce(final bool) {
 	// After the commit: whoever follows the notice to the list finds the
 	// rows there.
 	r.tellLetFault(letReady)
+	r.keepAISince(ctx)
 }
 
 // upsertStmt: accumulate cnt with (bucket_min, site, kind) as the unique key.

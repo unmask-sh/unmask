@@ -167,6 +167,12 @@ const (
 	// with a 1 KiB sketch, is the widest of them on an install with many
 	// sites, and nothing reads it past the week.
 	letKeepDays = 8
+	// aiKeepDays: what AI crawlers read and whom AI services sent
+	// (unmask_ai_read_hourly, unmask_ai_page_daily, unmask_ai_visit_hourly).
+	// The page's longest range is 90 days of its reader's calendar, and its
+	// first one holds 30 days against the 30 before them; the days more are
+	// for a time zone's edge and the hour between two prunes.
+	aiKeepDays = 93
 )
 
 // hourColExpr formats a datetime column to a 'YYYY-MM-DD HH' bucket string.
@@ -670,6 +676,15 @@ func PruneHourly(ctx context.Context, d *db.DB) error {
 		time.Now().Unix()/3600-letKeepDays*24))
 	step("unmask_let_ip_hourly", pruneRowsInChunks(ctx, d, "unmask_let_ip_hourly", "bucket_hour",
 		time.Now().Unix()/3600-letKeepDays*24))
+	// What AI crawlers read and whom AI services sent (nginxlog/ai_reads.go):
+	// aiKeepDays, which is what the page's ranges reach over.  In chunks: a
+	// site's day has a few hundred pages.
+	step("unmask_ai_read_hourly", pruneRowsInChunks(ctx, d, "unmask_ai_read_hourly", "bucket_hour",
+		time.Now().Unix()/3600-aiKeepDays*24))
+	step("unmask_ai_page_daily", pruneRowsInChunks(ctx, d, "unmask_ai_page_daily", "bucket_day",
+		time.Now().Unix()/86400-aiKeepDays))
+	step("unmask_ai_visit_hourly", pruneRowsInChunks(ctx, d, "unmask_ai_visit_hourly", "bucket_hour",
+		time.Now().Unix()/3600-aiKeepDays*24))
 	// Rebind lineages: drop rows idle past the longest plausible _bvj window.
 	// The cookie windows are operator-tunable; 15 days exceeds both defaults
 	// (PoW 7, CAPTCHA 14 — the old 8-day cutoff predated those and could drop

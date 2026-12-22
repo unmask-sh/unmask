@@ -70,6 +70,16 @@ func TestReaderKeepsNoLineAlive(t *testing.T) {
 			return fmt.Sprintf("%d.000 site=shop.example kind=pow fc=0 hp=0 ip=%s ja4=t13d1516h2_8daaf6152771_02713d6af862 hpuri= bp=0 scheme=https cr=- pv=0 sb=0 sfs= sfd= rh= bv= bvid=%016x mo= mc= why=cookie lp= st=200 bx=0 og= ua=%s",
 				time.Now().Unix(), ip(i), i+1, ua)
 		}},
+		// The pages AI crawlers read today, held until the day is over.
+		{"the pages an AI read", func(i int, ua string) string {
+			return fmt.Sprintf("%d.000 site=s%d.example kind= fc=0 hp=0 ip=%s ja4=t13d1516h2_8daaf6152771_02713d6af862 hpuri= bp=0 scheme=https cr=- pv=0 sb=1 sfs= sfd= rh= bv= bvid= mo= mc= why=name lp=/page/%d st=200 bx=0 og= rq=doc ai= ua=CCBot/2.0 %s",
+				time.Now().Unix(), i%10, ip(i), i, ua)
+		}},
+		// The people an AI service sent, until they are written.
+		{"the people an AI sent", func(i int, ua string) string {
+			return fmt.Sprintf("%d.000 site=s%d.example kind= fc=0 hp=0 ip=%s ja4=t13d1516h2_8daaf6152771_02713d6af862 hpuri= bp=1 scheme=https cr=- pv=0 sb=0 sfs= sfd=document rh=chatgpt.com bv= bvid= mo= mc= why=path lp=/page/%d st=200 bx=1 og= rq=doc ai=chatgpt ua=%s",
+				time.Now().Unix(), i%30, ip(i), i, ua)
+		}},
 	} {
 		withShort := feedRetained(t, clients, short, c.line)
 		withLong := feedRetained(t, clients, longUA, c.line)
