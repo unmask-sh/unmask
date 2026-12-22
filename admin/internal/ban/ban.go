@@ -938,8 +938,12 @@ func validateScopeKey(ip, ja4, scope string) error {
 	return nil
 }
 
+// KeepExpiry, as UpdateManual's expiresSec: the ban ends when it was going to.
+const KeepExpiry = -1
+
 // UpdateManual edits an existing manual-source row's mutable fields
-// (= ip, ja4, reason, action, expires).  Restricted to source=manual so
+// (= ip, ja4, reason, action, expires).  expiresSec counts from now, 0 is no
+// end, KeepExpiry leaves the end alone.  Restricted to source=manual so
 // the honeypot / community_bans flusher that owns those rows is never
 // raced by an operator click.  Same (ip, ja4) constraints as AddManual:
 // at least one of the pair must be non-empty, and a non-empty ip must
@@ -974,9 +978,18 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 	if err := validateScopeKey(ip, ja4, scope); err != nil {
 		return err
 	}
-	var expiresAt int64
-	if expiresSec > 0 {
-		expiresAt = time.Now().Unix() + expiresSec
+	fields := map[string]any{
+		"ip":     ip,
+		"ja4":    ja4,
+		"reason": reason,
+		"action": strings.TrimSpace(action),
+		"scope":  scope,
+	}
+	switch {
+	case expiresSec > 0:
+		fields["expires_at"] = time.Now().Unix() + expiresSec
+	case expiresSec == 0:
+		fields["expires_at"] = 0
 	}
 	// Pre-check the UNIQUE (ip, ja4) collision so the SQL error never
 	// reaches the caller (= portable across sqlite / mariadb).
@@ -991,26 +1004,19 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 	}
 	res := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
 		Where("id = ? AND source = ?", id, SourceManual).
-		Updates(map[string]any{
-			"ip":         ip,
-			"ja4":        ja4,
-			"reason":     reason,
-			"expires_at": expiresAt,
-			"action":     strings.TrimSpace(action),
-			"scope":      scope,
-		})
+		Updates(fields)
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		// Also an edit saved as it was: MariaDB counts the rows an UPDATE
-		// changed, SQLite those it matched.
-		var n int64
+		// Or an edit that changes nothing, the dialog saved as it opened:
+		// MariaDB counts the rows an update changed, not the ones it found.
+		var there int64
 		if err := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
-			Where("id = ? AND source = ?", id, SourceManual).Count(&n).Error; err != nil {
+			Where("id = ? AND source = ?", id, SourceManual).Count(&there).Error; err != nil {
 			return err
 		}
-		if n == 0 {
+		if there == 0 {
 			return errors.New("not found or row is not editable (= non-manual source)")
 		}
 	}

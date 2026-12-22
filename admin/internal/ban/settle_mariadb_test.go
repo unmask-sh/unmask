@@ -110,3 +110,39 @@ func TestMariaDB_AutomaticWriteLeavesAnOperatorsRow(t *testing.T) {
 		}
 	}
 }
+
+// TestMariaDB_EditThatChangesNothing: MariaDB answers an update with the rows
+// it changed, so a ban saved as it is counts none -- and is not a ban that is
+// not there.
+func TestMariaDB_EditThatChangesNothing(t *testing.T) {
+	d := mariadbFromEnv(t)
+	const ip = "198.18.14.20"
+	clear := func() {
+		if _, err := d.Exec(`DELETE FROM unmask_ban WHERE ip = ?`, ip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clear()
+	t.Cleanup(clear)
+	mgr := New(d, "", time.Hour)
+	if err := mgr.AddManualWithScope(t.Context(), ip, "", ScopeIPOnly, "as it is", "op", "deny", 3600); err != nil {
+		t.Fatal(err)
+	}
+	var id, ends int64
+	row := func() (n int64) {
+		if err := d.QueryRow(`SELECT id, expires_at FROM unmask_ban WHERE ip = ?`, ip).Scan(&id, &n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	ends = row()
+	if err := mgr.UpdateManual(t.Context(), id, ip, "", ScopeIPOnly, "as it is", "deny", KeepExpiry); err != nil {
+		t.Errorf("an edit that changes nothing: %v", err)
+	}
+	if got := row(); got != ends {
+		t.Errorf("the end moved from %d to %d", ends, got)
+	}
+	if err := mgr.UpdateManual(t.Context(), id+1000, ip, "", ScopeIPOnly, "as it is", "deny", KeepExpiry); err == nil {
+		t.Error("an edit of a ban that is not there was accepted")
+	}
+}

@@ -289,7 +289,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
         </td>
         <td class="row-actions">
           {{ if and (eq .Source "manual") (not .Held) }}
-          <span class="ib-wrap"><button type="button" class="ib js-ban-edit" aria-label="{{ t $.Lang "bans.btn.edit" }}" data-id="{{ .ID }}" data-ip="{{ .IP }}">{{ template "bans_icon_edit" }}</button><span class="ib-pop">{{ t $.Lang "bans.btn.edit" }}</span></span>
+          <span class="ib-wrap"><button type="button" class="ib js-ban-edit" aria-label="{{ t $.Lang "bans.btn.edit" }}" data-id="{{ .ID }}" data-ip="{{ .IP }}" data-ja4="{{ .JA4 }}" data-scope="{{ .Scope }}" data-reason="{{ .Reason }}" data-action="{{ .Action }}">{{ template "bans_icon_edit" }}</button><span class="ib-pop">{{ t $.Lang "bans.btn.edit" }}</span></span>
           {{ end }}
           <form method="POST" action="{{ $.BasePath }}/admin/bans/save" style="display:inline"
                 data-confirm-title="{{ tf $.Lang "bans.unban_confirm" (printf "%s%s%s" .IP (or (and .IP .JA4 " · ") "") .JA4) }}"
@@ -359,6 +359,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
         </select>
       </label>
     </div>
+    <p class="ban-edit-hint" id="ban-edit-duration-hint" hidden>{{ t .Lang "bans.duration_edit_hint" }}</p>
     <div class="ban-edit-actions">
       <button type="button" class="btn" id="ban-edit-cancel">{{ t .Lang "bans.btn.cancel" }}</button>
       <button type="submit" class="btn primary">{{ t .Lang "bans.btn.save" }}</button>
@@ -702,6 +703,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
   var scope = document.getElementById('ban-edit-scope');
   var rsn  = document.getElementById('ban-edit-reason');
   var dur  = document.getElementById('ban-edit-duration');
+  var durHint = document.getElementById('ban-edit-duration-hint');
   var act  = document.getElementById('ban-edit-action');
   var addBtn = document.getElementById('ban-add-btn');
   var cancel = document.getElementById('ban-edit-cancel');
@@ -716,6 +718,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
     if (scope) scope.value = 'ip_ja4';
     if (rsn) rsn.value = '';
     if (dur) dur.value = '0';
+    if (durHint) durHint.hidden = true;
     if (act) act.value = '';
   }
   if (addBtn) addBtn.addEventListener('click', function(){
@@ -734,9 +737,11 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
       if (scope) scope.value = btn.getAttribute('data-scope')  || 'ip_ja4';
       if (rsn)   rsn.value   = btn.getAttribute('data-reason') || '';
       if (act)   act.value   = btn.getAttribute('data-action') || '';
-      // duration_sec on edit means "reset expiry to N from now"; default 0 =
-      // keep / make permanent depending on the manager rule (= 0 = permanent).
-      if (dur)   dur.value   = '0';
+      // Empty: the ban ends when it was going to.  A number counts from
+      // now, so the time that is left cannot be put here -- it would move
+      // the end by as long as the dialog was open -- and 0 is "no end".
+      if (dur)   dur.value   = '';
+      if (durHint) durHint.hidden = false;
       if (h3)    h3.textContent = editLabel;
       dlg.showModal();
       if (ip) ip.focus();

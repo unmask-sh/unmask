@@ -924,7 +924,19 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		ja4 := strings.TrimSpace(r.FormValue("ja4"))
 		scope := strings.TrimSpace(r.FormValue("scope"))
 		reason := strings.TrimSpace(r.FormValue("reason"))
-		durSec, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("duration_sec")), 10, 64)
+		// The dialog opens with the duration empty: the ban's end stays
+		// where it is unless the operator writes one, 0 for none.  What is
+		// no number is not taken for a 0, which would make the ban
+		// permanent.
+		durSec := int64(ban.KeepExpiry)
+		if raw := strings.TrimSpace(r.FormValue("duration_sec")); raw != "" {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || n < 0 {
+				redir(fmt.Sprintf("edit: duration %q: a number of seconds, 0 for no end, or empty to keep the end", raw))
+				return
+			}
+			durSec = n
+		}
 		action := strings.TrimSpace(r.FormValue("ban_action"))
 		if action != "" && !settings.IsValidRateChallengeMode(action) {
 			action = ""
@@ -938,9 +950,14 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.UserRepo != nil {
+			// No duration_sec: the edit left the end alone.
+			duration := ""
+			if durSec != ban.KeepExpiry {
+				duration = fmt.Sprintf(`"duration_sec":%d,`, durSec)
+			}
 			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_edit",
 				fmt.Sprintf("%d|%s|%s", id, ip, ja4),
-				fmt.Sprintf(`{"reason":%q,"duration_sec":%d,"action":%q}`, reason, durSec, action))
+				fmt.Sprintf(`{"reason":%q,%s"action":%q}`, reason, duration, action))
 		}
 		redir("")
 		return
