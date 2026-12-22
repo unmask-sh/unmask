@@ -67,16 +67,21 @@ LOAD_DROPPED=""
 DROP_PLACED=""
 
 if [ -r "$NGINX_CONF" ]; then
-    # Extract main-scope *.conf include dirs from nginx.conf's include lines
-    # (= exclude includes inside http {}.  awk scans only up to the first http {).
-    # Spelled for busybox awk too (Alpine), as in place-module.sh's
-    # main_include_dir: a bare "{" and a "/" inside brackets stopped it there.
+    # The directory of the first absolute-path include ahead of every block:
+    # nginx takes a load_module no later than that.  place-module.sh's
+    # main_include_dir, which says more; spelled for busybox awk (Alpine) too.
     INCLUDE_DIR=$(awk '
-        /^[[:space:]]*http[[:space:]]*[{]/ { exit }
-        /^[[:space:]]*include[[:space:]]/ {
-            for (i = 1; i <= NF; i++) {
-                if (substr($i, 1, 1) == "/") { print $i; exit }
+        {
+            line = $0
+            sub(/#.*/, "", line)
+            block = sub(/[{].*/, "", line)
+            if (line ~ /^[[:space:]]*include[[:space:]]/) {
+                n = split(line, w, " ")
+                for (i = 1; i <= n; i++) {
+                    if (substr(w[i], 1, 1) == "/") { print w[i]; exit }
+                }
             }
+            if (block) { exit }
         }
     ' "$NGINX_CONF" | sed 's|/\*\.conf;$||; s|;$||' | head -1)
     if [ -n "$INCLUDE_DIR" ] && [ -d "$INCLUDE_DIR" ]; then

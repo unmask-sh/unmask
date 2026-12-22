@@ -225,19 +225,19 @@ LOAD_TAG="# unmask-plugin-nginx: auto-added"
 # the fail-safe took the protection off a host with nothing wrong with it.
 LOAD_LIVE='^[^#]*load_module[[:space:]][^#]*ngx_http_unmask_module'
 
-# main_include_dir: the directory of the first absolute-path include at
-# nginx.conf's main scope, ahead of its http block -- where the
-# distribution's nginx.conf loads its modules from (modules-enabled/,
-# /usr/share/nginx/modules/, modules/).  Nothing when nginx.conf has no such
-# include.
+# main_include_dir: the directory of the first absolute-path include ahead of
+# every block in nginx.conf -- where the distribution's nginx.conf loads its
+# modules from (modules-enabled/, /usr/share/nginx/modules/, modules/).
+# Nothing when nginx.conf has no such include; the line then goes into
+# nginx.conf itself, at the top.
 #
-# At main scope: an include inside a block that comes ahead of http (a
-# stream block's "include /etc/nginx/stream.d/*.conf;") is no place for a
-# load_module line.  Taken for one through 0.1.59, the conf was put there,
-# nginx refused it ("load_module directive is not allowed here"), and the
-# fail-safe then took the module out: the site ran unprotected on a
-# configuration that had nothing wrong with it.  The depth is counted by the
-# braces outside comments, which is enough for the head of an nginx.conf.
+# Ahead of every block: nginx takes a load_module until it has read the
+# first one, events { } as a rule.  After it -- or after a stream or mail
+# block, whichever comes first -- it is "specified too late", and inside one
+# "not allowed here".  So an include further down (a tcp.d/ between events and
+# http, a stream block's own) is no place for the line.  With the conf put
+# there, nginx refused a configuration that had nothing wrong with it, and the
+# fail-safe took the module out: the site ran unprotected.
 #
 # Spelled for every awk the packages meet.  busybox's (Alpine) takes a bare
 # "{" in a regex for an interval and ends a regex at a "/" inside brackets:
@@ -250,16 +250,14 @@ main_include_dir() {
         {
             line = $0
             sub(/#.*/, "", line)
-            if (depth == 0 && line ~ /^[[:space:]]*http[[:space:]]*[{]/) { exit }
-            if (depth == 0 && line ~ /^[[:space:]]*include[[:space:]]/) {
+            block = sub(/[{].*/, "", line)
+            if (line ~ /^[[:space:]]*include[[:space:]]/) {
                 n = split(line, w, " ")
                 for (i = 1; i <= n; i++) {
                     if (substr(w[i], 1, 1) == "/") { print w[i]; exit }
                 }
             }
-            o = line; depth += gsub(/[{]/, "", o)
-            c = line; depth -= gsub(/[}]/, "", c)
-            if (depth < 0) { depth = 0 }
+            if (block) { exit }
         }
     ' "$NGINX_CONF" | sed 's|/\*\.conf;$||; s|;$||' | head -1
 }

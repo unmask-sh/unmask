@@ -25,9 +25,9 @@
 # absolute paths pointed into a temporary directory, and a PATH that holds
 # stand-ins for the commands they call.  The stand-in for nginx answers -t the
 # way nginx would for the handful of things that matter here: a load_module
-# whose file is missing, a directive of the module without the module, an
-# include of a file that is not there, a log format or an upstream nobody
-# defined.  No VM, no root, no nginx.
+# whose file is missing or that comes after a block, a directive of the module
+# without the module, an include of a file that is not there, a log format or
+# an upstream nobody defined.  No VM, no root, no nginx.
 #
 # POSIX sh throughout, so that it also runs where /bin/sh is dash or busybox:
 #   bash rpm/scripts/uninstall_test.sh
@@ -46,7 +46,7 @@ SO=ngx_http_unmask_module.so
 CONF=50-mod-unmask.conf
 TAG='# unmask-plugin-nginx: auto-added'
 
-# new_root <debian|rhel|alpine|none|custom>
+# new_root <debian|rhel|alpine|none|late|custom>
 # A throwaway root in $T, laid out the way that kind of host's nginx package
 # lays it out, with the unmask package's rendered files in place and a site
 # of the operator's.
@@ -55,6 +55,8 @@ TAG='# unmask-plugin-nginx: auto-added'
 #   alpine   include /etc/nginx/modules/*.conf; and http.d inside http {}
 #   none     no include ahead of http {} (nginx.org's package): the line goes
 #            into nginx.conf itself
+#   late     the same, with an include of the operator's between events {} and
+#            http {} -- which is too late for a load_module
 #   custom   two directories of the operator's own, on no list
 new_root() {
     LAYOUT=$1
@@ -85,15 +87,20 @@ new_root() {
         case "$LAYOUT" in
             alpine) echo "include $MODDIR/*.conf;"; echo "include $N/conf.d/*.conf;" ;;
             custom) echo "include $N/dyn-a/*.conf;"; echo "include $N/dyn-b/*.conf;" ;;
-            none)   ;;
+            none|late) ;;
             *)      echo "include $MODDIR/*.conf;" ;;
         esac
         echo "events { }"
+        [ "$LAYOUT" = late ] && echo "include $N/tcp.d/*.conf;"
         echo "http {"
         echo "    include $HTTPD/*.conf;"
         echo "}"
     } > "$N/nginx.conf"
     cp "$N/nginx.conf" "$T/nginx.conf.orig"
+    if [ "$LAYOUT" = late ]; then
+        mkdir -p "$N/tcp.d"
+        printf 'stream {\n    server { listen 12345; proxy_pass 127.0.0.1:5432; }\n}\n' > "$N/tcp.d/db.conf"
+    fi
     SITE=$HTTPD/site.conf
     site_without_includes
 
@@ -119,7 +126,7 @@ case "${1:-}" in
 esac
 # nginx -t, for what matters here.  Read nginx.conf and what it includes in
 # order, and stop at the first thing nginx would stop at.
-loaded=0; logfmts=" "; upstreams=" "; vars=" "; need_up=""; need_var=""
+loaded=0; blocks=0; logfmts=" "; upstreams=" "; vars=" "; need_up=""; need_var=""
 die() {
     echo "nginx: [emerg] $1" >&2
     echo "nginx: configuration file $conf test failed" >&2
@@ -129,6 +136,7 @@ stmt() { # <file> <line> <one directive>
     local f="$1" n="$2" s="$3" p m w
     case "$s" in
         "load_module "*)
+            [ "$blocks" = 0 ] || die "\"load_module\" directive is specified too late in $f:$n"
             p=$(printf '%s' "${s#load_module }" | tr -d "\"' ")
             [ -e "$p" ] || die "dlopen() \"$p\" failed ($p: cannot open shared object file: No such file or directory) in $f:$n"
             case "$p" in *ngx_http_unmask_module*)
@@ -157,18 +165,19 @@ stmt() { # <file> <line> <one directive>
     esac
 }
 read_conf() { # <file>
-    local f="$1" n=0 line rest s d='[{};]'
+    local f="$1" n=0 line rest s b d='[{};]'
     while IFS= read -r line || [ -n "$line" ]; do
         n=$((n + 1))
         rest=${line%%#*}
         while [ -n "$rest" ]; do
             case "$rest" in
-                *$d*) s=${rest%%$d*}; rest=${rest#*$d} ;;
-                *)    s=$rest; rest="" ;;
+                *$d*) s=${rest%%$d*}; b=${rest#"$s"}; rest=${rest#*$d} ;;
+                *)    s=$rest; b=""; rest="" ;;
             esac
             s=${s#"${s%%[![:space:]]*}"}
             s=${s%"${s##*[![:space:]]}"}
             [ -n "$s" ] && stmt "$f" "$n" "$s"
+            case "$b" in "{"*) blocks=1 ;; esac
         done
     done < "$f"
 }
@@ -339,7 +348,7 @@ touched_nginx() { grep -cE '^nginx -s|^systemctl .*(reload|restart|stop|start).*
 # --- place, then remove, on each kind of host ----------------------------------
 # The package manager's arguments differ too: rpm 0, dpkg "remove", and apk
 # the version (told apart by /lib/apk).
-for layout in debian rhel alpine none; do
+for layout in debian rhel alpine none late; do
     new_root "$layout"
     install_all
     case "$WIRES" in
@@ -535,6 +544,37 @@ plugin_prerm 0
 check "nginx.conf changed since: the conf is found through the note" gone "$(there "$N/dyn-a/$CONF")"
 site_without_includes
 check "nginx.conf changed since: nginx loads after the removal" ok "$(ngx_t)"
+rm -rf "$T"
+
+# The placer, run again on an nginx.conf that has changed since (it runs
+# before every start of nginx): the conf goes where it belongs now, and the
+# one it had put elsewhere goes, for nginx still reads that one too.
+new_root custom
+install_all
+{ echo "user nginx;"; echo "include $N/dyn-b/*.conf;"; echo "include $N/dyn-a/*.conf;"
+  echo "events { }"; echo "http {"; echo "    include $HTTPD/*.conf;"; echo "}"; } > "$N/nginx.conf"
+run place-module.sh
+check "two includes in another order: one conf, in the first one's directory" "gone there" "$(there "$N/dyn-a/$CONF") $(there "$N/dyn-b/$CONF")"
+check "... the module is loaded, once" "there gone ok" "$(there "$MP/$SO") $(there "$RD/.native-failsafe") $(ngx_t)"
+rm -rf "$T"
+new_root custom
+install_all
+{ echo "user nginx;"; echo "events { }"; echo "include $N/dyn-a/*.conf;"
+  echo "http {"; echo "    include $HTTPD/*.conf;"; echo "}"; } > "$N/nginx.conf"
+run place-module.sh
+check "the include moved below events: the line is in nginx.conf itself, and the conf goes" "line gone" "$(wired) $(there "$N/dyn-a/$CONF")"
+check "... the module is loaded, once" "there gone ok" "$(there "$MP/$SO") $(there "$RD/.native-failsafe") $(ngx_t)"
+rm -rf "$T"
+
+# nginx.conf names the same directory by another path, a link to it: the note
+# has the old path, and the file at it is the one this run has written.
+new_root debian
+install_all
+ln -s "$MODDIR" "$N/mods"
+sed -i "s|$MODDIR/|$N/mods/|" "$N/nginx.conf"
+run place-module.sh
+check "the include goes through a link now: the conf stays" there "$(there "$MODDIR/$CONF")"
+check "... the module is loaded" "gone ok" "$(there "$RD/.native-failsafe") $(ngx_t)"
 rm -rf "$T"
 
 # No note and nginx.conf no longer names the directory at all: the known ones.
@@ -882,6 +922,14 @@ mkdir -p "$T/lib/apk"; plugin_prerm 0.1.56-r1
 check "single-nginx variant: the conf goes" gone "$(there "$MODDIR/$CONF")"
 check "single-nginx variant: the module goes" gone "$(there "$MP/$SO")"
 check "single-nginx variant: the includes are named" "${SITE#"$T"}:3 ${SITE#"$T"}:5" "$(listed)"
+rm -rf "$T"
+
+# It does not edit nginx.conf: with no include ahead of events {}, it says
+# where the line goes -- and puts no conf where nginx would refuse it.
+new_root late
+plugin_install_single
+check "single-nginx variant, an include after events: no conf is put there" gone "$(there "$N/tcp.d/$CONF")"
+check "single-nginx variant, an include after events: the line to add is named" "1 1" "$(says 'WARNING: could not auto-place load_module') $(says "At the top of $N/nginx.conf")"
 rm -rf "$T"
 
 # Over a line the bundle variant once wrote into nginx.conf: it adds no conf
