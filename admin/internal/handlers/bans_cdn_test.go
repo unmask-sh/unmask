@@ -72,7 +72,9 @@ func TestCDNEgressForm(t *testing.T) {
 	if err := applyCDNEgressForm(&s.Nginx, r, "en"); err != nil {
 		t.Fatal(err)
 	}
-	applyTrustedLBForm(&s.Nginx, r)
+	if err := applyTrustedLBForm(&s.Nginx, r, "en"); err != nil {
+		t.Fatal(err)
+	}
 	if len(s.Nginx.CDNEgressExtra) != 2 || s.Nginx.CDNEgressExtra[0] != "23.0.0.0/12" || s.Nginx.CDNEgressExtra[1] != "2001:db8::1" {
 		t.Errorf("extra ranges: %v", s.Nginx.CDNEgressExtra)
 	}

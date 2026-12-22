@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -317,7 +318,9 @@ func TestApplyTrustedLBFormLabelAndEnabled(t *testing.T) {
 		"lb_extra_header":  {"X-Client-JA4", "X-Client-JA4"},
 		"lb_extra_enabled": {"1", "0"},
 	})
-	applyTrustedLBForm(&n, r)
+	if err := applyTrustedLBForm(&n, r, "en"); err != nil {
+		t.Fatal(err)
+	}
 	if len(n.TrustedLBExtra) != 2 {
 		t.Fatalf("extras = %+v", n.TrustedLBExtra)
 	}
@@ -326,6 +329,119 @@ func TestApplyTrustedLBFormLabelAndEnabled(t *testing.T) {
 	}
 	if !n.TrustedLBExtra[1].Disabled {
 		t.Errorf("row2 lost its off flag: %+v", n.TrustedLBExtra[1])
+	}
+}
+
+// A custom LB row that cannot be used as it is typed is refused by name.
+// Nothing is saved, and the page the save comes back to has every row as
+// typed, the bad one open with the reason under it: corrected there, it saves.
+func TestUnusableLBRowIsNamedAndKept(t *testing.T) {
+	type row struct{ label, id, cidrs, header, on string }
+	set := func(form url.Values, rows ...row) {
+		for _, f := range []string{"lb_extra_label", "lb_extra_id", "lb_extra_cidrs", "lb_extra_header", "lb_extra_enabled"} {
+			form.Del(f)
+		}
+		for _, r := range rows {
+			form.Add("lb_extra_label", r.label)
+			form.Add("lb_extra_id", r.id)
+			form.Add("lb_extra_cidrs", r.cidrs)
+			form.Add("lb_extra_header", r.header)
+			form.Add("lb_extra_enabled", r.on)
+		}
+	}
+	front := row{"front", "front-lb", "198.51.100.0/24", "X-Client-JA4", "1"}
+	lang := i18n.Resolve(httptest.NewRequest(http.MethodGet, "/", nil))
+	for _, c := range []struct {
+		name string
+		typo row
+		msg  string // the message's key, and what it names
+		args []any
+	}{
+		{"no id", row{"office", "", "203.0.113.0/24", "", "1"}, "err.lb_extra_no_id", []any{"office"}},
+		{"nothing but the ranges", row{"", "", "203.0.113.0/24", "", "1"}, "err.lb_extra_no_id", []any{"203.0.113.0/24"}},
+		{"nothing but a title", row{"office", "", "", "", "1"}, "err.lb_extra_no_id", []any{"office"}},
+		{"a dot in the id", row{"office", "my.lb", "203.0.113.0/24", "", "1"}, "err.lb_extra_id_invalid", []any{"my.lb"}},
+		{"a space in the id", row{"", "my lb", "203.0.113.0/24", "", "1"}, "err.lb_extra_id_invalid", []any{"my lb"}},
+		{"the id of the row before", row{"office", "front-lb", "203.0.113.0/24", "", "1"}, "err.lb_extra_id_twice", []any{"front-lb"}},
+		{"a typo in the only range", row{"office", "office-lb", "203.0.113.0/244", "", "1"}, "err.lb_extra_cidr_invalid", []any{"office", "203.0.113.0/244"}},
+		{"a typo in one range of two", row{"", "office-lb", "203.0.113.0/24, 198.51.100.300", "", "1"}, "err.lb_extra_cidr_invalid", []any{"office-lb", "198.51.100.300"}},
+		{"a typo in a row that is off", row{"office", "office-lb", "203.0.113.0/244", "", "0"}, "err.lb_extra_cidr_invalid", []any{"office", "203.0.113.0/244"}},
+		{"no range", row{"office", "office-lb", "", "", "1"}, "err.lb_extra_no_cidr", []any{"office"}},
+		{"a header name that is none", row{"office", "office-lb", "203.0.113.0/24", "X Client JA4", "1"}, "err.lb_extra_header_invalid", []any{"office", "X Client JA4"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := networkTabHandler(t, func(s *settings.Settings) {
+				s.Nginx.TrustedLBExtra = []settings.TrustedLBExtra{{ID: front.id, Label: front.label, CIDRs: []string{front.cidrs}, Header: "$http_x_client_ja4"}}
+			})
+			stored := func() []settings.TrustedLBExtra {
+				t.Helper()
+				cur, err := settings.Load(h.ConfigPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cur.Nginx.TrustedLBExtra
+			}
+			form := networkTabForm(t, draftPage(t, h, "network", nil))
+			set(form, front, c.typo)
+			res := settingsSave(t, h, "network", form)
+			if loc := res.Header.Get("Location"); strings.Contains(loc, "saved=1") {
+				t.Errorf("saved, as %+v", stored())
+			}
+			if got := stored(); len(got) != 1 || got[0].ID != front.id {
+				t.Errorf("a refused save changed the stored rows: %+v", got)
+			}
+
+			block, _ := listBlock(t, draftPage(t, h, "network", res.Cookies()), "lb_extra")
+			rows := strings.Split(block, `<div class="rule-row`)[1:]
+			if len(rows) != 2 {
+				t.Fatalf("the page has %d rows, want the two that were posted", len(rows))
+			}
+			got := row{}
+			for name, to := range map[string]*string{"lb_extra_label": &got.label, "lb_extra_id": &got.id, "lb_extra_cidrs": &got.cidrs, "lb_extra_header": &got.header, "lb_extra_enabled": &got.on} {
+				if v := fieldValues(rows[1], name); len(v) == 1 {
+					*to = html.UnescapeString(v[0])
+				}
+			}
+			if got != c.typo {
+				t.Errorf("the page has the row as %+v, typed was %+v", got, c.typo)
+			}
+			msg := `<div class="rule-err">` + html.EscapeString(i18n.Tf(lang, c.msg, c.args...)) + `</div>`
+			if class, _, _ := strings.Cut(rows[1], `"`); !strings.Contains(class, "editing") || !strings.Contains(rows[1], msg) {
+				t.Errorf("the row is not open with the reason under it: class %q, want %s", class, msg)
+			}
+			if class, _, _ := strings.Cut(rows[0], `"`); strings.Contains(class, "editing") || strings.Contains(rows[0], "rule-err") {
+				t.Errorf("the row beside it is marked too: class %q", class)
+			}
+
+			set(form, front, row{"office", "office-lb", "203.0.113.0/24, 2001:db8::1", "", "1"})
+			if loc := settingsSave(t, h, "network", form).Header.Get("Location"); !strings.Contains(loc, "saved=1") || len(stored()) != 2 {
+				t.Errorf("the corrected row: %s, stored %+v", loc, stored())
+			}
+		})
+	}
+}
+
+// What a row may be besides the plain case: blank rows are passed over, a
+// range may be one address, separators are free, a header may be left out or
+// be nginx's own name for it, and a row that is off may keep an id in use.
+func TestUsableLBRowsAreStoredAsTyped(t *testing.T) {
+	var n settings.Nginx
+	if err := applyTrustedLBForm(&n, networkForm(url.Values{
+		"lb_extra_id":      {"lb-1", "", "LB_2", "lb-1"},
+		"lb_extra_label":   {"", " ", "", "the old one"},
+		"lb_extra_cidrs":   {"198.51.100.0/24; 203.0.113.7,2001:db8::/32", "", " 192.0.2.1 ", "192.0.2.0/24"},
+		"lb_extra_header":  {"", "", "$http_cf_ja4", "Cf-JA4"},
+		"lb_extra_enabled": {"1", "1", "1", "0"},
+	}), "en"); err != nil {
+		t.Fatal(err)
+	}
+	want := []settings.TrustedLBExtra{
+		{ID: "lb-1", CIDRs: []string{"198.51.100.0/24", "203.0.113.7", "2001:db8::/32"}},
+		{ID: "LB_2", CIDRs: []string{"192.0.2.1"}, Header: "$http_cf_ja4"},
+		{ID: "lb-1", Label: "the old one", CIDRs: []string{"192.0.2.0/24"}, Header: "$http_cf_ja4", Disabled: true},
+	}
+	if !reflect.DeepEqual(n.TrustedLBExtra, want) {
+		t.Errorf("stored %+v\nwant %+v", n.TrustedLBExtra, want)
 	}
 }
 

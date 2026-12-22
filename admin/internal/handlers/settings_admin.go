@@ -1695,6 +1695,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				"admin_allowed_ips":   cur.Nginx.AdminAllowedIPs,
 				"metrics_allow_from":  cur.Nginx.MetricsAllowFrom,
 			}, r.Form)
+			netFocus = append(netFocus, changedLBRows(cur.Nginx.TrustedLBExtra, r.Form)...)
 			netErr := func(err error) {
 				// A typed field error points the UI at the exact row; anything else
 				// (listen/ipgeo/redirect validation) still shows in the top banner.
@@ -1724,7 +1725,10 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				netErr(err)
 				return errSettingsAnswered
 			}
-			applyTrustedLBForm(&cur.Nginx, r)
+			if err := applyTrustedLBForm(&cur.Nginx, r, lang); err != nil {
+				netErr(err)
+				return errSettingsAnswered
+			}
 			if err := applyCDNEgressForm(&cur.Nginx, r, lang); err != nil {
 				netErr(err)
 				return errSettingsAnswered
@@ -2610,6 +2614,12 @@ var ruleListRegistry = map[string][]ruleListSpec{
 		simpleFields("metrics_allow_from", func(c *settings.Settings, rows listRows) {
 			overlayStrList(rows, &c.Nginx.MetricsAllowFrom, &c.Nginx.MetricsAllowFromTitle, &c.Nginx.MetricsAllowFromDisabled, &c.Nginx.MetricsAllowFromCreatedAt, &c.Nginx.MetricsAllowFromUpdatedAt)
 		}),
+		// A row is four fields: the ranges ride the draft's "Verdict" slot
+		// and the header its "Action", the columns the page has them in.
+		{Name: "lb_extra_id", Title: "lb_extra_label", Enabled: "lb_extra_enabled", Verdict: "lb_extra_cidrs", Action: "lb_extra_header",
+			Overlay: func(c *settings.Settings, rows listRows) {
+				c.Nginx.TrustedLBExtra = overlayLBExtra(rows)
+			}},
 	},
 	"sites": {
 		simpleFields("site_defined", func(c *settings.Settings, rows listRows) {
@@ -2727,6 +2737,31 @@ func overlayJA4(rows listRows) []settings.JA4VerdictExtraRule {
 		}
 		id, _ := strconv.Atoi(col(rows.IDs))
 		out = append(out, settings.JA4VerdictExtraRule{ID: id, Pattern: p, Verdict: col(rows.Verdicts), Action: col(rows.Actions)})
+	}
+	return out
+}
+
+// overlayLBExtra rebuilds the custom LB rows from a restored draft, as typed.
+// Also the one without an id, which the other lists would take for blank: it
+// may be the row the error is about.
+func overlayLBExtra(rows listRows) []settings.TrustedLBExtra {
+	out := []settings.TrustedLBExtra{}
+	for i, id := range rows.Values {
+		col := func(a []string) string {
+			if i < len(a) {
+				return strings.TrimSpace(a[i])
+			}
+			return ""
+		}
+		e := settings.TrustedLBExtra{ID: strings.TrimSpace(id), Label: col(rows.Titles), Header: col(rows.Actions),
+			Disabled: i < len(rows.Enabled) && rows.Enabled[i] == "0"}
+		if c := col(rows.Verdicts); c != "" {
+			e.CIDRs = []string{c}
+		}
+		if e.ID+e.Label+e.Header == "" && e.CIDRs == nil {
+			continue
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -3384,6 +3419,7 @@ var lbPresetNotes = map[string]string{
 // LBExtraView: display struct for custom (= user-added) LBs. CIDRs are joined
 // as CSV and shown in a single input.
 type LBExtraView struct {
+	Key      string // what a refused save points at the row by (lbRowKey)
 	ID       string
 	Label    string
 	CIDRs    string
@@ -3441,13 +3477,37 @@ func presetMode(pats []string) string {
 func buildLBExtraView(n settings.Nginx) []LBExtraView {
 	out := make([]LBExtraView, 0, len(n.TrustedLBExtra))
 	for _, e := range n.TrustedLBExtra {
+		cidrs := strings.Join(e.CIDRs, ", ")
 		out = append(out, LBExtraView{
+			Key:      lbRowKey(e.ID, cidrs),
 			ID:       e.ID,
 			Label:    e.Label,
-			CIDRs:    strings.Join(e.CIDRs, ", "),
+			CIDRs:    cidrs,
 			Header:   nginxconf.HeaderFromNginxVar(e.Header),
 			Disabled: e.Disabled,
 		})
+	}
+	return out
+}
+
+// lbRowKey names a custom LB row to the page a refused save comes back to, by
+// the id and the ranges as typed: the id alone may be what is missing.
+func lbRowKey(id, cidrs string) string { return id + " " + cidrs }
+
+// changedLBRows: the keys of the submitted custom LB rows that are not stored
+// as they stand, i.e. the ones being worked on.
+func changedLBRows(stored []settings.TrustedLBExtra, form url.Values) []string {
+	was := map[string]bool{}
+	for _, e := range buildLBExtraView(settings.Nginx{TrustedLBExtra: stored}) {
+		was[e.Key] = true
+	}
+	typed := overlayLBExtra(listRows{Values: form["lb_extra_id"], Titles: form["lb_extra_label"],
+		Verdicts: form["lb_extra_cidrs"], Actions: form["lb_extra_header"]})
+	var out []string
+	for _, e := range buildLBExtraView(settings.Nginx{TrustedLBExtra: typed}) {
+		if !was[e.Key] {
+			out = append(out, e.Key)
+		}
 	}
 	return out
 }
@@ -3508,7 +3568,12 @@ var lbExtraIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // applyTrustedLBForm: receives the trusted-LB section of the network tab.
 //   - trusted_lb_preset[]   : preset IDs enabled via checkbox
 //   - lb_extra_id[] / lb_extra_cidrs[] / lb_extra_header[] : 3 parallel arrays from the row UI
-func applyTrustedLBForm(n *settings.Nginx, r *http.Request) {
+//
+// A custom row that could not be used as it is typed is refused by name: a
+// load balancer left out in silence is one the operator believes trusted,
+// while its visitors all come from its own address.  Only a blank row is
+// passed over.
+func applyTrustedLBForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) error {
 	// The trusted-LB list below is the single source of truth for the render
 	// (http.inc geo), so there is no separate "trust forwarded JA4" toggle to
 	// apply here.
@@ -3545,6 +3610,7 @@ func applyTrustedLBForm(n *settings.Nginx, r *http.Request) {
 		}
 	}
 	extras := make([]settings.TrustedLBExtra, 0, maxLen)
+	taken := map[string]bool{} // ids of the rows that are on
 	for i := 0; i < maxLen; i++ {
 		var id, c, h, label string
 		off := false
@@ -3565,14 +3631,29 @@ func applyTrustedLBForm(n *settings.Nginx, r *http.Request) {
 		if i < len(ens) {
 			off = ens[i] == "0"
 		}
-		if id == "" || c == "" {
+		if id+c+h+label == "" {
 			continue
 		}
+		refuse := func(key string, args ...any) error {
+			return &listFieldError{Field: "lb_extra_id", Value: lbRowKey(id, c), Msg: i18n.Tf(lang, key, args...)}
+		}
+		name := defStr(label, defStr(id, defStr(c, h))) // what the message calls the row
+		header := nginxconf.NginxVarFromHeader(h)
+		switch {
+		case id == "":
+			return refuse("err.lb_extra_no_id", name)
 		// Reject ids that aren't nginx-safe identifiers (= injection guard:
 		// the id lands in a geo var name and a quoted map key).
-		if !lbExtraIDRE.MatchString(id) {
-			continue
+		case !lbExtraIDRE.MatchString(id):
+			return refuse("err.lb_extra_id_invalid", id)
+		// Of two rows with one id the renderer takes the later alone.
+		case taken[id] && !off:
+			return refuse("err.lb_extra_id_twice", id)
+		// The renderer would read the default header in its place.
+		case h != "" && header == "":
+			return refuse("err.lb_extra_header_invalid", name, h)
 		}
+		taken[id] = taken[id] || !off
 		// Split CIDRs by CSV or whitespace separators.
 		var cidrList []string
 		for _, s := range strings.FieldsFunc(c, func(r rune) bool {
@@ -3584,23 +3665,24 @@ func applyTrustedLBForm(n *settings.Nginx, r *http.Request) {
 			}
 			// Validate before it reaches the unquoted geo{} block: a stray
 			// '}' / '"' would otherwise close the block or inject directives.
-			if _, _, err := net.ParseCIDR(s); err != nil && net.ParseIP(s) == nil {
-				continue
+			if !isIPOrCIDR(s) {
+				return refuse("err.lb_extra_cidr_invalid", name, s)
 			}
 			cidrList = append(cidrList, s)
 		}
 		if len(cidrList) == 0 {
-			continue
+			return refuse("err.lb_extra_no_cidr", name)
 		}
 		extras = append(extras, settings.TrustedLBExtra{
 			ID:       id,
 			Label:    label,
 			CIDRs:    cidrList,
-			Header:   nginxconf.NginxVarFromHeader(h),
+			Header:   header,
 			Disabled: off,
 		})
 	}
 	n.TrustedLBExtra = extras
+	return nil
 }
 
 // applyIPGeoForm: persist mmdb paths.

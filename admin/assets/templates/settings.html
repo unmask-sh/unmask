@@ -1447,7 +1447,8 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <p class="desc" style="font-size:.78rem;color:#64748b">{{ safeHTML (t .Lang "settings.network.lb_extra_hint") }}</p>
       <div class="rule-list" data-rule-name="lb_extra">
         {{ range .LBExtras }}
-        <div class="rule-row{{ if .Disabled }} disabled-row{{ end }}" data-orig-pat="{{ .ID }}" data-orig-title="{{ .Label }}">
+        {{ $rrs := ruleRowState .Key "lb_extra_id" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
+        <div class="rule-row{{ if .Disabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .ID }}" data-orig-title="{{ .Label }}">
           <input type="checkbox" class="rule-toggle" {{ if not .Disabled }}checked{{ end }}>
           <input type="hidden" name="lb_extra_enabled" value="{{ if .Disabled }}0{{ else }}1{{ end }}">
           <span class="rule-view">
@@ -1460,6 +1461,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
           <input type="text" name="lb_extra_header" value="{{ .Header }}" placeholder="{{ t $.Lang "settings.network.lb_extra_header_ph" }}" class="rule-action">
           {{ template "ruleButtons" (dict "Lang" $.Lang "Reorder" true) }}
         </div>
+        {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
         {{ end }}
         <template class="rule-row-template">
           <div class="rule-row editing" data-orig-pat="" data-orig-title="">
