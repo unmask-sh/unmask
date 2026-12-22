@@ -11,8 +11,9 @@
 #   1. passed: a 307 back to the original URL with a fresh _bv entry (kind
 #      rebind), so the browser repeats the post with the re-bound cookie
 #   2. the repeated post passes the native plugin
-#   3. refused (another UA): a browser's form post is sent back to the page it
-#      was posted from (303 to the same-origin Referer), not to a JSON body
+#   3. refused (another UA): a browser's form post gets the challenge page
+#      where it was sent, not a JSON body; the page is told that a pass goes
+#      back to the form, when the form is on a page of this host
 #   4. refused, from a fetch: the JSON refusal, as before
 #   5. a forced challenge (a trap) is not re-bound even with a good _bvj
 # Same shape as scenario 36 (a curl UA on a plain path is the one way to make
@@ -41,6 +42,7 @@ solve_bv() {
 }
 status_of() { printf '%s' "$1" | head -1 | grep -oE '[0-9]{3}' | head -1; }
 header_of() { printf '%s' "$1" | sed -n "s/^$2: *//Ip" | tr -d '\r' | head -1; }
+form_back_of() { printf '%s' "$1" | grep -o 'form_back: /\*__FORM_BACK__\*/[01]' | head -1; }
 
 # Solve on IP-A and fetch the rebind credential, as challenge.js does.
 bvA=$(solve_bv "$IP_A")
@@ -76,16 +78,24 @@ assert_eq 200 "$(curl -sk -o /dev/null -w '%{http_code}' -X POST --data 'name=a&
     "the repeated post passes the plugin from IP-B (200)"
 
 # 3. The gates refuse (another UA, so another fingerprint): a browser's form
-#    post goes back to the page it was posted from, as a GET.
-resp=$(curl -sk -D - -o /dev/null -X POST --data 'name=a&qty=1' -A "$UA_OTHER" \
-    -H "X-Forwarded-For: $IP_C" -H "Cookie: _bv=$bvA; _bvj=$bvj" \
-    -H "Sec-Fetch-Dest: document" -H "Sec-Fetch-Mode: navigate" \
-    -H "Referer: ${BASE_URL}/form/order?step=2" "${BASE_URL}/form/check")
-assert_eq 303 "$(status_of "$resp")" "a refused form post is sent back to its page (303)"
-assert_eq "/form/order?step=2" "$(header_of "$resp" location)" "the 303 points at the page the form was posted from"
+#    post is challenged where it was sent.  The form's own page may be one no
+#    challenge is asked for, so nothing sends the visitor there without a
+#    pass; with one, the page goes back to it (form_back).
+refused_form() { # <referer>: the answer's header and page
+    curl -sk -D - -X POST --data 'name=a&qty=1' -A "$UA_OTHER" \
+        -H "X-Forwarded-For: $IP_C" -H "Cookie: _bv=$bvA; _bvj=$bvj" \
+        -H "Sec-Fetch-Dest: document" -H "Sec-Fetch-Mode: navigate" \
+        -H "Referer: $1" "${BASE_URL}/form/check"
+}
+resp=$(refused_form "${BASE_URL}/form/order?step=2")
+assert_eq 403 "$(status_of "$resp")" "a refused form post gets the challenge page (403)"
+assert_eq "" "$(header_of "$resp" location)" "it is not sent anywhere else"
+assert_eq 'form_back: /*__FORM_BACK__*/1' "$(form_back_of "$resp")" "the page goes back to the form once it is passed"
 printf '%s' "$resp" | grep -qi '^set-cookie: _bv=' \
     && log_fail "a refused post must not be given a _bv" \
     || log_pass "the refused post got no cookie"
+assert_eq 'form_back: /*__FORM_BACK__*/0' "$(form_back_of "$(refused_form "https://pay.example.net/")")" \
+    "a form another site sent has no page here to go back to"
 
 # 4. The same refusal from a fetch: the JSON body, as before.
 body=$(mktemp)

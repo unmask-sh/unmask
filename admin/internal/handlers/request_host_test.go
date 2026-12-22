@@ -58,20 +58,20 @@ func TestRequestHostIsNginxsHost(t *testing.T) {
 	}
 }
 
-// The page a refused post is sent back to is the Referer when it names the
-// requested host, and a Referer writes an IPv6 literal the way a URL does.
-func TestSameOriginRefererOnAnIPv6Host(t *testing.T) {
+// A form's own page is the Referer when it names the requested host, and a
+// Referer writes an IPv6 literal the way a URL does.
+func TestSentFromThisHostOnAnIPv6Host(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "https://[2001:db8::1]/unmask/challenge/", nil)
 	req.Host = "[2001:db8::1]:8443"
-	for ref, want := range map[string]string{
-		"https://[2001:db8::1]:8443/order/form?step=2": "/order/form?step=2",
-		"https://[2001:DB8::1]/":                       "/",
-		"https://[2001:db8::2]/order/form":             "",
-		"https://2001.example/order/form":              "",
+	for ref, want := range map[string]bool{
+		"https://[2001:db8::1]:8443/order/form?step=2": true,
+		"https://[2001:DB8::1]/":                       true,
+		"https://[2001:db8::2]/order/form":             false,
+		"https://2001.example/order/form":              false,
 	} {
 		req.Header.Set("Referer", ref)
-		if got := sameOriginReferer(req, "/unmask"); got != want {
-			t.Errorf("%q -> %q, want %q", ref, got, want)
+		if _, got := sentFromThisHost(req, "/unmask"); got != want {
+			t.Errorf("%q -> %v, want %v", ref, got, want)
 		}
 	}
 }

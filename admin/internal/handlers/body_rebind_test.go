@@ -1,14 +1,25 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/cookies"
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
+)
+
+// What the challenge page says of a form it answers (window.UNMASK): 1, and a
+// pass leads back to the page the form is on; 0, and it opens the address the
+// page is at.
+const (
+	formBackOn  = "form_back: /*__FORM_BACK__*/1,"
+	formBackOff = "form_back: /*__FORM_BACK__*/0,"
 )
 
 // A request carrying a body whose _bv is bound to another address, with a
@@ -23,7 +34,7 @@ func TestBodyRebind(t *testing.T) {
 	post := func(target string, withBVJ bool, hdr map[string]string) (*Handler, *httptest.ResponseRecorder) {
 		h := newRebindTestHandler(t)
 		// The base path the challenge route lives under, as an install has
-		// it: a Referer pointing at the route itself must not be a back target.
+		// it: a Referer pointing at the route itself is no form's page.
 		h.SetSettings(settings.Settings{Secret: settings.Secret{BVSecret: "test-secret"}, Server: settings.Server{BasePath: "/unmask"}})
 		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader("name=a&qty=1"))
 		req.Host = "example.com"
@@ -84,11 +95,18 @@ func TestBodyRebind(t *testing.T) {
 		t.Errorf("fetch: status %d location %q, want 307 to /api/items", rr.Code, rr.Header().Get("Location"))
 	}
 
-	// The gates refuse (no _bvj): a browser's form post goes back to the page
-	// it was posted from; a fetch gets the JSON refusal as before.
+	// The gates refuse (no _bvj): a browser's form post gets the challenge
+	// page where it was sent, and the page is told to go back to the form; a
+	// fetch gets the JSON refusal as before.
 	_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", false, nav)
-	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/order/form?step=2" || rr.Header().Get("X-Unmask-Mode") != "back" {
-		t.Errorf("refused form: status %d location %q mode %q, want 303 to the form page", rr.Code, rr.Header().Get("Location"), rr.Header().Get("X-Unmask-Mode"))
+	if rr.Code != http.StatusForbidden || !strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html") || rr.Header().Get("Location") != "" {
+		t.Errorf("refused form: status %d type %q location %q, want the 403 challenge page", rr.Code, rr.Header().Get("Content-Type"), rr.Header().Get("Location"))
+	}
+	if !strings.Contains(rr.Body.String(), formBackOn) {
+		t.Error("refused form: the page does not go back to the form")
+	}
+	if !strings.Contains(rr.Body.String(), `form_page: /*__FORM_PAGE__*/"/order/form?step=2",`) {
+		t.Error("refused form: the page is not told where the form is")
 	}
 	if newBV(rr) != "" {
 		t.Error("a refused post was given a _bv")
@@ -102,8 +120,8 @@ func TestBodyRebind(t *testing.T) {
 		t.Errorf("refused fetch body: %s (%v)", rr.Body.String(), err)
 	}
 
-	// A Referer on another host, or none: not a place to send the post back
-	// to, so the refusal falls through to the ordinary answer.
+	// A Referer on another host, or none: no form's page to go back to, so the
+	// refusal falls through to the ordinary answer.
 	for _, ref := range []string{"https://evil.example/order/form", "", "https://example.com/unmask/challenge/?_orig=%2Fx"} {
 		hdr := map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"}
 		if ref != "" {
@@ -112,6 +130,9 @@ func TestBodyRebind(t *testing.T) {
 		_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", false, hdr)
 		if rr.Code == http.StatusSeeOther || rr.Code == http.StatusTemporaryRedirect {
 			t.Errorf("referer %q: status %d, must not redirect", ref, rr.Code)
+		}
+		if !strings.Contains(rr.Body.String(), formBackOff) {
+			t.Errorf("referer %q: the page is told to go back to a form that is not this host's", ref)
 		}
 	}
 
@@ -127,6 +148,9 @@ func TestBodyRebind(t *testing.T) {
 		_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", true, hdr)
 		if rr.Code == http.StatusTemporaryRedirect || rr.Code == http.StatusSeeOther {
 			t.Errorf("%s: status %d, a forced challenge must not be re-bound", name, rr.Code)
+		}
+		if strings.Contains(rr.Body.String(), formBackOn) {
+			t.Errorf("%s: a forced challenge is served as before, not on the way back to a form", name)
 		}
 	}
 	_, rr = post("https://example.com/unmask/_rl/order/check", true, nav)
@@ -155,26 +179,112 @@ func TestBodyRebind(t *testing.T) {
 	}
 }
 
-// sameOriginReferer: the form's page on this host, as a local path; nothing
-// for another host, a bare origin elsewhere, the challenge route, or junk.
-func TestSameOriginReferer(t *testing.T) {
+// sentFromThisHost: the Referer names a page of this host; not another host's,
+// not a bare word, and not the challenge route.  The page comes back as an
+// address of this host to open, or as none.
+func TestSentFromThisHost(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "https://example.com/unmask/challenge/", nil)
 	req.Host = "example.com"
-	for ref, want := range map[string]string{
-		"https://example.com/order/form?step=2":  "/order/form?step=2",
-		"https://EXAMPLE.com:443/":               "/",
-		"http://example.com/a%20b":               "/a%20b",
-		"https://evil.example/order/form":        "",
-		"https://example.com.evil.example/":      "",
-		"ftp://example.com/x":                    "",
-		"https://example.com/unmask/challenge/?": "",
-		"https://example.com/unmask/_rl/x":       "",
-		"/relative":                              "",
-		"":                                       "",
+	type page struct {
+		addr string
+		ok   bool
+	}
+	for ref, want := range map[string]page{
+		"https://example.com/order/form?step=2":                 {"/order/form?step=2", true},
+		"https://EXAMPLE.com:443/":                              {"/", true},
+		"https://example.com":                                   {"/", true},
+		"http://example.com/a%20b":                              {"/a%20b", true},
+		"https://example.com/form?" + strings.Repeat("a", 9000): {"", true},
+		"https://example.com//evil.example/order":               {"", true},
+		"https://example.com/form?a=</script><b>":               {"/form?a=</script><b>", true},
+		"https://evil.example/order/form":                       {"", false},
+		"https://example.com.evil.example/":                     {"", false},
+		"ftp://example.com/x":                                   {"", false},
+		"https://example.com/unmask/challenge/?":                {"", false},
+		"https://example.com/unmask/_rl/x":                      {"", false},
+		"/relative":                                             {"", false},
+		"":                                                      {"", false},
 	} {
 		req.Header.Set("Referer", ref)
-		if got := sameOriginReferer(req, "/unmask"); got != want {
-			t.Errorf("%q -> %q, want %q", ref, got, want)
+		if addr, ok := sentFromThisHost(req, "/unmask"); (page{addr, ok}) != want {
+			t.Errorf("%.80q -> %.80q %v, want %.80q %v", ref, addr, ok, want.addr, want.ok)
 		}
+	}
+}
+
+// A form is challenged where it was sent, whatever its own page is.  That one
+// may be a page no challenge is asked for -- a location without protect.inc, a
+// bypass path, a CDN's copy -- and a visitor with no pass who is only sent
+// back to it never gets one, however often they send the form.  The serve is
+// recorded as the form's, in one session with the refusal of the pass the
+// visitor brought.
+func TestAFormIsChallengedWhereItWasSent(t *testing.T) {
+	h := newTestHandler(t)
+	send := func(method, ip, cookie string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://shop.example.com/unmask/challenge/?_orig=%2Forder", strings.NewReader("n=hello"))
+		r.Header.Set("X-Original-Host", "shop.example.com")
+		r.Header.Set("X-Original-URI", "/order")
+		r.Header.Set("X-Real-IP", ip)
+		r.Header.Set("User-Agent", hdrTestUA)
+		r.Header.Set("Referer", "http://shop.example.com/contact")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		r.Header.Set("Sec-Fetch-Dest", "document")
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeChallengeOrJSON(w, r)
+		return w
+	}
+	// recorded waits for the row of a phase and gives back what it says.
+	recorded := func(ip, phase string) map[string]any {
+		t.Helper()
+		var payload map[string]any
+		waitFor(t, "the "+phase+" event of "+ip, 3*time.Second, func() bool {
+			var raw string
+			err := h.DB.QueryRowContext(context.Background(),
+				`SELECT COALESCE(payload_json, '') FROM unmask_event
+				  WHERE phase = ? AND ip_address = ? ORDER BY id DESC LIMIT 1`, phase, events.PackIP(ip)).Scan(&raw)
+			payload = nil
+			return err == nil && json.Unmarshal([]byte(raw), &payload) == nil
+		})
+		return payload
+	}
+
+	// No pass at all: the page, at the first try, and the row that says so.
+	const newcomer = "203.0.113.41"
+	w := send(http.MethodPost, newcomer, "")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), formBackOn) {
+		t.Fatalf("a form with no pass: status %d, want the challenge page that goes back to the form", w.Code)
+	}
+	if p := recorded(newcomer, "serve"); p["method"] != "POST" || p["orig_path"] != "/order" || p["referer"] == nil {
+		t.Errorf("the serve is recorded as %v; want method POST, orig_path /order, and the page it came from", p)
+	}
+
+	// A pass that is not good here: the refusal and the page are one session.
+	const returning = "203.0.113.42"
+	w = send(http.MethodPost, returning, "_bv=stale")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), formBackOn) {
+		t.Fatalf("a form with a stale pass: status %d, want the challenge page that goes back to the form", w.Code)
+	}
+	refusal, serve := recorded(returning, "bv_rebind_reject"), recorded(returning, "serve")
+	if bt, _ := serve["bt"].(string); bt == "" || refusal["bt"] != bt || !strings.Contains(w.Body.String(), bt) {
+		t.Errorf("the refusal has the token %q, the serve %q: want the page's own on both", refusal["bt"], serve["bt"])
+	}
+	var refusals int
+	if err := h.DB.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM unmask_event WHERE phase = 'bv_rebind_reject' AND ip_address = ?`, events.PackIP(returning)).Scan(&refusals); err != nil || refusals != 1 {
+		t.Errorf("the refusal is recorded %d times (%v), want once", refusals, err)
+	}
+
+	// A page asked for with a GET is no form, and its row names no method.
+	const reader = "203.0.113.43"
+	w = send(http.MethodGet, reader, "")
+	if !strings.Contains(w.Body.String(), formBackOff) {
+		t.Error("the challenge for a page is told to go back to a form")
+	}
+	if p := recorded(reader, "serve"); p["method"] != nil {
+		t.Errorf("the serve for a page is recorded as %v; want no method", p)
 	}
 }

@@ -118,6 +118,14 @@ const (
 	// download steps back by itself only then (challenge.js dlMayReturn).
 	// The HTML's own 0 leaves the step to the visitor.
 	byUserPlaceholder = `/*__BY_USER__*/0`
+	// formBackPlaceholder: 1 when the page answers a form a page of this host
+	// sent.  A pass then leads back to that page, where the browser puts back
+	// what was typed (challenge.js returnToForm), in place of opening the
+	// address the form was sent to.  The HTML's own 0 leaves the old way.
+	formBackPlaceholder = `/*__FORM_BACK__*/0`
+	// formPagePlaceholder: that page's path and query, to open where the
+	// browser has no way back to it (a form that opened a tab of its own).
+	formPagePlaceholder = `/*__FORM_PAGE__*/""`
 	// refPlaceholder marks where challenge.html's footer prints the support
 	// correlation id.  Unlike the JS-literal placeholders above this sits in the
 	// HTML body as a comment, so an un-substituted build (or a stripped footer)
@@ -779,20 +787,24 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 	// the visitor's address between requests ended as a JSON error with the
 	// input lost.  So the roaming gates run here, in place: passed, the
 	// cookie is re-bound and the same request is sent again (307); refused,
-	// a browser's form goes back to the page it was posted from (303) rather
-	// than to a challenge for a page that is not there, and a fetch gets the
-	// JSON below as before.  A forced reason keeps its challenge.
+	// a browser's form gets the challenge page and a fetch the JSON below as
+	// before.  A forced reason keeps its challenge.
+	//
+	// The page is served here, where the form was sent, and not by way of the
+	// form's own page: that one may be a page no challenge is asked for (a
+	// location without protect.inc, a bypass path, a CDN's copy), and a
+	// visitor sent back to it had nothing to pass, however often they sent
+	// the form.  What was typed is kept by the browser, one entry back, and
+	// that is where a pass takes the visitor (withFormBack).
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		site := siteFromRequest(r)
 		if h.bodyRebindEligible(r, site) {
-			if h.rebindBody(w, r, site) {
+			bt := issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
+			if h.rebindBody(w, r, site, bt) {
 				return
 			}
-			if isHTMLNavigation(r) {
-				if back := sameOriginReferer(r, h.basePath()); back != "" {
-					h.serveBackToReferer(w, back)
-					return
-				}
+			if page, ok := sentFromThisHost(r, h.basePath()); ok && isHTMLNavigation(r) {
+				r = withFormBack(r, formBack{token: bt, page: page})
 			}
 		}
 	}
@@ -1638,8 +1650,14 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// and the serve on one row.  Before this, the reject row carried no token
 	// and sat alone, indistinguishable from an unrelated event.  A rebind that
 	// succeeds serves no challenge page, so its token is simply never echoed.
-	beaconToken := issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
-	if forceReason == "none" && rl == "0" && test == "0" && forceQuery == "" && !isPreview {
+	// A form that goes back to its page (withFormBack) has been through the
+	// gates, and brings the token its refusal was recorded under.
+	form, isForm := formBackOf(r)
+	beaconToken := form.token
+	if !isForm {
+		beaconToken = issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
+	}
+	if !isForm && forceReason == "none" && rl == "0" && test == "0" && forceQuery == "" && !isPreview {
 		if h.tryRebind(w, r, site, beaconToken) {
 			return
 		}
@@ -1905,7 +1923,13 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 			h.serveBounce(w, rebindBounceTarget(target), "passthrough")
 			return
 		}
-		http.Redirect(w, r, target, http.StatusFound)
+		status := http.StatusFound
+		if isForm {
+			// The form again, as rebindBody has it sent: a 302 comes back as
+			// a GET of the address it was sent to, without it.
+			status = http.StatusTemporaryRedirect
+		}
+		http.Redirect(w, r, target, status)
 		return
 	}
 
@@ -2045,6 +2069,13 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		body = bytes.ReplaceAll(body, []byte(byUserPlaceholder), []byte(`/*__BY_USER__*/1`))
 	}
 
+	if isForm {
+		body = bytes.ReplaceAll(body, []byte(formBackPlaceholder), []byte(`/*__FORM_BACK__*/1`))
+		pageJSON, _ := json.Marshal(form.page)
+		body = bytes.ReplaceAll(body, []byte(formPagePlaceholder),
+			append([]byte(`/*__FORM_PAGE__*/`), pageJSON...))
+	}
+
 	// beacon token: a short-lived signed token that challenge.js echoes back
 	// in _bcDebug payload.bt.  DebugBeacon validates it to reject blind POSTs
 	// / replays to /api/debug.  Also embedded in the serve event's payload
@@ -2155,6 +2186,11 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		}
 		if origPath != "" {
 			payload["orig_path"] = origPath
+		}
+		// method: for a form that was sent, and whatever else is not a GET --
+		// which a serve is that does not name one.
+		if r.Method != http.MethodGet {
+			payload["method"] = r.Method
 		}
 		// js_in_page: the browser asked for the script inside the page, the
 		// file having failed it (challenge_script.go).

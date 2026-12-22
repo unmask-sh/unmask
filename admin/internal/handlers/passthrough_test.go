@@ -82,6 +82,36 @@ func TestServeChallenge_BreakerPassthroughReturnsToOrig(t *testing.T) {
 	}
 }
 
+// A form of this host the breaker lets through is sent again, as the form it
+// is (307).  The 302 a page gets has the browser come back with a GET, and
+// what was sent is lost.  A form from another site keeps the 302: the pass set
+// here does not come along on it, and it would go round and round.
+func TestServeChallenge_BreakerPassthroughSendsAFormAgain(t *testing.T) {
+	h := breakerHandler(t)
+	for _, tc := range []struct {
+		name, method, referer string
+		want                  int
+	}{
+		{"a form of this host", http.MethodPost, "https://shop.example.com/contact", http.StatusTemporaryRedirect},
+		{"a form of another site", http.MethodPost, "https://pay.example.net/", http.StatusFound},
+		{"a page", http.MethodGet, "https://shop.example.com/contact", http.StatusFound},
+	} {
+		req := httptest.NewRequest(tc.method, "/unmask/challenge/?_orig=%2Forder%3Fx%3D1", nil)
+		req.Header.Set("X-Real-IP", "203.0.113.8")
+		req.Header.Set("X-Original-Host", "shop.example.com")
+		req.Header.Set("Referer", tc.referer)
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		w := httptest.NewRecorder()
+		h.ServeChallengeOrJSON(w, req)
+		if w.Code != tc.want || w.Header().Get("Location") != "/order?x=1" {
+			t.Errorf("%s: status %d to %q, want %d to /order?x=1", tc.name, w.Code, w.Header().Get("Location"), tc.want)
+		}
+		if bv := setCookieNamed(w, "_bv"); !cookies.Verify(bv, h.cfg().Secret.BVSecret, "203.0.113.8", "shop.example.com", 604800, 1209600, 18) {
+			t.Errorf("%s: no pass that verifies (%q)", tc.name, bv)
+		}
+	}
+}
+
 // Without the breaker nothing hands out a free cookie: the operator-facing
 // pass-through switch is gone, so a plain challenge-route request is served the
 // challenge.

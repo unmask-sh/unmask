@@ -29,6 +29,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -509,17 +510,15 @@ func (h *Handler) tryRebind(w http.ResponseWriter, r *http.Request, site, bt str
 const rebindOrigMax = 8192
 
 // locationMax: the longest address the daemon names in a Location header.
-// The address is the client's -- the page it asked for, the Referer it sent --
-// and nginx takes a request line or a header of 8 KiB as shipped; the
-// daemon's whole response header has to fit the 4096 bytes nginx reads it
-// into (proxy_buffer_size as shipped), beside the pass cookies the same
-// answer sets.  A response header that does not fit is a 502 of nginx's, and
-// the rendered fail-open replayed the request past the challenge on it: a
-// form posted with a 4 KB Referer was sent on to the site through the 303
-// below.  Past this, the answer is the one for a request with no such
-// address to name.  (cmd/unmask's withResponseGuard holds the whole header
-// to the buffer whatever a handler puts in it; this keeps the redirects out
-// of its way, and working.)
+// The address is the client's, the page it asked for, and nginx takes a
+// request line of 8 KiB as shipped; the daemon's whole response header has to
+// fit the 4096 bytes nginx reads it into (proxy_buffer_size as shipped),
+// beside the pass cookies the same answer sets.  A response header that does
+// not fit is a 502 of nginx's, and the rendered fail-open replayed the
+// request past the challenge on it.  Past this, the answer is the one for a
+// request with no such address to name.  (cmd/unmask's withResponseGuard
+// holds the whole header to the buffer whatever a handler puts in it; this
+// keeps the redirects out of its way, and working.)
 const locationMax = 2048
 
 // rebindBounceTarget: where the bounce after a rebind sends the visitor --
@@ -592,13 +591,14 @@ func (h *Handler) bodyRebindEligible(r *http.Request, site string) bool {
 // is no local URL to send the request back to -- none, or one longer than a
 // Location may be (locationMax; a body has no bounce page to carry it
 // instead).  Tested before the gates run: a rebind that cannot be answered
-// spends nothing of the lineage's budget and sets no cookie.
-func (h *Handler) rebindBody(w http.ResponseWriter, r *http.Request, site string) bool {
+// spends nothing of the lineage's budget and sets no cookie.  bt is the
+// session token of the rows this request writes, a refusal's among them.
+func (h *Handler) rebindBody(w http.ResponseWriter, r *http.Request, site, bt string) bool {
 	orig := visitorOrigURI(r, h.basePath())
 	if len(orig) > locationMax || !isLocalRedirect(orig) {
 		return false
 	}
-	if !h.rebind(w, r, site, "") {
+	if !h.rebind(w, r, site, bt) {
 		return false
 	}
 	w.Header().Set("Location", orig)
@@ -609,47 +609,58 @@ func (h *Handler) rebindBody(w http.ResponseWriter, r *http.Request, site string
 	return true
 }
 
-// sameOriginReferer is the path and query of the Referer when it names the
-// requested host and is not the challenge route itself; "" otherwise -- and
-// for one longer than a Location may be (locationMax).  The page a form was
-// posted from is the one address a refused post can be sent back to, and
-// only the browser knows it.
-func sameOriginReferer(r *http.Request, basePath string) string {
-	ref := strings.TrimSpace(r.Header.Get("Referer"))
-	if ref == "" {
-		return ""
-	}
-	u, err := url.Parse(ref)
+// sentFromThisHost reports whether the Referer names a page of the requested
+// host, other than the challenge's own: the page a form was sent from, one
+// entry back in the browser's history.  page is its path and query, for a
+// visitor who cannot go back to it (challenge.js returnToForm); "" for one
+// that is no address of this host to open, or longer than a Location may be.
+func sentFromThisHost(r *http.Request, basePath string) (page string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(r.Header.Get("Referer")))
 	// url.Hostname has an IPv6 literal without its brackets; requestHost
 	// keeps them, as nginx's $host does.
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
 		strings.ToLower(u.Hostname()) != strings.TrimSuffix(strings.TrimPrefix(requestHost(r), "["), "]") {
-		return ""
+		return "", false
 	}
 	p := u.EscapedPath()
+	if strings.HasPrefix(p, basePath+"/challenge") || strings.HasPrefix(p, basePath+"/_rl/") {
+		return "", false
+	}
 	if p == "" {
 		p = "/"
 	}
 	if u.RawQuery != "" {
 		p += "?" + u.RawQuery
 	}
-	if len(p) > locationMax || !isLocalRedirect(p) || strings.HasPrefix(p, basePath+"/challenge") || strings.HasPrefix(p, basePath+"/_rl/") {
-		return ""
+	if len(p) > locationMax || !isLocalRedirect(p) {
+		p = ""
 	}
-	return p
+	return p, true
 }
 
-// serveBackToReferer sends a form post the gates refused back to the page it
-// was posted from (303: the browser fetches that page with a GET), where the
-// ordinary challenge -- transparent for most visitors -- runs on a page that
-// exists, instead of on the address the form was posted to.  The input is
-// lost either way; this way the visitor lands on the form, not on a JSON body.
-func (h *Handler) serveBackToReferer(w http.ResponseWriter, back string) {
-	w.Header().Set("Location", back)
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	w.Header().Set("X-Unmask-Mode", "back")
-	w.WriteHeader(http.StatusSeeOther)
+// formBackKey marks a form the roaming gates refused, sent from a page of
+// this host, for the challenge page it is answered with: a pass leads back to
+// the form (formBackPlaceholder).  Its value is a formBack.
+//
+// Only a form of this host.  Another site's -- a single sign-on's answer, a
+// payment service's way back -- mostly sends itself as its page loads: a step
+// back there would send it once more, and the pass stays behind on a form
+// that comes from another site.
+type formBackKey struct{}
+
+// formBack: what the challenge page of such a form needs.  token is the
+// session token the refusal was recorded under, so that the serve joins it in
+// the hunt log; page is the form's own page (sentFromThisHost).
+type formBack struct{ token, page string }
+
+func withFormBack(r *http.Request, fb formBack) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), formBackKey{}, fb))
+}
+
+// formBackOf: the value of withFormBack, and whether the request has one.
+func formBackOf(r *http.Request) (fb formBack, ok bool) {
+	fb, ok = r.Context().Value(formBackKey{}).(formBack)
+	return fb, ok
 }
 
 // logRebindReject records a silent rebind refusal under PhaseBVRebindReject with a

@@ -73,29 +73,21 @@ func setCookieNamed(rr *httptest.ResponseRecorder, name string) string {
 	return ""
 }
 
-// A form post the gates refuse is sent back to the page it was posted from
-// -- the Referer -- with a 303.  A Referer of 4 KB made that answer's header
-// too long for nginx, and the post went through to the site instead: any
-// client could send one.  Past locationMax the Referer is no page to go back
-// to, and the post gets the challenge it would have had without one.
-func TestARefusedPostIsNotSentBackToARefererTooLongToName(t *testing.T) {
-	nav := func(referer string) map[string]string {
-		return map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Referer": referer}
-	}
+// A form post the gates refuse is answered where it was sent, with the
+// challenge page.  The page it was sent from, the Referer, is looked at and
+// not repeated: an answer that named it in a header was too long for nginx
+// from 4 KB on, and the post went through to the site instead -- any client
+// could send one.
+func TestARefusedPostKeepsItsRefererOutOfTheHeader(t *testing.T) {
 	page := func(n int) string { return "/order/form?" + strings.Repeat("a", n-len("/order/form?")) }
-
-	// Up to the limit: back to the form, as before.
-	for _, n := range []int{30, 1024, locationMax} {
-		rr := bodyPost(t, "/order/check", false, nav("https://example.com"+page(n)))
-		if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != page(n) {
-			t.Errorf("a Referer path of %d bytes: status %d, Location of %d bytes; want the 303 back to it", n, rr.Code, len(rr.Header().Get("Location")))
-		}
-	}
-	// Past it: no redirect, and nothing of the Referer in the answer's header.
-	for _, n := range []int{locationMax + 1, 4096, 5000, 8000, 60000} {
-		rr := bodyPost(t, "/order/check", false, nav("https://example.com"+page(n)))
+	for _, n := range []int{30, 1024, locationMax, locationMax + 1, 4096, 5000, 8000, 60000} {
+		rr := bodyPost(t, "/order/check", false, map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate",
+			"Referer": "https://example.com" + page(n)})
 		if rr.Code != http.StatusForbidden || !strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html") {
 			t.Errorf("a Referer path of %d bytes: status %d type %q, want the challenge page", n, rr.Code, rr.Header().Get("Content-Type"))
+		}
+		if !strings.Contains(rr.Body.String(), formBackOn) {
+			t.Errorf("a Referer path of %d bytes: the page does not go back to the form", n)
 		}
 		if loc := rr.Header().Get("Location"); loc != "" {
 			t.Errorf("a Referer path of %d bytes: Location of %d bytes", n, len(loc))
@@ -141,9 +133,10 @@ func TestABodyIsNotReboundToAnAddressTooLongToName(t *testing.T) {
 	}
 	for _, n := range []int{locationMax + 1, 5000, 8000} {
 		rr := bodyPost(t, target(n), true, nav)
-		// Back to the form it was posted from: the refused post's answer.
-		if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/order/form?step=2" {
-			t.Errorf("an address of %d bytes: status %d Location %q, want the 303 back to the form", n, rr.Code, rr.Header().Get("Location"))
+		// The refused post's answer: the challenge page, and back to the form.
+		if rr.Code != http.StatusForbidden || rr.Header().Get("Location") != "" || !strings.Contains(rr.Body.String(), formBackOn) {
+			t.Errorf("an address of %d bytes: status %d Location of %d bytes, want the challenge page that goes back to the form",
+				n, rr.Code, len(rr.Header().Get("Location")))
 		}
 		if setCookieNamed(rr, "_bv") != "" || setCookieNamed(rr, "_bvj") != "" {
 			t.Errorf("an address of %d bytes: a re-bind that was not answered set a cookie", n)
