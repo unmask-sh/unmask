@@ -27,7 +27,7 @@ func TestZonePathsAreHeldAgainstBothFormsOfTheURI(t *testing.T) {
 	inc := renderHTTPInc(t, loginZone)
 	for _, want := range []string{
 		"map $request_uri $rl_login_match_sent {",
-		`map "$uri$is_args$args" $rl_login_match_routed {`,
+		`map "$unmask_path$unmask_first_query" $rl_login_match_routed {`,
 		`map "$rl_login_match_sent$rl_login_match_routed" $rl_login_match {`,
 		"map $rl_login_match $rl_login_key {",
 	} {
@@ -53,16 +53,21 @@ func TestZonePathsAreHeldAgainstBothFormsOfTheURI(t *testing.T) {
 	}
 }
 
-// The routed form is read where the request arrives, in server.inc, so that
-// it is the path the client asked for and not one a rewrite of the site's
-// made of it: a map keeps the value of its first reading for the request.
-func TestServerIncReadsTheZonesRoutedMatchFirst(t *testing.T) {
+// The path and the query are kept where the request arrives, in server.inc, so
+// that they are what the client asked for and not what a rewrite of the site's
+// made of it.  No rule is read there: a pattern that matches would take the
+// site's numbered captures, in every location.
+func TestServerIncKeepsThePathAndReadsNoRule(t *testing.T) {
 	srv := renderServerInc(t, loginZone)
-	if !strings.Contains(srv, `set $unmask_rl_routed "$rl_login_match_routed";`) {
-		t.Error("server.inc does not read the zone's routed match")
+	for _, want := range []string{"set $unmask_first_path  $uri;", `set $unmask_first_query "$is_args$args";`} {
+		if !strings.Contains(srv, want) {
+			t.Errorf("server.inc lacks %q", want)
+		}
 	}
-	if none := renderServerInc(t, nil); strings.Contains(none, "$unmask_rl_routed") {
-		t.Error("server.inc reads a routed match with no path-scoped zone to read it for")
+	for _, rule := range []string{"$protected_mode", "$is_bypass_path", "$is_geo_exempt_path", "$is_asn_exempt_path", "_match"} {
+		if strings.Contains(srv, "\"$"+strings.TrimPrefix(rule, "$")) || strings.Contains(srv, "$rl_login"+rule) {
+			t.Errorf("server.inc reads %s", rule)
+		}
 	}
 }
 

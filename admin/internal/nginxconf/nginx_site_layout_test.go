@@ -1,0 +1,160 @@
+package nginxconf
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
+)
+
+// startSite starts the nginx under test (UNMASK_TEST_NGINX, with the module)
+// on the render of yaml around a site of the test's own: serverLines are the
+// server block after server.inc, httpLines stand beside it, and DIR in either
+// is the directory of the rendered files.  The daemon is a stand-in that
+// answers every request with a 403 and the body "DAEMON".  The function it
+// returns sends a GET from the address from, with the headers given, and
+// gives back the status and the body.
+func startSite(t *testing.T, yaml, httpLines, serverLines string) func(from, target string, headers ...string) (status, body string) {
+	t.Helper()
+	bin, mod := os.Getenv("UNMASK_TEST_NGINX"), os.Getenv("UNMASK_TEST_NGINX_MODULE")
+	if bin == "" || mod == "" {
+		t.Skip("UNMASK_TEST_NGINX / UNMASK_TEST_NGINX_MODULE are not set")
+	}
+	dir := t.TempDir()
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "DAEMON")
+	}))
+	t.Cleanup(daemon.Close)
+	s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"" + siteSecret + "\"\nnginx_log:\n  enabled: false\ncommunity_bans:\n  subscribe_mode: \"off\"\n" + strings.ReplaceAll(yaml, "DIR", dir))
+	if err != nil {
+		t.Fatalf("config.yml: %v", err)
+	}
+	s.Nginx.UpstreamAddr = strings.TrimPrefix(daemon.URL, "http://")
+	at := fmt.Sprintf("127.0.0.1:%d", freePorts(t, 1)[0])
+	var b strings.Builder
+	fmt.Fprintf(&b, "load_module %s;\ndaemon off;\nmaster_process off;\npid %s/nginx.pid;\nerror_log %s/error.log notice;\nevents { worker_connections 64; }\nhttp {\n", mod, dir, dir)
+	for _, p := range []string{"client_body", "proxy", "fastcgi", "uwsgi", "scgi"} {
+		fmt.Fprintf(&b, "    %s_temp_path %s/tmp-%s;\n", p, dir, p)
+	}
+	fmt.Fprintf(&b, "    access_log off;\n    include %s/http.inc;\n    include %s/upstream.conf;\n%s", dir, dir, strings.ReplaceAll(httpLines, "DIR", dir))
+	fmt.Fprintf(&b, "    server {\n        listen %s;\n        server_name %s;\n        include %s/server.inc;\n%s    }\n}\n", at, siteHost, dir, strings.ReplaceAll(serverLines, "DIR", dir))
+	conf := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(conf, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.Nginx.OutputDir, s.Nginx.ConfPath = dir, conf
+	if err := Render(s, dir, "test"); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	cmd := exec.Command(bin, "-p", dir, "-c", conf)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("nginx: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	for deadline := time.Now().Add(nginxUpWait); ; time.Sleep(50 * time.Millisecond) {
+		if c, err := net.DialTimeout("tcp", at, 200*time.Millisecond); err == nil {
+			_ = c.Close()
+			break
+		} else if time.Now().After(deadline) {
+			// Stopped first: stderr is the process's to write until it is.
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			log, _ := os.ReadFile(filepath.Join(dir, "error.log"))
+			t.Fatalf("nginx did not come up: %v\nstderr: %s\nerror.log: %s", err, stderr.String(), log)
+		}
+	}
+	return func(from, target string, headers ...string) (string, string) {
+		t.Helper()
+		d := net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+		c, err := d.Dial("tcp", at)
+		if err != nil {
+			t.Fatalf("GET %s: %v", target, err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		fmt.Fprintf(c, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 test\r\n%s\r\n", target, siteHost, strings.Join(append(headers, ""), "\r\n"))
+		raw, _ := io.ReadAll(c)
+		head, body, ok := strings.Cut(string(raw), "\r\n\r\n")
+		if !ok || len(head) < len("HTTP/1.1 200") {
+			t.Fatalf("GET %s: nginx answered %q", target, raw)
+		}
+		return head[len("HTTP/1.1 "):len("HTTP/1.1 200")], body
+	}
+}
+
+// The site startSite runs, and the visitor most of its requests are from.
+const (
+	siteSecret  = "0123456789abcdef0123456789abcdef"
+	siteHost    = "test.local"
+	siteVisitor = "127.0.0.1"
+)
+
+// sitePass is a proof-of-work pass of siteVisitor's, as a header.
+func sitePass(t *testing.T) string {
+	t.Helper()
+	return "Cookie: _bv=" + mintPowPass(t, siteSecret, siteVisitor, siteHost, time.Now().Unix())
+}
+
+// TestNginxLeavesTheSiteItsCaptures: a server_name with a numbered capture
+// that names the document root is nginx's own example.  A pattern of a map
+// takes $1 when it matches, so server.inc, which is there for every location,
+// holds the path against none: read there, a robots.txt or a certificate's
+// token was looked for in /srv/.
+func TestNginxLeavesTheSiteItsCaptures(t *testing.T) {
+	ask := startSite(t, "nginx:\n  protected_paths:\n    enabled_presets: [common-admin]\n"+
+		"rate_limit:\n  zones: [{name: search, path_patterns: [\"^/search\"], requests_per_min: 600}]\n", "",
+		"        server_name ~^(.+)\\.sites$;\n        location / { return 200 \"/srv/$1\"; }\n")
+	for _, target := range []string{"/style.css", "/robots.txt", "/favicon.ico", "/.well-known/acme-challenge/x", "/admin/logo.png", "/search?q=x"} {
+		if status, body := ask(siteVisitor, "http://abc.sites"+target); status != "200" || body != "/srv/abc" {
+			t.Errorf("%s: %s %q, want 200 \"/srv/abc\"", target, status, body)
+		}
+	}
+}
+
+// TestNginxHoldsThePathRulesOfTheRequestedPath: a site that hands every URL
+// it has no file for to one script, with protect.inc in the script's location
+// alone, has moved to /index.php by the time the gate reads the path rules.
+// They were held against that: a page kept for a solved CAPTCHA was opened by
+// a proof-of-work pass, a bypass path was challenged and an exempt one judged.
+//
+// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
+// `make test-nginx-accepts` sets both.
+func TestNginxHoldsThePathRulesOfTheRequestedPath(t *testing.T) {
+	ask := startSite(t, "nginx:\n  protected_paths:\n    enabled_presets: [common-admin]\n"+
+		"  bypass_paths:\n    paths: [{path: \"^/api/\"}]\n"+
+		"  geo: {exempt_paths: [{path: \"^/feed/\"}]}\n  asn: {exempt_paths: [{path: \"^/feed/\"}]}\n", "",
+		"        location / { try_files /__none__ /index.php?$args; }\n"+
+			"        location ~ \\.php$ { include DIR/protect.inc; try_files /__none__ @site; }\n"+
+			"        location @site { return 200 \"$uri $protected_mode:$is_bypass_path:$is_geo_exempt_path:$is_asn_exempt_path\"; }\n")
+	pass := sitePass(t)
+	for _, c := range []struct {
+		what, target, header string
+		status, body         string
+	}{
+		{"a page no rule names", "/shop/list", pass, "200", "/index.php :0:0:0"},
+		{"...without a pass", "/shop/list", "X-None: 1", "403", "DAEMON"},
+		{"a page kept for a solved CAPTCHA", "/admin/login", pass, "403", "DAEMON"},
+		{"...that is a script itself", "/wp-login.php", pass, "403", "DAEMON"},
+		{"a bypass path", "/api/list", "X-None: 1", "200", "/index.php :1:0:0"},
+		{"a path exempt from the country and the ASN rules", "/feed/list", pass, "200", "/index.php :0:1:1"},
+	} {
+		if status, body := ask(siteVisitor, c.target, c.header); status != c.status || body != c.body {
+			t.Errorf("%s: GET %s answered %s %q, want %s %q", c.what, c.target, status, body, c.status, c.body)
+		}
+	}
+}

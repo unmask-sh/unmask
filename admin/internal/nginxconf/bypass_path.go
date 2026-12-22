@@ -7,8 +7,8 @@
 // Per-site restriction: each rule has a site column.  Empty = all sites.
 // Non-empty = only hits when $host equals that value.
 //
-// Render layout (= http.conf.tmpl): patterns are evaluated against `$uri`
-// (the normalized path) directly, never a `$host:$uri` concatenation, so a
+// Render layout (= http.conf.tmpl): patterns are evaluated against
+// `$unmask_path` (the normalized path the request arrived with), never a `$host:$uri` concatenation, so a
 // natural `^/api/` regex keeps its "start of path" meaning.  Per-site rules
 // are emitted as one extra path-only map per unique host plus a host
 // dispatcher map that selects the right per-host result.
@@ -62,9 +62,9 @@ type BypassPathGroup struct {
 // BypassPathRule: a single entry.  Empty Site = all sites.
 //
 // Pattern convention: a **path-anchored** PCRE regex evaluated against
-// `$uri` (= just the normalized path, NOT host:uri).  Operators write
+// `$unmask_path` (= just the normalized path, NOT host:uri).  Operators write
 // `^/api/` as they would for any path-matching regex; the nginx render in
-// http.conf.tmpl feeds the pattern into a `map $uri ...` directive (=
+// http.conf.tmpl feeds the pattern into a `map $unmask_path ...` directive (=
 // per-site rules go through a host dispatcher map; pattern itself never
 // carries host info).
 //

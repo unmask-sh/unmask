@@ -42,7 +42,7 @@ func TestNginxTripsNoTrapOnABypassPath(t *testing.T) {
 	s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"" + secret + "\"\nnginx_log:\n  enabled: false\ncommunity_bans:\n  subscribe_mode: \"off\"\n" +
 		"nginx:\n  bypass_ips: [\"" + bypassAddr + "\"]\n" +
 		"  honeypot:\n    ban_file_path: \"" + filepath.Join(dir, "banned.txt") + "\"\n    urls:\n      - path: \"trap-zz\"\n" +
-		"  bypass_paths:\n    paths:\n      - path: \"^/api/\"\n      - path: \"^/open/api/\"\n      - path: \"^/feed/\"\n        safe_methods_only: true\n")
+		"  bypass_paths:\n    paths:\n      - path: \"^/api/\"\n      - path: \"^/open/api/\"\n      - path: \"^/moved/api/\"\n      - path: \"^/static/\"\n      - path: \"^/feed/\"\n        safe_methods_only: true\n")
 	if err != nil {
 		t.Fatalf("config.yml: %v", err)
 	}
@@ -67,6 +67,12 @@ func TestNginxTripsNoTrapOnABypassPath(t *testing.T) {
 	b.WriteString("        location / {\n            include " + dir + "/protect.inc;\n            try_files /__no_such_file__ @site;\n        }\n")
 	b.WriteString("        location @site { return 200 \"SITE\"; }\n")
 	b.WriteString("        location /open/ { try_files /__no_such_file__ =404; }\n")
+	// Two more without it, whose requests end up at another path: a bypass
+	// path that falls back to one that is none, and the other way round.
+	b.WriteString("        location /moved/api/ { try_files /__no_such_file__ /fallback; }\n")
+	b.WriteString("        location /moved/page/ { try_files /__no_such_file__ /static/none; }\n")
+	b.WriteString("        location = /fallback { return 200 \"FALLBACK\"; }\n")
+	b.WriteString("        location = /static/none { return 200 \"NONE\"; }\n")
 	b.WriteString("    }\n}\n")
 	conf := filepath.Join(dir, "nginx.conf")
 	if err := os.WriteFile(conf, []byte(b.String()), 0o644); err != nil {
@@ -159,6 +165,10 @@ func TestNginxTripsNoTrapOnABypassPath(t *testing.T) {
 		{"behind the gate, a pass holder", "GET", "/shop/search", addr, true, "", true},
 		{"behind the gate, no pass", "GET", "/shop/search", addr, false, "", true},
 		{"without a gate", "GET", "/open/search", addr, false, "404", true},
+		// What counts is the path the request arrived with, not the one a
+		// try_files made of it by the time the line is written.
+		{"a bypass path that falls back to another path", "GET", "/moved/api/search", addr, false, "200", false},
+		{"a path that falls back to a bypass path", "GET", "/moved/page/search", addr, false, "200", true},
 		// A POST to a path exempted for GET, HEAD and OPTIONS only is judged.
 		{"a POST to a path exempted for safe methods", "POST", "/feed/search", addr, true, "", true},
 		// A bypass address is let through, and its line says what the URL

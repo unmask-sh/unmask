@@ -86,15 +86,16 @@ access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_lo
 # again and sent back to the dead daemon -- a raw 502.
 set $unmask_orig_path "";
 set $unmask_orig_args "";
-{{- if .RatePathZones }}
-# The path-scoped rate zones' match on the path nginx routes the request by
-# (http.inc: the _routed variables) is read here, ahead of every location and
-# of any rewrite a location makes: nginx keeps the value such a variable had
-# at its first reading for the whole request, so the limit, counted further
-# on in protect.inc, reads the path the request arrived with.  The variable
-# set here is read by nothing: the reading is what it is for.
-set $unmask_rl_routed "{{ range .RatePathZones }}{{ .MatchVar }}_routed{{ end }}";
-{{- end }}
+
+# The path the request arrived with, and its query, for the path rules
+# ($unmask_path in http.inc): protected and bypass paths, the paths exempt from
+# the country and the ASN rules, the path-scoped rate zones.  Kept here, ahead
+# of every location and of any rewrite a location makes, and once: this phase
+# runs again when a try_files hands the request to /index.php.
+if ($unmask_first_path = "") {
+    set $unmask_first_path  $uri;
+    set $unmask_first_query "$is_args$args";
+}
 
 {{- if .HTTPSRedirect }}
 # HTTP -> HTTPS redirect (settings: nginx.https_redirect).  Emitted right after

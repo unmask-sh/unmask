@@ -126,10 +126,10 @@ func TestPatternsRenderQuotedInEveryList(t *testing.T) {
 
 	for _, head := range []string{
 		"map $http_user_agent $is_challenge_target {",
-		"map $uri $unmask_pp_global {",
-		"map $uri $unmask_bp_global {",
+		"map $unmask_path $unmask_pp_global {",
+		"map $unmask_path $unmask_bp_global {",
 		"map $request_uri $unmask_hp_global {",
-		"map $uri $unmask_gx_global {",
+		"map $unmask_path $unmask_gx_global {",
 	} {
 		got := regexKeysOf(t, conf, head)
 		for _, w := range want {

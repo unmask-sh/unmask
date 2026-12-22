@@ -8,17 +8,17 @@ import (
 )
 
 // TestPathPolicyMapsKeyedOnNormalizedURI guards the fix for the path
-// decision / routing mismatch: the path-policy maps are decided on $uri (the
-// normalized, decoded path nginx actually routes and serves), not on the raw
-// $request_uri.
+// decision / routing mismatch: the path-policy maps are decided on $unmask_path
+// (the normalized, decoded path the request arrived with: $uri before any
+// rewrite), not on the raw $request_uri.
 //
 // With the raw $request_uri, a request like `/static/%2e%2e/admin` matched the
 // default `^/static/` bypass (raw prefix) yet was routed and served as
 // `/admin` (normalized) -- so an encoded traversal bought a bypass that turned
 // off the challenge, rate limit, protected-path and honeypot axes, and the
 // same mismatch let `/static/../secret` dodge a `^/secret` protected rule.
-// Keying these maps on $uri removes the mismatch: the decision sees the same
-// path that gets served.
+// Keying these maps on the normalized path removes the mismatch: the decision
+// sees the path nginx routes by.
 //
 // Honeypot and custom-rule path maps intentionally stay on $request_uri: they
 // match the raw, undecoded form and the query string (see honeypot_sqli_test
@@ -27,13 +27,13 @@ func TestPathPolicyMapsKeyedOnNormalizedURI(t *testing.T) {
 	inc := renderHTTPInc(t, nil)
 
 	for _, want := range []string{
-		"map $uri $unmask_bp_global {", // bypass paths
-		"map $uri $unmask_pp_global {", // protected paths
-		"map $uri $unmask_gx_global {", // geo-exempt paths
-		"map $uri $unmask_ax_global {", // asn-exempt paths
+		"map $unmask_path $unmask_bp_global {", // bypass paths
+		"map $unmask_path $unmask_pp_global {", // protected paths
+		"map $unmask_path $unmask_gx_global {", // geo-exempt paths
+		"map $unmask_path $unmask_ax_global {", // asn-exempt paths
 	} {
 		if !strings.Contains(inc, want) {
-			t.Errorf("path-policy map not keyed on $uri: expected %q in http.inc", want)
+			t.Errorf("path-policy map not keyed on $unmask_path: expected %q in http.inc", want)
 		}
 	}
 

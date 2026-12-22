@@ -136,14 +136,14 @@ func TestBypassSafeMethodPerHostRender(t *testing.T) {
 		}
 	})
 	for _, want := range []string{
-		"map $uri $unmask_bps_host_shop_example_com {",
+		"map $unmask_path $unmask_bps_host_shop_example_com {",
 		`"~^/rss\\.xml$" "1";`,
 		"map $host $unmask_bp_safe_per_host {",
 		`"shop.example.com" $unmask_bps_host_shop_example_com;`,
 		`map "$unmask_bp_safe_path$unmask_bp_safe_per_host" $unmask_bp_safe_hit {`,
 		`map "$request_method:$unmask_bp_safe_hit" $unmask_bp_safe {`,
 		// The every-method row keeps its own per-host map and dispatcher.
-		"map $uri $unmask_bp_host_shop_example_com {",
+		"map $unmask_path $unmask_bp_host_shop_example_com {",
 		`"~^/cart/api/" "1";`,
 		`map "$unmask_bp_global$unmask_bp_safe$unmask_bp_per_host" $is_bypass_path {`,
 	} {
@@ -152,7 +152,7 @@ func TestBypassSafeMethodPerHostRender(t *testing.T) {
 		}
 	}
 	// The site's fetched-only pattern is in no every-method map.
-	i := strings.Index(inc, "map $uri $unmask_bp_host_shop_example_com {")
+	i := strings.Index(inc, "map $unmask_path $unmask_bp_host_shop_example_com {")
 	if i < 0 {
 		t.Fatal("no every-method map for the site")
 	}
@@ -229,7 +229,7 @@ func TestBypassSafeMethodRender(t *testing.T) {
 	} {
 		inc := renderHTTPInc(t, mutate)
 		for _, want := range []string{
-			"map $uri $unmask_bp_safe_path {",
+			"map $unmask_path $unmask_bp_safe_path {",
 			`"~^/robots\\.txt$" "1";`,
 			`map "$request_method:$unmask_bp_safe_path" $unmask_bp_safe {`,
 			`"GET:1"     "1";`,
@@ -257,7 +257,7 @@ func TestBypassSafeMethodRender(t *testing.T) {
 	inc := renderHTTPInc(t, func(s *settings.Settings) {
 		s.Nginx.BypassPaths.DisabledPresets = []string{"static-assets", "well-known", "browser-metadata", "health"}
 	})
-	i := strings.Index(inc, "map $uri $unmask_bp_safe_path {")
+	i := strings.Index(inc, "map $unmask_path $unmask_bp_safe_path {")
 	if i < 0 {
 		t.Fatal("the safe-method map must render with no preset on")
 	}

@@ -850,6 +850,35 @@ map $unmask_hp_log $unmask_hp_uri {
 }
 
 # -----------------------------------------------------------------------------
+# $unmask_path: the path the path rules below are held against
+# -----------------------------------------------------------------------------
+# The path the request arrived with, as nginx normalized it ($uri), before any
+# rewrite a location makes: server.inc keeps it, and the query, the first time
+# the request comes through the server's rewrite phase.  A site that hands its
+# URLs to one script (a try_files that ends in /index.php) with protect.inc in
+# the script's location had every rule held against /index.php: a page the
+# rules keep for a solved CAPTCHA was opened by a proof-of-work pass, and an
+# API on the bypass list was challenged.
+#
+# server.inc keeps the path and reads no rule: a pattern that matches takes the
+# numbered captures ($1 to $9) from whatever the site set them with, and that
+# file runs for every location, those without protect.inc among them.  Read
+# there, "server_name ~^(.+)\.example\.com$; root /srv/$1;" had no $1 left for a
+# robots.txt.
+#
+# In a server without server.inc it is $uri.
+map "" $unmask_first_path {
+    default "";
+}
+map "" $unmask_first_query {
+    default "";
+}
+map $unmask_first_path $unmask_path {
+    ""      $uri;
+    default $unmask_first_path;
+}
+
+# -----------------------------------------------------------------------------
 # Protected paths ($protected_mode)
 # -----------------------------------------------------------------------------
 # Force a challenge on specific paths (admin panel / critical form / API key
@@ -868,7 +897,7 @@ map $unmask_hp_log $unmask_hp_uri {
 # dispatcher reads through to the actual per-host map's result).
 
 # Stage A: global rules (= rule.Site == "").  Applied to every host.
-map $uri $unmask_pp_global {
+map $unmask_path $unmask_pp_global {
     default "";
 {{- range .ProtectedPathsGlobal }}
     "~*{{ rx .Pattern }}" "{{ .Mode }}";
@@ -881,7 +910,7 @@ map $uri $unmask_pp_global {
 # protected mode literal so per-host rules can carry a different mode than
 # the global pattern would.
 {{- range .ProtectedPathsPerHost }}
-map $uri $unmask_pp_host_{{ .VarName }} {
+map $unmask_path $unmask_pp_host_{{ .VarName }} {
     default "";
 {{- range .Rules }}
     "~*{{ rx .Pattern }}" "{{ .Mode }}";
@@ -1038,10 +1067,10 @@ map "" $unmask_preview_verified { default 0; }
 # limit / ban) still runs -- unlike $is_bypass_path, which vetoes EVERY
 # judgment.  For endpoints that legitimately draw datacenter or overseas bots:
 # RSS/Atom feeds pulled by Feedly / Inoreader from AWS/GCP IPs that a country
-# or ASN policy would otherwise sweep up.  Same $uri-keyed convention
+# or ASN policy would otherwise sweep up.  Same $unmask_path-keyed convention
 # as bypass paths: path-anchored regex used verbatim, per-host rules via a
 # $host dispatcher.
-map $uri $unmask_gx_global {
+map $unmask_path $unmask_gx_global {
     default "0";
 {{- range .GeoExemptPathsGlobal }}
     "~{{ rx . }}" "1";
@@ -1049,7 +1078,7 @@ map $uri $unmask_gx_global {
 }
 {{- if .GeoExemptPathsPerHost }}
 {{- range .GeoExemptPathsPerHost }}
-map $uri $unmask_gx_host_{{ .VarName }} {
+map $unmask_path $unmask_gx_host_{{ .VarName }} {
     default "0";
 {{- range .Patterns }}
     "~{{ rx . }}" "1";
@@ -1073,7 +1102,7 @@ map $unmask_gx_global $is_geo_exempt_path {
 }
 {{- end }}
 
-map $uri $unmask_ax_global {
+map $unmask_path $unmask_ax_global {
     default "0";
 {{- range .AsnExemptPathsGlobal }}
     "~{{ rx . }}" "1";
@@ -1081,7 +1110,7 @@ map $uri $unmask_ax_global {
 }
 {{- if .AsnExemptPathsPerHost }}
 {{- range .AsnExemptPathsPerHost }}
-map $uri $unmask_ax_host_{{ .VarName }} {
+map $unmask_path $unmask_ax_host_{{ .VarName }} {
     default "0";
 {{- range .Patterns }}
     "~{{ rx . }}" "1";
@@ -1410,18 +1439,19 @@ map "" $unmask_cb_captcha { default 0; }
 # paths / rate limit.  Useful for "the whole site is under unmask, but
 # static / api pass through".
 #
-# Design: every path map here is keyed on `$uri` (the normalized, decoded
-# path), NOT `$request_uri`.  The exemption / protected mode is then decided
-# on the exact path nginx routes and serves, so an encoded traversal like
-# `/static/%2e%2e/admin` (whose raw `$request_uri` starts `/static/` but whose
-# `$uri` is `/admin`) can neither buy a bypass nor dodge a protected rule.
+# Design: every path map here is keyed on `$unmask_path` (the normalized,
+# decoded path the request arrived with), NOT `$request_uri`.  The exemption /
+# protected mode is then decided on the path nginx routes by, so an encoded
+# traversal like `/static/%2e%2e/admin` (whose raw `$request_uri` starts
+# `/static/` but whose `$uri` is `/admin`) can neither buy a bypass nor dodge a
+# protected rule.
 # Honeypot and custom-rule path maps stay on `$request_uri` on purpose: they
 # match the raw, undecoded form and the query string.  Patterns are still
 # path-anchored (`^/api/`); per-host rules go through a host dispatcher map
 # that selects which per-host map's result to surface.
 #
 # Stage A: global rules (= rule.Site == "").  Applied to every host.
-map $uri $unmask_bp_global {
+map $unmask_path $unmask_bp_global {
     default "0";
 {{- range .BypassPathsGlobal }}
     "~{{ rx . }}" "1";
@@ -1437,7 +1467,7 @@ map $uri $unmask_bp_global {
 # request parser, since the exemption decided here still holds after the
 # internal redirect (nginx keeps a request's cached variables across it).
 # Rendered even when empty, so $is_bypass_path below always has the variable.
-map $uri $unmask_bp_safe_path {
+map $unmask_path $unmask_bp_safe_path {
     default "0";
 {{- range .BypassPathsGlobalSafe }}
     "~{{ rx . }}" "1";
@@ -1449,7 +1479,7 @@ map $uri $unmask_bp_safe_path {
 # The per-host maps are $unmask_bps_host_<host>, a prefix of their own: under
 # $unmask_bp_host_ a site named safe.example.com would have met example.com's.
 {{- range .BypassPathsPerHostSafe }}
-map $uri $unmask_bps_host_{{ .VarName }} {
+map $unmask_path $unmask_bps_host_{{ .VarName }} {
     default "0";
 {{- range .Patterns }}
     "~{{ rx . }}" "1";
@@ -1477,9 +1507,9 @@ map "$request_method:{{ if .BypassPathsPerHostSafe }}$unmask_bp_safe_hit{{ else 
 {{- if .BypassPathsPerHost }}
 
 # Stage B: per-host rules.  One map per unique host string; pattern stays in
-# the same path-anchored form because the map is keyed on $uri.
+# the same path-anchored form because the map is keyed on $unmask_path.
 {{- range .BypassPathsPerHost }}
-map $uri $unmask_bp_host_{{ .VarName }} {
+map $unmask_path $unmask_bp_host_{{ .VarName }} {
     default "0";
 {{- range .Patterns }}
     "~{{ rx . }}" "1";
@@ -2078,14 +2108,11 @@ map "$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key_{{ .Suffix }} 
 # A request is on a zone's paths when a pattern matches it in either of two
 # forms: the request line's URI as the client sent it ($request_uri, the one
 # form read until 0.1.59: a pattern may name the query, or an escape as
-# written), or the path nginx routes and serves the request by, with the query
-# behind it ("$uri$is_args$args").  Read as sent alone, "/wp-login%2Ephp" was
-# not on the paths of a zone for ^/wp-login\.php, and nginx served it as
-# /wp-login.php: one character written as an escape, and the limit did not
-# count the request.  server.inc reads the routed form at the top of the
-# server rewrite phase, and a map keeps the value of its first reading for
-# the request: it is the path the request arrived with, not one a rewrite of
-# the site's made of it later.
+# written), or the path nginx routes the request by, with the query behind it
+# ($unmask_path: the path it arrived with, not one a rewrite of the site's made
+# of it later).  Read as sent alone, "/wp-login%2Ephp" was not on the paths of
+# a zone for ^/wp-login\.php, and nginx served it as /wp-login.php: one
+# character written as an escape, and the limit did not count the request.
 {{- range .RatePathZones }}
 map $request_uri {{ .MatchVar }}_sent {
     default 0;
@@ -2093,7 +2120,7 @@ map $request_uri {{ .MatchVar }}_sent {
     "~*{{ rx . }}" 1;
 {{- end }}
 }
-map "$uri$is_args$args" {{ .MatchVar }}_routed {
+map "$unmask_path$unmask_first_query" {{ .MatchVar }}_routed {
     default 0;
 {{- range .Patterns }}
     "~*{{ rx . }}" 1;
