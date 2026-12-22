@@ -191,8 +191,9 @@ _pm_nginx_t() {
 ngx_seq() { printf '%s\n' "$@" > "$T/ngx_seq"; : > "$T/ngx_calls"; }
 ngx_calls() { wc -l < "$T/ngx_calls" | tr -d ' '; }
 _pm_module_wired() { [ "$WIRED" = 1 ]; }
+_pm_http_link() { LINKS=$((LINKS+1)); }
 fs_reset() {
-    STRIPPED=0; RENDERS=0; RENDER_MODES=""; RENDER_RC=0; WIRED=1
+    STRIPPED=0; RENDERS=0; RENDER_MODES=""; RENDER_RC=0; WIRED=1; LINKS=0
     : > "$T/ngx_seq"; : > "$T/ngx_calls"
     rm -f "$FAILSAFE_MARKER"; : > "$T/confd/00-unmask.conf"
 }
@@ -214,7 +215,7 @@ verify_or_disable >/dev/null
 check "7a strips the module once" "1" "$STRIPPED"
 check "7a writes the marker with the cause" 'reason: nginx: [emerg] unknown directive "unmask_bv_secret" in /var/lib/unmask/nginx/http.inc:52' "$(grep '^reason:' "$FAILSAFE_MARKER")"
 check "7a renders once, degraded (the marker is there first)" "1 degraded" "$RENDERS$RENDER_MODES"
-check "7a keeps http.inc linked" "linked" "$(linked)"
+check "7a keeps http.inc linked, and sees to it that it is" "linked 1" "$(linked) $LINKS"
 check "7a re-tests after the render" "2" "$(ngx_calls)"
 
 # 7b: nginx -t fails on the operator's own config -> nothing of unmask's is touched.

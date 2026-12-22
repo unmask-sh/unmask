@@ -218,7 +218,8 @@ STUB
 echo test-host
 STUB
     # The unmask binary, for `render-nginx`: the configuration for the module,
-    # or -- while the fail-safe's marker is there -- the one without it.  Like
+    # or -- while the fail-safe's marker is there -- the one without it, with
+    # nothing in what a server block includes when the marker asks for that.  Like
     # the real one it changes no file when it cannot write them all, or cannot
     # run ($T/render-fails: a config.yml it cannot read).
     { printf '#!/bin/sh\nROOT=%s\n' "$T"; cat <<'STUB'
@@ -240,6 +241,11 @@ case "${1:-}" in
                 echo "unmask_bv_secret                \"0123456789abcdef\";"
                 [ -e "$ROOT/render-broken" ] && echo "unmask_from_the_future on;"
             } > "$d/http.inc"
+        fi
+        if grep '^inert:' "$d/.native-failsafe" >/dev/null 2>&1; then
+            echo "# inert" > "$d/server.inc"
+            echo "# inert" > "$d/protect.inc"
+            exit 0
         fi
         {
             echo "access_log syslog:server=unix:/run/unmask/log.sock unmask_minimal;"
@@ -952,11 +958,13 @@ run_full() {
 }
 directives() { cat "$RD/http.inc" "$RD/server.inc" "$RD/protect.inc" | grep -vc '^#'; }
 # What the operator is left with: the configuration for the module ("full"),
-# the one without it that still has the admin UI ("degraded"), or none.
+# the one without it that still has the admin UI ("degraded"), the same with
+# nothing in what a server block includes ("inert"), or none.
 conf_is() {
     if grep -q '^unmask_bv_secret' "$RD/http.inc"; then echo full
     elif grep -q 'location ^~ /unmask/' "$RD/server.inc"; then echo degraded
     elif [ "$(directives)" = 0 ]; then echo empty
+    elif [ "$(cat "$RD/server.inc" "$RD/protect.inc" | grep -vc '^#')" = 0 ]; then echo inert
     else echo other; fi
 }
 reason() { sed -n 's/^reason: //p' "$RD/.native-failsafe" 2>/dev/null | sed "s|$T||g"; }
@@ -1058,6 +1066,104 @@ check "the module back, and still no render: the marker stays, with the reason" 
 rm -f "$T/render-fails"
 run place-module.sh
 check "... once it can run: the full configuration, and no marker" "0 conf there $ON full" "$RC $(state) $(conf_is)"
+rm -rf "$T"
+
+# --- the packages are updated under the fail-safe -------------------------------
+# A host whose nginx the bundle has no module for waits for the package that
+# has one, and is updated meanwhile.  The configuration without the module is
+# read through the same link as the other: unmask-web-nginx's postinstall saw
+# no module and took the link out, nginx -t then failed on what server.inc
+# names, and the fail-safe went on to files with nothing in them -- the admin
+# UI was gone from nginx, and the marker gave that error for the cause.
+update() { # <packages, in the order their postinstalls run>
+    for _p in $1; do
+        case "$_p" in
+            plugin) run postinstall-plugin-nginx-fat.sh 2 ;;
+            web)    run postinstall-web-nginx.sh 2; cp "$T/out" "$T/out.web" ;;
+        esac
+    done
+}
+for setup in "debian:plugin web" "alpine:web plugin"; do
+    order=${setup#*:}
+    new_root "${setup%%:*}"
+    install_all
+    upgrade_nginx 1.99.0            # no module for this one
+    run place-module.sh
+    check "updated under the fail-safe ($order): nginx runs without the module, with the admin UI" "no $OUT degraded" "$(state) $(conf_is)"
+    why=$(reason)
+    update "$order"
+    check "updated under the fail-safe ($order): it still does" "no $OUT degraded" "$(state) $(conf_is)"
+    check "... http.inc is still linked" there "$(there "$HTTPD/00-unmask.conf")"
+    check "... the marker still gives the cause" "no bundled module for host nginx 1.99.0 same" "$why $([ "$(reason)" = "$why" ] && echo same || echo "$(reason)")"
+    check "... the plugin is not said to be missing" 0 "$(grep -cF 'native plugin not installed' "$T/out.web")"
+    bundle 1.99.0
+    update "$order"
+    check "the update that brings the module ($order): in place, with the full configuration" "conf there $ON full" "$(state) $(conf_is)"
+    rm -rf "$T"
+done
+
+# An earlier version took the link out on such a host: it comes back, with the
+# plugin's run alone (nginx's next start) as with the update.
+for with in "plugin web" "web plugin" "nginx's start"; do
+    new_root rhel
+    install_all
+    upgrade_nginx 1.99.0
+    run place-module.sh
+    rm -f "$HTTPD/00-unmask.conf"
+    run place-module.sh --verify
+    case "$with" in nginx*) run place-module.sh ;; *) update "$with" ;; esac
+    check "the link an earlier version took out ($with): back, with the admin UI" "no $OUT degraded there" "$(state) $(conf_is) $(there "$HTTPD/00-unmask.conf")"
+    rm -rf "$T"
+done
+
+# Installed on an nginx the bundle has no module for: the operator's include
+# of server.inc loads, and the admin UI answers.
+for order in "plugin web" "web plugin"; do
+    new_root rhel
+    mkdir -p "$PLUG/openssl3"
+    cp "$T/pkg/place-module.sh" "$PLUG/place-module.sh"
+    upgrade_nginx 1.99.0
+    update "$order"
+    site_with_includes
+    check "installed where there is no module ($order): server.inc loads, and has the admin UI" "no $OUT degraded" "$(state) $(conf_is)"
+    rm -rf "$T"
+done
+
+# The plugin removed in that state leaves the link and the marker, so the
+# configuration stays the one without the module.  unmask-web-nginx, updated
+# after that, leaves them too.
+new_root rhel
+install_all
+upgrade_nginx 1.99.0
+run place-module.sh
+plugin_prerm 0
+plugin_files_gone
+update web
+check "the plugin removed under the fail-safe, then an update: nginx loads, with the admin UI" "no $OUT degraded" "$(state) $(conf_is)"
+rm -rf "$T"
+
+# --- the module in its home on a read-only /usr ---------------------------------
+# The placer keeps it under /var/lib/unmask/plugin there.  unmask-web-nginx's
+# postinstall looked in nginx's modules path alone, found none, took http.inc
+# out, and the fail-safe the module with it.
+new_root debian
+rm -rf "$MP"; : > "$MP"         # a file in the directory's place: nobody can write there
+install_all
+check "the module in its other home: nginx loads it" "conf gone there $ON full" "$(wired) $(there "$MP/$SO") $(there "$T/var/lib/unmask/plugin/$SO") $(there "$RD/.native-failsafe") $(ngx_t) $(conf_is)"
+update web
+check "... and after an update of unmask-web-nginx" "conf there there $ON full" "$(wired) $(there "$T/var/lib/unmask/plugin/$SO") $(there "$HTTPD/00-unmask.conf") $(there "$RD/.native-failsafe") $(ngx_t) $(conf_is)"
+rm -rf "$T"
+
+# --- no module, and no fail-safe: http.inc is not linked ------------------------
+# http.inc is the one for the module then, and nginx refuses it without.  A
+# link goes; a file of the operator's under its name is theirs.
+new_root rhel
+ln -s "$RD/http.inc" "$HTTPD/00-unmask.conf"
+web_install
+check "without the plugin: no link to http.inc, nginx loads, and the plugin is named" "gone ok 1" "$(there "$HTTPD/00-unmask.conf") $(ngx_t) $(says 'native plugin not installed -> http.inc left unwired (install unmask-plugin-nginx)')"
+echo "# the operator's own" > "$HTTPD/00-unmask.conf"
+update web
+check "without the plugin: a file of that name stays" "# the operator's own" "$(cat "$HTTPD/00-unmask.conf" 2>/dev/null)"
 rm -rf "$T"
 
 # --- the single-nginx variant: no placer on disk, the same preremove -----------

@@ -253,6 +253,7 @@ WEB_PACKAGE_SIGN=/usr/share/unmask/nginx-reload-if-stale.sh
 #   _pm_nginx_t       : `nginx -t`, output on stdout.
 #   _pm_strip_module  : remove the load_module wiring and the .so.
 #   _pm_module_wired  : 0 when a module .so is in place for nginx to load.
+#   _pm_http_link     : link http.inc where nginx reads it, unless it does.
 _pm_render() {
     [ -x /usr/sbin/unmask ] || return 1
     /usr/sbin/unmask render-nginx >/dev/null 2>&1
@@ -262,6 +263,10 @@ _pm_strip_module() { unwire_module strip; }
 _pm_module_wired() {
     mp=$(nginx -V 2>&1 | tr ' ' '\n' | sed -n 's|^--modules-path=||p' | head -1)
     { [ -n "$mp" ] && [ -e "$mp/$SO_NAME" ]; } || [ -e "$FALLBACK_SO_DIR/$SO_NAME" ] || [ -e "$OWN_SO_DIR/$SO_NAME" ]
+}
+_pm_http_link() {
+    _pl_dir=$(http_inc_dir)
+    [ ! -d "$_pl_dir" ] || [ -e "$_pl_dir/00-unmask.conf" ] || _pm_stands_in http || http_inc_link "$_pl_dir"
 }
 
 # ---- an nginx built from source that is built again ----
@@ -841,6 +846,31 @@ http_links_out() {
     return 0
 }
 
+# http_inc_dir: the directory nginx includes inside http { }, for the links.
+http_inc_dir() {
+    if [ "$SELFBUILT_NGINX" = 1 ]; then
+        echo "$OWN_HTTP_DIR"
+    elif [ -d /etc/nginx/http.d ] && [ -r /etc/nginx/nginx.conf ] && awk '
+        /^[[:space:]]*http[[:space:]]*\{/ { in_http=1 }
+        in_http && /include[[:space:]]+\/etc\/nginx\/http\.d\// { found=1 }
+        /^\}/ { in_http=0 }
+        END { exit !found }' /etc/nginx/nginx.conf; then
+        echo /etc/nginx/http.d
+    else
+        echo /etc/nginx/conf.d
+    fi
+}
+
+# http_inc_link <dir>: put the link that loads http.inc there, where there is
+# none, and point one of an earlier version at the file it is now.
+http_inc_link() {
+    _hi_src=/var/lib/unmask/nginx/http.inc
+    _hi_link=$1/00-unmask.conf
+    if [ ! -e "$_hi_link" ] || { [ -L "$_hi_link" ] && [ "$(readlink "$_hi_link")" != "$_hi_src" ]; }; then
+        ln -sf "$_hi_src" "$_hi_link" && echo "  http.inc auto-load symlinked: $_hi_link -> $_hi_src"
+    fi
+}
+
 # web_links_in <dir>: put unmask-web-nginx's two links back into the http
 # include directory, where that package is installed and a link is gone: an
 # nginx that was refused (refuse_nginx) and has been built again since, or
@@ -1155,9 +1185,11 @@ unmask_error_line() {
 # a vhost that includes server.inc -- the README's setup -- names http.inc's
 # log_format and cannot start without it.  Before this re-render the fail-safe
 # dropped http.inc instead, and such a host could not start nginx at all
-# (`unknown log format "unmask_minimal"`).  Where unmask cannot render -- no
-# binary, a config it cannot read, a full disk -- the files are emptied from
-# here instead (_pm_empty_files).
+# (`unknown log format "unmask_minimal"`).  Its link is made where there is
+# none: the packages' first install on an nginx with no module, and a host
+# where an update took it out.  Where unmask cannot render -- no binary, a
+# config it cannot read, a full disk -- the files are emptied from here
+# instead (_pm_empty_files).
 # The bundled .so files stay under $PLUGIN_BASE for a later re-pick.
 #
 # One step further down, where http.inc itself is not read: an nginx built
@@ -1211,6 +1243,7 @@ disable_unmask_module() {
         echo "  fail-safe: stripped unmask nginx wiring (load_module + http.inc + .so) so nginx still starts without the module."
         echo "             'unmask render-nginx' could not run; once it can:   sh $PLUGIN_BASE/place-module.sh"
     fi
+    [ -n "$_dm_inert" ] || _pm_http_link
     if err=$(_pm_nginx_t); then
         echo "  nginx -t passes without the module.  'unmask doctor' names the cause; the marker $FAILSAFE_MARKER"
         echo "  clears, and the full configuration is rendered again, once nginx -t passes with the module wired."
@@ -2050,22 +2083,12 @@ wired_record "$DEST" "$DROP_PLACED"
 # too makes install order between the two packages irrelevant; http.inc carries
 # the C-module directives + plugin-variable maps that only load with this .so.
 if [ -e "$DEST" ]; then
-    PINCDIR=/etc/nginx/conf.d
-    if [ "$SELFBUILT_NGINX" = 1 ]; then
-        PINCDIR=$OWN_HTTP_DIR
-    elif [ -d /etc/nginx/http.d ] && [ -r /etc/nginx/nginx.conf ] && awk '
-        /^[[:space:]]*http[[:space:]]*\{/ { in_http=1 }
-        in_http && /include[[:space:]]+\/etc\/nginx\/http\.d\// { found=1 }
-        /^\}/ { in_http=0 }
-        END { exit !found }' /etc/nginx/nginx.conf; then
-        PINCDIR=/etc/nginx/http.d
-    fi
+    PINCDIR=$(http_inc_dir)
     mkdir -p "$PINCDIR" /var/lib/unmask/nginx
     # unmask's own directories for a self-built nginx are root's and readable,
     # whatever umask this ran under.
     [ "$SELFBUILT_NGINX" = 1 ] && chmod 0755 "$OWN_NGINX_DIR" "$OWN_HTTP_DIR" "$OWN_SO_DIR" 2>/dev/null
     PSRC=/var/lib/unmask/nginx/http.inc
-    PLINK=$PINCDIR/00-unmask.conf
     # An empty http.inc where there is none, for the link to name a file.
     # Beside the name and renamed over it, as the fail-safe's marker is
     # (_pm_marker): the directory is the unmask user's, and a dangling link
@@ -2078,10 +2101,7 @@ if [ -e "$DEST" ]; then
             rm -f "${_ph_tmp:-}" 2>/dev/null
         fi
     fi
-    if [ ! -e "$PLINK" ] || { [ -L "$PLINK" ] && [ "$(readlink "$PLINK")" != "$PSRC" ]; }; then
-        ln -sf "$PSRC" "$PLINK"
-        echo "  http.inc auto-load symlinked: $PLINK -> $PSRC"
-    fi
+    http_inc_link "$PINCDIR"
     web_links_in "$PINCDIR"
 fi
 

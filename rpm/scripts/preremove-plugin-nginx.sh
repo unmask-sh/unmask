@@ -541,11 +541,11 @@ fi
 # http.inc as rendered for the module sets the module's directives
 # (unmask_bv_secret and the rest), and nginx stops at the first of them once
 # the module is gone.  So the link that loads it -- 00-unmask.conf, which this
-# package and unmask-web-nginx both create -- goes with the module: the rule
-# unmask-web-nginx's postinstall applies from its side (no .so, no link).  It
-# stays when http.inc is the one rendered without the module (the
-# fail-safe's): that one names none of those directives, and what includes it
-# still loads.  And it stays while a module of the operator's own loads.
+# package and unmask-web-nginx both create -- goes with the module.  It stays
+# when http.inc is the one rendered without the module (the fail-safe's): that
+# one names none of those directives, and what includes it still loads.  That
+# is the rule unmask-web-nginx's postinstall applies from its side.  And it
+# stays while a module of the operator's own loads.
 #
 # Whichever package takes that link away -- this one, or unmask-web-nginx
 # when it is removed first -- is the one whose removal stops the operator's

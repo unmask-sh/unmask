@@ -6,9 +6,9 @@
 #       00-unmask-upstream.conf -> /var/lib/unmask/nginx/upstream.conf
 #         (= so proxy_pass http://unmask_daemon; resolves in every server block. shared by both modes)
 #       00-unmask.conf          -> /var/lib/unmask/nginx/http.inc
-#         (= JA4 maps / log_format etc.  native-mode only.  In environments
-#            without the plugin, the target is not rendered but nginx -t still
-#            passes; include only emits a warning.)
+#         (= JA4 maps / log_format etc.  Only with the module in place, whose
+#            directives it sets -- or while the plugin's fail-safe has it
+#            rendered without them.)
 #   2. Validate syntax with nginx -t, and say whether this run left anything
 #      for nginx to apply (nginx itself is never reloaded from here)
 #   3. Print the setup wizard URL + token
@@ -426,14 +426,31 @@ fi
 # also creates this symlink, so install order does not matter.  NATIVE_PLUGIN
 # is what the setup banner at the end reads: the include it names is the one
 # that works on this host.
+#
+# Or when http.inc is the one rendered without the module.  The plugin's
+# fail-safe (place-module.sh) has it so while no module fits the host's nginx,
+# and for as long as its marker is there; server.inc, which the operator's
+# server blocks include, needs the log format http.inc defines.  With the
+# link taken out for want of a .so, an update of a host that waits for its
+# module ended in a second fail-safe, and the admin UI was gone from nginx.
 PLUGIN_MODPATH=$(nginx -V 2>&1 | tr " " "\n" | sed -n "s|^--modules-path=||p" | head -1)
 # A self-built nginx: the module is kept beside unmask's own directories,
 # whatever modules path that nginx names.
 [ "$SELFBUILT_NGINX" = 1 ] && PLUGIN_MODPATH=$OWN_SO_DIR
+PLUGIN_SO=ngx_http_unmask_module.so
+RENDERED_SRC=/var/lib/unmask/nginx/http.inc
 NATIVE_PLUGIN=0
-if [ -z "$NGINX_LACKS" ] && [ -n "$PLUGIN_MODPATH" ] && [ -e "$PLUGIN_MODPATH/ngx_http_unmask_module.so" ]; then
+if [ -n "$NGINX_LACKS" ]; then
+    :
+elif [ -n "$PLUGIN_MODPATH" ] && { [ -e "$PLUGIN_MODPATH/$PLUGIN_SO" ] || [ -e "/var/lib/unmask/plugin/$PLUGIN_SO" ]; }; then
+    # The second is where the placer keeps it when the first cannot be
+    # written (a read-only /usr).
     NATIVE_PLUGIN=1
-    RENDERED_SRC=/var/lib/unmask/nginx/http.inc
+elif [ -e /var/lib/unmask/nginx/.native-failsafe ] && [ -e "$RENDERED_SRC" ] &&
+     ! grep -q '^[[:space:]]*unmask_bv_secret[[:space:]]' "$RENDERED_SRC"; then
+    NATIVE_PLUGIN=1
+fi
+if [ "$NATIVE_PLUGIN" = 1 ]; then
     RENDERED_LINK=$NGINX_INCDIR/00-unmask.conf
     [ -d /var/lib/unmask/nginx ] || mkdir -p /var/lib/unmask/nginx
     [ -e "$RENDERED_SRC" ] || put_own "$RENDERED_SRC" < /dev/null
@@ -448,10 +465,13 @@ if [ -z "$NGINX_LACKS" ] && [ -n "$PLUGIN_MODPATH" ] && [ -e "$PLUGIN_MODPATH/ng
 else
     # No native plugin: http.inc would fail nginx -t, so leave it unwired and
     # clear any stale symlink from a prior native install.
-    rm -f /etc/nginx/conf.d/00-unmask.conf /etc/nginx/http.d/00-unmask.conf "$OWN_HTTP_DIR/00-unmask.conf"
-    # Without an nginx there is no telling which of the two it will be: the
-    # plugin wires http.inc itself once it has placed a module.
-    if [ "$HAVE_NGINX" = 1 ] && [ -z "$NGINX_LACKS" ]; then
+    for _stale in /etc/nginx/conf.d/00-unmask.conf /etc/nginx/http.d/00-unmask.conf "$OWN_HTTP_DIR/00-unmask.conf"; do
+        [ -L "$_stale" ] && rm -f "$_stale"
+    done
+    # Without an nginx there is no telling which of the two it will be, and
+    # with the plugin package there its postinstall is still to run: it wires
+    # http.inc itself once it has placed a module.
+    if [ "$HAVE_NGINX" = 1 ] && [ -z "$NGINX_LACKS" ] && [ ! -f /usr/share/unmask/plugin/place-module.sh ]; then
         echo "unmask-web-nginx: native plugin not installed -> http.inc left unwired (install unmask-plugin-nginx)"
     fi
 fi
