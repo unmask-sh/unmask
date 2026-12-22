@@ -657,22 +657,37 @@ _pm_put() {
     return 1
 }
 
-# _pm_marker <reason> [inert] [<build dir>]: leave the fail-safe's marker.
-# With a second argument it also says that nginx does not read unmask's http
-# directory: the render then puts nothing into the files a server block
-# includes.  With a third, that an nginx is being built there and the one
-# that runs still has the module loaded (build_watch).
+# _pm_marker <reason> [inert|refused] [<build dir>]: leave the fail-safe's
+# marker.  With a second argument the render puts nothing into unmask's files
+# that nginx could refuse: "inert" for an nginx that does not read unmask's
+# http directory, "refused" for one that reads it and does not take what is in
+# it, with the module out as well.  `unmask doctor` repeats the line up to the
+# semicolon.  With a third argument, that an nginx is being built there and
+# the one that runs still has the module loaded (build_watch).
 _pm_marker() {
     mkdir -p "$(dirname "$FAILSAFE_MARKER")" 2>/dev/null
     _pm_put "$FAILSAFE_MARKER" "$(
         echo "native wiring stripped by place-module fail-safe ($(date 2>/dev/null))"
         [ -n "${1:-}" ] && echo "reason: $1"
-        [ -n "${2:-}" ] && echo "inert: nginx does not read unmask's http directory; server.inc and protect.inc carry no directive"
+        case ${2:-} in
+            "") ;;
+            refused) echo "inert: nginx refuses unmask's files without the module as well; they hold nothing it could refuse" ;;
+            *) echo "inert: nginx does not read unmask's http directory; server.inc and protect.inc carry no directive" ;;
+        esac
         [ -n "${3:-}" ] && echo "building: $3"
     )"
     return 0
 }
 _pm_marker_inert() { grep '^inert:' "$FAILSAFE_MARKER" >/dev/null 2>&1; }
+# _pm_marker_inert_as: which of the two the marker has, for one written in its
+# place.
+_pm_marker_inert_as() {
+    if grep '^inert: nginx refuses ' "$FAILSAFE_MARKER" >/dev/null 2>&1; then
+        echo refused
+    elif _pm_marker_inert; then
+        echo inert
+    fi
+}
 _pm_marker_building() { grep '^building:' "$FAILSAFE_MARKER" >/dev/null 2>&1; }
 
 # _pm_out: 0 when go_inert has been here, and nothing was put back since.
@@ -1205,8 +1220,64 @@ conf $2"
 # shipping it), the broad match stripped a perfectly healthy native module.  Stripping can never fix those errors anyway
 # (we don't touch operator vhosts), so leave them to the operator / the rest of
 # the transaction.
+# One error is unmask's doing without naming it: _pm_map_hash_ours.
 unmask_error() {
-    printf '%s\n' "$1" | grep -qiE 'ngx_http_unmask|00-unmask|50-mod-unmask|/var/lib/unmask/nginx/'
+    _PM_MAP_HASH=""
+    printf '%s\n' "$1" | grep -qiE 'ngx_http_unmask|00-unmask|50-mod-unmask|/var/lib/unmask/nginx/' || _pm_map_hash_ours "$1"
+}
+
+# _pm_map_hash_ours <nginx -t output>: 0 when nginx refuses a map_hash
+# directive of the host's because of unmask's maps; _PM_MAP_HASH says so to
+# disable_unmask_module.
+#
+# nginx settles the size of its map hash at the first map it reads, and takes
+# map_hash_bucket_size and map_hash_max_size once, ahead of that.  http.inc
+# opens maps; so in a file nginx reads after it, conf.d/tuning.conf, such a
+# line is a "duplicate".  The message names that file and nothing of unmask's,
+# and nginx does not start, or load anything, until the line is moved.  Two
+# such lines of the host's own bring the same message, and those are none of
+# unmask's business.  So nginx is asked again with unmask's files emptied.
+#
+# They are put back as they were, whatever it says: the caller does what there
+# is to do.  They stay on the disk meanwhile, under another name, and the
+# marker goes ahead of the empty ones: a run that is cut short leaves the
+# fail-safe behind, which the next one ends, and not an nginx that loads files
+# without a word in them.
+MAP_HASH_TWICE='"map_hash_(bucket|max)_size" directive is duplicate'
+_PM_MAP_HASH=""
+_pm_map_hash_ours() {
+    printf '%s\n' "$1" | grep -E "$MAP_HASH_TWICE" >/dev/null || return 1
+    _mh_dir=$(dirname "$FAILSAFE_MARKER")
+    _mh_mark=${FAILSAFE_MARKER##*/}
+    rm -f "$_mh_dir"/.asked.* 2>/dev/null       # of a run that was cut short
+    _mh_was=$(mktemp "$_mh_dir/.asked.XXXXXX" 2>/dev/null) || return 1
+    _mh_all=1
+    for _mh_f in "$_mh_mark" http.inc server.inc protect.inc; do
+        [ ! -e "$_mh_dir/$_mh_f" ] || ln "$_mh_dir/$_mh_f" "$_mh_was.$_mh_f" 2>/dev/null ||
+            cp -p "$_mh_dir/$_mh_f" "$_mh_was.$_mh_f" 2>/dev/null || _mh_all=""
+    done
+    if [ -n "$_mh_all" ]; then
+        _pm_marker "$(unmask_error_line "$1")" refused
+        if _pm_empty_files "" refused; then
+            _pm_nginx_t | grep -E "$MAP_HASH_TWICE" >/dev/null || _PM_MAP_HASH=1
+        fi
+        for _mh_f in http.inc server.inc protect.inc "$_mh_mark"; do
+            if [ -e "$_mh_was.$_mh_f" ]; then
+                mv -f "$_mh_was.$_mh_f" "$_mh_dir/$_mh_f" 2>/dev/null
+            else
+                rm -f "$_mh_dir/$_mh_f" 2>/dev/null
+            fi
+        done
+    fi
+    rm -f "$_mh_was" "$_mh_was".* 2>/dev/null
+    [ -n "$_PM_MAP_HASH" ]
+}
+# What the operator does about it.
+_pm_map_hash_say() {
+    echo "  nginx takes map_hash_bucket_size and map_hash_max_size only ahead of the first map it reads, and unmask's"
+    echo "  http.inc has maps.  To have unmask back, move that line to the top of http { } in $NGINX_CONF, then run"
+    echo "    sh $PLUGIN_BASE/place-module.sh"
+    echo "  and restart nginx.  'unmask doctor' names the line as well."
 }
 unmask_error_line() {
     printf '%s\n' "$1" | grep -iE 'ngx_http_unmask|00-unmask|50-mod-unmask|map_hash|/var/lib/unmask/nginx/' | head -1
@@ -1235,9 +1306,11 @@ unmask_error_line() {
 # from source whose nginx.conf does not include unmask's http directory (the
 # operator has not added the line, or a panel wrote the file anew), and any
 # nginx on which `nginx -t` still fails on unmask's files with the module
-# out.  server.inc and protect.inc are then rendered with nothing in them
-# (the marker's `inert:` line asks the render for that): a server block that
-# includes them loads, and the sites serve as they would without unmask.
+# out.  unmask's files are then rendered with nothing in them that nginx could
+# refuse (the marker's `inert:` line asks the render for that): a server block
+# that includes them loads, and the sites serve as they would without unmask.
+# An error over the host's map hash (_pm_map_hash_ours) goes there at once: the
+# files without the module have the same maps.
 #
 # _pm_empty_files <reason> [inert]: put files with nothing in them in the place
 # of the three that nginx reads, where the render cannot run.  What is on disk
@@ -1259,12 +1332,15 @@ _pm_empty_files() {
 }
 disable_unmask_module() {
     _pm_strip_module
-    _dm_inert=""
-    _pm_http_included || _dm_inert=1
+    _dm_inert=${_PM_MAP_HASH:+refused}
+    _pm_http_included || _dm_inert=inert
     _pm_marker "${1:-}" "$_dm_inert"
     if _pm_render; then
         echo "  fail-safe: stripped the unmask module (load_module + .so) and re-rendered the configuration WITHOUT it:"
-        if [ -n "$_dm_inert" ]; then
+        if [ "$_dm_inert" = refused ]; then
+            echo "             unmask's files hold no map now, so nginx takes the host's line: it starts and the sites serve"
+            echo "             as without unmask, protection is OFF."
+        elif [ -n "$_dm_inert" ]; then
             echo "             this nginx does not include unmask's http directory, so the files its server blocks include"
             echo "             carry nothing: nginx starts and the sites serve as without unmask, protection is OFF."
         else
@@ -1277,26 +1353,29 @@ disable_unmask_module() {
     else
         # Not even that: http.inc is taken out of nginx, which only removes.
         for f in $HTTP_INC_LINKS; do rm -f "$f" 2>/dev/null; done
-        _dm_inert=1
+        _dm_inert=inert
         _pm_marker "${1:-}" inert
         echo "  fail-safe: stripped unmask nginx wiring (load_module + http.inc + .so) so nginx still starts without the module."
         echo "             'unmask render-nginx' could not run; once it can:   sh $PLUGIN_BASE/place-module.sh"
     fi
-    [ -n "$_dm_inert" ] || _pm_http_link
+    [ "$_dm_inert" = inert ] || _pm_http_link
     if err=$(_pm_nginx_t); then
         echo "  nginx -t passes without the module.  'unmask doctor' names the cause; the marker $FAILSAFE_MARKER"
         echo "  clears, and the full configuration is rendered again, once nginx -t passes with the module wired."
     elif [ -z "$_dm_inert" ] && unmask_error "$err"; then
         # Still one of unmask's files, with the module out: what a server
-        # block includes names something http.inc defines, and nginx does not
-        # read http.inc (or reads it after the sites).  Nothing is left to
-        # take out but the directives themselves.
+        # block includes names something http.inc defines, and nginx reads
+        # http.inc after the sites; or unmask's maps are in the way of a line
+        # of the host's.  Nothing is left to take out but the directives
+        # themselves.
         echo "  nginx -t still fails on unmask's files without the module:"
         printf '%s\n' "$err" | sed 's/^/       /'
-        _pm_marker "${1:-}" inert
-        if { _pm_render || _pm_empty_files "${1:-}" inert; } && err=$(_pm_nginx_t); then
-            echo "  so server.inc and protect.inc are now rendered with nothing in them: nginx -t passes, nginx starts and"
+        _dm_hash=$_PM_MAP_HASH
+        _pm_marker "${1:-}" refused
+        if { _pm_render || _pm_empty_files "${1:-}" refused; } && err=$(_pm_nginx_t); then
+            echo "  so they are now rendered with nothing in them that nginx could refuse: nginx -t passes, nginx starts and"
             echo "  the sites serve as without unmask.  'unmask doctor' names the cause."
+            [ -z "$_dm_hash" ] || _pm_map_hash_say
         else
             echo "  and it fails with those rendered empty as well:"
             printf '%s\n' "$err" | sed 's/^/       /'
@@ -1314,8 +1393,7 @@ disable_unmask_module() {
 # fail-safe's: nginx loads the module and those files without a word, and
 # nothing else says that no request is challenged.
 _pm_full_again() {
-    _fa_inert=""
-    ! _pm_marker_inert || _fa_inert=inert
+    _fa_inert=$(_pm_marker_inert_as)
     rm -f "$FAILSAFE_MARKER" 2>/dev/null
     _pm_render && return 0
     if ! grep '^[[:space:]]*unmask_bv_secret[[:space:]]' "$(dirname "$FAILSAFE_MARKER")/http.inc" >/dev/null 2>&1; then
@@ -1357,7 +1435,9 @@ verify_or_disable() {
                     if unmask_error "$err"; then
                         echo "  !! nginx -t fails on the full configuration -- taking the module out again (fail-safe):"
                         printf '%s\n' "$err" | sed 's/^/       /'
+                        _vd_hash=$_PM_MAP_HASH
                         disable_unmask_module "$(unmask_error_line "$err")"
+                        [ -z "$_vd_hash" ] || _pm_map_hash_say
                     else
                         echo "  nginx -t failed on the full configuration, but the error does NOT reference unmask (= host config error). Leaving unmask in place:"
                         printf '%s\n' "$err" | sed 's/^/       /'
@@ -1377,9 +1457,15 @@ verify_or_disable() {
         return 0
     fi
     if unmask_error "$err"; then
-        echo "  !! nginx -t failed and the error references unmask -- disabling the module (fail-safe) so nginx still starts:"
+        _vd_hash=$_PM_MAP_HASH
+        if [ -n "$_vd_hash" ]; then
+            echo "  !! nginx -t failed over a line that unmask's maps leave no room for -- disabling the module (fail-safe) so nginx still starts:"
+        else
+            echo "  !! nginx -t failed and the error references unmask -- disabling the module (fail-safe) so nginx still starts:"
+        fi
         printf '%s\n' "$err" | sed 's/^/       /'
         disable_unmask_module "${1:+$1; the one from before does not load: }$(unmask_error_line "$err")"
+        [ -z "$_vd_hash" ] || _pm_map_hash_say
     else
         echo "  nginx -t failed, but the error does NOT reference unmask (= pre-existing host config error). Leaving unmask in place:"
         printf '%s\n' "$err" | sed 's/^/       /'

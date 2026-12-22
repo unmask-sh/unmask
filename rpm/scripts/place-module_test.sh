@@ -288,8 +288,9 @@ check "7f runs nginx -t three times, no more" "3" "$(ngx_calls)"
 
 # 7g: the way back, but the full configuration cannot be rendered: nginx loads
 # the module with the files without it, and no request is challenged.  Only the
-# marker says so, so it stays -- as it was, asking for an inert render or not.
-for was in "" "inert: x"; do
+# marker says so, so it stays -- as it was, asking for an inert render or not,
+# and for the reason it gave.
+for was in "" "inert: x" "inert: nginx refuses x"; do
     fs_reset; RENDER_RC=1
     printf 'reason: no module\n%s\n' "$was" > "$FAILSAFE_MARKER"
     echo '# NATIVE FAIL-SAFE ACTIVE' > "$T/fs/http.inc"
@@ -297,6 +298,8 @@ for was in "" "inert: x"; do
     verify_or_disable >/dev/null
     check "7g the marker stays while the files are without the module (${was:-not inert})" "1 ${was:+1}" \
           "$(grep -c '^reason: the configuration could not be rendered again' "$FAILSAFE_MARKER") $(inert | sed 's/^0$//')"
+    check "7g ... with the cause it was inert for (${was:-not inert})" "$(case $was in *refuses*) echo 1 ;; *) echo 0 ;; esac)" \
+          "$(grep -c '^inert: nginx refuses ' "$FAILSAFE_MARKER")"
     check "7g ... and the module stays in (${was:-not inert})" "0" "$STRIPPED"
 done
 # The full files are on disk: they were never replaced.  Nothing is out.
@@ -426,6 +429,107 @@ rm -f "$FAILSAFE_MARKER"
 ( trap '' XFSZ; ulimit -f 0; _pm_marker "test reason" ) 2>/dev/null
 check "10 with no room for its text, the marker is there" "file 0 644" \
       "$([ -f "$FAILSAFE_MARKER" ] && echo file || echo other) $(wc -c < "$FAILSAFE_MARKER" | tr -d ' ') $(stat -c %a "$FAILSAFE_MARKER")"
+
+# --- case 11: a map_hash line of the host's that nginx reads after http.inc ---
+# nginx settles the size of its map hash at the first map, and http.inc has
+# maps: "directive is duplicate in /etc/nginx/conf.d/tuning.conf:3".  The
+# message names nothing of unmask's, so the fail-safe left everything as it
+# was, and nginx did not start.  Two such lines of the host's own bring the
+# same message.  The nginx here goes by what is on the disk: LATE is the
+# host's line behind http.inc, TWICE one more of its own.
+_pm_nginx_t() {
+    echo call >> "$T/ngx_calls"
+    if [ -n "$TWICE" ] || { [ -n "$LATE" ] && grep '^map ' "$T/fs/http.inc" >/dev/null; }; then
+        echo 'nginx: [emerg] "map_hash_bucket_size" directive is duplicate in /etc/nginx/conf.d/tuning.conf:3'
+        echo 'nginx: configuration file /etc/nginx/nginx.conf test failed'
+        return 1
+    fi
+    echo 'nginx: configuration file /etc/nginx/nginx.conf test is successful'
+}
+hash_http() { printf '%s\n' "$@" > "$T/fs/http.inc"; }
+_pm_render() {
+    RENDERS=$((RENDERS+1))
+    [ "$RENDER_RC" = 0 ] || return "$RENDER_RC"
+    if [ ! -e "$FAILSAFE_MARKER" ]; then
+        RENDER_MODES="$RENDER_MODES full"; hash_http 'unmask_bv_secret "0123";' 'map $a $b { default 1; }'
+    elif _pm_marker_inert; then
+        RENDER_MODES="$RENDER_MODES inert"; hash_http 'geo $b { default ""; }'
+    else
+        RENDER_MODES="$RENDER_MODES degraded"; hash_http 'map $a $b { default 1; }'
+    fi
+}
+hash_reset() {
+    fs_reset; fs_full; LATE=""; TWICE=""
+    hash_http 'unmask_bv_secret "0123";' 'map $a $b { default 1; }'
+}
+asked_left() { ls -A "$T/fs" | grep -c '^[.]asked'; }
+marker_is() { [ -e "$FAILSAFE_MARKER" ] && echo present || echo absent; }
+refused() { grep -c '^inert: nginx refuses ' "$FAILSAFE_MARKER"; }
+hash_err='reason: nginx: [emerg] "map_hash_bucket_size" directive is duplicate in /etc/nginx/conf.d/tuning.conf:3'
+
+# 11a: the module is in place.  It goes, and what is rendered has no map.
+hash_reset; LATE=1
+out=$(verify_or_disable; echo "$STRIPPED $RENDERS$RENDER_MODES $LINKS" > "$T/did")
+check "11a the module goes, one render without a map, http.inc stays linked" "1 1 inert 1" "$(cat "$T/did")"
+check "11a the marker names the host's line" "$hash_err" "$(grep '^reason:' "$FAILSAFE_MARKER")"
+check "11a ... and what unmask's files hold" "1" "$(refused)"
+check "11a nginx starts" "0" "$(_pm_nginx_t >/dev/null; echo $?)"
+check "11a the operator is told where the line belongs" "1" "$(printf '%s\n' "$out" | grep -c "move that line to the top of http { } in $NGINX_CONF")"
+check "11a nothing of the question is left" "0" "$(asked_left)"
+
+# 11b: two lines of the host's own.  Nothing of unmask's is touched: the files
+# are the ones from before, not others like them.
+for was in "" "reason: no module"; do
+    hash_reset; TWICE=1
+    [ -z "$was" ] || echo "$was" > "$FAILSAFE_MARKER"
+    before=$(cd "$T/fs" && stat -c '%n %i %Y' .native-failsafe http.inc server.inc protect.inc 2>/dev/null)
+    verify_or_disable >/dev/null
+    check "11b the host's own error: the module stays, nothing is rendered (${was:-no marker})" "0 0" "$STRIPPED $RENDERS"
+    check "11b ... and the files are as they were (${was:-no marker})" "$before" \
+          "$(cd "$T/fs" && stat -c '%n %i %Y' .native-failsafe http.inc server.inc protect.inc 2>/dev/null)"
+    check "11b ... with nothing left beside them (${was:-no marker})" "0" "$(asked_left)"
+done
+
+# 11c: no module for this nginx.  What is rendered without it has the same maps.
+hash_reset; LATE=1
+disable_unmask_module "no bundled module for host nginx 1.99.0" >/dev/null
+check "11c without the module, then without maps" "2 degraded inert" "$RENDERS$RENDER_MODES"
+check "11c the marker keeps its reason, and says what the files hold" "reason: no bundled module for host nginx 1.99.0 1" \
+      "$(grep '^reason:' "$FAILSAFE_MARKER") $(refused)"
+check "11c nginx starts" "0" "$(_pm_nginx_t >/dev/null; echo $?)"
+
+# 11d: every start of nginx tries again; as long as the line is there it ends
+# the same way.  Once it has moved, unmask is back.
+hash_reset; LATE=1
+verify_or_disable >/dev/null
+RENDERS=0; RENDER_MODES=""; STRIPPED=0
+verify_or_disable >/dev/null
+check "11d with the line still there, the module goes again" "1 2 full inert 1" "$STRIPPED $RENDERS$RENDER_MODES $(refused)"
+LATE=""; RENDERS=0; RENDER_MODES=""; STRIPPED=0
+verify_or_disable >/dev/null
+check "11d once it has moved, the full configuration is back" "0 1 full absent" "$STRIPPED $RENDERS$RENDER_MODES $(marker_is)"
+
+# 11e: unmask cannot render.  The files are emptied, and nginx starts.
+hash_reset; LATE=1; RENDER_RC=1
+verify_or_disable >/dev/null
+check "11e with no render the files are emptied" "1 0 1" "$STRIPPED $(directives) $(refused)"
+check "11e nginx starts" "0" "$(_pm_nginx_t >/dev/null; echo $?)"
+
+# 11f: a run that is cut short while nginx is asked leaves the fail-safe, not
+# empty files nobody knows of; the next run ends it.
+hash_reset
+(
+    _pm_empty_files() {
+        for f in http.inc server.inc protect.inc; do _pm_put "$T/fs/$f" "# emptied"; done
+        exit 1
+    }
+    _pm_map_hash_ours "$hash_err"
+)
+check "11f cut short: the files are empty, and the marker is there" "0 present 1" "$(directives) $(marker_is) $(refused)"
+verify_or_disable >/dev/null
+check "11f the next run has unmask back, and clears up" "full absent" "${RENDER_MODES# } $(marker_is)"
+LATE=1; verify_or_disable >/dev/null
+check "11f ... which the question after it does as well" "0" "$(asked_left)"
 
 echo "----"
 [ "$fails" -eq 0 ] && echo "ALL PASS" || echo "$fails FAILED"
