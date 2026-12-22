@@ -89,6 +89,12 @@ render.
   model before that day**: OpenAI ends all four, and unmask does not change a
   model you picked.  An OpenAI-compatible server of your own is asked for
   `gpt-6-luna` as well where no model was picked: pick one that it serves.
+- **Ask AI shows higher costs with Anthropic.**  Since 0.1.52 the tokens and
+  the estimate under an answer left out the prompt cache, which holds most of
+  what a question sends.  They are counted now; what Anthropic bills has not
+  changed.  Questions asked before the upgrade keep their low figures, so the
+  month's total, and the 30-day one on the Ban candidates page, come right
+  once those questions are out of them.
 - **The AI advisor keeps its lists current by itself.**  While it is on, the
   daemon fetches the provider's model list once a day, with your API key
   (listing models costs nothing), and -- unless the provider is Ollama --

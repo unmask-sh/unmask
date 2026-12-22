@@ -26,6 +26,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-22) **Ask AI counts the prompt cache in what an Anthropic answer cost.**  Since 0.1.52 the tokens and the estimate under an answer left out what was read from the prompt cache and written to it, which is most of what a question sends: an answer could show a fifth of its cost.  Both are counted now, in the month's total and on the Ban candidates page too.  What Anthropic bills has not changed, and questions asked before keep their low figures.
+
 - (2026-12-22) **Cost estimates and answer length are right with the newest models.**  Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and six others were missing from the tables: the pages showed an older model's price or none, and a Claude answer could stop halfway, because the model's thinking shared a limit meant for the text alone.  The prompt cache is now priced per model, a model with no known price shows none, and an answer the provider could not fit to the review's format is asked for once more.
 
 ## [0.1.64-rc1] - 2026-12-22 (testing build)

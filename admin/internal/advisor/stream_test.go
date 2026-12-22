@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,14 +32,16 @@ func sse(w http.ResponseWriter, events ...string) {
 
 // The events build the message a non-streaming request returns: blocks in
 // order (a thinking block with its signature, the text in one piece, a tool
-// call's input parsed from its pieces), the stop reason and the counts.
-// Pings and event names are skipped.
+// call's input parsed from its pieces), the stop reason and the counts, the
+// prompt cache's included.  The counts are running totals: one named again is
+// not added, and one the last event leaves out stays.  Pings and event names
+// are skipped.
 func TestAnthropicPostBuildsTheMessage(t *testing.T) {
 	var sent map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sent = readBody(t, r)
 		sse(w,
-			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"usage":{"input_tokens":100,"output_tokens":1}}}`,
+			`{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"usage":{"input_tokens":100,"cache_creation_input_tokens":3000,"cache_read_input_tokens":12000,"output_tokens":1}}}`,
 			`{"type":"ping"}`,
 			`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
 			`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"a"}}`,
@@ -53,7 +56,7 @@ func TestAnthropicPostBuildsTheMessage(t *testing.T) {
 			`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"lim"}}`,
 			`{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"it\":3}"}}`,
 			`{"type":"content_block_stop","index":2}`,
-			`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":42}}`,
+			`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":120,"cache_read_input_tokens":12000,"output_tokens":42}}`,
 			`{"type":"message_stop"}`,
 		)
 	}))
@@ -68,15 +71,13 @@ func TestAnthropicPostBuildsTheMessage(t *testing.T) {
 	var msg struct {
 		StopReason string           `json:"stop_reason"`
 		Content    []map[string]any `json:"content"`
-		Usage      struct {
-			Input  int `json:"input_tokens"`
-			Output int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage      map[string]int   `json:"usage"`
 	}
 	if err := json.Unmarshal(out, &msg); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if msg.StopReason != "tool_use" || msg.Usage.Input != 100 || msg.Usage.Output != 42 || len(msg.Content) != 3 {
+	usage := map[string]int{"input_tokens": 120, "cache_creation_input_tokens": 3000, "cache_read_input_tokens": 12000, "output_tokens": 42}
+	if msg.StopReason != "tool_use" || !maps.Equal(msg.Usage, usage) || len(msg.Content) != 3 {
 		t.Fatalf("message %s", out)
 	}
 	if b := msg.Content[0]; b["type"] != "thinking" || b["thinking"] != "ab" || b["signature"] != "sig" {
@@ -174,8 +175,10 @@ func TestReviewOutOfRoom(t *testing.T) {
 
 // The chat reads Anthropic's stream the same way, and the assistant turn
 // it echoes into the next round is the one the stream built: the thinking
-// block with its signature, the tool call with its input.  A round cut off
-// at max_tokens fails the question with its tokens counted.
+// block with its signature, the tool call with its input.  The first round
+// writes the prompt cache and the second reads it back: the question's input
+// is all of it, told apart.  A round cut off at max_tokens fails the
+// question with its tokens counted.
 func TestChatAnthropicStreamed(t *testing.T) {
 	var reqs []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +186,7 @@ func TestChatAnthropicStreamed(t *testing.T) {
 		switch len(reqs) {
 		case 1:
 			sse(w,
-				`{"type":"message_start","message":{"usage":{"input_tokens":10}}}`,
+				`{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_creation_input_tokens":3000,"cache_read_input_tokens":0}}}`,
 				`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`,
 				`{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig1"}}`,
 				`{"type":"content_block_stop","index":0}`,
@@ -194,7 +197,7 @@ func TestChatAnthropicStreamed(t *testing.T) {
 				`{"type":"message_stop"}`)
 		case 2:
 			sse(w,
-				`{"type":"message_start","message":{"usage":{"input_tokens":20}}}`,
+				`{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":500,"cache_read_input_tokens":3000}}}`,
 				`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
 				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"One ban."}}`,
 				`{"type":"content_block_stop","index":0}`,
@@ -212,7 +215,7 @@ func TestChatAnthropicStreamed(t *testing.T) {
 	defer srv.Close()
 	cfg := settings.AIAdvisorConfig{Enabled: true, Provider: "anthropic", Endpoint: srv.URL, APIKey: "k", Model: "claude-opus-5-5"}
 	res, err := Chat(context.Background(), cfg, &stubTools{}, nil, "who is banned?", "en")
-	if err != nil || res.Answer != "One ban." || res.Usage.Input != 30 || res.Usage.Output != 12 {
+	if want := (Usage{Input: 6530, Output: 12, CacheRead: 3000, CacheWrite: 3500}); err != nil || res.Answer != "One ban." || res.Usage != want {
 		t.Fatalf("res %+v err %v", res, err)
 	}
 	if reqs[0]["stream"] != true || reqs[0]["max_tokens"] != float64(16000) {

@@ -115,12 +115,17 @@ type streamedMessage struct {
 	inputs      map[int]*strings.Builder
 	stopReason  string
 	stopDetails json.RawMessage
-	in, out     int
+	usage       streamUsage
 }
 
+// streamUsage is the token counts of an event, and of the message.  Input is
+// only what came neither from the prompt cache nor went into it: those two
+// are counted beside it, and are most of what a question sends.
 type streamUsage struct {
-	Input  int `json:"input_tokens"`
-	Output int `json:"output_tokens"`
+	Input      int `json:"input_tokens"`
+	CacheRead  int `json:"cache_read_input_tokens"`
+	CacheWrite int `json:"cache_creation_input_tokens"`
+	Output     int `json:"output_tokens"`
 }
 
 // apply reads one event; done is the message's end.
@@ -219,15 +224,13 @@ func (m *streamedMessage) apply(data []byte) (done bool, err error) {
 	return false, nil
 }
 
-// count keeps the latest counts: message_delta's output count is the
-// running total, not an increment.
+// count keeps the latest counts.  They are running totals, not increments,
+// and an event may leave some of them out: the larger is the later one.
 func (m *streamedMessage) count(u streamUsage) {
-	if u.Input > 0 {
-		m.in = u.Input
-	}
-	if u.Output > 0 {
-		m.out = u.Output
-	}
+	m.usage.Input = max(m.usage.Input, u.Input)
+	m.usage.CacheRead = max(m.usage.CacheRead, u.CacheRead)
+	m.usage.CacheWrite = max(m.usage.CacheWrite, u.CacheWrite)
+	m.usage.Output = max(m.usage.Output, u.Output)
 }
 
 // final is the message as a non-streaming response would have carried it.
@@ -241,7 +244,7 @@ func (m *streamedMessage) final() ([]byte, error) {
 	msg := map[string]any{
 		"stop_reason": m.stopReason,
 		"content":     content,
-		"usage":       map[string]int{"input_tokens": m.in, "output_tokens": m.out},
+		"usage":       m.usage,
 	}
 	if len(m.stopDetails) > 0 {
 		msg["stop_details"] = m.stopDetails
