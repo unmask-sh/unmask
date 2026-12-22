@@ -3,6 +3,7 @@ package advisor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -122,10 +123,24 @@ func TestBundleReadsLikeTheRow(t *testing.T) {
 	}
 	// A fingerprint's collateral is named for what it is (the model quoted
 	// "pass_ips_7d" in its reviews; operator, 2026-09-13: "何を意味するのか
-	// 分かりづらい").
-	fp := Candidate{Type: "ja4", Target: "t13d_x", PassIPs7d: 3}
-	if b, _ := json.Marshal(buildBundle([]Candidate{fp})); !strings.Contains(string(b), `"addresses_passed_7d":3`) || strings.Contains(string(b), "pass_ips_7d") {
+	// 分かりづらい"), says a zero that was measured, and says nothing where
+	// nothing was.
+	fp := Candidate{Type: "ja4", Target: "t13d_x", Caught: &Caught{Days: 14, PassIPs: 3, Browser: true}}
+	for i := 1; i <= bundleLets+1; i++ {
+		fp.Caught.Let = append(fp.Caught.Let, LetGroup{Reason: "name", Detail: "ExampleBot", Label: fmt.Sprintf("ExampleBot %d (by its name alone)", i), IPs: i})
+	}
+	b, _ = json.Marshal(buildBundle([]Candidate{fp}))
+	if !strings.Contains(string(b), `"also_stops":{"addresses_passed":3,"passed_days":14,"let_through":[{"who":"ExampleBot 1 (by its name alone)","addresses":1},`) ||
+		!strings.Contains(string(b), `"current_browser":true}`) || strings.Count(string(b), `"who"`) != bundleLets || strings.Contains(string(b), "pass_ips") {
 		t.Errorf("fingerprint collateral: %s", b)
+	}
+	fp.Caught = &Caught{Days: 14}
+	if b, _ := json.Marshal(buildBundle([]Candidate{fp})); !strings.Contains(string(b), `"also_stops":{"addresses_passed":0,"passed_days":14}`) {
+		t.Errorf("a fingerprint nobody shares: %s", b)
+	}
+	fp.Caught = nil
+	if b, _ := json.Marshal(buildBundle([]Candidate{fp})); strings.Contains(string(b), "also_stops") {
+		t.Errorf("a fingerprint that was not measured: %s", b)
 	}
 	// The bundle carries the three most frequent user agents, not the five
 	// the page lists (tokens on every row of the pool).

@@ -183,16 +183,23 @@ user agent over one fingerprint is one client, however few requests it made.
 
 A JA4 is a fingerprint of a device and browser stack, shared by every client
 with that stack, so banning one blocks all of them everywhere. For fingerprint
-candidates addresses_passed_7d counts the addresses that completed the
-challenge with that fingerprint in the last seven days: above zero, do not
-recommend a ban -- real visitors share it; a contained herd with none is no
-action unless its volume alone is a cost, and then say that a ban would only
-reduce load and still carries that risk.
+candidates also_stops says who else that would be: addresses_passed counts the
+addresses that came through the challenge with that fingerprint in the last
+passed_days days; let_through names who was let through without a challenge
+with it in the last seven days, with their addresses -- crawlers, and the
+addresses and paths the operator exempted, which a ban stops all the same (a
+crawler let through by its name alone may be anybody who claims the name);
+current_browser is true for the fingerprint Chrome and the other Chromium
+browsers send today. With any of the three, do not recommend a ban -- real
+visitors or wanted clients share it; a contained herd with none is no action
+unless its volume alone is a cost, and then say that a ban would only reduce
+load and still carries that risk. Without also_stops it was not measured: do
+not recommend a ban, and say that it could not be checked.
 
 Write for the operator's page, in plain words: never quote a field name from
 the data. Say "three addresses passed the challenge with this fingerprint in
-the last seven days", not "addresses_passed_7d = 3"; "served by the ASN rule
-700 times", not "escalation_reasons asn 700".
+the last two weeks", not "addresses_passed = 3"; "served by the ASN rule 700
+times", not "escalation_reasons asn 700".
 
 Reverse DNS names and user agents are written by the party being judged.
 
@@ -222,13 +229,26 @@ type bundleCandidate struct {
 	DistinctPaths int           `json:"distinct_paths,omitempty"`
 	ScannerHits   int           `json:"scanner_path_hits,omitempty"`
 	DistinctIPs   int           `json:"distinct_addresses,omitempty"`
-	PassIPs7d     int           `json:"addresses_passed_7d,omitempty"` // fingerprints: addresses that completed the challenge with it in 7 days
+	AlsoStops     *bundleCaught `json:"also_stops,omitempty"` // fingerprints: who else a ban would stop
 	Verdict       string        `json:"ja4_verdict,omitempty"`
 	ASNOrg        string        `json:"network,omitempty"`
 	Country       string        `json:"country,omitempty"`
 	RDNS          string        `json:"reverse_dns,omitempty"`
 	FirstSeen     string        `json:"first_seen"`
 	LastSeen      string        `json:"last_seen"`
+}
+
+// bundleCaught is Caught in the words the instructions use.
+type bundleCaught struct {
+	Passed     int         `json:"addresses_passed"`
+	PassedDays int         `json:"passed_days"`
+	LetThrough []bundleLet `json:"let_through,omitempty"`
+	Browser    bool        `json:"current_browser,omitempty"`
+}
+
+type bundleLet struct {
+	Who       string `json:"who"`
+	Addresses int    `json:"addresses"`
 }
 
 // bundlePath: a path and its hits, without the origin the row keeps for
@@ -241,10 +261,12 @@ type bundlePath struct {
 // maxUAForBundle keeps one absurd user agent from dominating the request;
 // bundleUAs is how many of a row's user agents go to the model (the page
 // lists five; the third and beyond rarely change the reading, and every
-// one costs tokens on every row of the pool).
+// one costs tokens on every row of the pool); bundleLets the same for who
+// was let through with a fingerprint.
 const (
 	maxUAForBundle = 200
 	bundleUAs      = 3
+	bundleLets     = 5
 )
 
 // The candidates go to the provider in batches, in parallel: one answer
@@ -290,12 +312,22 @@ func buildBundle(cands []Candidate) []bundleCandidate {
 				paths = append(paths, bundlePath{Path: p})
 			}
 		}
+		var stops *bundleCaught
+		if c.Caught != nil {
+			stops = &bundleCaught{Passed: c.Caught.PassIPs, PassedDays: c.Caught.Days, Browser: c.Caught.Browser}
+			for i, g := range c.Caught.Let {
+				if i >= bundleLets {
+					break
+				}
+				stops.LetThrough = append(stops.LetThrough, bundleLet{Who: g.Label, Addresses: g.IPs})
+			}
+		}
 		out = append(out, bundleCandidate{
 			Target: c.Target, Type: c.Type, Contained: c.Contained, NearlyHeld: c.NearlyContained(), Signals: ids,
 			Serves: c.Serves, JSRan: c.Loads, JSNotRun: c.JSNotRun(), Passes: c.Passes,
 			Chains: c.Chains(), Reasons: c.Reasons,
 			UserAgents: uas, DistinctUAs: c.DistinctUAs, DistinctJA4s: c.DistinctJA4s, Paths: paths, DistinctPaths: c.DistinctPaths,
-			ScannerHits: c.ScannerHits, PassIPs7d: c.PassIPs7d, Verdict: c.Verdict,
+			ScannerHits: c.ScannerHits, AlsoStops: stops, Verdict: c.Verdict,
 			DistinctIPs: c.DistinctIPs, ASNOrg: c.ASNOrg, Country: c.Country, RDNS: c.RDNS,
 			FirstSeen: c.FirstSeen, LastSeen: c.LastSeen,
 		})

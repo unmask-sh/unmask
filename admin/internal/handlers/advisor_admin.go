@@ -547,11 +547,14 @@ func (h *Handler) AdminJA4Collateral(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	col, err := advisor.JA4Collateral(ctx, h.DB, ja4)
+	col, err := advisor.JA4Collateral(ctx, h.DB, h.cfg().Challenge, ja4)
 	if err != nil {
 		log.Printf("ja4 collateral: %v", err)
 		writeJSON(w, http.StatusOK, map[string]any{"ja4": ja4, "error": "could not measure the collateral"})
 		return
+	}
+	for i := range col.Let {
+		col.Let[i].Label = letGroupLabel(i18n.Resolve(r), col.Let[i])
 	}
 	writeJSON(w, http.StatusOK, col)
 }
@@ -609,11 +612,11 @@ func (h *Handler) finishAdvisorAI(ctx context.Context, aiCfg settings.AIAdvisorC
 		pool = advisor.Pool{}
 	}
 	tPool := time.Since(t0)
-	// The model must know what a fingerprint ban would hit: the addresses
-	// that completed the challenge with it in the last week, for every
-	// fingerprint candidate, in one read.  The verdict rides along on the
-	// candidate itself (ja4Candidates), so the week is read for the passers
-	// and nothing else.
+	// The model must know what a fingerprint ban would hit: who came through
+	// the challenge with it, who was let through without one, for every
+	// fingerprint candidate at once.  The verdict rides along on the
+	// candidate itself (ja4Candidates), so the window is read for these and
+	// nothing else.
 	t1 := time.Now()
 	var ja4s []string
 	for _, c := range prep.send {
@@ -621,11 +624,16 @@ func (h *Handler) finishAdvisorAI(ctx context.Context, aiCfg settings.AIAdvisorC
 			ja4s = append(ja4s, c.Target)
 		}
 	}
-	if passers, err := advisor.JA4PassersMany(ctx, h.DB, ja4s); err == nil {
+	if caught, err := advisor.JA4CaughtMany(ctx, h.DB, h.cfg().Challenge, ja4s); err == nil {
 		for i := range prep.send {
-			if n, ok := passers[prep.send[i].Target]; ok && prep.send[i].Type == "ja4" {
-				prep.send[i].PassIPs7d = n
+			c, ok := caught[prep.send[i].Target]
+			if !ok || prep.send[i].Type != "ja4" {
+				continue
 			}
+			for j := range c.Let {
+				c.Let[j].Label = letGroupLabel(i18n.Lang(lang), c.Let[j])
+			}
+			prep.send[i].Caught = &c
 		}
 	} else {
 		log.Printf("advisor collateral: %v", err)

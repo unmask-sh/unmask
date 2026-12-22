@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/unmask-sh/unmask/admin/internal/advisor"
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
@@ -115,6 +116,20 @@ func letDetailLabel(reason, detail string) (label string, own bool) {
 		}
 	}
 	return detail, false
+}
+
+// letGroupLabel names a ground away from the page that lists them under their
+// headings: what it matched, else the ground's own title -- and a crawler's
+// name says that nothing but the name was checked, as anyone can claim it.
+func letGroupLabel(lang i18n.Lang, g advisor.LetGroup) string {
+	label, _ := letDetailLabel(g.Reason, g.Detail)
+	switch {
+	case label == "":
+		return i18n.T(lang, "let.reason."+g.Reason)
+	case g.Reason == nginxlog.LetName:
+		return i18n.Tf(lang, "hunt.ban.collateral_by_name", label)
+	}
+	return label
 }
 
 // letWindow: the page's window in hours -- an hour, a day (the default) or a

@@ -13,6 +13,8 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 	"net/http"
 	"net/http/httptest"
@@ -611,30 +613,140 @@ func TestAdvisorMidRunShowsPlan(t *testing.T) {
 	}
 }
 
-// The BAN dialog asks this before letting a fingerprint ban through.
-func TestAdminJA4Collateral(t *testing.T) {
-	h := newTestHandler(t)
-	for _, ip := range []string{"203.0.113.1", "203.0.113.2"} {
-		if _, err := h.DB.Exec(`INSERT INTO unmask_event
-			(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
-			VALUES ('','','',0,?,'Mozilla/5.0 (iPhone)','t13d_shared','',0,'bv_pow_only',0,0,'','','{}',datetime('now'))`, events.PackIP(ip)); err != nil {
+// seedSharedFingerprint puts a fingerprint on record as others see it too:
+// two addresses solved the challenge with it, one came on an older pass, four
+// grounds let somebody through without a challenge, and a location without the
+// gate answered two addresses more.
+func seedSharedFingerprint(t *testing.T, h *Handler, ja4 string) {
+	t.Helper()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.Exec(q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	get := func(q string) (int, string) {
-		req := jaRequest(http.MethodGet, "/unmask/admin/api/ja4-collateral"+q, nil)
+	for _, ip := range []string{"203.0.113.1", "203.0.113.2"} {
+		exec(`INSERT INTO unmask_event
+			(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
+			VALUES ('','','',0,?,'Mozilla/5.0 (iPhone)',?,'',0,'bv_pow_only',0,0,'','','{}',datetime('now'))`, events.PackIP(ip), ja4)
+	}
+	now := time.Now().Unix()
+	exec(`INSERT INTO unmask_pass_ip_day (bucket_day, site, ip, cookies, ja4s, ja4, cnt, judged, peak_hour, ua)
+		VALUES (?, 'default', ?, 1, 1, ?, 5, 5, 3, 'Mozilla/5.0 (iPhone)')`, now/86400-10, events.PackIP("203.0.113.3"), ja4)
+	for _, g := range []struct {
+		reason, detail string
+		ips            []string
+	}{
+		{nginxlog.LetIP, "google-common", []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"}},
+		{nginxlog.LetName, "ExampleBot", []string{"198.51.100.11", "198.51.100.12", "198.51.100.13"}},
+		{nginxlog.LetPath, nginxconf.LetDetailOwn + "partner API", []string{"198.51.100.21", "198.51.100.22"}},
+		{nginxlog.LetGlobal, "", []string{"198.51.100.31"}},
+		{nginxlog.LetNoGate, "", []string{"198.51.100.41", "198.51.100.42"}},
+	} {
+		for _, ip := range g.ips {
+			exec(`INSERT INTO unmask_let_ip_hourly (bucket_hour, site, reason, detail, ip, cnt, ja4, ua, path)
+				VALUES (?, 'default', ?, ?, ?, 4, ?, 'x', '/')`, now/3600, g.reason, g.detail, events.PackIP(ip), ja4)
+		}
+	}
+}
+
+// The BAN dialog asks this before letting a fingerprint ban through: who came
+// through the challenge with it, and who was let through without one, in the
+// words the page has for them.
+func TestAdminJA4Collateral(t *testing.T) {
+	h := installedHandler(t)
+	seedSharedFingerprint(t, h, "t13d_shared")
+	get := func(q, lang string) (int, string) {
+		req := httptest.NewRequest(http.MethodGet, "/unmask/admin/api/ja4-collateral"+q, nil)
+		req.Header.Set("Accept-Language", lang)
 		rr := httptest.NewRecorder()
 		h.AdminJA4Collateral(rr, req)
 		return rr.Code, rr.Body.String()
 	}
-	if code, body := get("?ja4=t13d_shared"); code != http.StatusOK || !strings.Contains(body, `"pass_ips":2`) || !strings.Contains(body, `"level":"some"`) || !strings.Contains(body, "iPhone") {
-		t.Fatalf("shared fingerprint: %d %s", code, body)
+	type answer struct {
+		Level   string             `json:"level"`
+		PassIPs int                `json:"pass_ips"`
+		PassUAs []string           `json:"pass_uas"`
+		Let     []advisor.LetGroup `json:"let"`
+		Browser bool               `json:"browser"`
+		NoGate  int                `json:"no_gate"`
 	}
-	if code, body := get("?ja4=t13d_nobody"); code != http.StatusOK || !strings.Contains(body, `"level":"none"`) {
-		t.Fatalf("unknown fingerprint: %d %s", code, body)
+	ask := func(ja4, lang string) (a answer, let string) {
+		t.Helper()
+		code, body := get("?ja4="+ja4, lang)
+		if err := json.Unmarshal([]byte(body), &a); err != nil || code != http.StatusOK {
+			t.Fatalf("%s: %d %v %s", ja4, code, err, body)
+		}
+		for _, g := range a.Let {
+			let += fmt.Sprintf("%s=%d; ", g.Label, g.IPs)
+		}
+		return a, let
 	}
-	if code, _ := get(""); code != http.StatusBadRequest {
+	const google = "Google (Googlebot / common crawler IP ranges)=4; "
+	for lang, want := range map[string]string{
+		"en": google + "ExampleBot (by its name alone)=3; partner API=2; " + i18n.T("en", "let.reason.global") + "=1; ",
+		"ja": google + "ExampleBot (名前だけ)=3; partner API=2; " + i18n.T("ja", "let.reason.global") + "=1; ",
+	} {
+		a, let := ask("t13d_shared", lang)
+		if a.Level != "some" || a.PassIPs != 3 || a.NoGate != 2 || len(a.PassUAs) != 1 || a.PassUAs[0] != "Mozilla/5.0 (iPhone)" {
+			t.Errorf("shared fingerprint: %+v", a)
+		}
+		if let != want {
+			t.Errorf("let through, in %s: %s\nwant %s", lang, let, want)
+		}
+	}
+	if a, _ := ask("t13d_nobody", "en"); a.Level != "none" || a.Let == nil || a.Browser {
+		t.Errorf("unknown fingerprint: %+v", a)
+	}
+	if a, _ := ask("t13d1516h2_8daaf6152771_cb7bf5808d99", "en"); a.Level != "some" || !a.Browser {
+		t.Errorf("today's Chrome: %+v", a)
+	}
+	if code, _ := get("", "en"); code != http.StatusBadRequest {
 		t.Fatalf("missing ja4: %d", code)
+	}
+}
+
+// The model is given the dialog's own answer about a fingerprint, names and
+// all: it decides whether the operator reads "ban it" beside the row.
+func TestAdvisorAIIsToldWhoABanWouldStop(t *testing.T) {
+	var mu sync.Mutex
+	var sent string
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct{ Content string } `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		for _, m := range req.Messages {
+			sent += m.Content
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"stop_reason":"end_turn","content":[{"type":"text","text":"{\"reviews\":[],\"nominations\":[]}"}],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer stub.Close()
+	orig := advisor.LookupPTR
+	advisor.LookupPTR = func(ctx context.Context, ip string) []string { return nil }
+	t.Cleanup(func() { advisor.LookupPTR = orig })
+	h := installedHandler(t)
+	seedSharedFingerprint(t, h, "t13d_shared")
+	st := h.finishAdvisorAI(t.Context(), settings.AIAdvisorConfig{Enabled: true, Provider: "anthropic", APIKey: "k", Endpoint: stub.URL}, "en",
+		&advisorPrep{send: []advisor.Candidate{{Type: "ja4", Target: "t13d_shared"}, {Type: "ja4", Target: "t13d_nobody"}, {Type: "ip", Target: "203.0.113.9"}}})
+	if st.Err != "" {
+		t.Fatal(st.Err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{
+		`"also_stops":{"addresses_passed":3,"passed_days":14,"let_through":[{"who":"Google (Googlebot / common crawler IP ranges)","addresses":4},{"who":"ExampleBot (by its name alone)","addresses":3},{"who":"partner API","addresses":2},`,
+		`"also_stops":{"addresses_passed":0,"passed_days":14}`,
+	} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("the request lacks %s:\n%s", want, sent)
+		}
+	}
+	if n := strings.Count(sent, `"also_stops"`); n != 2 {
+		t.Errorf("%d rows say whom a ban would stop, want the two fingerprints", n)
 	}
 }
 

@@ -360,9 +360,10 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
       </label>
     </div>
     <p class="ban-edit-hint" id="ban-edit-duration-hint" hidden>{{ t .Lang "bans.duration_edit_hint" }}</p>
+    {{ template "ban_collateral" . }}
     <div class="ban-edit-actions">
       <button type="button" class="btn" id="ban-edit-cancel">{{ t .Lang "bans.btn.cancel" }}</button>
-      <button type="submit" class="btn primary">{{ t .Lang "bans.btn.save" }}</button>
+      <button type="submit" class="btn primary" id="ban-edit-save">{{ t .Lang "bans.btn.save" }}</button>
     </div>
   </form>
 </dialog>
@@ -379,6 +380,8 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
 .ban-edit-actions{display:flex;justify-content:flex-end;gap:.5rem}
 .ban-edit-actions .btn.primary{background:#0f172a;color:#fff;border-color:#0f172a}
 .ban-edit-actions .btn.primary:hover{background:#1e293b}
+.ban-edit-actions .btn:disabled{opacity:.45;cursor:not-allowed}
+{{ template "ban_collateral_css" . }}
 </style>
 
 <div class="bcd-card">
@@ -683,6 +686,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
   }
 })();
 
+{{ template "ban_collateral_js" . }}
 // BAN add / edit modal.  One <dialog>, two ops: "+ 追加" opens empty + op=add;
 // row 「編集」 pre-fills from data-* + op=edit + id=<row id>.  Cancel resets via
 // the close hook so reopening is always clean.
@@ -705,10 +709,20 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
   var dur  = document.getElementById('ban-edit-duration');
   var durHint = document.getElementById('ban-edit-duration-hint');
   var act  = document.getElementById('ban-edit-action');
+  var save = document.getElementById('ban-edit-save');
   var addBtn = document.getElementById('ban-add-btn');
   var cancel = document.getElementById('ban-edit-cancel');
   var addLabel  = "{{ t .Lang "bans.dialog.add_h" }}";
   var editLabel = "{{ t .Lang "bans.dialog.edit_h" }}";
+  // A ban on a fingerprint alone is measured before it can be saved, as the
+  // BAN buttons do.  Not the one the opened ban is on already (was): saving
+  // that stops nobody it does not stop now.
+  var collateral = unmaskCollateral(function(on){ if (save) save.disabled = !on; }, false);
+  var was = '';
+  function alone(){ return scope && ja4 && scope.value === 'ja4_only' ? ja4.value.trim() : ''; }
+  function measure(){ var j = alone(); collateral(j === was ? '' : j); }
+  if (scope) scope.addEventListener('change', measure);
+  if (ja4)   ja4.addEventListener('change', measure); // before Enter or the button sends the form
 
   function reset(){
     if (op)  op.value  = 'add';
@@ -720,6 +734,8 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
     if (dur) dur.value = '0';
     if (durHint) durHint.hidden = true;
     if (act) act.value = '';
+    was = '';
+    measure();
   }
   if (addBtn) addBtn.addEventListener('click', function(){
     reset();
@@ -742,6 +758,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
       // the end by as long as the dialog was open -- and 0 is "no end".
       if (dur)   dur.value   = '';
       if (durHint) durHint.hidden = false;
+      was = alone();
       if (h3)    h3.textContent = editLabel;
       dlg.showModal();
       if (ip) ip.focus();

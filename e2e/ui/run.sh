@@ -610,6 +610,7 @@ for site, reason, detail, ipb, cnt, path in [
          "/api/v1/items/" + "a-very-long-segment-" * 8),
         ("default", "path", "list:partner API",
          bytes([0x20, 0x01, 0x0d, 0xb8, 0, 9, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5]), 3, "/api/v1/items/7"),
+        ("default", "nogate", "", bytes([10, 9, 0, 5]), 3, "/img/logo.png"),
         ("default", "none", "", bytes([10, 9, 0, 4]), 2, "/admin/")]:
     c.execute("""INSERT OR REPLACE INTO unmask_let_ip_hourly
         (bucket_hour, site, reason, detail, ip, cnt, first_seen, last_seen, ja4, ua, path)

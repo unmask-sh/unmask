@@ -9,6 +9,9 @@
     ban_dialog_css : bare CSS rules   -> place inside the page's <style>
     ban_dialog     : the <dialog>     -> place after </main>
     ban_dialog_js  : bare JS (IIFE)   -> place inside the page's <script>
+  and three of the same kinds for the collateral check of a fingerprint, a
+  part of the dialog that the ban page's own form uses by itself:
+    ban_collateral_css, ban_collateral, ban_collateral_js
 
   Host-page data it reads:
     .CommunityBansActive   -- whether sharing is already opted in
@@ -22,6 +25,90 @@
   is when it is set) and the hidden inputs it fills in -- reason, share, comment,
   accept_terms, address_only.
 */ -}}
+{{ define "ban_collateral_css" -}}
+.ban-dialog-collateral{margin:.5rem 0 .7rem;padding:.5rem .7rem;border:1px solid #e2e8f0;border-radius:.3rem;background:#f8fafc;font-size:.8rem;line-height:1.5;color:#334155}
+.ban-dialog-collateral .bdc-head{font-weight:700;margin-bottom:.2rem}
+.bdc-spin{display:inline-block;width:.8rem;height:.8rem;border:.15rem solid #cbd5e1;border-top-color:#475569;border-radius:50%;animation:bdc-spin .8s linear infinite;vertical-align:-.15rem;margin-right:.35rem}
+@keyframes bdc-spin{to{transform:rotate(360deg)}}
+.ban-dialog-collateral .bdc-body{white-space:pre-line;overflow-wrap:anywhere}
+.ban-dialog-collateral .bdc-ack{display:flex;align-items:center;gap:.4rem;margin-top:.4rem;font-weight:700;cursor:pointer}
+.ban-dialog-collateral.none{border-color:#bbf7d0;background:#f0fdf4;color:#166534}
+.ban-dialog-collateral.some{border-color:#fcd34d;background:#fffbeb;color:#92400e}
+.ban-dialog-collateral.block{border-color:#fca5a5;background:#fef2f2;color:#991b1b}
+{{- end }}
+{{ define "ban_collateral" -}}
+    {{/* A fingerprint ban hits everyone with that device + browser stack, and
+         comes before the bypass lists and the crawler exemptions.  The box
+         says who has come with the fingerprint (advisor.JA4Collateral) before
+         the ban can be confirmed.  Nobody on record -> allowed; a few who
+         passed the challenge, anybody let through without one, or a current
+         browser's own fingerprint -> only with an explicit acknowledgement;
+         many who passed -> refused in the BAN dialog, acknowledged like the
+         rest on the ban page. */}}
+    <div id="ban-dialog-collateral" class="ban-dialog-collateral" style="display:none">
+      <div class="bdc-head">{{ t .Lang "hunt.ban.collateral_h" }}</div>
+      <div id="ban-dialog-collateral-body" class="bdc-body"></div>
+      <label id="ban-dialog-collateral-ack-row" class="bdc-ack" style="display:none"><input type="checkbox" id="ban-dialog-collateral-ack"> {{ t .Lang "hunt.ban.collateral_ack" }}</label>
+    </div>
+{{- end }}
+{{ define "ban_collateral_js" -}}
+// unmaskCollateral(gate, refuse) wires the box and returns check(ja4): it
+// measures who a ban on that fingerprint would hit and holds the page's own
+// confirm button through gate(bool) until the answer, or the operator's
+// acknowledgement, lets it go.  check('') puts the box away.  refuse: with
+// many passers the ban is not to be had from here at all.
+window.unmaskCollateral = function(gate, refuse){
+  var col = document.getElementById('ban-dialog-collateral');
+  var colBody = document.getElementById('ban-dialog-collateral-body');
+  var colAckRow = document.getElementById('ban-dialog-collateral-ack-row');
+  var colAck = document.getElementById('ban-dialog-collateral-ack');
+  var COL = {
+    loading: {{ t .Lang "hunt.ban.collateral_loading" }},
+    none:    {{ t .Lang "hunt.ban.collateral_none" }},
+    some:    {{ t .Lang "hunt.ban.collateral_some" }},
+    block:   {{ t .Lang "hunt.ban.collateral_block" }},
+    let:     {{ t .Lang "hunt.ban.collateral_let" }},
+    nogate:  {{ t .Lang "hunt.ban.collateral_nogate" }},
+    browser: {{ t .Lang "hunt.ban.collateral_browser" }},
+    uas:     {{ t .Lang "hunt.ban.collateral_uas" }},
+    verdict: {{ t .Lang "hunt.ban.collateral_verdict" }},
+    err:     {{ t .Lang "hunt.ban.collateral_err" }}
+  };
+  var turn = 0; // an answer that comes in after the next question is dropped
+  function fill(pat){ var a = Array.prototype.slice.call(arguments, 1), i = 0; return pat.replace(/%[ds]/g, function(){ return String(a[i++]); }); }
+  function show(level, text){
+    colBody.textContent = text;
+    col.className = 'ban-dialog-collateral ' + level;
+    colAckRow.style.display = level === 'some' ? '' : 'none';
+    gate(level === 'none');
+  }
+  function answer(d){
+    if (!d || d.error) { show('some', COL.err); return; }
+    var level = d.level === 'block' && !refuse ? 'some' : d.level, lines = [];
+    if (level === 'none') lines.push(fill(COL.none, d.days, d.let_days, d.ips));
+    if (d.pass_ips) lines.push(fill(level === 'block' ? COL.block : COL.some, d.days, d.pass_ips));
+    if (d.let.length) lines.push(fill(COL.let, d.let_days, d.let.slice(0, 5).map(function(g){ return g.label + ': ' + g.ips; }).join(' / ') + (d.let.length > 5 ? ' / …' : '')));
+    if (d.no_gate) lines.push(fill(COL.nogate, d.let_days, d.no_gate));
+    if (d.browser) lines.push(COL.browser);
+    if (d.pass_uas.length) lines.push(COL.uas + ' ' + d.pass_uas.join(' / '));
+    if (d.verdict) lines.push(COL.verdict + ' ' + d.verdict);
+    show(level, lines.join('\n'));
+  }
+  colAck.addEventListener('change', function(){ gate(colAck.checked); });
+  return function(ja4){
+    var mine = ++turn;
+    col.className = 'ban-dialog-collateral'; col.style.display = ja4 ? '' : 'none';
+    colAckRow.style.display = 'none'; colAck.checked = false; gate(!ja4);
+    if (!ja4) return;
+    colBody.textContent = '';
+    var sp = document.createElement('span'); sp.className = 'bdc-spin'; colBody.appendChild(sp); colBody.appendChild(document.createTextNode(COL.loading));
+    fetch('{{ .BasePath }}/admin/api/ja4-collateral?ja4=' + encodeURIComponent(ja4), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+      .then(function(r){ return r.json(); })
+      .then(function(d){ if (mine === turn) answer(d); })
+      .catch(function(){ if (mine === turn) show('some', COL.err); });
+  };
+};
+{{- end }}
 {{ define "ban_dialog_css" -}}
 .ban-dialog{border:1px solid #cbd5e1;border-radius:.4rem;padding:0;max-width:28rem;width:90%;background:#fff;color:#0f172a}
 .ban-dialog::backdrop{background:rgba(15,23,42,.45)}
@@ -37,15 +124,7 @@
 .ban-dialog-reason{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem}
 .ban-dialog-reason label{color:#475569;font-size:.78rem}
 .ban-dialog-target code{background:#f1f5f9;padding:.1rem .35rem;border-radius:.2rem;font-family:ui-monospace,monospace}
-.ban-dialog-collateral{margin:.5rem 0 .7rem;padding:.5rem .7rem;border:1px solid #e2e8f0;border-radius:.3rem;background:#f8fafc;font-size:.8rem;line-height:1.5;color:#334155}
-.ban-dialog-collateral .bdc-head{font-weight:700;margin-bottom:.2rem}
-.bdc-spin{display:inline-block;width:.8rem;height:.8rem;border:.15rem solid #cbd5e1;border-top-color:#475569;border-radius:50%;animation:bdc-spin .8s linear infinite;vertical-align:-.15rem;margin-right:.35rem}
-@keyframes bdc-spin{to{transform:rotate(360deg)}}
-.ban-dialog-collateral .bdc-body{white-space:pre-line;word-break:break-all}
-.ban-dialog-collateral .bdc-ack{display:flex;align-items:center;gap:.4rem;margin-top:.4rem;font-weight:700;cursor:pointer}
-.ban-dialog-collateral.none{border-color:#bbf7d0;background:#f0fdf4;color:#166534}
-.ban-dialog-collateral.some{border-color:#fcd34d;background:#fffbeb;color:#92400e}
-.ban-dialog-collateral.block{border-color:#fca5a5;background:#fef2f2;color:#991b1b}
+{{ template "ban_collateral_css" . }}
 #ban-dialog-ok:disabled{opacity:.45;cursor:not-allowed}
 .ban-dialog-after{margin:0;font-size:.74rem;color:#64748b;line-height:1.5}
 .ban-dialog-effect{margin:.2rem 0 0;font-size:.74rem;color:#475569;line-height:1.5}
@@ -94,15 +173,7 @@
       <label><input type="radio" name="ban_width" id="ban-dialog-width-address"> <span id="ban-dialog-width-address-label"></span></label>
       <p class="bdw-note">{{ t .Lang "hunt.ban.width_note" }}</p>
     </div>
-    {{/* A fingerprint ban hits everyone with that device + browser stack.
-         For JA4 targets the dialog measures the last seven days before it
-         lets the operator confirm: no passer -> allowed; a few -> only with
-         an explicit acknowledgement; many -> refused here. */}}
-    <div id="ban-dialog-collateral" class="ban-dialog-collateral" style="display:none">
-      <div class="bdc-head">{{ t .Lang "hunt.ban.collateral_h" }}</div>
-      <div id="ban-dialog-collateral-body" class="bdc-body"></div>
-      <label id="ban-dialog-collateral-ack-row" class="bdc-ack" style="display:none"><input type="checkbox" id="ban-dialog-collateral-ack"> {{ t .Lang "hunt.ban.collateral_ack" }}</label>
-    </div>
+    {{ template "ban_collateral" . }}
     {{/* share group: share checkbox + (only when no prior opt-in) a nested terms gate beneath it.
          The BAN itself doesn't require consent (= the group is fully optional). */}}
     {{/* The reason belongs to the BAN itself (it is written to the ban
@@ -151,6 +222,7 @@
 </dialog>
 {{- end }}
 {{ define "ban_dialog_js" -}}
+{{ template "ban_collateral_js" . }}
 // BAN confirm dialog: preventDefault the form submit once -> show the dialog ->
 // on "BAN execute" copy share / comment into hidden inputs and submit.
 // With CommunityBansActive the dialog enables share checkbox + comment row;
@@ -179,50 +251,10 @@
     document.getElementById('ban-dialog-width-address-label').textContent = pair ? WIDTH.pair : WIDTH.address;
     widthNet.checked = true;
   }
-  // Collateral check for fingerprint targets (see the markup comment).
-  var col = document.getElementById('ban-dialog-collateral');
-  var colBody = document.getElementById('ban-dialog-collateral-body');
-  var colAckRow = document.getElementById('ban-dialog-collateral-ack-row');
-  var colAck = document.getElementById('ban-dialog-collateral-ack');
   var okBtn = document.getElementById('ban-dialog-ok');
-  var COL = {
-    loading: {{ t .Lang "hunt.ban.collateral_loading" }},
-    none:    {{ t .Lang "hunt.ban.collateral_none" }},
-    some:    {{ t .Lang "hunt.ban.collateral_some" }},
-    block:   {{ t .Lang "hunt.ban.collateral_block" }},
-    uas:     {{ t .Lang "hunt.ban.collateral_uas" }},
-    verdict: {{ t .Lang "hunt.ban.collateral_verdict" }},
-    err:     {{ t .Lang "hunt.ban.collateral_err" }}
-  };
-  function fmtN(pat){ var a = Array.prototype.slice.call(arguments, 1), i = 0; return pat.replace(/%d/g, function(){ return String(a[i++]); }); }
   var okDefault = document.getElementById('ban-dialog-ok-default');
   function setOK(on){ if (okBtn) okBtn.disabled = !on; if (okDefault) okDefault.disabled = !on; }
-  function collateral(ip, ja4){
-    if (!col) return;
-    if (ip || !ja4) { col.style.display = 'none'; col.className = 'ban-dialog-collateral'; setOK(true); return; }
-    col.style.display = ''; col.className = 'ban-dialog-collateral';
-    colBody.textContent = '';
-    var sp = document.createElement('span'); sp.className = 'bdc-spin'; colBody.appendChild(sp); colBody.appendChild(document.createTextNode(COL.loading));
-    colAckRow.style.display = 'none'; colAck.checked = false; setOK(false);
-    fetch('{{ .BasePath }}/admin/api/ja4-collateral?ja4=' + encodeURIComponent(ja4), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-      .then(function(r){ return r.json(); })
-      .then(function(d){
-        if (!d || d.error) { colBody.textContent = COL.err; col.className = 'ban-dialog-collateral some'; colAckRow.style.display = ''; return; }
-        var lines = [];
-        if (d.level === 'none') lines.push(fmtN(COL.none, d.ips));
-        else if (d.level === 'some') lines.push(fmtN(COL.some, d.pass_ips, d.passes));
-        else lines.push(fmtN(COL.block, d.pass_ips));
-        if (d.pass_uas && d.pass_uas.length) lines.push(COL.uas + ' ' + d.pass_uas.join(' / '));
-        if (d.verdict) lines.push(COL.verdict + ' ' + d.verdict);
-        colBody.textContent = lines.join('\n');
-        col.className = 'ban-dialog-collateral ' + d.level;
-        if (d.level === 'none') setOK(true);
-        else if (d.level === 'some') { colAckRow.style.display = ''; setOK(false); }
-        else setOK(false);
-      })
-      .catch(function(){ colBody.textContent = COL.err; col.className = 'ban-dialog-collateral some'; colAckRow.style.display = ''; });
-  }
-  if (colAck) colAck.addEventListener('change', function(){ if (col.classList.contains('some')) setOK(colAck.checked); });
+  var collateral = unmaskCollateral(setOK, true); // for a fingerprint alone (see the markup comment)
   // The advisor page shows the reason row unconditionally and applies its
   // value to the local BAN too; on bot hunt it stays a sharing-only field.
   var reasonAlways = true; // the reason is the BAN's own field now, on every page
@@ -304,7 +336,7 @@
         shareCb.disabled = false;
       }
       syncShareRows(false);
-      collateral(ip, ja4);
+      collateral(ip ? '' : ja4);
       pending = form;
       dlg.returnValue = '';
       dlg.showModal();

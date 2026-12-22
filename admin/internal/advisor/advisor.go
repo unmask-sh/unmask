@@ -103,9 +103,9 @@ type Candidate struct {
 	Contained bool `json:"contained"`
 	Dismissed bool `json:"dismissed,omitempty"` // shown only under the "show dismissed" filter
 	// For fingerprint candidates, filled in before the model sees them: the
-	// collateral of a ban (see JA4Collateral).
-	PassIPs7d int    `json:"pass_ips_7d,omitempty"`
-	Verdict   string `json:"ja4_verdict,omitempty"`
+	// collateral of a ban (see JA4CaughtMany); nil when it was not measured.
+	Caught  *Caught `json:"caught,omitempty"`
+	Verdict string  `json:"ja4_verdict,omitempty"`
 	// Nominated: proposed by the model from the wider pool rather than by a
 	// signal (page only; the scheduled pass never asks the model).
 	Nominated bool `json:"nominated,omitempty"`

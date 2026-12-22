@@ -8,6 +8,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -95,5 +96,49 @@ func TestMariaDB_FacetsReadUserAgentsAsBytes(t *testing.T) {
 	}
 	if got := p["198.51.100.81"]; got.Distinct == 0 || len(got.Top) == 0 || got.Top[0].Hits < 7 {
 		t.Errorf("paths: %+v", got)
+	}
+}
+
+// The collateral of a fingerprint on MariaDB: the solves and the passes are
+// one count although their tables' text need not have one collation (a table
+// keeps that of the server that made it), and who was let through is grouped
+// by what let them.
+func TestMariaDB_CollateralAcrossTheTables(t *testing.T) {
+	d := mariadbFromEnv(t)
+	const fp = "t13d_mariacol"
+	clean := func() {
+		for _, table := range []string{"unmask_pass_ip_day", "unmask_let_ip_hourly"} {
+			if _, err := d.Exec("DELETE FROM "+table+" WHERE ja4 = ?", fp); err != nil {
+				t.Errorf("clean %s: %v", table, err)
+			}
+		}
+		if _, err := d.Exec("ALTER TABLE unmask_pass_ip_day MODIFY ja4 VARCHAR(40) NOT NULL DEFAULT '' COMMENT 'the latest JA4 fingerprint seen for the address in the day'"); err != nil {
+			t.Errorf("restore the column: %v", err)
+		}
+	}
+	clean()
+	t.Cleanup(clean)
+	if _, err := d.Exec("ALTER TABLE unmask_pass_ip_day MODIFY ja4 VARCHAR(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT ''"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO unmask_event
+		(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
+		VALUES ('','','',0,?,'Mozilla/5.0',?,'',0,'bv_pow_only',0,0,'','','{}',NOW())`, events.PackIP("198.51.100.1"), fp); err != nil {
+		t.Fatal(err)
+	}
+	insertPass(t, d, "198.51.100.1", fp, "Mozilla/5.0", 1)
+	insertPass(t, d, "2001:db8::7", fp, "Mozilla/5.0 (came back)", 12)
+	insertLet(t, d, "198.51.100.7", fp, nginxlog.LetIP, "google-common", 1)
+	insertLet(t, d, "198.51.100.7", fp, nginxlog.LetIP, "google-common", 2)
+	insertLet(t, d, "198.51.100.8", fp, nginxlog.LetPath, "static-assets", 1)
+	c, err := JA4Collateral(context.Background(), d, settings.ChallengeConfig{}, fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PassIPs != 2 || c.IPs != 1 || len(c.PassUAs) != 2 || c.Level != "some" {
+		t.Errorf("passers: %+v, want two addresses and both user agents", c)
+	}
+	if len(c.Let) != 1 || c.Let[0] != (LetGroup{Reason: nginxlog.LetIP, Detail: "google-common", IPs: 1}) {
+		t.Errorf("let through: %+v", c.Let)
 	}
 }
