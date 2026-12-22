@@ -323,6 +323,8 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
   </div>
 
   <form method="GET" class="filter-bar">
+    {{- /* The order picked in the table stays when the filter changes. */ -}}
+    {{ if .CommunityBansOrder }}<input type="hidden" name="sort" value="{{ .CommunityBansSort }}"><input type="hidden" name="order" value="{{ .CommunityBansOrder }}">{{ end }}
     <input type="text" name="q" value="{{ .CommunityBansQuery }}" placeholder="{{ t .Lang "community_bans.filter.q_placeholder" }}">
     <select name="match">
       <option value="" {{ if eq .CommunityBansMatch "" }}selected{{ end }}>{{ t .Lang "community_bans.filter.all_matches" }} ({{ .CommunityBansTotalEntries }})</option>
@@ -360,16 +362,17 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
       <col class="col-comments">
       <col class="col-time">
     </colgroup>
-    {{- /* Pre-build the filter prefix once -- every sort link reuses it. */ -}}
-    {{- $sortBase := "" -}}
-    {{- if .CommunityBansQuery }}{{ $sortBase = printf "q=%s&" .CommunityBansQuery }}{{ end -}}
-    {{- if .CommunityBansMatch }}{{ $sortBase = printf "%smatch=%s&" $sortBase .CommunityBansMatch }}{{ end -}}
+    {{- /* The filter, carried by every sort link: "?" or "?q=...&match=...&".
+           Built in Go as a template.URL -- a string put together here is one
+           value to the escaper, which wrote its & and = as %26 and %3d: the
+           filter was dropped, and so was the sort. */ -}}
+    {{- $sortBase := .SortBase -}}
     {{- $sort := .CommunityBansSort -}}
     {{- $order := .CommunityBansOrder -}}
     <thead>
       <tr>
         <th style="width:1.5rem"></th>
-        <th class="sortable"><a class="sort-link{{ if eq $sort "score" }} active{{ end }}" href="?{{ $sortBase }}sort=score&amp;order={{ if and (eq $sort "score") (eq $order "asc") }}desc{{ else }}asc{{ end }}">{{ t .Lang "community_bans.col.score" }}{{ if eq $sort "score" }} <span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a></th>
+        <th class="sortable"><a class="sort-link{{ if eq $sort "score" }} active{{ end }}" href="{{ $sortBase }}sort=score&amp;order={{ if and (eq $sort "score") (eq $order "asc") }}desc{{ else }}asc{{ end }}">{{ t .Lang "community_bans.col.score" }}{{ if eq $sort "score" }} <span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a></th>
         <th>{{ t .Lang "community_bans.col.match" }}</th>
         <th>{{ t .Lang "community_bans.col.status" }}</th>
         <th>IP</th>
@@ -377,14 +380,14 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
         <th class="votes-th">
           <span class="th-label">{{ t .Lang "community_bans.col.votes" }}</span>
           <span class="sort-mini">
-            <a class="{{ if eq $sort "reports" }}active{{ end }}" href="?{{ $sortBase }}sort=reports&amp;order={{ if and (eq $sort "reports") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by reports" aria-label="sort by reports">📍{{ if eq $sort "reports" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
-            <a class="{{ if eq $sort "good" }}active{{ end }}" href="?{{ $sortBase }}sort=good&amp;order={{ if and (eq $sort "good") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by likes" aria-label="sort by likes">👍{{ if eq $sort "good" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
-            <a class="{{ if eq $sort "comments" }}active{{ end }}" href="?{{ $sortBase }}sort=comments&amp;order={{ if and (eq $sort "comments") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by comments" aria-label="sort by comments">💬{{ if eq $sort "comments" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
+            <a class="{{ if eq $sort "reports" }}active{{ end }}" href="{{ $sortBase }}sort=reports&amp;order={{ if and (eq $sort "reports") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by reports" aria-label="sort by reports">📍{{ if eq $sort "reports" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
+            <a class="{{ if eq $sort "good" }}active{{ end }}" href="{{ $sortBase }}sort=good&amp;order={{ if and (eq $sort "good") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by likes" aria-label="sort by likes">👍{{ if eq $sort "good" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
+            <a class="{{ if eq $sort "comments" }}active{{ end }}" href="{{ $sortBase }}sort=comments&amp;order={{ if and (eq $sort "comments") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by comments" aria-label="sort by comments">💬{{ if eq $sort "comments" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
           </span>
         </th>
         <th>{{ t .Lang "community_bans.col.reason" }}</th>
         <th>{{ t .Lang "community_bans.col.comments" }}</th>
-        <th class="sortable"><a class="sort-link{{ if eq $sort "first_seen" }} active{{ end }}" href="?{{ $sortBase }}sort=first_seen&amp;order={{ if and (eq $sort "first_seen") (eq $order "asc") }}desc{{ else }}asc{{ end }}">{{ t .Lang "community_bans.col.first_seen" }}{{ if eq $sort "first_seen" }} <span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a></th>
+        <th class="sortable"><a class="sort-link{{ if eq $sort "first_seen" }} active{{ end }}" href="{{ $sortBase }}sort=first_seen&amp;order={{ if and (eq $sort "first_seen") (eq $order "asc") }}desc{{ else }}asc{{ end }}">{{ t .Lang "community_bans.col.first_seen" }}{{ if eq $sort "first_seen" }} <span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a></th>
       </tr>
     </thead>
     <tbody>

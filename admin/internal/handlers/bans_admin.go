@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"log"
 	"net/http"
@@ -460,6 +461,7 @@ func (h *Handler) AdminCommunityBansIndex(w http.ResponseWriter, r *http.Request
 		"CommunityBansMapDir":  mapDir,
 		"CommunityBansSort":    sortKey,
 		"CommunityBansOrder":   orderParam,
+		"SortBase":             template.URL(buildQueryBase([2]string{"q", q}, [2]string{"match", match})),
 		"Page":                 page,
 		"PageNext":             page + 1,
 		"PagePrev":             page - 1,
