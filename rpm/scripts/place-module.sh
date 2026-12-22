@@ -9,14 +9,15 @@
 # wiring is fail-safe-stripped (disable_unmask_module) so nginx still starts
 # WITHOUT the module instead of dying on an ABI-incompatible load_module.
 # Idempotent.  Exits 0 when a module is in place for the host's nginx once it
-# returns (placed now, or already there unchanged) and 1 when none is: no
-# nginx to place one for, an nginx that cannot read unmask's configuration
-# (nginx_missing), no bundled module for its version, a modules path that
-# cannot be written, musl without gcompat.  The systemd unit prefixes the
-# call with '-' and nginx.service only wants that unit, so that 1 never
-# blocks an nginx start; it is for the plugin postinstall, which then says
-# that nothing was placed instead of "module placed", and for whoever reads
-# the journal.  `--verify` exits 0.
+# returns (placed now, already there unchanged, or -- where the new one cannot
+# be written -- one from before that this nginx still loads) and 1 when none
+# is: no nginx to place one for, an nginx that cannot read unmask's
+# configuration (nginx_missing), no bundled module for its version, a modules
+# path that cannot be written, musl without gcompat.  The systemd unit
+# prefixes the call with '-' and nginx.service only wants that unit, so that 1
+# never blocks an nginx start; it is for the plugin postinstall, which then
+# says that nothing was placed instead of "module placed", and for whoever
+# reads the journal.  `--verify` exits 0.
 #
 # Only systemd hosts get the automatic per-start re-pick (via the drop-in).
 # Non-systemd hosts (Alpine OpenRC -- which ships no nginx service at all -- and
@@ -40,6 +41,8 @@
 #   5. Copy the chosen .so to $modules_path/ngx_http_unmask_module.so —
 #      or, when the modules path is unwritable (immutable /usr, ostree-style
 #      distros), to /var/lib/unmask/plugin/ and point load_module there.
+#      Neither can be written (a full disk) -> the module from before stays if
+#      this nginx loads it, and is taken out as in 3 if not (place_none).
 #   6. restorecon if selinux is in use.
 #   7. Place the load_module line, and note where it and the .so went
 #      (wired_record): the fail-safe and the package's removal take them away
@@ -591,27 +594,38 @@ WantedBy=multi-user.target"; then
     done
 }
 
+# _pm_put <file> <text>: make <file>, one of those beside the marker, hold
+# the text.
+#
+# Written to a new file beside it and renamed over the name: the directory is
+# the unmask user's, and a symbolic link left at the name had this script --
+# root, at every nginx start -- write into its target.  A disk without room
+# for the text still takes a file with nothing in it, and that does as well
+# for what is put here: the marker counts by being there, and an include file
+# is to name nothing.
+_pm_put() {
+    _pp_tmp=$(mktemp "$1.XXXXXX" 2>/dev/null) || return 1
+    printf '%s\n' "$2" 2>/dev/null > "$_pp_tmp" || printf '' > "$_pp_tmp"
+    # A link to a directory would take the rename into that directory.
+    [ -L "$1" ] && rm -f "$1" 2>/dev/null
+    chmod 0644 "$_pp_tmp" 2>/dev/null && mv -f "$_pp_tmp" "$1" 2>/dev/null && return 0
+    rm -f "$_pp_tmp" 2>/dev/null
+    return 1
+}
+
 # _pm_marker <reason> [inert] [<build dir>]: leave the fail-safe's marker.
 # With a second argument it also says that nginx does not read unmask's http
 # directory: the render then puts nothing into the files a server block
 # includes.  With a third, that an nginx is being built there and the one
 # that runs still has the module loaded (build_watch).
 _pm_marker() {
-    _pm_dir=$(dirname "$FAILSAFE_MARKER")
-    mkdir -p "$_pm_dir" 2>/dev/null
-    # Written to a new file beside it and renamed over the name: the
-    # directory is the unmask user's, and a symbolic link left at the name
-    # had this script -- root, at every nginx start -- write into its target.
-    _pm_tmp=$(mktemp "$_pm_dir/.native-failsafe.XXXXXX" 2>/dev/null) || return 0
-    if { echo "native wiring stripped by place-module fail-safe ($(date 2>/dev/null))"
-         [ -n "${1:-}" ] && echo "reason: $1"
-         [ -n "${2:-}" ] && echo "inert: nginx does not read unmask's http directory; server.inc and protect.inc carry no directive"
-         [ -n "${3:-}" ] && echo "building: $3"
-         true
-       } > "$_pm_tmp" 2>/dev/null && chmod 0644 "$_pm_tmp" 2>/dev/null && mv -f "$_pm_tmp" "$FAILSAFE_MARKER" 2>/dev/null; then
-        return 0
-    fi
-    rm -f "$_pm_tmp" 2>/dev/null
+    mkdir -p "$(dirname "$FAILSAFE_MARKER")" 2>/dev/null
+    _pm_put "$FAILSAFE_MARKER" "$(
+        echo "native wiring stripped by place-module fail-safe ($(date 2>/dev/null))"
+        [ -n "${1:-}" ] && echo "reason: $1"
+        [ -n "${2:-}" ] && echo "inert: nginx does not read unmask's http directory; server.inc and protect.inc carry no directive"
+        [ -n "${3:-}" ] && echo "building: $3"
+    )"
     return 0
 }
 _pm_marker_inert() { grep '^inert:' "$FAILSAFE_MARKER" >/dev/null 2>&1; }
@@ -881,9 +895,11 @@ refuse_nginx() {
     [ "${1:-}" = quiet ] || nginx_missing_report
     _pm_strip_module
     http_links_out
-    _pm_marker "this nginx was built without --with-http_realip_module, which unmask's configuration needs (it reads \$realip_remote_addr)" inert
+    _rn_why="this nginx was built without --with-http_realip_module, which unmask's configuration needs (it reads \$realip_remote_addr)"
+    _pm_marker "$_rn_why" inert
     rm -f "$INCLUDES_NOTE" 2>/dev/null
-    _pm_render || echo "  ('unmask render-nginx' could not run: server.inc and protect.inc are as they were; run it once it can.)" >&2
+    _pm_render || _pm_empty_files "$_rn_why" inert ||
+        echo "  ('unmask render-nginx' could not run: server.inc and protect.inc are as they were; run it once it can.)" >&2
 }
 
 # >>> unwire >>>
@@ -1139,8 +1155,9 @@ unmask_error_line() {
 # a vhost that includes server.inc -- the README's setup -- names http.inc's
 # log_format and cannot start without it.  Before this re-render the fail-safe
 # dropped http.inc instead, and such a host could not start nginx at all
-# (`unknown log format "unmask_minimal"`).  Only when unmask cannot render --
-# no binary, a config it cannot read -- is http.inc dropped from nginx as before.
+# (`unknown log format "unmask_minimal"`).  Where unmask cannot render -- no
+# binary, a config it cannot read, a full disk -- the files are emptied from
+# here instead (_pm_empty_files).
 # The bundled .so files stay under $PLUGIN_BASE for a later re-pick.
 #
 # One step further down, where http.inc itself is not read: an nginx built
@@ -1150,6 +1167,25 @@ unmask_error_line() {
 # out.  server.inc and protect.inc are then rendered with nothing in them
 # (the marker's `inert:` line asks the render for that): a server block that
 # includes them loads, and the sites serve as they would without unmask.
+#
+# _pm_empty_files <reason> [inert]: put files with nothing in them in the place
+# of the three that nginx reads, where the render cannot run.  What is on disk
+# is for the module then: http.inc carries its directives, and server.inc,
+# which the operator's server blocks include, names what http.inc defines --
+# so that taking http.inc alone out of nginx, as was done here, left an nginx
+# that did not start either.  The link to http.inc stays: the next render that
+# works brings the configuration without the module, with the admin UI in it.
+# On a full disk the marker may be there without a word; the files leave room
+# for its text as they go, and it is written again.
+_pm_empty_files() {
+    _ef_rc=0
+    for _ef_f in http.inc server.inc protect.inc; do
+        _pm_put "$(dirname "$FAILSAFE_MARKER")/$_ef_f" \
+            "# unmask: emptied by the plugin's fail-safe -- 'unmask render-nginx' could not run; see 'unmask doctor'" || _ef_rc=1
+    done
+    [ -s "$FAILSAFE_MARKER" ] || _pm_marker "$@"
+    return "$_ef_rc"
+}
 disable_unmask_module() {
     _pm_strip_module
     _dm_inert=""
@@ -1163,10 +1199,17 @@ disable_unmask_module() {
         else
             echo "             nginx starts and the admin UI stays reachable, protection is OFF until the module is back."
         fi
+    elif _pm_empty_files "${1:-}" "$_dm_inert"; then
+        echo "  fail-safe: stripped the unmask module (load_module + .so).  'unmask render-nginx' could not run, so the files of"
+        echo "             unmask's that nginx reads are emptied: nginx starts and the sites serve as without unmask, protection"
+        echo "             is OFF.  Once it can run (its error says what is in the way):   sh $PLUGIN_BASE/place-module.sh"
     else
+        # Not even that: http.inc is taken out of nginx, which only removes.
         for f in $HTTP_INC_LINKS; do rm -f "$f" 2>/dev/null; done
-        echo "  fail-safe: stripped unmask nginx wiring (load_module + http.inc + .so) so nginx still starts without the module"
-        echo "             (unmask could not re-render the configuration; run 'unmask render-nginx' once it can)."
+        _dm_inert=1
+        _pm_marker "${1:-}" inert
+        echo "  fail-safe: stripped unmask nginx wiring (load_module + http.inc + .so) so nginx still starts without the module."
+        echo "             'unmask render-nginx' could not run; once it can:   sh $PLUGIN_BASE/place-module.sh"
     fi
     if err=$(_pm_nginx_t); then
         echo "  nginx -t passes without the module.  'unmask doctor' names the cause; the marker $FAILSAFE_MARKER"
@@ -1179,7 +1222,7 @@ disable_unmask_module() {
         echo "  nginx -t still fails on unmask's files without the module:"
         printf '%s\n' "$err" | sed 's/^/       /'
         _pm_marker "${1:-}" inert
-        if _pm_render && err=$(_pm_nginx_t); then
+        if { _pm_render || _pm_empty_files "${1:-}" inert; } && err=$(_pm_nginx_t); then
             echo "  so server.inc and protect.inc are now rendered with nothing in them: nginx -t passes, nginx starts and"
             echo "  the sites serve as without unmask.  'unmask doctor' names the cause."
         else
@@ -1194,16 +1237,17 @@ disable_unmask_module() {
 
 # _pm_full_again: the module is wired, so the full configuration takes the
 # place of the one without it.  The marker goes first: it is what the render
-# asks.  Where it was there for a build (build_watch) nobody has been told
-# that anything is out, so when the render cannot run and the files are still
-# the empty ones, it comes back as the fail-safe's.
+# asks.  When the render cannot run and what is on disk is still without the
+# module -- rendered so, or emptied -- the marker comes back, as the
+# fail-safe's: nginx loads the module and those files without a word, and
+# nothing else says that no request is challenged.
 _pm_full_again() {
-    _fa_build=""
-    ! _pm_marker_building || _fa_build=1
+    _fa_inert=""
+    ! _pm_marker_inert || _fa_inert=inert
     rm -f "$FAILSAFE_MARKER" 2>/dev/null
     _pm_render && return 0
-    if [ -n "$_fa_build" ] && ! grep '^[[:space:]]*unmask_bv_secret[[:space:]]' /var/lib/unmask/nginx/http.inc >/dev/null 2>&1; then
-        _pm_marker "the configuration could not be rendered again after a build of nginx ('unmask render-nginx' says why); run: sh $PLUGIN_BASE/place-module.sh" inert
+    if ! grep '^[[:space:]]*unmask_bv_secret[[:space:]]' "$(dirname "$FAILSAFE_MARKER")/http.inc" >/dev/null 2>&1; then
+        _pm_marker "the configuration could not be rendered again with the module back in place ('unmask render-nginx' says why); run: sh $PLUGIN_BASE/place-module.sh" "$_fa_inert"
         echo "  WARNING: 'unmask render-nginx' failed -- what is on disk is still without unmask.  Once it works, run"
         echo "    sh $PLUGIN_BASE/place-module.sh"
     else
@@ -1227,6 +1271,9 @@ _pm_full_again() {
 # strip renders the degraded configuration again, so this cannot loop).  With
 # no module in place the degraded configuration is left as it is: nginx -t
 # passing without a module says nothing about the module.
+#
+# An argument is why the module in place may not be the one for this nginx
+# (place_none).  The marker then gives that, ahead of nginx's words.
 verify_or_disable() {
     command -v nginx >/dev/null 2>&1 || return 0
     if err=$(_pm_nginx_t); then
@@ -1260,7 +1307,7 @@ verify_or_disable() {
     if unmask_error "$err"; then
         echo "  !! nginx -t failed and the error references unmask -- disabling the module (fail-safe) so nginx still starts:"
         printf '%s\n' "$err" | sed 's/^/       /'
-        disable_unmask_module "$(unmask_error_line "$err")"
+        disable_unmask_module "${1:+$1; the one from before does not load: }$(unmask_error_line "$err")"
     else
         echo "  nginx -t failed, but the error does NOT reference unmask (= pre-existing host config error). Leaving unmask in place:"
         printf '%s\n' "$err" | sed 's/^/       /'
@@ -1271,6 +1318,23 @@ verify_or_disable() {
             _pm_full_again
         fi
     fi
+}
+
+# place_none <reason>: this run places no module, for another reason than the
+# version of nginx: the module cannot be written, or something it takes to
+# pick or to load one is missing.  One from before may be in place -- for the
+# nginx from before, as often as not: an upgrade of nginx is what this script
+# runs for -- and an nginx that does not load it does not start.  So nginx -t
+# decides, as it does after a placement: a module that loads stays, any other
+# is taken out with the reason noted.  0 when one stays.
+place_none() {
+    if _pm_module_wired || _pm_stands_in main; then
+        verify_or_disable "$1"
+    else
+        disable_unmask_module "$1"
+    fi
+    [ ! -e "$FAILSAFE_MARKER" ] || return 1
+    echo "  The module from before stays in place."
 }
 
 # --nginx-building: the second watch saw a build of nginx come to its first
@@ -1390,7 +1454,8 @@ https://unmask.sh/install/#gateway
 The .so binaries stay under /usr/share/unmask/plugin/ for inspection.
 ================================================================
 EOF
-        exit 1
+        place_none "musl libc without gcompat, which the module needs to load"
+        exit $?
     fi
 fi
 
@@ -1611,12 +1676,17 @@ no_module_report() {
 # Prints what nginx said; non-zero when nginx refuses.  For a self-built
 # nginx, which has reasons to refuse that a distribution's does not: built
 # without --with-compat, or with a module of its own that changes nginx's
-# structures.  Where no directory can be made to ask in, it does not stand in
-# the way (the check after the wiring still looks).
+# structures.  Where there is nowhere to ask -- no directory can be made, or a
+# full disk has no room for the three lines, and nginx refuses an empty
+# configuration -- it does not stand in the way (the check after the wiring
+# still looks).
 _pm_dry_load() {
     _dl_dir=$(mktemp -d 2>/dev/null) || return 0
     mkdir -p "$_dl_dir/logs" 2>/dev/null
-    printf 'load_module "%s";\npid %s/nginx.pid;\nevents {}\n' "$1" "$_dl_dir" > "$_dl_dir/nginx.conf"
+    if ! printf 'load_module "%s";\npid %s/nginx.pid;\nevents {}\n' "$1" "$_dl_dir" 2>/dev/null > "$_dl_dir/nginx.conf"; then
+        rm -rf "$_dl_dir"
+        return 0
+    fi
     _dl_out=$(nginx -t -p "$_dl_dir/" -c "$_dl_dir/nginx.conf" 2>&1)
     _dl_rc=$?
     rm -rf "$_dl_dir"
@@ -1699,14 +1769,16 @@ fi
 
 [ -d "$PLUGIN_DIR" ] || {
     echo "ERROR: plugin dir $PLUGIN_DIR does not exist.  Please verify the package contents." >&2
-    exit 1
+    place_none "the package's modules for this nginx's OpenSSL are missing ($PLUGIN_DIR)"
+    exit $?
 }
 
 # ---- 1. host nginx version ----
 HOST_VER=$(nginx -v 2>&1 | sed -n 's|.*nginx/\([0-9.]*\).*|\1|p')
 if [ -z "$HOST_VER" ]; then
     echo "ERROR: failed to parse 'nginx -v'.  Skipping module placement." >&2
-    exit 1
+    place_none "'nginx -v' names no version"
+    exit $?
 fi
 echo "unmask-plugin-nginx: host nginx ${HOST_VER}"
 
@@ -1783,7 +1855,9 @@ if DEST=$(so_in_place "$SRC" "$MODULES_PATH" "$FALLBACK_SO_DIR"); then
 else
     DEST=$(install_so "$SRC" "$MODULES_PATH" "$FALLBACK_SO_DIR") || {
         echo "ERROR: could not write the module to $MODULES_PATH nor $FALLBACK_SO_DIR. Skipping placement." >&2
-        exit 1
+        echo "  Once one of them can be written (is the disk full?), run   sh $PLUGIN_BASE/place-module.sh" >&2
+        place_none "the module for nginx ${HOST_VER} could not be written to $MODULES_PATH nor $FALLBACK_SO_DIR"
+        exit $?
     }
 fi
 if [ "$DEST" = "$FALLBACK_SO_DIR/$SO_NAME" ]; then

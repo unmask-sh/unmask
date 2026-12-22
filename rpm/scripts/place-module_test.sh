@@ -196,6 +196,13 @@ fs_reset() {
     : > "$T/ngx_seq"; : > "$T/ngx_calls"
     rm -f "$FAILSAFE_MARKER"; : > "$T/confd/00-unmask.conf"
 }
+# The rendered files, as they are for the module.
+fs_full() {
+    mkdir -p "$T/fs"
+    echo 'unmask_bv_secret                "0123";' > "$T/fs/http.inc"
+    echo 'access_log syslog:server=unix:/run/unmask/log.sock unmask_minimal;' > "$T/fs/server.inc"
+    echo 'limit_req zone=unmask_default burst=20 nodelay;' > "$T/fs/protect.inc"
+}
 linked() { [ -e "$T/confd/00-unmask.conf" ] && echo linked || echo dropped; }
 
 # 7a: nginx -t fails on unmask's own wiring -> the module is stripped, the
@@ -219,13 +226,31 @@ check "7b writes no marker" "absent" "$([ -e "$FAILSAFE_MARKER" ] && echo presen
 check "7b renders nothing" "0" "$RENDERS"
 
 # 7c: no bundled module (the picker's own path) and unmask cannot render ->
-# http.inc is dropped from nginx as before, so nginx still starts.
-fs_reset; RENDER_RC=1
+# the files on disk are the ones for the module.  They are emptied, so nginx
+# still starts, and http.inc stays linked for the next render that works.
+directives() { cat "$T/fs/http.inc" "$T/fs/server.inc" "$T/fs/protect.inc" | grep -vc '^#'; }
+inert() { grep -c '^inert:' "$FAILSAFE_MARKER"; }
+fs_reset; RENDER_RC=1; fs_full
 ngx_seq 0; NGINX_T_OUT=""
 disable_unmask_module "no bundled module for host nginx 1.99.0" >/dev/null
 check "7c strips the module" "1" "$STRIPPED"
 check "7c writes the marker" "reason: no bundled module for host nginx 1.99.0" "$(grep '^reason:' "$FAILSAFE_MARKER")"
-check "7c drops http.inc when it cannot render" "dropped" "$(linked)"
+check "7c empties the files when it cannot render" "0" "$(directives)"
+check "7c keeps http.inc linked" "linked" "$(linked)"
+check "7c does not ask for an inert render: http.inc is read" "0" "$(inert)"
+# On a full disk the marker had no room for its words.  The files give some
+# back as they go.
+fs_reset; fs_full; : > "$FAILSAFE_MARKER"
+_pm_empty_files "the reason" inert
+check "7c a marker there was no room for has its words once they are emptied" "reason: the reason 1" "$(grep '^reason:' "$FAILSAFE_MARKER") $(inert)"
+_pm_empty_files "another"
+check "7c one that has them keeps them" "reason: the reason 1" "$(grep '^reason:' "$FAILSAFE_MARKER") $(inert)"
+# Where the files cannot be replaced either, http.inc is dropped from nginx --
+# and the marker says it is not read, for the next render.
+fs_reset; RENDER_RC=1; fs_full
+ngx_seq 0; NGINX_T_OUT=""
+( _pm_empty_files() { return 1; }; disable_unmask_module "no bundled module for host nginx 1.99.0" >/dev/null )
+check "7c drops http.inc when nothing can be written" "dropped 1" "$(linked) $(inert)"
 
 # 7d: the way back: the marker is there, a module is in place and nginx -t
 # passes -> the marker goes, the full configuration is rendered and checked.
@@ -259,6 +284,26 @@ check "7f strips again" "1" "$STRIPPED"
 check "7f marker is back with the cause" 'reason: nginx: [emerg] "map_hash_bucket_size" directive is duplicate in /var/lib/unmask/nginx/http.inc:30' "$(grep '^reason:' "$FAILSAFE_MARKER")"
 check "7f renders full, then degraded" "2 full degraded" "$RENDERS$RENDER_MODES"
 check "7f runs nginx -t three times, no more" "3" "$(ngx_calls)"
+
+# 7g: the way back, but the full configuration cannot be rendered: nginx loads
+# the module with the files without it, and no request is challenged.  Only the
+# marker says so, so it stays -- as it was, asking for an inert render or not.
+for was in "" "inert: x"; do
+    fs_reset; RENDER_RC=1
+    printf 'reason: no module\n%s\n' "$was" > "$FAILSAFE_MARKER"
+    echo '# NATIVE FAIL-SAFE ACTIVE' > "$T/fs/http.inc"
+    ngx_seq 0 0; NGINX_T_OUT=""
+    verify_or_disable >/dev/null
+    check "7g the marker stays while the files are without the module (${was:-not inert})" "1 ${was:+1}" \
+          "$(grep -c '^reason: the configuration could not be rendered again' "$FAILSAFE_MARKER") $(inert | sed 's/^0$//')"
+    check "7g ... and the module stays in (${was:-not inert})" "0" "$STRIPPED"
+done
+# The full files are on disk: they were never replaced.  Nothing is out.
+fs_reset; RENDER_RC=1; fs_full
+echo 'reason: no module' > "$FAILSAFE_MARKER"
+ngx_seq 0 0; NGINX_T_OUT=""
+verify_or_disable >/dev/null
+check "7g with the full files still there, the marker goes" "absent" "$([ -e "$FAILSAFE_MARKER" ] && echo present || echo absent)"
 
 # --- case 8: the pick -- the module built for exactly the host's version, or none ---
 # nginx refuses a module built for any other version, a neighbouring patch
@@ -374,6 +419,12 @@ check "10 the marker is readable by the daemon" "644" "$(stat -c %a "$FAILSAFE_M
 left=""
 for f in "$T/fs"/.native-failsafe.*; do [ -e "$f" ] && left="$left $f"; done
 check "10 nothing temporary is left" "" "$left"
+# A full disk has no room for the text (a limit of 0 on the size of a file).
+# The marker counts by being there.
+rm -f "$FAILSAFE_MARKER"
+( trap '' XFSZ; ulimit -f 0; _pm_marker "test reason" ) 2>/dev/null
+check "10 with no room for its text, the marker is there" "file 0 644" \
+      "$([ -f "$FAILSAFE_MARKER" ] && echo file || echo other) $(wc -c < "$FAILSAFE_MARKER" | tr -d ' ') $(stat -c %a "$FAILSAFE_MARKER")"
 
 echo "----"
 [ "$fails" -eq 0 ] && echo "ALL PASS" || echo "$fails FAILED"

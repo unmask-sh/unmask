@@ -25,9 +25,10 @@
 # absolute paths pointed into a temporary directory, and a PATH that holds
 # stand-ins for the commands they call.  The stand-in for nginx answers -t the
 # way nginx would for the handful of things that matter here: a load_module
-# whose file is missing or that comes after a block, a directive of the module
-# without the module, an include of a file that is not there, a log format or
-# an upstream nobody defined.  No VM, no root, no nginx.
+# whose file is missing, is for another version of nginx or that comes after a
+# block, a directive of the module without the module, an include of a file
+# that is not there, a log format or an upstream nobody defined.  No VM, no
+# root, no nginx.
 #
 # POSIX sh throughout, so that it also runs where /bin/sh is dash or busybox:
 #   bash rpm/scripts/uninstall_test.sh
@@ -109,12 +110,15 @@ new_root() {
         { printf '#!/bin/sh\nROOT=%s\n' "$T"; cat; } > "$T/stub/$1"
         chmod +x "$T/stub/$1"
     }
+    echo 1.26.3 > "$T/nginx-version"
     mkstub nginx <<'STUB'
-echo "nginx $*" >> "$ROOT/calls.log"
+echo "nginx $*" 2>/dev/null >> "$ROOT/calls.log"
 conf=$ROOT/etc/nginx/nginx.conf
+ver=$(cat "$ROOT/nginx-version")
+says=$ver; [ ! -e "$ROOT/names-no-version" ] || says=""
 case "${1:-}" in
-    -v) echo "nginx version: nginx/1.26.3" >&2; exit 0 ;;
-    -V) echo "nginx version: nginx/1.26.3" >&2
+    -v) echo "nginx version: nginx/$says" >&2; exit 0 ;;
+    -V) echo "nginx version: nginx/$says" >&2
         echo "built with OpenSSL 3.0.13 30 Jan 2024" >&2
         # --conf-path as every distribution's nginx names it: it is what tells
         # the scripts this is a packaged nginx, whose /etc/nginx they may wire
@@ -139,6 +143,11 @@ stmt() { # <file> <line> <one directive>
             [ "$blocks" = 0 ] || die "\"load_module\" directive is specified too late in $f:$n"
             p=$(printf '%s' "${s#load_module }" | tr -d "\"' ")
             [ -e "$p" ] || die "dlopen() \"$p\" failed ($p: cannot open shared object file: No such file or directory) in $f:$n"
+            m=$(cat "$p")
+            case "$m" in
+                "MODULE-FOR-$ver"*) ;;
+                MODULE-FOR-*) die "module \"$p\" version ${m#MODULE-FOR-} instead of $ver in $f:$n" ;;
+            esac
             case "$p" in *ngx_http_unmask_module*)
                 [ "$loaded" = 0 ] || die "module \"ngx_http_unmask_module\" is already loaded in $f:$n"
                 loaded=1 ;;
@@ -209,12 +218,16 @@ STUB
 echo test-host
 STUB
     # The unmask binary, for `render-nginx`: the configuration for the module,
-    # or -- while the fail-safe's marker is there -- the one without it.
+    # or -- while the fail-safe's marker is there -- the one without it.  Like
+    # the real one it changes no file when it cannot write them all, or cannot
+    # run ($T/render-fails: a config.yml it cannot read).
     { printf '#!/bin/sh\nROOT=%s\n' "$T"; cat <<'STUB'
-echo "unmask $*" >> "$ROOT/calls.log"
+echo "unmask $*" 2>/dev/null >> "$ROOT/calls.log"
 d=$ROOT/var/lib/unmask/nginx
 case "${1:-}" in
     render-nginx)
+        [ ! -e "$ROOT/render-fails" ] || exit 1
+        ( echo room > "$ROOT/room" ) 2>/dev/null || exit 1
         if [ -e "$d/.native-failsafe" ]; then
             {
                 echo "# NATIVE FAIL-SAFE ACTIVE: rendered without the module"
@@ -907,6 +920,144 @@ install_all
 PATH="$T/stub:$T/tools" "$SH" "$PLUG/place-module.sh" --verify > "$T/out" 2>&1
 check "fail-safe: an operator's load_module line in nginx.conf is taken out, so that nginx starts" same "$(same "$N/nginx.conf" "$T/nginx.conf.orig")"
 check "fail-safe: nginx loads" ok "$(ngx_t)"
+rm -rf "$T"
+
+# --- nginx is upgraded, and the module for it cannot be written -----------------
+# The placer runs before every start of nginx for the day nginx was upgraded.
+# With the new version's module in the bundle and no room for it -- a full
+# disk, which the upgrade itself may have filled -- the run used to end there,
+# with the module for the old version in place: the new nginx refuses that one
+# and does not start.  It is taken out, as where the bundle has none.
+bundle() { printf 'MODULE-FOR-%s' "$1" > "$PLUG/openssl3/ngx_http_unmask_module-$1.so"; }
+upgrade_nginx() { echo "$1" > "$T/nginx-version"; }
+# Room for a few lines, and none for a module.
+no_room_for_a_module() {
+    mkstub cp <<'STUB'
+case "$*" in *ngx_http_unmask_module*) echo "cp: error writing the module: No space left on device" >&2; exit 1 ;; esac
+exec "$ROOT/tools/cp" "$@"
+STUB
+}
+# run_full <script> <args...>: run, on a disk with no room at all.  A file can
+# be made there, renamed and removed, and nothing can be written into it: a
+# limit of 0 on the size of a file.
+run_full() {
+    _s=$1; shift
+    (
+        trap '' XFSZ
+        ulimit -f 0
+        PATH="$T/stub:$T/tools" "$SH" "$T/pkg/$_s" "$@" 2>&1
+        echo "ended with $?"
+    ) | cat > "$T/out"
+    RC=$(sed -n 's/^ended with //p' "$T/out")
+}
+directives() { cat "$RD/http.inc" "$RD/server.inc" "$RD/protect.inc" | grep -vc '^#'; }
+# What the operator is left with: the configuration for the module ("full"),
+# the one without it that still has the admin UI ("degraded"), or none.
+conf_is() {
+    if grep -q '^unmask_bv_secret' "$RD/http.inc"; then echo full
+    elif grep -q 'location ^~ /unmask/' "$RD/server.inc"; then echo degraded
+    elif [ "$(directives)" = 0 ]; then echo empty
+    else echo other; fi
+}
+reason() { sed -n 's/^reason: //p' "$RD/.native-failsafe" 2>/dev/null | sed "s|$T||g"; }
+OUT="gone there ok"             # no module, the fail-safe's marker, and nginx starts
+for layout in debian none; do
+    new_root "$layout"
+    install_all
+    bundle 1.30.9
+    upgrade_nginx 1.30.9
+    case "$WIRES" in conf) at=$MODDIR/$CONF:1 ;; line) at=$N/nginx.conf:1 ;; esac
+    refused="module \"${MP#"$T"}/$SO\" version 1.26.3 instead of 1.30.9 in ${at#"$T"}"
+    check "$layout: nginx, upgraded, refuses the module for the old version" "$refused" "$(ngx_t)"
+    no_room_for_a_module
+    run postinstall-plugin-nginx-fat.sh 2
+    check "$layout: no room for the new module: the old one is taken out, and nginx starts" "no $OUT" "$(state)"
+    check "$layout: ... with the configuration without it: the admin UI is reachable" degraded "$(conf_is)"
+    check "$layout: ... the marker says what could not be written, and what nginx refused" \
+          "the module for nginx 1.30.9 could not be written to ${MP#"$T"} nor /var/lib/unmask/plugin; the one from before does not load: nginx: [emerg] $refused" "$(reason)"
+    check "$layout: ... the run says what to do" "1 1" "$(says "ERROR: could not write the module to $MP nor $T/var/lib/unmask/plugin.") $(says "run   sh $PLUG/place-module.sh")"
+    check "$layout: ... and the package that there is none" "0 1 0" "$RC $(says 'NO module placed') $(says 'module in place')"
+    run place-module.sh
+    check "$layout: ... the same before the next start" "1 no $OUT degraded" "$RC $(state) $(conf_is)"
+    rm -f "$T/stub/cp"
+    run place-module.sh
+    check "$layout: with room again: the module, and the full configuration" "0 $WIRES there $ON full" "$RC $(state) $(conf_is)"
+    rm -rf "$T"
+done
+
+# No room for a single line.  The render cannot run then either, and the files
+# it did not replace are the ones for the module: the site's server block names
+# what http.inc defines.
+new_root debian
+install_all
+bundle 1.30.9
+upgrade_nginx 1.30.9
+run_full place-module.sh
+check "a full disk: the old module is taken out, and nginx starts" "1 no $OUT" "$RC $(state)"
+check "a full disk: ... nothing of unmask's is in what it reads" "empty 0" "$(conf_is) $(directives)"
+check "a full disk: ... http.inc stays linked" there "$(there "$HTTPD/00-unmask.conf")"
+check "a full disk: ... and no scratch file is left" "" "$(ls -A "$RD" "$MP" "$T/var/lib/unmask/plugin" | grep -E '\.tmp\.|\.(inc|native-failsafe)\.' | tr '\n' ' ')"
+run_full place-module.sh
+check "a full disk: ... the same before the next start" "1 no $OUT empty" "$RC $(state) $(conf_is)"
+"$T/usr/sbin/unmask" render-nginx
+check "with room again, the next render brings the admin UI" "ok degraded" "$(ngx_t) $(conf_is)"
+run place-module.sh
+check "... and the next start the module, and the full configuration" "0 conf there $ON full" "$RC $(state) $(conf_is)"
+rm -rf "$T"
+
+# The same nginx, and a newer build of the module there is no room for: the one
+# in place is as good as it was, and stays.
+new_root rhel
+install_all
+printf 'MODULE-FOR-1.26.3-NEXT' > "$PLUG/openssl3/ngx_http_unmask_module-1.26.3.so"
+run_full postinstall-plugin-nginx-fat.sh 2
+check "no room for a newer build of the module: the one nginx loads stays" "conf there $ON full MODULE-FOR-1.26.3" "$(state) $(conf_is) $(cat "$MP/$SO")"
+check "... it says so, and that a module is in place" "1 1 0" "$(says 'The module from before stays in place.') $(says 'module in place') $(says 'NO module placed')"
+rm -rf "$T"
+
+# The other ends of a run that place nothing, for the same nginx that moved on
+# and for the one the module is for.
+for why in "the package has no modules for its OpenSSL" "nginx names no version" "musl without gcompat"; do
+    for moved in yes no; do
+        new_root debian
+        install_all
+        [ "$moved" = no ] || upgrade_nginx 1.30.9
+        case "$why" in
+            *modules*) rm -rf "$PLUG/openssl3" ;;
+            *version*) : > "$T/names-no-version" ;;
+            *gcompat*) mkdir -p "$T/lib"; : > "$T/lib/ld-musl-x86_64.so.1" ;;
+        esac
+        run place-module.sh
+        case "$moved" in
+            yes) check "$why, nginx upgraded: the module is taken out, and nginx starts" "1 no $OUT degraded" "$RC $(state) $(conf_is)" ;;
+            no)  check "$why, the same nginx: its module stays" "0 conf there $ON full" "$RC $(state) $(conf_is)" ;;
+        esac
+        rm -rf "$T"
+    done
+done
+
+# --- the fail-safe where unmask cannot render -----------------------------------
+# A config.yml that does not parse: the daemon goes on with the settings it
+# has, and nobody knows until a render is needed.  The files for the module
+# stayed then, and the fail-safe took http.inc out of nginx -- and server.inc,
+# in the site's server block, names http.inc's log format.
+new_root rhel
+install_all
+upgrade_nginx 1.99.0            # no module for this one
+: > "$T/render-fails"
+run place-module.sh
+check "no module and no render: nginx starts" "1 no $OUT empty" "$RC $(state) $(conf_is)"
+check "... http.inc stays linked" there "$(there "$HTTPD/00-unmask.conf")"
+check "... it says what could not run, and what to run once it can" "1 1" "$(says "'unmask render-nginx' could not run, so the files of") $(says "what is in the way):   sh $PLUG/place-module.sh")"
+# The module is there again, the render is not: nginx loads both the module and
+# the files without a directive, and nothing but the marker says so.
+bundle 1.99.0
+run place-module.sh
+check "the module back, and still no render: the marker stays, with the reason" "conf there there ok empty 1" \
+      "$(state) $(conf_is) $(reason | grep -c "^the configuration could not be rendered again .*run: sh .*/place-module.sh\$")"
+rm -f "$T/render-fails"
+run place-module.sh
+check "... once it can run: the full configuration, and no marker" "0 conf there $ON full" "$RC $(state) $(conf_is)"
 rm -rf "$T"
 
 # --- the single-nginx variant: no placer on disk, the same preremove -----------

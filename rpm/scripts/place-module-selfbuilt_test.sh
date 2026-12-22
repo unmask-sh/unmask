@@ -97,6 +97,7 @@ while [ $# -gt 0 ]; do [ "$1" = -c ] && { conf=$2; asked=1; }; shift; done
 OWN=$ROOT/usr/share/unmask/nginx
 fail() { echo "nginx: [emerg] $1" >&2; echo "nginx: configuration file $conf test failed" >&2; exit 1; }
 if [ -n "$asked" ]; then
+    [ -s "$conf" ] || fail "no \"events\" section in configuration"
     if grep -q '^load_module' "$conf" 2>/dev/null && [ "$(cat "$ROOT/compat")" != yes ]; then
         so=$(sed -n 's/^load_module "\(.*\)";.*/\1/p' "$conf" | head -1)
         fail "module \"$so\" is not binary compatible in $conf:1"
@@ -129,6 +130,7 @@ printf '%s\n' "$all" | grep -q '^load_module .*ngx_http_unmask_module' && loaded
 http=no
 printf '%s\n' "$all" | grep -q "^include $OWN/conf\.d/\*\.conf;" && http=yes
 rendered=$(cat "$ROOT/rendered" 2>/dev/null || echo full)
+[ -s "$ROOT/var/lib/unmask/nginx/http.inc" ] || rendered=inert      # emptied by the placer: it names nothing
 if [ "$http" = yes ] && [ "$rendered" = full ] && [ "$loaded" = no ]; then
     fail "unknown directive \"unmask_bv_secret\" in $OWN/conf.d/00-unmask.conf:46"
 fi
@@ -491,6 +493,14 @@ place --verify; rc=$?
 check "19 the web package's check does the same, without the report" "0 no inert" "$rc $(out_has "nothing placed") $(marker)"
 check "19 a file of that name is the operator's and stays" present "$(is_there "$OWN/conf.d/00-unmask-upstream.conf")"
 rm -f "$OWN/conf.d/00-unmask-upstream.conf"
+# With no render to do it, the files a server block includes are emptied here.
+: > "$T/render-fails"
+echo "access_log syslog:server=unix:/run/unmask/log.sock unmask_minimal;" > "$T/var/lib/unmask/nginx/server.inc"
+echo "limit_req zone=unmask_default burst=20 nodelay;" > "$T/var/lib/unmask/nginx/protect.inc"
+place; rc=$?
+check "19 refused, and unmask cannot render: no directive is left in what a server block includes" "1 0" \
+      "$rc $(cat "$T/var/lib/unmask/nginx/server.inc" "$T/var/lib/unmask/nginx/protect.inc" | grep -vc '^#')"
+rm -f "$T/render-fails"
 # Built again with the module: the ordinary run places everything back.
 rm -f "$T/no-realip"
 place; rc=$?
@@ -841,6 +851,34 @@ build_starts
 watch_starts
 check "28 the watch waits for so long and no longer" "ended yes" "$(watch_ends) $(watch_says "it is not waited for any longer")"
 check "28 the module is back" "MODULE-1.26.3 none full" "$(module) $(marker) $(rendered)"
+
+# --- 29. a disk with no room ---
+# A file can be made there, and nothing written into it: a limit of 0 on the
+# size of a file.  What the placer asks nginx with is an empty configuration
+# then, and any nginx refuses that -- which says nothing about the module.
+place_full() {
+    (
+        trap '' XFSZ
+        ulimit -f 0
+        PATH="$T/stub:$PATH" "$SH" "$T/place-module.sh" 2>&1
+        echo "ended with $?"
+    ) | cat > "$T/out"
+}
+updating_root
+place_full
+check "29 the module that loads stays in" "ended with 0 MODULE-1.26.3 none full passes" \
+      "$(tail -1 "$T/out") $(module) $(marker) $(rendered) $(nginx_t)"
+# nginx is another version by now: the module for it cannot be written, and
+# the one from before does not load.
+echo 1.28.3 > "$T/version"
+: > "$T/render-fails"
+place_full
+check "29 the one for the nginx from before is taken out" "ended with 1 none present passes" \
+      "$(tail -1 "$T/out") $(module) $(is_there "$T/$MARKER_REL") $(nginx_t)"
+rm -f "$T/render-fails"
+place; rc=$?
+check "29 with room again, the one for this nginx is in" "0 MODULE-1.28.3 none full passes" \
+      "$rc $(module) $(marker) $(rendered) $(nginx_t)"
 
 rm -rf "$T"
 echo "----"

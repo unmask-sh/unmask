@@ -1482,9 +1482,9 @@ func checkNativeFailsafe(outputDir string, addWarn, addErr func(t, m string)) {
 	if !active {
 		return // no marker: the module is wired
 	}
-	// Is the configuration on disk the degraded one?  A render that failed
-	// under the fail-safe leaves the full files, which nginx cannot load
-	// without the module; place-module then leaves http.inc out of nginx.
+	// Is the configuration on disk the degraded one?  Where the render failed
+	// under the fail-safe, place-module has put files with nothing in them in
+	// the place of the full ones, which nginx cannot load without the module.
 	degraded := false
 	if b, err := os.ReadFile(filepath.Join(dir, "http.inc")); err == nil {
 		degraded = strings.Contains(string(b), "NATIVE FAIL-SAFE ACTIVE")
@@ -1510,7 +1510,7 @@ func checkNativeFailsafe(outputDir string, addWarn, addErr func(t, m string)) {
 	} else if degraded {
 		msg += " The configuration is rendered DEGRADED (module not loaded): nginx starts and the admin UI is reachable, but nothing is challenged, banned or rate-limited."
 	} else {
-		msg += " The rendered configuration is NOT the degraded one (the re-render under the fail-safe failed), so http.inc is left out of nginx; run `unmask render-nginx` and `nginx -t`."
+		msg += " The configuration could NOT be rendered without the module (`unmask render-nginx` failed), so nginx reads nothing of unmask's: the sites serve as they would without it, and the admin UI answers on the daemon's own port only. Run `unmask render-nginx` (its error says what is in the way) and `nginx -t`."
 	}
 	msg += " Fix the cause (an nginx the plugin has no module for: install a plugin build that has one, or build the module for it; a config error: fix it; an nginx built from source that was built again: see the `self-built nginx` check for the include lines it needs; an nginx built without --with-http_realip_module: build it with that option), then run `sh /usr/share/unmask/plugin/place-module.sh` or restart nginx (systemd runs it before each start): once `nginx -t` passes with the module wired, the marker clears and the full configuration is rendered."
 	addErr("native module disabled (fail-safe)", msg)

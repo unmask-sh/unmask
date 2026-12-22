@@ -47,6 +47,37 @@ func TestDoctorNativeFailsafeIsAnError(t *testing.T) {
 	}
 }
 
+// What nginx is left with under the fail-safe, by what is on disk: the
+// configuration without the module, with the admin UI in it -- or, where the
+// render could not run, files the plugin has emptied, which is one more thing
+// to put right.
+func TestDoctorNativeFailsafeSaysWhatNginxReads(t *testing.T) {
+	for _, c := range []struct {
+		name, httpInc string
+		want, wantNot string
+	}{
+		{"rendered without the module", "# unmask: NATIVE FAIL-SAFE ACTIVE\nlog_format unmask_minimal '';\n",
+			"the admin UI is reachable", "could NOT be rendered"},
+		{"emptied, the render failed", "# unmask: emptied by the plugin's fail-safe\n",
+			"nginx reads nothing of unmask's: the sites serve as they would without it, and the admin UI answers on the daemon's own port only. Run `unmask render-nginx`", "the admin UI is reachable"},
+		{"emptied, with no room for the comment", "",
+			"nginx reads nothing of unmask's", "the admin UI is reachable"},
+	} {
+		dir := t.TempDir()
+		for name, body := range map[string]string{nginxconf.FailsafeMarker: "reason: x\n", "http.inc": c.httpInc} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var errs []string
+		checkNativeFailsafe(dir, func(_, m string) { t.Errorf("%s: a warning: %s", c.name, m) },
+			func(_, m string) { errs = append(errs, m) })
+		if len(errs) != 1 || !strings.Contains(errs[0], c.want) || strings.Contains(errs[0], c.wantNot) {
+			t.Errorf("%s: %v", c.name, errs)
+		}
+	}
+}
+
 // A marker that is there for a build of nginx is a warning, not an error: the
 // nginx that runs has the module, and the one thing to say is not to reload it
 // now.  The check for a render nginx has not loaded leaves it at that.
