@@ -66,9 +66,7 @@ wait_healthz_200() {
 apply() {
     stack_restart "$COMPOSE" || return 1
     wait_healthz_200 || { log "daemon did not come back (healthz $(healthz))"; return 1; }
-    docker compose -f "$COMPOSE" exec -T nginx /usr/sbin/nginx -c /etc/nginx/nginx.conf -s reload >/dev/null 2>&1 \
-        || { log "nginx -s reload failed"; return 1; }
-    sleep 1
+    stack_reload "$COMPOSE"
 }
 nginx_emerg_count() {
     docker compose -f "$COMPOSE" exec -T nginx sh -c 'grep -c "\[emerg\]" /var/log/nginx/error.log 2>/dev/null || true' | tr -d '\r'

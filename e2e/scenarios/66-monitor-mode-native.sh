@@ -78,9 +78,7 @@ switch_config() {
     docker cp "$1" "$c:$CFG" >/dev/null 2>&1 || { log "docker cp into the unmask container failed"; return 1; }
     stack_restart "$COMPOSE" || return 1
     wait_healthz_200 || { log "daemon did not come back (healthz $(healthz))"; return 1; }
-    docker compose -f "$COMPOSE" exec -T nginx /usr/sbin/nginx -c /etc/nginx/nginx.conf -s reload >/dev/null 2>&1 \
-        || { log "nginx -s reload failed"; return 1; }
-    sleep 1
+    stack_reload "$COMPOSE"
 }
 
 C=$(docker compose -f "$COMPOSE" ps -q unmask)
