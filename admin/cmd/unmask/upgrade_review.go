@@ -52,7 +52,7 @@ func cmdUpgradeReview(args []string) error {
 			return fmt.Errorf("save config: %w", err)
 		}
 		fmt.Printf("upgrade-review policy set to %q in %s\n", *policy, resolved)
-		fmt.Println("re-render and reload nginx to apply: unmask render-nginx && nginx -s reload")
+		fmt.Println(applyRenderHint(s, "apply"))
 		return nil
 	}
 
@@ -81,7 +81,7 @@ func cmdUpgradeReview(args []string) error {
 		for _, h := range held {
 			fmt.Printf("  + [%s] %s (added %s)\n", h.Category, h.ID, h.AddedIn)
 		}
-		fmt.Println("re-render and reload nginx to activate: unmask render-nginx && nginx -s reload")
+		fmt.Println(applyRenderHint(s, "activate"))
 		return nil
 	}
 
@@ -103,4 +103,14 @@ func cmdUpgradeReview(args []string) error {
 	}
 	fmt.Println("\nactivate all with: unmask upgrade-review --apply")
 	return nil
+}
+
+// applyRenderHint: how what was just written to config.yml reaches nginx.  Not
+// by a reload while the plugin's fail-safe (or a build of nginx) has the
+// module out of the configuration that would load.
+func applyRenderHint(s settings.Settings, verb string) string {
+	if failsafeHoldsNginx(nginxconf.LiveOutputDir(s)) {
+		return "re-render to " + verb + ": unmask render-nginx -- and do not reload nginx now: the module is out of its configuration (see `unmask doctor`)"
+	}
+	return "re-render and reload nginx to " + verb + ": unmask render-nginx && nginx -s reload"
 }

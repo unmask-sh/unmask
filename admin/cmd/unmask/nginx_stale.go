@@ -27,6 +27,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 )
 
 // nginxPIDFiles: where the master pid file lives across distros / prefixes.
@@ -163,6 +165,12 @@ func staleNginxLibs() (paths []string, checked bool) {
 		}
 		p := strings.TrimSuffix(strings.Join(f[5:], " "), marker)
 		if !replaceableOnDisk(p) {
+			continue
+		}
+		if strings.HasPrefix(filepath.Base(p), "ngx_http_unmask_module") && nginxconf.FailsafeActive("") {
+			// Taken away by the plugin's fail-safe, not replaced.  The
+			// restart this list is answered with would end the protection
+			// this nginx still gives; checkNativeFailsafe says so.
 			continue
 		}
 		if _, dup := addrOf[p]; dup {

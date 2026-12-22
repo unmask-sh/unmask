@@ -59,9 +59,9 @@ func TestDoctorNativeFailsafeSaysWhatNginxReads(t *testing.T) {
 		{"rendered without the module", "# unmask: NATIVE FAIL-SAFE ACTIVE\nlog_format unmask_minimal '';\n",
 			"the admin UI is reachable", "could NOT be rendered"},
 		{"emptied, the render failed", "# unmask: emptied by the plugin's fail-safe\n",
-			"nginx reads nothing of unmask's: the sites serve as they would without it, and the admin UI answers on the daemon's own port only. Run `unmask render-nginx`", "the admin UI is reachable"},
+			"an nginx that loads them reads nothing of unmask's, the sites serve as they would without it, and the admin UI answers on the daemon's own port only. Run `unmask render-nginx`", "the admin UI is reachable"},
 		{"emptied, with no room for the comment", "",
-			"nginx reads nothing of unmask's", "the admin UI is reachable"},
+			"reads nothing of unmask's", "the admin UI is reachable"},
 	} {
 		dir := t.TempDir()
 		for name, body := range map[string]string{nginxconf.FailsafeMarker: "reason: x\n", "http.inc": c.httpInc} {

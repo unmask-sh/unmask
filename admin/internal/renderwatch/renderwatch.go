@@ -238,6 +238,63 @@ func ModuleIDOnDisk(path string) (id string, placed time.Time) {
 	return hex.EncodeToString(h.Sum(nil))[:16], fi.ModTime()
 }
 
+// ModuleAfter is what nginx's own lines say about the module since it went
+// out of the configuration on disk (ModuleSince).
+type ModuleAfter int
+
+const (
+	// ModuleUnheard: no line since then, so nothing says.
+	ModuleUnheard ModuleAfter = iota
+	// ModuleKept: nginx goes on logging the module's id.  It has read
+	// nothing of what is on disk now, and protects the sites until a reload
+	// or a restart makes it.
+	ModuleKept
+	// ModuleGone: a line came without an id.  nginx runs on the
+	// configuration without the module, and a reload costs it nothing.
+	ModuleGone
+)
+
+// moduleKeptAfter: how long after the module went out a line has to come to
+// count as ModuleKept.  When the module goes out because nginx is starting,
+// the last lines of the nginx that was stopped for it are read just after.
+const moduleKeptAfter = 10 * time.Second
+
+// ModuleSince is the rule on its own, so that the daemon and `unmask doctor`
+// go by the same one: seen is when a line last carried each module id (""
+// = none), since is when the plugin's fail-safe took the module out of the
+// configuration on disk (its marker's time).  The time it returns is the
+// line's that it goes by.
+//
+// One line without an id settles it: workers from before a reload go on
+// logging theirs until their connections are done.  A module from before
+// module ids logs none either and is taken for gone, as it was when nobody
+// asked.
+func ModuleSince(seen map[string]time.Time, since time.Time) (ModuleAfter, time.Time) {
+	if at := seen[""]; at.After(since) {
+		return ModuleGone, at
+	}
+	var last time.Time
+	for id, at := range seen {
+		if id != "" && at.After(last) {
+			last = at
+		}
+	}
+	if last.After(since.Add(moduleKeptAfter)) {
+		return ModuleKept, last
+	}
+	return ModuleUnheard, time.Time{}
+}
+
+// ModuleSince is the rule over what this watch has seen.
+func (w *Watch) ModuleSince(since time.Time) (ModuleAfter, time.Time) {
+	if w == nil {
+		return ModuleUnheard, time.Time{}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return ModuleSince(w.modSeen, since)
+}
+
 // Saw records the render id one access-log line carried.  "" is a line with
 // no rv= field: a configuration written before render ids, which is older
 // than any configuration that has one.

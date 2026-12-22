@@ -13,11 +13,13 @@
 # be written -- one from before that this nginx still loads) and 1 when none
 # is: no nginx to place one for, an nginx that cannot read unmask's
 # configuration (nginx_missing), no bundled module for its version, a modules
-# path that cannot be written, musl without gcompat.  The systemd unit
-# prefixes the call with '-' and nginx.service only wants that unit, so that 1
-# never blocks an nginx start; it is for the plugin postinstall, which then
-# says that nothing was placed instead of "module placed", and for whoever
-# reads the journal.  `--verify` exits 0.
+# path that cannot be written, musl without gcompat, a configuration of
+# unmask's that nginx -t refuses, so that the module was taken out again
+# (verify_or_disable).  The systemd unit prefixes the call with '-' and
+# nginx.service only wants that unit, so that 1 never blocks an nginx start;
+# it is for the plugin postinstall, which then says that nothing is in place,
+# and for whoever reads the journal.  `--verify` exits 1 when it leaves nginx
+# without the module for that last reason, and 0 otherwise.
 #
 # Only systemd hosts get the automatic per-start re-pick (via the drop-in).
 # Non-systemd hosts (Alpine OpenRC -- which ships no nginx service at all -- and
@@ -274,6 +276,9 @@ FALLBACK_SO_DIR=/var/lib/unmask/plugin
 # admin UI stays reachable.  Cleared on the next successful `nginx -t` with the
 # module wired, which also renders the full configuration again.
 FAILSAFE_MARKER=/var/lib/unmask/nginx/.native-failsafe
+# Whether the module was out before this run already (module_out_say).
+WAS_OUT=0
+[ ! -e "$FAILSAFE_MARKER" ] || WAS_OUT=1
 # The http.inc auto-load symlink the two postinstalls create (= see the wiring
 # step below for the http.d variant, and for a self-built nginx's).
 HTTP_INC_LINKS="/etc/nginx/conf.d/00-unmask.conf /etc/nginx/http.d/00-unmask.conf $OWN_HTTP_DIR/00-unmask.conf"
@@ -561,6 +566,32 @@ nginx_runs_module() {
         esac
     done
     return 2
+}
+
+# nginx_masters: the master processes of the nginx on this host, a number a
+# line.  One in a container is in /proc too, in a PID namespace of its own:
+# that is another nginx.
+nginx_masters() {
+    _nm_ns=$(readlink "$PROC_DIR/self/ns/pid" 2>/dev/null)
+    for _nm_f in $(grep -l '^nginx: master process' "$PROC_DIR"/[0-9]*/cmdline 2>/dev/null); do
+        _nm_d=${_nm_f%/cmdline}
+        [ "$(readlink "$_nm_d/ns/pid" 2>/dev/null)" = "$_nm_ns" ] && echo "${_nm_d##*/}"
+    done
+    return 0
+}
+
+# nginx_has_module [musl]: 0 when an nginx that is running has unmask's module
+# loaded, whatever has become of its file since.  musl (Alpine) unmaps nothing
+# at a reload: there the module stays in the memory map after a reload took it
+# out of the configuration, so 0 says only that nginx had it at its start or
+# at a reload since.  With the argument, 0 for such an nginx alone.
+nginx_has_module() {
+    for _nh_p in $(nginx_masters); do
+        grep "/${SO_NAME%.so}" "$PROC_DIR/$_nh_p/maps" >/dev/null 2>&1 || continue
+        [ "${1:-}" != musl ] || grep '/ld-musl-' "$PROC_DIR/$_nh_p/maps" >/dev/null 2>&1 || continue
+        return 0
+    done
+    return 1
 }
 
 # nginx_bin_stat: the binary's directory entry.  It changes whenever another
@@ -962,7 +993,7 @@ nginx_missing_report() {
         echo "its nginx build.  The module is placed for the new build when nginx's"
         echo "service starts it; started some other way, run:"
         echo "    sh $PLUGIN_BASE/place-module.sh"
-        echo "Until then nothing of unmask is where this nginx reads it: nginx runs"
+        echo "Until then nothing of unmask is where this nginx reads it: it starts"
         echo "WITHOUT unmask and no request is challenged; \`unmask doctor\` and the"
         echo "admin's notification list say so."
         echo "================================================================"
@@ -974,7 +1005,8 @@ nginx_missing_report() {
 # the packages' links in the http include directory, and the directives of
 # the files a server block includes (the inert render).  The operator's own
 # include lines can stay -- there is nothing behind them.  "quiet" leaves the
-# report out: the web package's check, in a run that has printed it already.
+# report out, and the word on an nginx from before that build which is still
+# running: the web package's check, in a run that has printed them already.
 refuse_nginx() {
     [ "${1:-}" = quiet ] || nginx_missing_report
     _pm_strip_module
@@ -984,6 +1016,7 @@ refuse_nginx() {
     rm -f "$INCLUDES_NOTE" 2>/dev/null
     _pm_render || _pm_empty_files "$_rn_why" inert ||
         echo "  ('unmask render-nginx' could not run: server.inc and protect.inc are as they were; run it once it can.)" >&2
+    [ "${1:-}" = quiet ] || module_out_say
 }
 
 # >>> unwire >>>
@@ -1384,6 +1417,27 @@ disable_unmask_module() {
         echo "  nginx -t still fails without the module:"
         printf '%s\n' "$err" | sed 's/^/       /'
     fi
+    module_out_say
+}
+
+# module_out_say: the last word on a module that is out of what is on disk.
+# An nginx that is running has read nothing of it: it goes on with the module
+# and the configuration it has loaded, and what ends the protection is its
+# next reload or restart.  Neither package asks for one while the module is
+# out; this says why not to do it for any other reason.
+module_out_say() {
+    nginx_has_module || return 0
+    if [ "$WAS_OUT" = 1 ] && nginx_has_module musl; then
+        echo "  !! Unless nginx was reloaded or restarted since the module was taken out, it still has it loaded and"
+        echo "     goes on protecting the sites."
+    else
+        echo "  !! The nginx that is running still has the module loaded and goes on protecting the sites."
+    fi
+    echo "     Do NOT reload or restart it before the cause is fixed and this has brought unmask back:"
+    echo "       sh $PLUGIN_BASE/place-module.sh"
+#
+# Where the module was out before this run, somebody may have reloaded nginx
+# since, and on musl the memory map does not show it (nginx_has_module).
 }
 
 # _pm_full_again: the module is wired, so the full configuration takes the
@@ -1400,6 +1454,8 @@ _pm_full_again() {
         _pm_marker "the configuration could not be rendered again with the module back in place ('unmask render-nginx' says why); run: sh $PLUGIN_BASE/place-module.sh" "$_fa_inert"
         echo "  WARNING: 'unmask render-nginx' failed -- what is on disk is still without unmask.  Once it works, run"
         echo "    sh $PLUGIN_BASE/place-module.sh"
+        STILL_WITHOUT=1
+        module_out_say
     else
         echo "  WARNING: 'unmask render-nginx' failed -- run it by hand, then nginx -t."
     fi
@@ -1452,6 +1508,7 @@ verify_or_disable() {
                 echo "  and nginx is started again."
             else
                 echo "  fail-safe still active ($FAILSAFE_MARKER): no module in place for nginx to load; the configuration stays rendered without it."
+                module_out_say
             fi
         fi
         return 0
@@ -1568,12 +1625,21 @@ if [ -n "$(nginx_missing)" ]; then
     exit 1
 fi
 
+# _pm_left_without: 0 when what is on disk leaves nginx without unmask: the
+# fail-safe's marker is there and no module is, or the module is back and the
+# configuration could not be rendered with it (_pm_full_again).  (With the
+# marker and a module otherwise, what is missing is a line in a self-built
+# nginx's nginx.conf.)
+STILL_WITHOUT=0
+_pm_left_without() { [ -e "$FAILSAFE_MARKER" ] && { [ "$STILL_WITHOUT" = 1 ] || ! _pm_module_wired; }; }
+
 # --verify: only re-test the already-placed wiring and fail-safe-disable it if
 # *unmask* breaks `nginx -t` (no re-pick).  The web-nginx postinstall calls this
 # after it (re)wires http.inc, so whichever package wires last runs the final
 # check and a bad render never leaves nginx unable to start.
 if [ "${1:-}" = "--verify" ]; then
     verify_or_disable
+    ! _pm_left_without || exit 1
     exit 0
 fi
 
@@ -1807,8 +1873,8 @@ no_module_report() {
             fi
             echo ""
         fi
-        echo "Until a module is in place, nginx runs WITHOUT unmask (the fail-safe"
-        echo "below keeps it starting) and no request is challenged; \`unmask doctor\`"
+        echo "Until a module is in place, nginx starts WITHOUT unmask (the fail-safe"
+        echo "below sees to that) and no request is challenged; \`unmask doctor\`"
         echo "and the admin's notification list say so.  Ways out:"
         echo "  1) Move nginx to a bundled version and keep it there: install that"
         echo "     version and pin the nginx package (dnf versionlock / apt-mark hold /"
@@ -1875,7 +1941,7 @@ selfbuilt_refused_report() {
                 ;;
         esac
         echo "    sh $PLUGIN_BASE/place-module.sh"
-        echo "Until then nginx runs WITHOUT unmask and no request is challenged;"
+        echo "Until then nginx starts WITHOUT unmask and no request is challenged;"
         echo "\`unmask doctor\` and the admin's notification list say so."
         echo "================================================================"
     } >&2
@@ -2235,6 +2301,12 @@ fi
 # ABI surprise), strip the wiring so nginx still starts; a non-unmask failure is
 # left for the operator.
 verify_or_disable
+if _pm_left_without; then
+    # Placed, and out again.  The lines below are for a module that is there,
+    # and so is the 0 at the end.
+    [ "$SELFBUILT_NGINX" = 1 ] && nginx_bin_note
+    exit 1
+fi
 
 if [ "$SELFBUILT_NGINX" = 1 ]; then
     # The build the module is now in place for.

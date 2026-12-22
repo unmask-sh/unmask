@@ -60,10 +60,10 @@
         "defaults": {
           "color": {"mode": "thresholds"},
           "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]},
-          "mappings": [{"type": "value", "options": {"0": {"text": "module loaded", "color": "green", "index": 0}, "1": {"text": "FAIL-SAFE: protection off", "color": "red", "index": 1}}}]
+          "mappings": [{"type": "value", "options": {"0": {"text": "module loaded", "color": "green", "index": 0}, "1": {"text": "FAIL-SAFE: module out", "color": "red", "index": 1}}}]
         }
       },
-      "description": "1 while the plugin's fail-safe has the nginx module stripped and the configuration rendered without it: nginx runs, unmask protects nothing.  `unmask doctor` says why."
+      "description": "1 while the plugin's fail-safe has the nginx module stripped and the configuration rendered without it: unmask protects nothing, or nothing from nginx's next reload or restart on.  `unmask doctor` says which, and why."
     },
     {
       "id": 102,

@@ -4,7 +4,8 @@
 # fails, a reload through systemctl (nginx -s reload without systemd) when it
 # passes, no second reload within ten minutes, no reload -- a journal line
 # asking for a restart -- while the master maps a replaced shared library,
-# none while another nginx is being built, and never a restart.
+# none while another nginx is being built or while the fail-safe has the
+# module out that the running nginx still has, and never a restart.
 #
 # The script is run for real against a throwaway directory, with a PATH that
 # holds recording stand-ins for nginx, systemctl and logger, and a file in
@@ -150,14 +151,45 @@ check "a build: one journal line" 1 "$(called '^logger')"
 check "a build: the flag is left" 1 "$([ -f "$T/nginx/.reload-needed" ] && echo 1 || echo 0)"
 # A marker nobody took away: the build is long over.
 touch -d "@$(( $(date +%s) - 5460 ))" "$T/nginx/.native-failsafe"
-check "a build's marker of 91 minutes ago: reloaded" "0 1" "$(run) $(reloads)"
+check "a build's marker of 91 minutes ago, nginx without the module: reloaded" "0 1" "$(run) $(reloads)"
 rm -rf "$T"
-# The fail-safe's own marker does not hold a reload back.
+# The fail-safe's own marker does not hold a reload back where the nginx that
+# is running has no module: there is nothing it could lose.
 new_root 0 1
 echo "0123456789ab" > "$T/nginx/.reload-needed"
 printf 'reason: x\ninert: x\n' > "$T/nginx/.native-failsafe"
-check "the fail-safe's marker: reloaded" "0 1" "$(run) $(reloads)"
+check "the fail-safe's marker, nginx without the module: reloaded" "0 1" "$(run) $(reloads)"
 rm -rf "$T"
+
+# --- 9. the fail-safe took the module out, and nginx still has it loaded -----
+# The configuration on disk is the one without unmask.  A reload would end the
+# protection, and so would the restart that a replaced library is answered
+# with -- the fail-safe removes the module's file, so the map calls it deleted.
+for how in "" " (deleted)"; do
+    n="the fail-safe, nginx has the module$how"
+    new_root 0 1
+    echo "0123456789ab" > "$T/nginx/.reload-needed"
+    printf 'reason: x\n' > "$T/nginx/.native-failsafe"
+    echo "7f0000400000-7f0000410000 r-xp 00000000 fd:00 999 /usr/lib64/nginx/modules/ngx_http_unmask_module.so$how" >> "$T/maps"
+    check "$n: exit 1" 1 "$(run)"
+    check "$n: no reload" 0 "$(reloads)"
+    check "$n: no restart, and none asked for" 0 "$(called 'restart')"
+    check "$n: one journal line" 1 "$(called '^logger')"
+    check "$n: the line names the render" 1 "$(grep -c '0123456789ab' "$T/calls.log")"
+    check "$n: the line says why" 1 "$(grep -c 'still has the module and protects the sites: not reloaded' "$T/calls.log")"
+    check "$n: the flag is left" 1 "$([ -f "$T/nginx/.reload-needed" ] && echo 1 || echo 0)"
+    # A build's marker that nobody took away is the same state.
+    printf 'reason: x\ninert: x\nbuilding: /opt/nginx/src\n' > "$T/nginx/.native-failsafe"
+    touch -d "@$(( $(date +%s) - 5460 ))" "$T/nginx/.native-failsafe"
+    check "$n, by a build's marker of 91 minutes ago: not reloaded" "1 0" "$(run) $(reloads)"
+    # The cause is out of the way and the module is back: the reload is made.
+    rm -f "$T/nginx/.native-failsafe"
+    sed '/ngx_http_unmask_module/d' "$T/maps" > "$T/maps.new"
+    echo "7f0000400000-7f0000410000 r-xp 00000000 fd:00 999 /usr/lib64/nginx/modules/ngx_http_unmask_module.so" >> "$T/maps.new"
+    mv "$T/maps.new" "$T/maps"
+    check "$n, the module back: reloaded" "0 1" "$(run) $(reloads)"
+    rm -rf "$T"
+done
 
 # --- the stamp is not written through a link --------------------------------
 # The stamp's directory is the unmask user's.  A symbolic link left at its

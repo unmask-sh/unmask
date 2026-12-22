@@ -10,6 +10,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
+	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 )
 
 // ReloadNotice: the notice that nginx has not loaded the configuration the
@@ -30,6 +31,11 @@ type ReloadNotice struct {
 	Restart    bool
 	RestartCmd string
 	TitleKey   string
+	// Hold: the other way round -- nginx is not to be reloaded.  The plugin's
+	// fail-safe took the module out of the configuration on disk
+	// (WrittenHTML is when), and the nginx that runs has it loaded still: it
+	// protects the sites until something makes it read what is on disk.
+	Hold bool
 	// MsgKey: the sentence for why the configuration was written -- a save
 	// (reload_notice.msg_saved), an automatic update (msg_auto), the command
 	// line (msg_cli) -- or reload_notice.msg when the render left no record.
@@ -47,7 +53,9 @@ type ReloadNotice struct {
 // configuration than the one written.  Nil as well while an nginx is being
 // built and the configuration on disk is the one for its test
 // (nginxconf.FailsafeBuilding): a reload would put that one into effect, and
-// the full one is written again when the build is over.
+// the full one is written again when the build is over.  While the fail-safe
+// has the module out and nginx is known to run on with it, the notice is the
+// one against a reload (Hold); while nothing tells whether it does, nil.
 func (h *Handler) reloadNotice(lang i18n.Lang) *ReloadNotice {
 	if h == nil || h.RenderWatch == nil {
 		return nil
@@ -55,19 +63,33 @@ func (h *Handler) reloadNotice(lang i18n.Lang) *ReloadNotice {
 	// Settle, not State: a page render is also when the reload marker the
 	// render left is removed, once nginx is seen running the render.
 	st := h.RenderWatch.Settle()
-	if !st.Pending && !st.ModulePending {
+	dir := h.renderOutDir()
+	if _, building := nginxconf.FailsafeBuilding(dir); building {
 		return nil
 	}
-	if _, building := nginxconf.FailsafeBuilding(h.renderOutDir()); building {
-		return nil
-	}
-	g := h.cfg().Gateway
-	g.Normalize()
 	timeHTML := func(t time.Time) template.HTML {
 		t = t.UTC()
 		return template.HTML(fmt.Sprintf(`<time class="js-datetime" data-ts="%d">%s</time>`,
 			t.Unix(), t.Format(time.DateTime+" UTC")))
 	}
+	if active, _, since := nginxconf.FailsafeState(dir); active {
+		switch after, _ := h.RenderWatch.ModuleSince(since); after {
+		case renderwatch.ModuleKept:
+			return &ReloadNotice{
+				Hold:        true,
+				WrittenHTML: timeHTML(since),
+				TitleKey:    "reload_notice.title_hold",
+				MsgKey:      "reload_notice.msg_hold",
+			}
+		case renderwatch.ModuleUnheard:
+			return nil
+		}
+	}
+	if !st.Pending && !st.ModulePending {
+		return nil
+	}
+	g := h.cfg().Gateway
+	g.Normalize()
 	n := &ReloadNotice{
 		Gateway:  g.Active(),
 		Restart:  st.ModulePending && !g.Active(),
@@ -112,6 +134,20 @@ func (h *Handler) reloadNotice(lang i18n.Lang) *ReloadNotice {
 	}
 	n.CauseHTML = template.HTML(template.HTMLEscapeString(cause)) //nolint:gosec // escaped on the line itself
 	return n
+}
+
+// reloadHold: whether nginx is not to be reloaded for a configuration that
+// was just written: the plugin's fail-safe (or a build of nginx) has the
+// module out of it, and nothing says that nginx runs without the module
+// already.  The banners after a save then ask to leave nginx as it is where
+// they would hand over the reload command.
+func (h *Handler) reloadHold() bool {
+	active, _, since := nginxconf.FailsafeState(h.renderOutDir())
+	if !active {
+		return false
+	}
+	after, _ := h.RenderWatch.ModuleSince(since)
+	return after != renderwatch.ModuleGone
 }
 
 // nginxRestartCommand: how nginx is restarted on this host -- through

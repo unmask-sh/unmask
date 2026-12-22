@@ -342,23 +342,40 @@ func TestReloadNeededMarker(t *testing.T) {
 	if got, ok := ReloadNeeded(dir); !ok || got != id2 || id2 == id1 {
 		t.Fatalf("after a change: marker=%q ok=%v, want the new id %q (old %q)", got, ok, id2, id1)
 	}
-	_ = ClearReloadNeeded(dir, "")
 
-	// The fail-safe marker appearing is a change too: the degraded render
-	// has its own id and waits for its reload like any other.
+	// The fail-safe takes the module out.  Its render has an id of its own,
+	// and is not one to ask a reload for: the nginx that is running has the
+	// module still and would lose it.  The marker of the earlier render,
+	// which is not on disk any more, goes with that.
 	if err := os.WriteFile(filepath.Join(dir, FailsafeMarker), []byte("reason: test\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	renderInto(t, dir, "test", func(s *settings.Settings) {
+	redirect := func(s *settings.Settings) {
 		withLogAndBans(s)
 		s.Nginx.HTTPSRedirect = true
-	})
-	id3, _ := RenderIDOnDisk(dir)
-	if got, ok := ReloadNeeded(dir); !ok || got != id3 || id3 == id2 {
-		t.Fatalf("after the fail-safe: marker=%q ok=%v, want the degraded id %q (full %q)", got, ok, id3, id2)
+	}
+	renderInto(t, dir, "test", redirect)
+	if id3, _ := RenderIDOnDisk(dir); id3 == id2 {
+		t.Fatalf("the render under the fail-safe has the full one's id %q", id2)
+	}
+	if got, ok := ReloadNeeded(dir); ok {
+		t.Errorf("under the fail-safe a reload is asked for (%q)", got)
 	}
 	if active, reason, since := FailsafeState(dir); !active || reason != "test" || since.IsZero() {
 		t.Errorf("FailsafeState: active=%v reason=%q since=%v", active, reason, since)
+	}
+	// A setting saved meanwhile changes the render, and asks for none either.
+	renderInto(t, dir, "test", withLogAndBans)
+	if got, ok := ReloadNeeded(dir); ok {
+		t.Errorf("a change under the fail-safe asks for a reload (%q)", got)
+	}
+	// The module is back: the full render waits for its reload again.
+	if err := os.Remove(filepath.Join(dir, FailsafeMarker)); err != nil {
+		t.Fatal(err)
+	}
+	renderInto(t, dir, "test", redirect)
+	if got, ok := ReloadNeeded(dir); !ok || got != id2 {
+		t.Errorf("after the fail-safe: marker=%q ok=%v, want the full render's %q", got, ok, id2)
 	}
 	if FailsafeActive("") || FailsafeActive(filepath.Join(dir, "nowhere")) {
 		t.Error("FailsafeActive reports a marker where there is none")

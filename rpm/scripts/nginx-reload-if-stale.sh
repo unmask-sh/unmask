@@ -18,6 +18,10 @@
 #     in use (a hosting panel's update): the configuration on disk is then
 #     the one for that build's test, without unmask, and a reload would put
 #     it into effect.  The full one is rendered again when the build is over.
+#   - Nothing, but a journal line, while the plugin's fail-safe has the module
+#     out and the nginx that is running still has it loaded: the configuration
+#     on disk is the one without unmask, and that nginx goes on protecting the
+#     sites for as long as it does not load it.
 #   - Nothing when the last reload from here was less than ten minutes ago:
 #     the next run picks it up.
 #   - Nothing, but a journal line asking for a restart, while the nginx
@@ -34,8 +38,9 @@
 # Environment (for a relocated install, and the test):
 #   UNMASK_NGINX_DIR   the render output directory (default /var/lib/unmask/nginx)
 #   UNMASK_RELOAD_MIN  minutes between two reloads from here (default 10)
-#   UNMASK_NGINX_MAPS  the memory map read for replaced libraries (default
-#                      /proc/<nginx master pid>/maps; the test names a file)
+#   UNMASK_NGINX_MAPS  the memory map read for replaced libraries and for
+#                      unmask's module (default /proc/<nginx master pid>/maps;
+#                      the test names a file)
 
 NGINX_DIR=${UNMASK_NGINX_DIR:-/var/lib/unmask/nginx}
 MIN_MINUTES=${UNMASK_RELOAD_MIN:-10}
@@ -74,19 +79,24 @@ nginx_master_pid() {
     fi
 }
 
-# replaced_libraries: the shared libraries the master maps whose file on disk
-# has since been replaced -- "(deleted)" in its memory map -- one basename per
-# line.  nginx's shared-memory zones appear there as "/dev/zero (deleted)",
-# which is normal and not a library.  Empty when the map cannot be found or
+# nginx_maps: the master's memory map.  Nothing when it cannot be found or
 # read: nothing is refused on a guess.
-replaced_libraries() {
+nginx_maps() {
     maps=${UNMASK_NGINX_MAPS:-}
     if [ -z "$maps" ]; then
         pid=$(nginx_master_pid)
         [ -n "$pid" ] || return 0
         maps="/proc/$pid/maps"
     fi
-    grep '(deleted)' "$maps" 2>/dev/null | awk '$6 ~ /\.so(\.|$)/ {print $6}' | sed 's|.*/||' | sort -u
+    cat "$maps" 2>/dev/null
+}
+
+# replaced_libraries: the shared libraries the master maps whose file on disk
+# has since been replaced -- "(deleted)" in its memory map -- one basename per
+# line.  nginx's shared-memory zones appear there as "/dev/zero (deleted)",
+# which is normal and not a library.
+replaced_libraries() {
+    nginx_maps | grep '(deleted)' | awk '$6 ~ /\.so(\.|$)/ {print $6}' | sed 's|.*/||' | sort -u
 }
 
 # building: 0 while place-module.sh has the module out for the test of a build
@@ -100,12 +110,28 @@ building() {
     return 1
 }
 
+# only_nginx_has_it: 0 while the plugin's fail-safe has the module out (the
+# same marker) and the nginx that is running has it loaded.  An nginx without
+# it has nothing to lose by a reload.
+only_nginx_has_it() {
+    [ -e "$NGINX_DIR/.native-failsafe" ] || [ -e /var/lib/unmask/nginx/.native-failsafe ] || return 1
+    [ "$(nginx_maps | grep -c '/ngx_http_unmask_module')" -gt 0 ]
+}
+
 [ -f "$FLAG" ] || exit 0
 render_id=$(head -n 1 "$FLAG" 2>/dev/null | tr -cd '0-9a-f')
 
 if building; then
     say "render $render_id is waiting; another nginx is being built and the configuration on disk is the one for its test: not reloaded, next run"
     exit 0
+fi
+
+# Before the look at replaced libraries: the fail-safe removes the module's
+# file, which then counts as one, and the restart that asks for would end the
+# protection too.
+if only_nginx_has_it; then
+    say "render $render_id is waiting, but it is the one without unmask's module (the plugin's fail-safe took it out) and the running nginx still has the module and protects the sites: not reloaded -- unmask doctor names the cause"
+    exit 1
 fi
 
 # Recently reloaded from here: wait for the next run.  The flag stays for

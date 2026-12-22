@@ -11,6 +11,7 @@
 #   2. daemon-reload so the shipped nginx.service.d drop-in takes effect.
 
 PLACER=/usr/share/unmask/plugin/place-module.sh
+IN_PLACE=0
 if [ -r "$PLACER" ]; then
     if sh "$PLACER"; then
         # Whether nginx needs a restart for the module is the placer's to say,
@@ -20,16 +21,20 @@ if [ -r "$PLACER" ]; then
         # RESTART" after both, which told every upgrade that did not change
         # the module -- most of them -- to restart nginx.
         echo "unmask-plugin-nginx: module in place -- nginx NOT touched."
+        IN_PLACE=1
     else
         # The placer exits 1 when it leaves nginx without a module -- none
         # bundled for this nginx version, a modules path it cannot write, musl
-        # without gcompat -- and says why, and what to do, right above.  The
+        # without gcompat, a configuration nginx -t refuses -- and says why,
+        # and what to do, right above.  An nginx that is running may still
+        # have the module it started with, so the line is about the next
+        # start (module_out_say, above it, says what not to do then).  The
         # package stays installed: the bundle, the placer and the drop-in are
         # what gets the module in once the cause is gone, so this is not the
         # package's failure (a failed postinstall would leave dpkg with a
         # half-configured package and rpm with a scriptlet error for a host
         # that is, in fact, correctly set up to wait).
-        echo "unmask-plugin-nginx: NO module placed -- nginx runs WITHOUT unmask until one is (see above)." >&2
+        echo "unmask-plugin-nginx: unmask is NOT in place -- from its next start, restart or reload on, nginx runs WITHOUT it until that is fixed (see above)." >&2
     fi
 else
     echo "unmask-plugin-nginx: $PLACER missing -- module not placed." >&2
@@ -65,9 +70,14 @@ else
     # upgrade.  The install-time pick above is done, but a LATER host nginx
     # upgrade is NOT re-picked automatically -- an ABI-mismatched .so would then
     # fail `nginx -t`.  Point the operator at the manual / pre-start re-pick.
-    echo "unmask-plugin-nginx: no systemd here -- the module was placed for the current"
-    echo "  nginx, but a future host nginx UPGRADE needs a re-pick."
-    echo "  After upgrading nginx, run:  sh $PLACER"
+    if [ "$IN_PLACE" = 1 ]; then
+        echo "unmask-plugin-nginx: no systemd here -- the module was placed for the current"
+        echo "  nginx, but a future host nginx UPGRADE needs a re-pick."
+        echo "  After upgrading nginx, run:  sh $PLACER"
+    else
+        echo "unmask-plugin-nginx: no systemd here -- nothing picks the module before nginx starts."
+        echo "  Once the cause above is fixed, and after upgrading nginx, run:  sh $PLACER"
+    fi
     echo "  (or call it from your nginx service's pre-start hook -- e.g. an OpenRC"
     echo "   start_pre -- so every nginx start re-picks the matching module)."
 fi

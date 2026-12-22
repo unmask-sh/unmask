@@ -291,6 +291,30 @@ rm -f "$T/etc/nginx/conf.d/zz-unmask-fa-lbtrust.conf"
 post 2
 check "with the plugin package, a link made again: a restart is the placer's to ask for, and is not required here" "1 1 0" \
       "$(said "$RELOAD_LINE") $(said 'a restart instead, where unmask-plugin-nginx says its module file changed') $(said 'REQUIRED')"
+# The placer's check took the module out: nginx -t passes for the lack of it,
+# and the reload that would otherwise be named is what ends the protection of
+# an nginx that still has it loaded.
+printf '#!/bin/sh\necho "the placer ran: $*"\nexit 1\n' > "$T/usr/share/unmask/plugin/place-module.sh"
+for state in "nothing changed" "a link made again"; do
+    [ "$state" = "nothing changed" ] || rm -f "$T/etc/nginx/conf.d/zz-unmask-fa-lbtrust.conf"
+    post 2; rc=$?
+    check "the placer leaves nginx without the module, $state: the script ends well, and the placer was asked" "0 1" "$rc $(said 'the placer ran: --verify')"
+    check "the placer leaves nginx without the module, $state: it says so, and names doctor" "1 1" \
+          "$(said "'nginx -t' OK, WITHOUT unmask (the fail-safe has it out") $(said "'unmask doctor' names the cause")"
+    check "the placer leaves nginx without the module, $state: no reload, no restart, nothing in place" "0 0 0 0" \
+          "$(said "$RELOAD_LINE") $(said 'a restart instead') $(said "$IN_PLACE_LINE") $(said "$UNCHANGED_LINE")"
+done
+# ... nor where nginx -t fails, for a reason of the host's own on top.
+stub nginx "case \"\$1\" in
+    -V) echo 'configure arguments: --conf-path=$T/etc/nginx/nginx.conf --modules-path=$T/modules --with-http_realip_module' >&2 ;;
+    *) echo 'nginx: [emerg] unknown directive \"typo\"' >&2; exit 1 ;;
+esac"
+for out in 1 0; do
+    printf '#!/bin/sh\nexit %s\n' "$out" > "$T/usr/share/unmask/plugin/place-module.sh"
+    post 2; rc=$?
+    check "nginx -t fails, and the placer ends in $out: said, and the reload is named only with the module in" "0 1 $((1 - out)) $out" \
+          "$rc $(said "'nginx -t' did NOT pass") $(said "then 'sudo nginx -s reload'") $(said 'fix both before nginx is reloaded or restarted')"
+done
 rm -rf "$T"
 
 # Where nginx cannot say what it reads, the script cannot tell that nothing

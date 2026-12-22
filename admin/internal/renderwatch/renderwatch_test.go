@@ -223,3 +223,47 @@ func TestSettleClearsTheReloadMarker(t *testing.T) {
 		t.Fatalf("the new render's marker: %q ok=%v, want %q kept", got, ok, id2)
 	}
 }
+
+// TestModuleSince pins the rule for whether the running nginx still has the
+// module the fail-safe took out of the configuration on disk: a line without
+// a module id says it has not, whatever the draining workers log; lines with
+// one say it has, once they cannot be the last of an nginx that was stopped;
+// and what was logged before says nothing.
+func TestModuleSince(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) time.Time { return t0.Add(d) }
+	cases := []struct {
+		name string
+		seen map[string]time.Time
+		want ModuleAfter
+		line time.Time
+	}{
+		{"no line at all", map[string]time.Time{}, ModuleUnheard, time.Time{}},
+		{"lines from before only", map[string]time.Time{"aaa": at(-time.Second), "": at(-time.Hour)}, ModuleUnheard, time.Time{}},
+		{"the last lines of an nginx that was stopped for it", map[string]time.Time{"aaa": at(2 * time.Second)}, ModuleUnheard, time.Time{}},
+		{"lines that go on naming the module", map[string]time.Time{"aaa": at(time.Minute), "bbb": at(-time.Hour)}, ModuleKept, at(time.Minute)},
+		{"a line without one", map[string]time.Time{"": at(time.Second)}, ModuleGone, at(time.Second)},
+		{"a line without one, old workers still draining", map[string]time.Time{"": at(time.Minute), "aaa": at(5 * time.Minute)}, ModuleGone, at(time.Minute)},
+		{"nginx ran without it earlier, and has it now", map[string]time.Time{"": at(-time.Minute), "aaa": at(time.Minute)}, ModuleKept, at(time.Minute)},
+	}
+	for _, c := range cases {
+		got, line := ModuleSince(c.seen, t0)
+		if got != c.want || !line.Equal(c.line) {
+			t.Errorf("%s: %v (line %v), want %v (line %v)", c.name, got, line, c.want, c.line)
+		}
+	}
+
+	// The watch answers by the same rule, and no watch has heard nothing.
+	w := New(func() string { return t.TempDir() })
+	w.SawModule("aaa", "", at(time.Minute))
+	if got, _ := w.ModuleSince(t0); got != ModuleKept {
+		t.Errorf("the watch: %v, want ModuleKept", got)
+	}
+	w.SawModule("", "", at(2*time.Minute))
+	if got, _ := w.ModuleSince(t0); got != ModuleGone {
+		t.Errorf("the watch after a line without a module: %v, want ModuleGone", got)
+	}
+	if got, _ := (*Watch)(nil).ModuleSince(t0); got != ModuleUnheard {
+		t.Errorf("no watch: %v, want ModuleUnheard", got)
+	}
+}

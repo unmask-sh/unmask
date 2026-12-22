@@ -79,8 +79,9 @@ new_root() {
     # line in nginx.conf itself.
     if [ -n "$MODDIR" ]; then WIRES=conf; else WIRES=line; fi
     mkdir -p "$T/stub" "$T/tools" "$T/pkg" "$N/conf.d" "$HTTPD" "$MP" "$RD" \
-             "$T/etc/unmask/forward-auth" "$T/usr/sbin" "$T/usr/share/unmask" "$T/run"
+             "$T/etc/unmask/forward-auth" "$T/usr/sbin" "$T/usr/share/unmask" "$T/run" "$T/proc/self/ns"
     PIDF=$T/run/nginx.pid
+    ln -s 'pid:[4026531836]' "$T/proc/self/ns/pid"
     [ -n "$MODDIR" ] && mkdir -p "$MODDIR"
     : > "$T/calls.log"
     printf 'server:\n  port: 9477\n' > "$T/etc/unmask/config.yml"
@@ -288,11 +289,15 @@ STUB
             printf 's|%s|%s%s|g\n' "$p" "$T" "$p"
         done
         printf 's|\\\\/etc\\\\/nginx\\\\/http\\\\.d\\\\/|%s\\\\/etc\\\\/nginx\\\\/http\\\\.d\\\\/|g\n' "$TE"
+        # The processes the placer looks at: none, but what `running` puts there.
+        printf 's|^PROC_DIR=/proc$|PROC_DIR=%s/proc|\n' "$T"
     } > "$T/paths.sed"
     for s in place-module.sh postinstall-plugin-nginx-fat.sh postinstall-plugin-nginx.sh \
              preremove-plugin-nginx.sh postinstall-web-nginx.sh postremove-web-nginx.sh; do
         sed -f "$T/paths.sed" "$DIR/$s" > "$T/pkg/$s"
     done
+    grep -q "^PROC_DIR=$T/proc\$" "$T/pkg/place-module.sh" \
+        || { echo "FATAL: PROC_DIR in place-module.sh changed; this test would look at the host's processes"; exit 2; }
 }
 
 # The operator's site: as it is before they add the two includes the README
@@ -991,7 +996,7 @@ for layout in debian none; do
     check "$layout: ... the marker says what could not be written, and what nginx refused" \
           "the module for nginx 1.30.9 could not be written to ${MP#"$T"} nor /var/lib/unmask/plugin; the one from before does not load: nginx: [emerg] $refused" "$(reason)"
     check "$layout: ... the run says what to do" "1 1" "$(says "ERROR: could not write the module to $MP nor $T/var/lib/unmask/plugin.") $(says "run   sh $PLUG/place-module.sh")"
-    check "$layout: ... and the package that there is none" "0 1 0" "$RC $(says 'NO module placed') $(says 'module in place')"
+    check "$layout: ... and the package that there is none" "0 1 0" "$RC $(says 'unmask is NOT in place') $(says 'module in place')"
     run place-module.sh
     check "$layout: ... the same before the next start" "1 no $OUT degraded" "$RC $(state) $(conf_is)"
     rm -f "$T/stub/cp"
@@ -1027,7 +1032,7 @@ install_all
 printf 'MODULE-FOR-1.26.3-NEXT' > "$PLUG/openssl3/ngx_http_unmask_module-1.26.3.so"
 run_full postinstall-plugin-nginx-fat.sh 2
 check "no room for a newer build of the module: the one nginx loads stays" "conf there $ON full MODULE-FOR-1.26.3" "$(state) $(conf_is) $(cat "$MP/$SO")"
-check "... it says so, and that a module is in place" "1 1 0" "$(says 'The module from before stays in place.') $(says 'module in place') $(says 'NO module placed')"
+check "... it says so, and that a module is in place" "1 1 0" "$(says 'The module from before stays in place.') $(says 'module in place') $(says 'unmask is NOT in place')"
 rm -rf "$T"
 
 # The other ends of a run that place nothing, for the same nginx that moved on
@@ -1289,6 +1294,137 @@ check "... readable by nginx" 644 "$(stat -c %a "$RD/http.inc")"
 left=""
 for f in "$RD"/http.inc.??????; do [ -e "$f" ] && left="$left $f"; done
 check "... and nothing temporary is left beside it" "" "$left"
+rm -rf "$T"
+
+# --- an update, with nginx running ----------------------------------------------
+# An nginx that is running has the module and the configuration of its last
+# start loaded, whatever an update leaves on disk.  So while an update has
+# left the module out (the fail-safe), nothing asks for the reload or the
+# restart that would take the protection away.
+
+# running <there|deleted|reloaded|without> <file with the bytes it has loaded, or -> [pid namespace] [musl]
+# An nginx on this host: how /proc shows the module it has loaded.  "reloaded"
+# is what a reload leaves on musl: the one from before, which nginx goes on
+# with, and the file there now.
+running() {
+    _p=$T/proc/4711
+    rm -rf "$_p"; mkdir -p "$_p/ns" "$_p/map_files"
+    printf 'nginx: master process /usr/sbin/nginx\0' > "$_p/cmdline"
+    ln -s "pid:[${3:-4026531836}]" "$_p/ns/pid"
+    {
+        echo "55d0c0000000-55d0c0020000 r-xp 00000000 fd:00 11    $T/usr/sbin/nginx"
+        case "$1" in
+            there)   echo "7f0000000000-7f0000020000 r-xp 00000000 fd:00 12    $MP/$SO" ;;
+            deleted) echo "7f0000000000-7f0000020000 r-xp 00000000 fd:00 12    $MP/$SO (deleted)" ;;
+            reloaded)
+                echo "7f0000000000-7f0000020000 r-xp 00000000 fd:00 12    $MP/$SO (deleted)"
+                echo "7f0000200000-7f0000220000 r-xp 00000000 fd:00 14    $MP/$SO" ;;
+        esac
+        [ "${4:-}" != musl ] || echo "7f0000400000-7f0000450000 r-xp 00000000 fd:00 13    /lib/ld-musl-x86_64.so.1"
+    } > "$_p/maps"
+    [ "$2" = - ] || cp "$2" "$_p/map_files/7f0000000000-7f0000020000"
+}
+plugin_update() { run postinstall-plugin-nginx-fat.sh 2; }
+web_update()    { run postinstall-web-nginx.sh 2; }
+marker()        { there "$RD/.native-failsafe"; }
+# Nothing that would have the operator reload or restart nginx.
+asks() { grep -cE 'nginx -s reload|systemctl (reload|restart) nginx|: restart nginx|a reload applies|needs nothing for it' "$T/out"; }
+KEEPS="still has the module loaded and goes on protecting the sites"
+DONT="Do NOT reload or restart it before the cause is fixed"
+
+for case in "with the module" "without the module" "in a container" "none"; do
+    new_root rhel
+    install_all
+    running there "$MP/$SO"
+    # The new version's configuration is one this nginx refuses.
+    : > "$T/render-broken"
+    "$T/usr/sbin/unmask" render-nginx
+    cp "$MP/$SO" "$T/loaded.so"
+    case "$case" in
+        "with the module")    keeps=1; running deleted "$T/loaded.so" ;;
+        "without the module") keeps=0; running without - ;;
+        "in a container")     keeps=0; running deleted "$T/loaded.so" 4026532999 ;;
+        none)                 keeps=0; rm -rf "$T/proc/4711" ;;
+    esac
+    n="a refused update, nginx running: $case:"
+    : > "$T/calls.log"
+    plugin_update
+    check "$n the module is out" "gone there" "$(there "$MP/$SO") $(marker)"
+    check "$n the package's script ends well all the same" 0 "$RC"
+    check "$n it says that no module was placed, and not that one is in place" "1 0 0" "$(says 'unmask-plugin-nginx: unmask is NOT in place') $(says 'module in place') $(says 'the module was placed')"
+    check "$n it asks for no reload and no restart" 0 "$(asks)"
+    check "$n it says what the running nginx still does, and what not to do" "$keeps $keeps" "$(says "$KEEPS") $(says "$DONT")"
+    run place-module.sh
+    check "$n the placer ends in 1" 1 "$RC"
+    check "$n ... and says the same" "0 $keeps $keeps" "$(asks) $(says "$KEEPS") $(says "$DONT")"
+    run place-module.sh --verify
+    check "$n --verify ends in 1" 1 "$RC"
+    check "$n ... and says the same" "0 $keeps $keeps" "$(asks) $(says "$KEEPS") $(says "$DONT")"
+    web_update
+    check "$n unmask-web-nginx: ends well" 0 "$RC"
+    check "$n unmask-web-nginx: nginx -t passes, without the module, and it says so" 1 "$(says "'nginx -t' OK, WITHOUT unmask (the fail-safe has it out")"
+    check "$n unmask-web-nginx: asks for no reload, and names doctor" "0 1" "$(asks) $(says "'unmask doctor' names the cause")"
+    check "$n nginx is neither reloaded nor restarted" 0 "$(touched_nginx)"
+    check "$n nginx would start" ok "$(ngx_t)"
+
+    # The cause is fixed: the next update, or the placer run by hand.
+    rm -f "$T/render-broken"
+    run place-module.sh
+    check "$n fixed: the module is back" "0 there gone 1" "$RC $(there "$MP/$SO") $(marker) $(says 'fail-safe cleared')"
+    check "$n fixed: nothing warns of a reload any more" "0 0" "$(says "$KEEPS") $(says "$DONT")"
+    run place-module.sh --verify
+    check "$n fixed: --verify ends in 0" 0 "$RC"
+    web_update
+    check "$n fixed: unmask-web-nginx has nothing to warn of" "0 0" "$(says 'WITHOUT unmask') $(says 'fail-safe')"
+    rm -rf "$T"
+done
+
+# The cause is fixed, and `unmask render-nginx` cannot run: the module is back,
+# and the configuration on disk is still the one without it.  The same goes
+# for that: a reload loads it.
+new_root rhel
+install_all
+: > "$T/render-broken"
+"$T/usr/sbin/unmask" render-nginx
+cp "$MP/$SO" "$T/loaded.so"
+running deleted "$T/loaded.so"
+run place-module.sh
+rm -f "$T/render-broken"
+: > "$T/render-fails"
+n="the module back, and no render:"
+run place-module.sh
+check "$n the placer ends in 1, and nginx is to be left alone" "1 there there 0 1 1" "$RC $(there "$MP/$SO") $(marker) $(asks) $(says "$KEEPS") $(says "$DONT")"
+run place-module.sh --verify
+check "$n --verify ends in 1, and says the same" "1 0 1 1" "$RC $(asks) $(says "$KEEPS") $(says "$DONT")"
+plugin_update
+check "$n the package's script ends well, and does not say that a module is in place" "0 1 0 0 0" "$RC $(says 'unmask-plugin-nginx: unmask is NOT in place') $(says 'module in place') $(says 'the module was placed') $(asks)"
+web_update
+check "$n unmask-web-nginx asks for no reload, and names doctor" "0 0 1" "$RC $(asks) $(says "'unmask doctor' names the cause")"
+rm -f "$T/render-fails"
+run place-module.sh
+check "$n once it can run, unmask is back" "0 gone 0" "$RC $(marker) $(says "$DONT")"
+rm -rf "$T"
+
+# musl (Alpine) unmaps nothing at a reload.  The run that takes the module out
+# knows that the nginx it finds has it; a later one cannot tell whether nginx
+# was reloaded in between, and does not say that the sites are protected.
+new_root rhel
+install_all
+cp "$MP/$SO" "$T/loaded.so"
+running deleted "$T/loaded.so" "" musl
+: > "$T/render-broken"
+"$T/usr/sbin/unmask" render-nginx
+n="the module out, nginx on musl:"
+MAYBE="Unless nginx was reloaded or restarted since the module was taken out"
+run place-module.sh
+check "$n the run that takes it out" "1 1 1 0 0" "$RC $(says "$KEEPS") $(says "$DONT") $(says "$MAYBE") $(asks)"
+for how in "" --verify; do
+    run place-module.sh $how
+    check "$n a later run (${how:-plain})" "1 0 1 1 0" "$RC $(says "$KEEPS") $(says "$DONT") $(says "$MAYBE") $(asks)"
+done
+running without - "" musl
+run place-module.sh
+check "$n nginx was restarted: nothing to say about it" "1 0 0 0" "$RC $(says "$KEEPS") $(says "$DONT") $(says "$MAYBE")"
 rm -rf "$T"
 
 # --- one implementation, in the files that need it ------------------------------

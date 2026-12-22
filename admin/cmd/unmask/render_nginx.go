@@ -26,6 +26,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -158,44 +159,58 @@ func cmdRenderNginx(args []string) error {
 	for _, name := range renderedFiles {
 		fmt.Fprintf(os.Stderr, "rendered: %s\n", filepath.Join(dst, name))
 	}
+	afterRender(os.Stderr, s, dst, changed, preview, prevDiff)
+	return nil
+}
+
+// afterRender tells the operator what the render in dst is and what it leaves
+// to do.  changed: it wrote something nginx has to load; preview: dst is not
+// the configuration's own directory; prevDiff: the PoW difficulty the running
+// nginx verifies against (0 when it cannot be told).
+func afterRender(w io.Writer, s settings.Settings, dst string, changed, preview bool, prevDiff int) {
 	// The plugin's fail-safe marker makes this the degraded render (no
 	// module): say so, since the files look complete and nginx loads them.
 	src, building := nginxconf.FailsafeBuilding(dst)
 	if building {
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintf(os.Stderr, "NOTE: another nginx is being built in %s.  For that build's nginx -t the plugin has\n", src)
-		fmt.Fprintln(os.Stderr, "      its module out of the configuration on disk, and this render leaves it out too.  Do not")
-		fmt.Fprintln(os.Stderr, "      reload nginx now: the one that runs still has the module, and would lose it.  The full")
-		fmt.Fprintln(os.Stderr, "      configuration is rendered again when the build is over.")
+		fmt.Fprintln(w, "")
+		fmt.Fprintf(w, "NOTE: another nginx is being built in %s.  For that build's nginx -t the plugin has\n", src)
+		fmt.Fprintln(w, "      its module out of the configuration on disk, and this render leaves it out too.  Do not")
+		fmt.Fprintln(w, "      reload nginx now: the one that runs still has the module, and would lose it.  The full")
+		fmt.Fprintln(w, "      configuration is rendered again when the build is over.")
 	} else if nginxconf.FailsafeActive(dst) {
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintf(os.Stderr, "NOTE: %s/%s is present: the plugin's fail-safe stripped the nginx module, so this\n", dst, nginxconf.FailsafeMarker)
-		fmt.Fprintln(os.Stderr, "      render leaves the module out (nginx starts, the admin UI is reachable, protection is OFF).")
-		fmt.Fprintln(os.Stderr, "      Run `unmask doctor` for the cause; place-module.sh renders the full configuration once")
-		fmt.Fprintln(os.Stderr, "      nginx -t passes with the module wired again.")
+		fmt.Fprintln(w, "")
+		fmt.Fprintf(w, "NOTE: %s/%s is present: the plugin's fail-safe stripped the nginx module, so this\n", dst, nginxconf.FailsafeMarker)
+		fmt.Fprintln(w, "      render leaves the module out: an nginx that loads it starts, the admin UI is reachable,")
+		fmt.Fprintln(w, "      and protection is OFF.  An nginx that still has the module loaded goes on protecting the")
+		fmt.Fprintln(w, "      sites until it reads this: do not reload or restart it before the cause is fixed.")
+		fmt.Fprintln(w, "      Run `unmask doctor` for the cause; place-module.sh renders the full configuration once")
+		fmt.Fprintln(w, "      nginx -t passes with the module wired again.")
 		if nginxconf.FailsafeInert(dst) {
-			fmt.Fprintln(os.Stderr, "      The marker also says nginx does not read http.inc, or refuses it without the module too:")
-			fmt.Fprintln(os.Stderr, "      the files are rendered INERT (nothing in them to act on or to refuse), so the sites start")
-			fmt.Fprintln(os.Stderr, "      as they would without unmask.")
+			fmt.Fprintln(w, "      The marker also says nginx does not read http.inc, or refuses it without the module too:")
+			fmt.Fprintln(w, "      the files are rendered INERT (nothing in them to act on or to refuse), so the sites start")
+			fmt.Fprintln(w, "      as they would without unmask.")
 		}
 	}
-	fmt.Fprintln(os.Stderr, "")
+	fmt.Fprintln(w, "")
 	if preview {
 		// Not "nothing nginx reads was written": what nginx includes is
 		// nginx.conf's to say, and this command has not read it.
-		fmt.Fprintf(os.Stderr, "NOTE: preview. %s is not this configuration's output directory (%s).\n", dst, nginxconf.LiveOutputDir(s))
+		fmt.Fprintf(w, "NOTE: preview. %s is not this configuration's output directory (%s).\n", dst, nginxconf.LiveOutputDir(s))
 		if live := nginxconf.BypassRuntimePathOf(s); live != "" {
-			fmt.Fprintf(os.Stderr, "      The bypass list nginx's module reads as it runs (%s) was left as it is;\n", live)
+			fmt.Fprintf(w, "      The bypass list nginx's module reads as it runs (%s) was left as it is;\n", live)
 			if own := nginxconf.PreviewBypassPath(s, dst); own != "" {
-				fmt.Fprintf(os.Stderr, "      the one this configuration would write is %s.\n", own)
+				fmt.Fprintf(w, "      the one this configuration would write is %s.\n", own)
 			} else {
-				fmt.Fprintf(os.Stderr, "      this directory is the one that holds it, so the preview wrote no list of its own.\n")
+				fmt.Fprintf(w, "      this directory is the one that holds it, so the preview wrote no list of its own.\n")
 			}
 		}
-		return nil
+		return
 	}
-	if building {
-		return nil // nothing to apply before the build is over
+	if nginxconf.FailsafeActive(dst) {
+		// Nothing to apply before the build is over, or before the module is
+		// back: a reload or a restart would load the render without it.
+		// That goes for the two warnings below as well, which end in one.
+		return
 	}
 	// What is left for nginx to do.  A render that changed something nginx
 	// has to load waits for a reload.  (The addresses that skip the challenge
@@ -209,9 +224,9 @@ func cmdRenderNginx(args []string) error {
 	// command from its postinstall, and one that changed nothing told the
 	// operator to reload nginx each time.
 	if nothingToApply(changed, s) {
-		fmt.Fprintln(os.Stderr, "Nothing to apply: this render changed nothing nginx has to load, and no earlier change waits for a reload.")
+		fmt.Fprintln(w, "Nothing to apply: this render changed nothing nginx has to load, and no earlier change waits for a reload.")
 	} else {
-		fmt.Fprintln(os.Stderr, "To apply:  sudo nginx -s reload")
+		fmt.Fprintln(w, "To apply:  sudo nginx -s reload")
 	}
 	// Lowering the PoW difficulty is the one config change that BREAKS the site
 	// until the reload lands, and it does so silently.  The daemon starts
@@ -227,13 +242,13 @@ func cmdRenderNginx(args []string) error {
 	// gate -- but that resolves itself as cookies are re-minted, so only the
 	// dangerous direction is called out here.
 	if newDiff := s.Challenge.Default.ResolvedPowDifficulty(); prevDiff > 0 && newDiff < prevDiff {
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintf(os.Stderr, "WARNING: PoW difficulty drops %d -> %d bits.  Until nginx reloads it keeps\n", prevDiff, newDiff)
-		fmt.Fprintf(os.Stderr, "         verifying against %d, so roughly %d%% of the solves the daemon is\n",
+		fmt.Fprintln(w, "")
+		fmt.Fprintf(w, "WARNING: PoW difficulty drops %d -> %d bits.  Until nginx reloads it keeps\n", prevDiff, newDiff)
+		fmt.Fprintf(w, "         verifying against %d, so roughly %d%% of the solves the daemon is\n",
 			prevDiff, 100-100/(1<<uint(prevDiff-newDiff)))
-		fmt.Fprintln(os.Stderr, "         already handing out will be refused and those visitors re-challenged")
-		fmt.Fprintln(os.Stderr, "         in a loop.  Reload now:")
-		fmt.Fprintln(os.Stderr, "             sudo nginx -t && sudo nginx -s reload")
+		fmt.Fprintln(w, "         already handing out will be refused and those visitors re-challenged")
+		fmt.Fprintln(w, "         in a loop.  Reload now:")
+		fmt.Fprintln(w, "             sudo nginx -t && sudo nginx -s reload")
 	}
 	// Reload is the right advice for a config-only change -- but not while the
 	// running nginx still maps libraries a package already replaced, where a
@@ -243,15 +258,14 @@ func cmdRenderNginx(args []string) error {
 	// moments before deciding how to apply.  Silent when nothing is stale or
 	// when the running nginx cannot be inspected (see staleNginxLibs).
 	if paths, checked := staleNginxLibs(); checked && len(paths) > 0 {
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintf(os.Stderr, "WARNING: the running nginx is executing %d %s that no longer match the file on\n",
+		fmt.Fprintln(w, "")
+		fmt.Fprintf(w, "WARNING: the running nginx is executing %d %s that no longer match the file on\n",
 			len(paths), plural(len(paths), "file", "files"))
-		fmt.Fprintf(os.Stderr, "         disk (%s).  A reload does NOT re-exec the master, so it\n",
+		fmt.Fprintf(w, "         disk (%s).  A reload does NOT re-exec the master, so it\n",
 			staleNginxLibsList(paths))
-		fmt.Fprintln(os.Stderr, "         keeps that stale mapping and its workers can segfault.  Restart instead:")
-		fmt.Fprintln(os.Stderr, "             sudo systemctl restart nginx")
+		fmt.Fprintln(w, "         keeps that stale mapping and its workers can segfault.  Restart instead:")
+		fmt.Fprintln(w, "             sudo systemctl restart nginx")
 	}
-	return nil
 }
 
 // nothingToApply: the render changed nothing nginx has to load (changed is

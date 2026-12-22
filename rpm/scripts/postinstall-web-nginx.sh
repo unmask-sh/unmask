@@ -653,8 +653,12 @@ if command -v nginx >/dev/null 2>&1; then
     # error) breaks `nginx -t`, so a bad render never blocks reload/start.  This
     # also covers install order: plugin and web-nginx each run --verify after
     # their own wiring, so whichever lands last leaves the correct state.  No-op
-    # in forward-auth mode (no picker shipped).
-    [ -f /usr/share/unmask/plugin/place-module.sh ] && sh /usr/share/unmask/plugin/place-module.sh --verify
+    # in forward-auth mode (no picker shipped).  It ends in 1 when what it
+    # leaves on disk is without unmask.
+    WITHOUT_UNMASK=0
+    if [ -f /usr/share/unmask/plugin/place-module.sh ]; then
+        sh /usr/share/unmask/plugin/place-module.sh --verify || WITHOUT_UNMASK=1
+    fi
     # What nginx would load now, to hold against READS_BEFORE.  nginx -T is
     # nginx -t with the configuration written out: an answer from it is a test
     # that passed, and the test is run by itself only where there is none.
@@ -691,7 +695,13 @@ if command -v nginx >/dev/null 2>&1; then
         #     file that changed needs one, and an identical one needs nothing.
         #   - What `unmask render-nginx` rendered is the unmask package's to
         #     say, and it does ("To apply" or "Nothing to apply").
-        if [ -n "$READS_BEFORE" ] && [ "$READS_AFTER" = "$READS_BEFORE" ]; then
+        #   - While the plugin's fail-safe has unmask out of what is on disk,
+        #     a reload would take the protection away from an nginx that still
+        #     has it.
+        if [ "$WITHOUT_UNMASK" = 1 ]; then
+            echo "unmask-web-nginx: 'nginx -t' OK, WITHOUT unmask (the fail-safe has it out, see above) -- nginx NOT touched."
+            echo "  → 'unmask doctor' names the cause; fix it before nginx is reloaded or restarted."
+        elif [ -n "$READS_BEFORE" ] && [ "$READS_AFTER" = "$READS_BEFORE" ]; then
             echo "unmask-web-nginx: 'nginx -t' OK -- this run changed nothing nginx reads; nginx NOT touched."
         else
             echo "unmask-web-nginx: nginx integration in place, 'nginx -t' OK -- nginx NOT reloaded."
@@ -703,7 +713,12 @@ if command -v nginx >/dev/null 2>&1; then
     else
         echo "unmask-web-nginx: WARNING — 'nginx -t' did NOT pass."
         echo "  → check the conflict (often duplicate 'upstream' or 'server' definitions)."
-        echo "  → run 'sudo nginx -t' to see the error, fix, then 'sudo nginx -s reload'."
+        if [ "$WITHOUT_UNMASK" = 1 ]; then
+            echo "  → run 'sudo nginx -t' to see the error.  unmask is out of nginx as well (see above; 'unmask doctor'"
+            echo "    names the cause): fix both before nginx is reloaded or restarted."
+        else
+            echo "  → run 'sudo nginx -t' to see the error, fix, then 'sudo nginx -s reload'."
+        fi
     fi
 else
     echo "unmask-web-nginx: no nginx command on this host yet (unmask installs none)."

@@ -325,7 +325,7 @@ p.lead.or-else{font-size:.82rem;color:#64748b;margin:0 0 .6rem}
     {{ if .RenderFailed }}
     <p class="lead" style="background:#fef3c7;border-left:.25rem solid #f59e0b;padding:.8rem 1rem;border-radius:.25rem">{{ safeHTML (t .Lang "setup.done.render_failed") }}</p>
     {{ else if .ReloadNeeded }}
-    <p class="lead" style="background:#fef3c7;border-left:.25rem solid #f59e0b;padding:.8rem 1rem;border-radius:.25rem">{{ safeHTML (t .Lang "setup.done.reload") }}</p>
+    <p class="lead" style="background:#fef3c7;border-left:.25rem solid #f59e0b;padding:.8rem 1rem;border-radius:.25rem">{{ if .ReloadHold }}{{ safeHTML (t .Lang "reload_notice.hold_saved") }}{{ else }}{{ safeHTML (t .Lang "setup.done.reload") }}{{ end }}</p>
     {{ end }}
     <div class="actions" style="justify-content:flex-end">
       <a href="{{ .BasePath }}/admin/" class="btn">{{ t .Lang "setup.btn.go_login" }}</a>

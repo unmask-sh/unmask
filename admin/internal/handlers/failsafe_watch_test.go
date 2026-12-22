@@ -16,6 +16,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/notice"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
+	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
@@ -105,7 +106,7 @@ func TestFailsafeWatchNoticesTheMarkerComingAndGoing(t *testing.T) {
 	}
 	page := rr.Body.String()
 	for _, want := range []string{
-		"The unmask nginx module is not loaded; protection is off",
+		"The unmask module was taken out of nginx&#39;s configuration",
 		"Cause: no bundled module for host nginx 1.99.0",
 		"The unmask nginx module is back; protection resumes",
 		`href="/unmask/admin/settings/about/"`,
@@ -173,7 +174,9 @@ func TestMetricsStateGauges(t *testing.T) {
 	h.BanFileCheck = func() banfile.Verdict {
 		return banfile.Verdict{User: "nginx", Blocker: "/var/lib/unmask", Need: "x"}
 	}
-	want(scrape(), "unmask_native_failsafe_active 1", "unmask_nginx_config_stale 1", "unmask_ban_file_worker_readable 0")
+	// Under the fail-safe what is on disk is the render without the module:
+	// no alert rule is to reload nginx for that.
+	want(scrape(), "unmask_native_failsafe_active 1", "unmask_nginx_config_stale 0", "unmask_ban_file_worker_readable 0")
 
 	// While an nginx is being built neither is on: the one that runs has the
 	// module, and the render on disk is not one to load.
@@ -181,10 +184,10 @@ func TestMetricsStateGauges(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(scrape(), "unmask_native_failsafe_active 0", "unmask_nginx_config_stale 0")
-	if err := os.WriteFile(filepath.Join(dir, nginxconf.FailsafeMarker), []byte("reason: test\n"), 0o644); err != nil {
+	if err := os.Remove(filepath.Join(dir, nginxconf.FailsafeMarker)); err != nil {
 		t.Fatal(err)
 	}
-	want(scrape(), "unmask_native_failsafe_active 1", "unmask_nginx_config_stale 1")
+	want(scrape(), "unmask_native_failsafe_active 0", "unmask_nginx_config_stale 1")
 
 	if !nginxconf.ClearReloadNeeded(dir, "0123456789ab") {
 		t.Fatal("the reload marker was not cleared")
@@ -263,20 +266,168 @@ func TestFailsafeWatchAlertsTheWebhook(t *testing.T) {
 	}
 	h.failsafeTick(ctx)
 	h.failsafeTick(ctx)
-	select {
-	case m := <-posts:
-		if m["event"] != notifier.EventNativeFailsafe || m["active"] != true || m["severity"] != notifier.SeverityCrit || m["reason"] != "no bundled module for host nginx 1.99.0" {
-			t.Errorf("payload %v", m)
+	sent := func(why, protection string) {
+		t.Helper()
+		select {
+		case m := <-posts:
+			if m["event"] != notifier.EventNativeFailsafe || m["active"] != true || m["severity"] != notifier.SeverityCrit ||
+				m["protection"] != protection || m["reason"] != "no bundled module for host nginx 1.99.0" {
+				t.Errorf("%s: payload %v, want protection %q", why, m, protection)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: no webhook", why)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the marker appearing sent no webhook")
+		select {
+		case m := <-posts:
+			t.Errorf("%s: a second look sent again: %v", why, m)
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
-	select {
-	case m := <-posts:
-		t.Errorf("a second look sent again: %v", m)
-	case <-time.After(200 * time.Millisecond):
-	}
+	sent("the marker appears", notifier.ProtectionUnknown)
 	if rows := failsafeRows(t, h); len(rows) != 1 {
 		t.Fatalf("the list has %d row(s)", len(rows))
+	}
+	// nginx then runs without the module: one alert more.
+	h.RenderWatch = renderwatch.New(func() string { return dir })
+	h.RenderWatch.SawModule("", "", time.Now().Add(time.Second))
+	h.failsafeTick(ctx)
+	h.failsafeTick(ctx)
+	sent("the protection has ended", notifier.ProtectionOff)
+	if rows := failsafeRows(t, h); len(rows) != 2 {
+		t.Fatalf("the list has %d row(s) after the protection ended", len(rows))
+	}
+}
+
+// Where nginx was running when the fail-safe took the module out, it has the
+// module loaded still, and "protection is off" would be the wrong thing to
+// say: the alert says what ends it, waits for nginx's own log lines to tell,
+// and says so once more when it has ended.
+func TestFailsafeWatchKnowsWhetherNginxStillHasTheModule(t *testing.T) {
+	dir := t.TempDir()
+	h := failsafeHandler(t, dir)
+	h.RenderWatch = renderwatch.New(func() string { return dir })
+	ctx := context.Background()
+	marker := filepath.Join(dir, nginxconf.FailsafeMarker)
+	out := func(ago time.Duration) time.Time {
+		t.Helper()
+		if err := os.WriteFile(marker, []byte("reason: nginx -t failed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-ago)
+		if err := os.Chtimes(marker, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	page := func(h *Handler, lang string) string {
+		t.Helper()
+		req := asRole(httptest.NewRequest(http.MethodGet, "/unmask/admin/notices/?kind=native_failsafe", nil), user.RoleAdmin)
+		req.AddCookie(&http.Cookie{Name: i18n.CookieName, Value: lang})
+		rr := httptest.NewRecorder()
+		h.AdminNoticesIndex(rr, req)
+		return rr.Body.String()
+	}
+
+	h.failsafeTick(ctx)
+	// Nothing heard yet, half a minute after: the watch waits for a line.
+	since := out(30 * time.Second)
+	h.RenderWatch.SawModule("0123456789abcdef", "", since.Add(-time.Minute))
+	h.failsafeTick(ctx)
+	if rows := failsafeRows(t, h); len(rows) != 0 {
+		t.Fatalf("before nginx has said anything: %+v", rows)
+	}
+	// nginx goes on logging its module.
+	h.RenderWatch.SawModule("0123456789abcdef", "", since.Add(20*time.Second))
+	h.failsafeTick(ctx)
+	h.failsafeTick(ctx)
+	rows := failsafeRows(t, h)
+	if len(rows) != 1 || !rows[0].Bool("active") || rows[0].Str("protection") != "until_reload" || rows[0].Severity != notice.SeverityCrit {
+		t.Fatalf("nginx still has the module: %+v", rows)
+	}
+	for lang, want := range map[string]string{
+		"en": "protection ends with the next reload or restart",
+		"ja": "次の reload・restart で保護が切れます",
+	} {
+		body := page(h, lang)
+		if !strings.Contains(body, want) || strings.Contains(body, "notice.failsafe.") {
+			t.Errorf("%s: the row does not say what ends the protection, or shows a raw key", lang)
+		}
+		if strings.Contains(body, "is not loaded; protection is off") || strings.Contains(body, "保護が止まっています") {
+			t.Errorf("%s: the row says protection is off while nginx has the module", lang)
+		}
+	}
+	// A restart of the daemon in that state adds nothing, and knows it: the
+	// end is told by whichever daemon sees it.
+	h2 := failsafeHandler(t, dir)
+	h2.DB, h2.Notices, h2.RenderWatch = h.DB, h.Notices, h.RenderWatch
+	h2.failsafeTick(ctx)
+	if rows := failsafeRows(t, h2); len(rows) != 1 {
+		t.Fatalf("a daemon started in between added a row: %+v", rows)
+	}
+	// Somebody reloads nginx: the first line without a module.
+	h.RenderWatch.SawModule("", "", since.Add(25*time.Second))
+	h2.failsafeTick(ctx)
+	h2.failsafeTick(ctx)
+	rows = failsafeRows(t, h2)
+	if len(rows) != 2 || !rows[0].Bool("active") || rows[0].Str("protection") != "off" || rows[0].Severity != notice.SeverityCrit {
+		t.Fatalf("after nginx read the configuration without the module: %+v", rows)
+	}
+	if body := page(h2, "en"); !strings.Contains(body, "The unmask nginx module is not loaded; protection is off") {
+		t.Error("the end of the protection is not told")
+	}
+
+	// nginx starts without the module: off from the first line on.
+	h3 := failsafeHandler(t, dir)
+	h3.RenderWatch = renderwatch.New(func() string { return dir })
+	since = out(20 * time.Second)
+	h3.RenderWatch.SawModule("", "", since.Add(time.Second))
+	h3.failsafeTick(ctx)
+	if rows := failsafeRows(t, h3); len(rows) != 1 || rows[0].Str("protection") != "off" {
+		t.Fatalf("nginx started without the module: %+v", rows)
+	}
+	// No line at all: the alert does not wait longer than failsafeHearFor,
+	// and then says what it knows and no more.  A line without the module
+	// later on is the end of the protection, if there was any.
+	h4 := failsafeHandler(t, dir)
+	h4.RenderWatch = renderwatch.New(func() string { return dir })
+	since = out(failsafeHearFor + time.Second)
+	h4.failsafeTick(ctx)
+	if rows := failsafeRows(t, h4); len(rows) != 1 || !rows[0].Bool("active") || rows[0].Str("protection") != "unknown" {
+		t.Fatalf("nothing heard for %s: %+v", failsafeHearFor, rows)
+	}
+	for lang, want := range map[string]string{
+		"en": "The unmask module was taken out of nginx&#39;s configuration",
+		"ja": "nginx の unmask モジュールが設定から外れました",
+	} {
+		body := page(h4, lang)
+		if !strings.Contains(body, want) || strings.Contains(body, "notice.failsafe.") ||
+			strings.Contains(body, "is not loaded; protection is off") || strings.Contains(body, "保護が止まっています") {
+			t.Errorf("%s: the row for an nginx nothing was heard from: want %q and no claim that protection is off", lang, want)
+		}
+	}
+	h4.RenderWatch.SawModule("0123456789abcdef", "", since.Add(3*time.Minute))
+	h4.failsafeTick(ctx)
+	if rows := failsafeRows(t, h4); len(rows) != 1 {
+		t.Fatalf("nginx has the module still, which the row allowed for: %+v", rows)
+	}
+	h4.RenderWatch.SawModule("", "", since.Add(4*time.Minute))
+	h4.failsafeTick(ctx)
+	if rows := failsafeRows(t, h4); len(rows) != 2 || rows[0].Str("protection") != "off" {
+		t.Fatalf("nginx runs without the module now: %+v", rows)
+	}
+
+	// A row from before the rows told the difference said that protection is
+	// off: a daemon that starts over such a row has nothing to add.
+	h5 := failsafeHandler(t, dir)
+	h5.RenderWatch = h4.RenderWatch
+	if err := h5.Notices.Put(ctx, notice.Entry{Kind: notice.KindFailsafe, Severity: notice.SeverityCrit, Detail: map[string]any{"active": true}}); err != nil {
+		t.Fatal(err)
+	}
+	h5.failsafeTick(ctx)
+	if rows := failsafeRows(t, h5); len(rows) != 1 {
+		t.Fatalf("over a row from an earlier version: %+v", rows)
+	}
+	if body := page(h5, "en"); !strings.Contains(body, "The unmask nginx module is not loaded; protection is off") {
+		t.Error("a row from an earlier version no longer reads as it did")
 	}
 }

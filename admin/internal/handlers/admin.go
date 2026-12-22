@@ -1130,6 +1130,11 @@ func (h *Handler) addMeToData(r *http.Request, data map[string]any) {
 	if _, ok := data["GatewayActive"]; !ok {
 		data["GatewayActive"] = h.cfg().Gateway.Active()
 	}
+	// ReloadHold: the same banners, while a reload would cost nginx the
+	// module it still has loaded (reloadHold).
+	if _, ok := data["ReloadHold"]; !ok {
+		data["ReloadHold"] = h.reloadHold()
+	}
 	if pay := SessionFromContext(r); pay != nil {
 		data["Me"] = pay
 		if h.UserRepo != nil {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/notice"
+	"github.com/unmask-sh/unmask/admin/internal/notifier"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
@@ -319,6 +320,14 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 		if e.Bool("active") {
 			title = i18n.T(lang, "notice.failsafe.title_active")
 			body = i18n.T(lang, "notice.failsafe.body_active")
+			switch e.Str("protection") {
+			case notifier.ProtectionUntilReload:
+				title = i18n.T(lang, "notice.failsafe.title_kept")
+				body = i18n.T(lang, "notice.failsafe.body_kept")
+			case notifier.ProtectionUnknown:
+				title = i18n.T(lang, "notice.failsafe.title_unknown")
+				body = i18n.T(lang, "notice.failsafe.body_unknown")
+			}
 			if reason := e.Str("reason"); reason != "" {
 				body += " " + i18n.Tf(lang, "notice.failsafe.reason", reason)
 			}

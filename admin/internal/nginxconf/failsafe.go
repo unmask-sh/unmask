@@ -145,7 +145,9 @@ func FailsafeBuilding(dir string) (src string, building bool) {
 }
 
 // ReloadNeededMarker is written beside the rendered files by every render
-// that changed one of them, with the render id the files now carry.  It says
+// that changed one of them, with the render id the files now carry -- but not
+// while the plugin's fail-safe has the module out: that render is not one to
+// load into an nginx that still has the module (see Render).  It says
 // "nginx has not loaded this render yet" to whatever applies reloads -- the
 // container gateway, an operator's tooling, the metrics -- and is removed
 // once the access log shows nginx running that id (renderwatch.Settle).

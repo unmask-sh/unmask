@@ -35,9 +35,11 @@ groups:
           summary: "unmask on {{ $labels.instance }} runs without its database"
           description: "The daemon could not open its database at start and has run without it for 5 minutes (GET /unmask/readyz answers 503). Its log names the error; `unmask doctor` on the host checks the connection."
 
-      # The plugin's fail-safe stripped the module: nginx runs, unmask
-      # protects nothing.  `unmask doctor` on the host says why (an ABI
-      # mismatch after an nginx upgrade, a render nginx -t refused).
+      # The plugin's fail-safe took the module out of nginx's configuration.
+      # An nginx that has started since protects nothing; one that was running
+      # before has the module until its next reload or restart.  `unmask
+      # doctor` on the host says which, and why (an ABI mismatch after an
+      # nginx upgrade, a render nginx -t refused).
       - alert: UnmaskModuleFailsafe
         expr: max by (instance) (unmask_native_failsafe_active) == 1
         for: 5m
@@ -45,7 +47,7 @@ groups:
           severity: critical
         annotations:
           summary: "unmask module stripped by its fail-safe on {{ $labels.instance }}"
-          description: "nginx is running without the unmask module; no request is challenged. Run `unmask doctor` on the host."
+          description: "The unmask module is out of nginx's configuration: no request is challenged, or none will be from nginx's next reload or restart on. Run `unmask doctor` on the host before you do either."
 
       # A rendered configuration waits for a reload (or a restart, when the
       # module changed).  A settings save is not in effect until then.

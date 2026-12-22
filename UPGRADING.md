@@ -36,6 +36,12 @@ releases ask nginx for a reload or a restart.  The table says which.
   the journal that a restart is needed: the workers a reload forks on that
   master crash on the old copy.  Without systemd, run
   `/usr/share/unmask/nginx-reload-if-stale.sh` from cron.
+- When the output says that unmask is NOT in place, or that the fail-safe
+  took the module out, do not reload or restart nginx yet.  An nginx that
+  was running before the upgrade still has the module loaded and goes on
+  protecting the sites; the configuration on disk is the one without it.
+  `unmask doctor` names the cause; fix it and run
+  `sh /usr/share/unmask/plugin/place-module.sh`, which brings unmask back.
 - Schema: the daemon applies a short schema update when it starts.  An index
   build that would take long is left for the operator: the package output,
   the admin and `unmask doctor` announce it, and `unmask migrate` runs it

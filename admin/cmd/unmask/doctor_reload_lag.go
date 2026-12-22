@@ -203,13 +203,37 @@ func renderWaitsForReload(s settings.Settings) (waiting, known bool) {
 	return waiting, known
 }
 
+// failsafeHoldsNginx: whether nginx is to be left as it is because the
+// plugin's fail-safe has the module out of the configuration in dir, and
+// nginx's own log lines do not say that it runs without the module already.
+// What waits there is the render without the module, and an nginx that has it
+// loaded still would lose it by a reload.
+func failsafeHoldsNginx(dir string) bool {
+	active, _, since := nginxconf.FailsafeState(dir)
+	if !active {
+		return false
+	}
+	after, _ := moduleSinceFailsafe(dir, since)
+	return after != renderwatch.ModuleGone
+}
+
+// moduleSinceFailsafe: what the daemon has heard from nginx about the module
+// since the fail-safe took it out (renderwatch.ModuleSince), and when.
+func moduleSinceFailsafe(dir string, since time.Time) (renderwatch.ModuleAfter, time.Time) {
+	seen, err := renderwatch.LoadModuleSeen(dir)
+	if err != nil {
+		return renderwatch.ModuleUnheard, time.Time{}
+	}
+	return renderwatch.ModuleSince(seen, since)
+}
+
 // checkNginxReloadLag: WARN when the rendered conf postdates the last reload.
 func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) {
 	dir := strings.TrimSpace(s.Nginx.OutputDir)
 	if dir == "" {
 		return
 	}
-	if _, building := nginxconf.FailsafeBuilding(dir); building {
+	if _, building := nginxconf.FailsafeBuilding(dir); building || failsafeHoldsNginx(dir) {
 		return // not a render to load: checkNativeFailsafe says what it is for
 	}
 	rendered := lastSubstantiveRender(dir)

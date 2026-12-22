@@ -206,16 +206,20 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 	// read.  All three are read from disk on each scrape -- a stat each.
 	// Neither of the first two while an nginx is being built: the module is
 	// out for the new build's test, nginx runs on with it, and there is
-	// nothing to reload for (nginxconf.FailsafeBuilding).
+	// nothing to reload for (nginxconf.FailsafeBuilding).  Nor the second
+	// under the fail-safe: what is on disk is the render without the module,
+	// and a reload made for the gauge would end the protection an nginx that
+	// was running still gives.
 	dir := h.renderOutDir()
 	_, building := nginxconf.FailsafeBuilding(dir)
-	fmt.Fprintln(w, "# HELP unmask_native_failsafe_active 1 while the plugin's fail-safe has the nginx module stripped and the configuration rendered without it (protection off; see `unmask doctor`)")
+	fmt.Fprintln(w, "# HELP unmask_native_failsafe_active 1 while the plugin's fail-safe has the nginx module stripped and the configuration rendered without it (protection is off, or ends with nginx's next reload or restart; see `unmask doctor`)")
 	fmt.Fprintln(w, "# TYPE unmask_native_failsafe_active gauge")
-	fmt.Fprintf(w, "unmask_native_failsafe_active %d\n", gaugeBit(nginxconf.FailsafeActive(dir) && !building))
+	failsafe := nginxconf.FailsafeActive(dir)
+	fmt.Fprintf(w, "unmask_native_failsafe_active %d\n", gaugeBit(failsafe && !building))
 	_, stale := nginxconf.ReloadNeeded(dir)
 	fmt.Fprintln(w, "# HELP unmask_nginx_config_stale 1 while a rendered nginx configuration waits for a reload (cleared once the access log shows nginx running it)")
 	fmt.Fprintln(w, "# TYPE unmask_nginx_config_stale gauge")
-	fmt.Fprintf(w, "unmask_nginx_config_stale %d\n", gaugeBit(stale && !building))
+	fmt.Fprintf(w, "unmask_nginx_config_stale %d\n", gaugeBit(stale && !failsafe))
 	fmt.Fprintln(w, "# HELP unmask_ban_file_worker_readable 0 when nginx's worker cannot read the ban list the daemon writes (nginx then enforces no ban); 1 otherwise, including when there is no list to read")
 	fmt.Fprintln(w, "# TYPE unmask_ban_file_worker_readable gauge")
 	fmt.Fprintf(w, "unmask_ban_file_worker_readable %d\n", gaugeBit(h.banFileNotice() == nil))

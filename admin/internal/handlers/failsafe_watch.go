@@ -9,6 +9,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/notice"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
+	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 	"github.com/unmask-sh/unmask/admin/internal/safe"
 )
 
@@ -17,12 +18,21 @@ import (
 // "nginx has not loaded this yet".
 const failsafeWatchEvery = 30 * time.Second
 
+// failsafeHearFor is how long the alert waits for nginx's own word on
+// whether it still has the module: a line of its access log, which an nginx
+// with visitors writes in that time.  Without one there is nobody the alert
+// comes late for, and it then goes out without that word.
+const failsafeHearFor = 2 * time.Minute
+
 // failsafeSeen is the last look at the fail-safe marker, so a notice is
-// written when it comes and when it goes, not on every look.
+// written when it comes and when it goes, not on every look.  off: the notice
+// said that protection is off, and not that it ends with nginx's next reload
+// or restart; where it did, the end is one more to write.
 type failsafeSeen struct {
 	mu     sync.Mutex
 	known  bool // looked at least once since the daemon started
 	active bool
+	off    bool
 }
 
 // RunNativeFailsafeWatch keeps two things current until ctx ends.  The reload
@@ -31,10 +41,11 @@ type failsafeSeen struct {
 // for an admin page to ask.  And the alert: when the plugin's fail-safe
 // strips the nginx module (place-module.sh leaves nginxconf.FailsafeMarker
 // and the configuration is rendered without the module), a row in the
-// notification list, the webhook and the mail say protection is off; when
-// the marker goes, they say it is back.  The first look after a start
-// compares with the list's last word, so a restart in either state repeats
-// nothing.
+// notification list, the webhook and the mail say protection is off -- or,
+// where nginx was running and has the module loaded still, that it ends with
+// nginx's next reload or restart, and then that it has.  When the marker
+// goes, they say it is back.  The first look after a start compares with the
+// list's last word, so a restart in either state repeats nothing.
 func (h *Handler) RunNativeFailsafeWatch(ctx context.Context) {
 	for {
 		func() {
@@ -65,32 +76,49 @@ func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
 		return
 	}
 	active, reason, since := nginxconf.FailsafeState(dir)
-	h.failsafe.mu.Lock()
-	known, prev := h.failsafe.known, h.failsafe.active
-	h.failsafe.known, h.failsafe.active = true, active
-	h.failsafe.mu.Unlock()
-	if known && prev == active {
-		return
-	}
-	if !known {
-		// The first look since the daemon started.  The list's last row on
-		// the subject already says what this look found: nothing to add.
-		// No row at all and nothing wrong is the usual install -- silence.
-		last, ok := h.lastFailsafeNotice(ctx)
-		if (ok && last == active) || (!ok && !active) {
-			return
+	protection := ""
+	if active {
+		switch after, _ := h.RenderWatch.ModuleSince(since); after {
+		case renderwatch.ModuleGone:
+			protection = notifier.ProtectionOff
+		case renderwatch.ModuleKept:
+			protection = notifier.ProtectionUntilReload
+		default:
+			protection = notifier.ProtectionUnknown
 		}
+	}
+
+	// What was said last: by this watch, or, at its first look since the
+	// daemon started, by the list's newest row on the subject.  No row is
+	// the usual install, with nothing to say.
+	h.failsafe.mu.Lock()
+	known, said, off := h.failsafe.known, h.failsafe.active, h.failsafe.off
+	h.failsafe.mu.Unlock()
+	if !known {
+		said, off = h.lastFailsafeNotice(ctx)
+	}
+	if !said && protection == notifier.ProtectionUnknown && h.RenderWatch != nil && time.Since(since) < failsafeHearFor {
+		return // the next look has heard more
+	}
+	ended := said && !off && protection == notifier.ProtectionOff
+	h.failsafe.mu.Lock()
+	h.failsafe.known, h.failsafe.active = true, active
+	h.failsafe.off = active && (off || protection == notifier.ProtectionOff)
+	h.failsafe.mu.Unlock()
+	if active == said && !ended {
+		return
 	}
 	e := notice.Entry{Kind: notice.KindFailsafe, Severity: notice.SeverityInfo, Detail: map[string]any{"active": active}}
 	if active {
 		e.Severity = notice.SeverityCrit
+		e.Detail["protection"] = protection
 		if reason != "" {
 			e.Detail["reason"] = reason
 		}
 		if !since.IsZero() {
 			e.Detail["since"] = since.Unix()
 		}
-		log.Printf("native fail-safe: the nginx module is stripped and the configuration is rendered without it (protection off); run `unmask doctor`. %s", reason)
+		log.Printf("native fail-safe: the nginx module is stripped and the configuration is rendered without it (protection: %s); run `unmask doctor`. %s", protection, reason)
 	} else {
 		log.Printf("native fail-safe cleared: the nginx module is wired again and the full configuration is rendered; reload nginx")
 	}
@@ -98,7 +126,7 @@ func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
 	// the daemon has, critical while the module is out.  The row for the
 	// list is this watch's own, below.
 	if h.Notifier != nil {
-		h.Notifier.NativeFailsafe(notifier.FailsafeReport{Active: active, Reason: reason, Since: since})
+		h.Notifier.NativeFailsafe(notifier.FailsafeReport{Active: active, Protection: protection, Reason: reason, Since: since})
 	}
 	if h.Notices == nil {
 		return
@@ -110,17 +138,20 @@ func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
 	}
 }
 
-// lastFailsafeNotice is what the list's newest fail-safe row says (active or
-// cleared); ok is false when there is none, or no list.
-func (h *Handler) lastFailsafeNotice(ctx context.Context) (active, ok bool) {
+// lastFailsafeNotice is what the list's newest fail-safe row says: whether the
+// module is out, and whether protection was said to be off -- which every row
+// said before the rows told the difference.  Neither when there is no row, or
+// no list.
+func (h *Handler) lastFailsafeNotice(ctx context.Context) (active, off bool) {
 	if h.Notices == nil {
 		return false, false
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rows, err := h.Notices.List(rctx, 0, notice.KindFailsafe, 1, 0)
-	if err != nil || len(rows) == 0 {
+	if err != nil || len(rows) == 0 || !rows[0].Bool("active") {
 		return false, false
 	}
-	return rows[0].Bool("active"), true
+	p := rows[0].Str("protection")
+	return true, p != notifier.ProtectionUntilReload && p != notifier.ProtectionUnknown
 }

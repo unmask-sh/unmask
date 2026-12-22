@@ -1412,6 +1412,7 @@ func (h *Handler) AdminSetupDone(w http.ResponseWriter, r *http.Request) {
 		"RenderFailed":    q.Get("render") == "failed",
 		// The gateway container's nginx reloads itself.
 		"ReloadNeeded": q.Get("reload") == "1" && !g.Active(),
+		"ReloadHold":   h.reloadHold(),
 		"Nonce":        CSPNonceFromRequest(r),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

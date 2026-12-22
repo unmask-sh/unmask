@@ -326,13 +326,21 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 		// Why, and what moved: the reload notice names both.
 		writeRenderRecord(outDir, RenderRecord{At: now.Unix(), Cause: cause, Changes: changes})
 		// And that nginx has yet to load this render (cleared by the render
-		// watch once the access log names its id).  A switch into or out of
-		// the degraded render is a change like any other.  Only where that
-		// log reaches the daemon: an install that sends none could never
-		// clear it, and a marker nothing clears says nothing.
-		if data.NginxLogEnabled {
+		// watch once the access log names its id).  Only where that log
+		// reaches the daemon: an install that sends none could never clear
+		// it, and a marker nothing clears says nothing.
+		if data.NginxLogEnabled && !data.Degraded {
 			writeReloadNeeded(outDir, id)
 		}
+	}
+	// The render without the module is not one to ask a reload for.  An
+	// nginx that was running when the fail-safe took the module out has it
+	// loaded still, and whatever reloads by this marker -- the timer, an
+	// alert's playbook -- would end the protection with it.  Nor does an
+	// earlier render's marker stay: what it names is not on disk any more.
+	// The render that has the module again writes it again.
+	if data.Degraded {
+		ClearReloadNeeded(outDir, "")
 	}
 	if changedOut != nil {
 		*changedOut = changed

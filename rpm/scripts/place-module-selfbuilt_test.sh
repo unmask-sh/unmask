@@ -390,7 +390,7 @@ ln -s nginx "$T/stub/unmask-test-nginx"
 wired_conf
 : > "$T/http-after-sites"
 place; rc=$?
-check "12 the placer ends" 0 "$rc"
+check "12 the placer ends in 1: nginx is left without the module" 1 "$rc"
 check "12 the full configuration does not load, nor the one without the module" yes "$(out_has "nginx -t still fails on unmask's files without the module")"
 check "12 so the include files are rendered with nothing in them" "inert inert yes" "$(marker) $(rendered) $(out_has "rendered with nothing in them")"
 check "12 and nginx -t passes" passes "$(nginx_t)"
@@ -489,6 +489,17 @@ check "19 the module and its loader are out" "absent absent" "$(is_there "$OWN/m
 check "19 nothing is left in the http directory" "absent absent absent" "$(is_there "$OWN/conf.d/00-unmask.conf") $(web_links)"
 check "19 the marker asks for the inert render, and says why" "inert yes inert" "$(marker) $(marker_says 'built without --with-http_realip_module') $(rendered)"
 check "19 nginx.conf is as it was, and nginx was not run for a test" "same 0" "$(conf_same "$T/nginx.conf.orig") $(grep -c '^nginx -t' "$T/calls.log")"
+# The nginx from before that build is still running, with the module loaded:
+# it goes on protecting the sites, and is to be left alone.
+KEEPS="still has the module loaded and goes on protecting the sites"
+DONT="Do NOT reload or restart it before the cause is fixed"
+check "19 no nginx runs: nothing is said of one" "no no" "$(out_has "$KEEPS") $(out_has "$DONT")"
+mkdir -p "$T/proc/100"
+printf 'nginx: master process %s/sbin/nginx\0' "$PREFIX" > "$T/proc/100/cmdline"
+echo "7f30-7f40 r-xp 00000000 fd:00 78 $OWN/modules/$SO (deleted)" > "$T/proc/100/maps"
+place; rc=$?
+check "19 the nginx from before that build still runs: it keeps the module, and is to be left alone" "1 yes yes" "$rc $(out_has "$KEEPS") $(out_has "$DONT")"
+rm -rf "$T/proc/100"
 # A file of the operator's under one of the names is not a link, and stays.
 echo "# the operator's own" > "$OWN/conf.d/00-unmask-upstream.conf"
 place --verify; rc=$?
@@ -575,8 +586,12 @@ watch_starts() {
 }
 watch_says() { grep -qF -- "$1" "$T/watch.out" && echo yes || echo no; }
 watch_runs() { [ -s "$T/watch.rc" ] && echo no || echo yes; }
-# within <command>: wait for it to be true, ten seconds at the most.
-within() { _w=0; until eval "$1"; do _w=$((_w+1)); [ $_w -lt 100 ] || return 1; sleep 0.1; done; }
+# within <command>: wait for it to be true, a minute at the most.  It is true
+# in a second or two; on a host busy with other work it has taken over ten.
+within() { _w=0; until eval "$1"; do _w=$((_w+1)); [ $_w -lt 600 ] || return 1; sleep 0.1; done; }
+# watch_said <words>: wait for the watch to say it.  It does so after it has
+# put the files in place, so the files being there does not mean it has.
+watch_said() { within "[ \"\$(watch_says '$1')\" = yes ]"; }
 watch_ends() {
     if ! within '[ -s "$T/watch.rc" ]'; then echo "still runs"
     elif [ "$(cat "$T/watch.rc")" = 0 ]; then echo ended
@@ -592,6 +607,7 @@ build_starts
 check "20 the panel's test of the new build fails on the module in place" yes "$(new_build_t | grep -qF "version 1026003 instead of 1028003 in $OWN/modules-enabled/50-mod-unmask.conf:1" && echo yes || echo no)"
 watch_starts
 within '[ "$(rendered)" = inert ]'
+watch_said "keeps the module and the configuration"
 check "20 the watch has the module and its loader out" "none absent" "$(module) $(is_there "$OWN/modules-enabled/50-mod-unmask.conf")"
 check "20 the marker asks for the inert render, and says what it is for" "inert $PREFIX/src" "$(marker) $(building)"
 check "20 the panel's test of the new build passes" "nginx: configuration file $PREFIX/conf/nginx.conf test is successful" "$(new_build_t)"
@@ -695,7 +711,7 @@ updating_root
 build_starts
 watch_starts
 within '[ "$(rendered)" = inert ]'
-sleep 0.5
+watch_said "keeps the module"
 nginx_up without
 within '[ -z "$(building)" ]'
 check "23 the marker is the fail-safe's, and says why" "inert yes" "$(marker) $(marker_says "nginx was reloaded while another one is being built")"
@@ -717,7 +733,7 @@ for why in "not started again" "the fail-safe"; do
     build_starts
     watch_starts
     within '[ "$(rendered)" = inert ]'
-    sleep 0.5
+    watch_said "has no unmask module loaded"
     check "23 nginx runs without the module already ($why): the marker is an alarm, not a build's" "none inert  yes" "$(module) $(marker) $(building) $(marker_says "reason: nginx runs without unmask, and another one is being built")"
     check "23 and it does not say that nginx keeps the module ($why)" "no yes" "$(watch_says "keeps the module") $(watch_says "has no unmask module loaded")"
     check "23 the new build's test passes ($why)" "nginx: configuration file $PREFIX/conf/nginx.conf test is successful" "$(new_build_t)"
@@ -732,6 +748,7 @@ sed "s|/$SO|/${SO%.so}-1.26.3.so|" "$T/proc/100/maps" > "$T/maps" && cat "$T/map
 build_starts
 watch_starts
 within '[ "$(rendered)" = inert ]'
+watch_said "keeps the module"
 check "23 the module under another name is the module" "$PREFIX/src yes" "$(building) $(watch_says "keeps the module")"
 build_ends
 check "23 and nothing is asked of nginx after it" "ended none no" "$(watch_ends) $(marker) $(watch_says "reload it")"
