@@ -73,6 +73,126 @@ render.
 
 ### 0.1.64
 
+- **nginx: reload once.**  The rendered configuration changed in several
+  places; the module did not.  The changes to path rules, Cloudflare and bans
+  below are in force once nginx has loaded it.
+- **Rate limits: every zone's mode works now.**  The daemon goes by it from
+  the upgrade on, so look them over under Settings > Rate limit right after
+  it.  The mode of a named zone, and of a second row of the default card, had
+  no effect unless it was `deny`.  A zone whose mode is left empty follows the
+  default card's IP row; where that one is `deny`, from the reload on.
+  - With more than one row of the default card on, the strongest mode among
+    them applies whichever was exceeded: an IP row on `pow_only` beside a JA4
+    row on `captcha_only` asks for the CAPTCHA.  Give them the same mode where
+    that is too much.
+  - A zone cannot give a path more room than the default, and never did:
+    every zone that matches counts, and the page now says so.  Raise the
+    default, and add zones for the paths that need less.
+  - A named zone saved with a burst of 0 shows the burst it has been running
+    with.  Set it to 1 where you meant "none".
+  - Named zones take 11 MB of shared memory each instead of 10, which is what
+    lets a running nginx take the change with a reload.  Their counters start
+    from zero with it.
+- **Protected paths: where rows overlap, the strongest mode applies.**  The
+  order is `pow`, `captcha`, `pow_then_captcha`; until now the patterns' sort
+  order decided.  A row for one site no longer weakens a row or a preset that
+  applies to every site.  To keep a page on the weaker mode, switch the
+  preset off or narrow the stronger row's pattern.
+- **Path rules look at the path that was asked for**, before nginx rewrites
+  it: protected paths, bypass paths, and the paths exempt from the country
+  and ASN rules.  This matters where `protect.inc` is in the PHP location
+  alone.  A rule that names the script there no longer holds for a page that
+  only ends in it: `^/index\.php` matched every page, and
+  `^/pay/callback\.php$` a request for `/pay/callback`.  Look over the rows
+  that name a script -- a payment service's notification on the bypass list is
+  challenged otherwise -- and name the path the client asks for.
+- **`protect.inc` inside a location covers that location alone.**  If you
+  moved it from the server level into `location / { }` because `unmask
+  doctor` asked for it, run doctor again: "nginx protect.inc scope" names the
+  locations that answer without it, on a PHP site usually `location ~
+  \.php$`.  Put the include back at server level, right below the one of
+  `server.inc` and above the server's own `rewrite` and `break` lines, or add
+  it to the locations named, and reload nginx.
+- **Behind Cloudflare alone, the visitor's address comes from
+  CF-Connecting-IP**, where unmask takes it from the load balancer's header.
+  Nothing to do.  If nginx.conf sets `real_ip_header` itself, unmask leaves
+  that alone: `real_ip_header CF-Connecting-IP;` is what Cloudflare
+  recommends.  If a Worker of your own on another zone (or on workers.dev)
+  stands in front of the site, every visitor through it has one address, the
+  Workers': give the Worker a route on the site's own zone, and they have
+  their own again.
+- **Amazon CloudFront: look at Settings > Network.**  If you had put
+  `cloudfront` under `nginx.trusted_lb_presets` in config.yml and saved that
+  tab since 0.1.53, the entry is gone, and where the visitor's address is
+  taken from the load balancer's header, visitors have had CloudFront's
+  addresses since the next reload.  Tick "Amazon CloudFront", save, and
+  reload nginx.  The older entry, `aws_cloudfront`, is only for a site whose
+  own function at CloudFront sets `X-Client-JA4` on every request: without
+  such a function, visitors can choose the JA4 they are judged by.
+- **Your own rows under "trusted LB / CDN"** with an id or an address range
+  that cannot be used stop the tab from saving, and the message names the
+  row.  They were left out of nginx's configuration, and dropped by the next
+  save, without a word.
+- **Bans.**
+  - If you edited manual bans on the Bans page with 0.1.53 to 0.1.63, look
+    them over: what was not entered again in the dialog was lost (a `deny`,
+    the reason, the fingerprint, the end).
+  - The BAN buttons on the Bot hunt, Let through and Ban candidates pages ban
+    the /64 of an IPv6 address unless you choose "This address only".  An
+    address many people share, such as an exit of iCloud Private Relay, is
+    banned alone.  Bans placed before stay on the one address.
+  - No automatic ban goes on a trusted load balancer's address any more, and
+    on a private address only together with the client's TLS fingerprint.
+    Bans by hand are not affected.
+- **Statistics: "human" comes out lower and "blocked" higher** on an install
+  that stops clients holding a pass.  A request stopped by a ban, a deny rule
+  or a rate limit counts as blocked now, whatever pass it carried; for bans
+  and deny rules that begins with the reload.  In the 30-day chart,
+  HeadlessChrome and outdated Chrome versions no longer count as human.  With
+  `protect.inc` at server level, "challenges fired" and "blocked" come out
+  lower, as the challenge page's own calls leave them.  Hours counted before
+  the upgrade keep their figures, so a chart across it shows a step that is
+  no change in traffic.
+- **A form sent without a pass is answered with the challenge page** (403)
+  where it was sent to; since 0.1.53 it was sent back to the form's page
+  (303) and recorded nowhere.  These challenges are counted and listed like
+  any other now.  A visitor who passes is told that the form has not been sent
+  yet, with a link back to it, where what they typed still is.  Where the
+  form's own page can be protected too, visitors pass there, and the form goes
+  through at the first try.
+- **A config.yml made from an exported settings file** may hold the mask in
+  place of its keys: `grep REDACTED /etc/unmask/config.yml`.  Where that
+  finds one, the host has signed its passes with a word anyone can read.  The
+  upgrade gives it a key of its own.  Reload nginx right after it, as no pass
+  is taken until then, and enter the masked passwords again (mail, database,
+  the CAPTCHA provider's secret key).
+- **A CAPTCHA provider without its secret key** is not used: visitors get the
+  built-in CAPTCHA until the key is set.  Until now nobody could pass it.
+- **Users.**  On MariaDB or MySQL, if saving a user ended in "set profile:
+  user not found", the role chosen in that save was stored and the password
+  was not: look over the roles under Users, and set such a password again.
+  An invitation or a reset link ends when the account's password is set
+  another way, its address changes, or it is disabled; send the setup link
+  again where the person still needs one.
+- **Commands.**  `unmask config-init -out FILE` fails when `FILE` exists: a
+  script that runs it has to look first.  `unmask doctor` exits with 1 while
+  a database change this version needs is not applied (`sudo unmask migrate`
+  applies it), and on MariaDB it may warn that events older than your
+  retention are still there, which it could not see before.
+- **Only where `nginx -t` says `"map_hash_bucket_size" directive is
+  duplicate`** (or `map_hash_max_size`), which a line of your own in `conf.d`
+  could bring about since 0.1.57: the upgrade brings nginx back.  Where nginx
+  reads your file after `conf.d/00-unmask.conf` it runs without unmask, and
+  nothing is challenged, until you move the line to the top of `http { }` in
+  `nginx.conf`, above its `include` lines, run `sh
+  /usr/share/unmask/plugin/place-module.sh` and restart nginx.
+- **A gateway container that restarts over and over** with `"real_ip_header"
+  directive is duplicate` in its log starts again with this image.
+- **UA filter: the black list wins over the white list**, as it has since
+  0.1.53; the page said the opposite.  A white-list row for a client whose
+  name also holds a stopped library's (python-requests, okhttp and the like)
+  has no effect: add the client's address under Bypass IPs, or set that
+  library to "normal checks" or "pass" in its group's Detail.
 - **The AI advisor uses Claude Opus 5.5 where no model was picked.**  It
   used Claude Opus 5.  This touches only an install that has the advisor on
   with Anthropic and left the model to unmask: its questions and reviews go
