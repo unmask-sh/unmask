@@ -109,7 +109,7 @@ var errSettingsAnswered = errors.New("settings: the mutator answered the request
 func (h *Handler) mutateSettings(fn func(*settings.Settings) error) (settings.Settings, error) {
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
-	cur, err := settings.Mutate(h.ConfigPath, fn)
+	cur, err := settings.MutateOver(h.ConfigPath, *h.cfg(), fn)
 	if err != nil {
 		return cur, err
 	}

@@ -35,6 +35,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +106,9 @@ func cmdDoctor(args []string) error {
 		return errors.New("doctor failed at config load")
 	}
 	addOK("config load", resolved)
+	masked := settings.MaskedSecrets(resolved)
+	checkMaskedSecrets(masked, addErr)
+	s = keepRenderedKey(s, masked)
 
 	// The automatic bans' settings (BAN > Auto ban): a value written by hand
 	// that the form would refuse resolves to its default, or to a rule that
@@ -528,7 +532,9 @@ func cmdDoctor(args []string) error {
 	// the file omits secret.bv_secret, so s.Secret.BVSecret here would look like
 	// a healthy 24-byte value (false green) while render-nginx and the daemon
 	// actually sign with different keys -> permanent challenge loop.
-	if !settings.RawBVSecretPresent(resolved) {
+	if slices.Contains(masked, "secret.bv_secret") {
+		// Said above (checkMaskedSecrets).
+	} else if !settings.RawBVSecretPresent(resolved) {
 		addErr("bv_secret", "not set in config — the daemon falls back to a per-process random key that render-nginx can't match, so every visitor loops on the challenge. Set secret.bv_secret or run `unmask config-init`.")
 	} else if isDefaultSecret(s.Secret.BVSecret) {
 		addErr("bv_secret", "still default.  regenerate via unmask config-init")
@@ -1775,6 +1781,19 @@ func checkHTTPSRedirectHealthCheck(s settings.Settings, addOK, addWarn func(t, m
 		return
 	}
 	addOK("https redirect health check", "a GoogleHC health check on :80 is not redirected (the load-balancer-health exemption is working)")
+}
+
+// checkMaskedSecrets names the secrets config.yml holds as the mask of an
+// exported settings file (settings.MaskedSecrets).  The daemon replaces them
+// when it reads the file, so what is left to report is a file it has not read
+// or could not write.
+func checkMaskedSecrets(masked []string, addErr func(t, m string)) {
+	if len(masked) == 0 {
+		return
+	}
+	addErr("masked secrets", "config.yml is an exported settings file: "+strings.Join(masked, ", ")+" hold the export's mask, which is no value. "+
+		"unmask puts in what this host has when it reads the file (within seconds while it runs): start it, or see its log for why it could not write the file. "+
+		"A password or a token this host never had has to be entered again.")
 }
 
 // checkBVSecretSync compares the bv_secret baked into the rendered http.inc

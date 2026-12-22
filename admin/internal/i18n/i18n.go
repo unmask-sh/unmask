@@ -1230,7 +1230,7 @@ var dict = map[Lang]map[string]string{
 		"notice.failsafe.reason":              "原因: %s",
 		"notice.failsafe.title_cleared":       "nginx の unmask モジュールが戻り、保護が再開します",
 		"notice.failsafe.body_cleared":        "nginx -t がモジュール込みで通ったので、通常の設定を書き出し直しました。nginx を reload すると効きます (モジュールのファイルが変わったときは restart)。",
-		"audit.export_desc":                   "現在の設定を <code>unmask-config.yml</code> として download します。server 内には何も残らず、audit log にも記録されません。別環境への移送や、git でのバージョン管理に使えます。",
+		"audit.export_desc":                   "現在の設定を <code>unmask-config.yml</code> として download します。server 内には何も残らず、audit log にも記録されません。別環境への移送や、git でのバージョン管理に使えます。<br>パスワードや鍵は <code>***REDACTED***</code> に伏せてあります。別の host の config.yml に置くと、伏せた欄はその host が持っている値のままになります。その host に無いもの (メールのパスワードなど) は、入れ直してください。",
 
 		// crumb (= header 直下の breadcrumb)
 		"crumb.sites":    "統計",
@@ -4498,7 +4498,7 @@ var dict = map[Lang]map[string]string{
 		"notice.failsafe.reason":              "Cause: %s",
 		"notice.failsafe.title_cleared":       "The unmask nginx module is back; protection resumes",
 		"notice.failsafe.body_cleared":        "nginx -t passed with the module wired again, so the full configuration was rendered. It takes effect once nginx reloads (restarts, when the module file changed).",
-		"audit.export_desc":                   "Downloads the current config as <code>unmask-config.yml</code>.  No record is kept on the server (= not audited).  Use for migrating to another host or committing to git.",
+		"audit.export_desc":                   "Downloads the current config as <code>unmask-config.yml</code>.  No record is kept on the server (= not audited).  Use for migrating to another host or committing to git.<br>Passwords and keys are masked as <code>***REDACTED***</code>.  In place of another host's config.yml, a masked field keeps what that host has; what it does not have (a mail password, say) has to be entered again there.",
 
 		"dashboard.title":           "Site stats",
 		"dashboard.range_24h":       "24h",

@@ -318,6 +318,12 @@ func cmdServe(args []string) error {
 		return err
 	}
 	defer releaseLock()
+	// An exported settings file put in place while unmask was stopped, its
+	// secrets masked: the file gets them, and is then as this start read it.
+	if p := settings.ResolvePath(*configPath); settings.MaskedSecrets(p) != nil {
+		s = fillMaskedConfig(p, s)
+		configSig = settings.FileSignature(p)
+	}
 	// Point the setup-token file at the resolved config's directory, so a
 	// relocated install or a second instance reads its OWN .setup-token rather
 	// than the hard-coded /etc/unmask one.  Package installs (config in

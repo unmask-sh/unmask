@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,5 +226,72 @@ func TestConfigWatchWaitsOutAWriterAndKeepsWhatLoads(t *testing.T) {
 	h.configWatchTick(ctx)
 	if got := h.cfg().Nginx.BypassIPs; len(got) != 2 || got[1] != "203.0.113.4" {
 		t.Fatalf("live bypass_ips = %v, want the finished edit", got)
+	}
+}
+
+// The settings export put in place of config.yml, as the audit page suggests
+// for a host set up from git: its settings are taken over, and this host's
+// secrets stay, where the export has masks.  They were replaced by the mask:
+// a key anyone can read in the public source.
+func TestAnExportPutInPlaceKeepsThisHostsSecrets(t *testing.T) {
+	h := watchedHandler(t)
+	ctx := context.Background()
+	secret := h.cfg().Secret
+
+	rr := httptest.NewRecorder()
+	h.AdminSettingsExport(rr, httptest.NewRequest(http.MethodGet, "/unmask/admin/settings/export", nil))
+	export := rr.Body.String()
+	const mask = "***REDACTED***"
+	if strings.Contains(export, secret.BVSecret) || !strings.Contains(export, "bv_secret: '"+mask+"'") {
+		t.Fatal("the export does not mask the key")
+	}
+	if head, _, _ := strings.Cut(export, "\ndb:"); !strings.HasPrefix(head, "#") || !strings.Contains(head, mask) {
+		t.Errorf("the export opens without a word on its masks:\n%s", head)
+	}
+
+	edited, err := settings.LoadFromYAML(export)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited.RateLimit.Default.RequestsPerMin = 77
+	body, err := settings.MarshalYAML(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.ConfigPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.configWatchTick(ctx)
+	h.configWatchTick(ctx)
+	if h.cfg().RateLimit.Default.RequestsPerMin != 77 {
+		t.Error("the export's settings were not taken over")
+	}
+	if h.cfg().Secret != secret {
+		t.Error("this host's keys are gone from the live settings")
+	}
+	onDisk, err := settings.Load(h.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := settings.MaskedSecrets(h.ConfigPath); left != nil || onDisk.Secret != secret {
+		t.Errorf("the next start would make this host new keys (masks left: %v)", left)
+	}
+	rows, _ := fileAuditRows(t, h)
+	h.configWatchTick(ctx)
+	h.configWatchTick(ctx)
+	if n, _ := fileAuditRows(t, h); rows != 1 || n != rows {
+		t.Errorf("%d audit rows after the file was taken over, %d after two more looks; want 1", rows, n)
+	}
+
+	// The same file again (the next run of whatever distributes it), and a
+	// save on the page before the watch has looked.
+	if err := os.WriteFile(h.ConfigPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.mutateSettings(func(s *settings.Settings) error { s.RateLimit.Default.RequestsPerMin = 78; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if onDisk, err = settings.Load(h.ConfigPath); err != nil || h.cfg().Secret != secret || onDisk.Secret != secret {
+		t.Errorf("a save over the export lost this host's keys (%v)", err)
 	}
 }

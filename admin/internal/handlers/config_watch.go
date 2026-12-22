@@ -136,7 +136,8 @@ func (h *Handler) adoptConfigFile(ctx context.Context, sig string) {
 		settingsMu.Unlock()
 		return
 	}
-	loaded, err := settings.Load(h.ConfigPath)
+	before := *h.cfg()
+	loaded, err := settings.LoadOver(h.ConfigPath, before)
 	if err != nil {
 		settingsMu.Unlock()
 		h.cfgWatch.mu.Lock()
@@ -145,7 +146,18 @@ func (h *Handler) adoptConfigFile(ctx context.Context, sig string) {
 		log.Printf("config watch: %s changed on disk and does not load (%v); the settings in use are kept until it does", h.ConfigPath, err)
 		return
 	}
-	before := *h.cfg()
+	// An exported settings file put in place, for its settings: its secrets
+	// are masked, and the ones in use stand (LoadOver).  They go into the file
+	// as well.  Left there, the masks would be read at the next start as keys
+	// that are not set, and nginx would refuse what is signed with new ones
+	// until its next reload.
+	if settings.MaskedSecrets(h.ConfigPath) != nil {
+		if err := settings.Save(loaded, h.ConfigPath); err != nil {
+			log.Printf("config watch: the secrets in use could not be written into %s in place of its masks (%v): enter them there, or this host's keys change when unmask restarts", h.ConfigPath, err)
+		} else {
+			sig = settings.FileSignature(h.ConfigPath)
+		}
+	}
 	same := false
 	if a, errA := settings.SavedYAML(before); errA == nil {
 		if b, errB := settings.SavedYAML(loaded); errB == nil {

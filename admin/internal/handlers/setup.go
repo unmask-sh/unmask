@@ -1219,7 +1219,7 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
-	cur, err := settings.Mutate(h.ConfigPath, apply)
+	cur, err := settings.MutateOver(h.ConfigPath, *h.cfg(), apply)
 	if err != nil && errors.Is(err, fs.ErrNotExist) {
 		// No config file yet (genuinely fresh) -- the install flow's
 		// config-init normally writes one (with bv_secret) before the wizard

@@ -240,8 +240,15 @@ func (h *Handler) AdminSettingsExport(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-yaml; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="unmask-config.yml"`)
-	_, _ = w.Write([]byte(body))
+	_, _ = w.Write([]byte(settingsExportHeader + body))
 }
+
+// settingsExportHeader opens the exported file, for whoever opens it later or
+// puts it in place of a config.yml (settings.LoadOver).  A save there keeps a
+// file's comments, so it is worded to stay true of the config.yml as well.
+const settingsExportHeader = "# unmask settings, exported from the admin UI (Audit log).\n" +
+	"# Passwords and keys in an export are masked: ***REDACTED***.  In place of a config.yml, a\n" +
+	"# masked field keeps what that host has; what it does not have is entered again there.\n"
 
 // AdminAuditRestore: POST {base}/admin/audit/restore?id=N — re-applies the
 // `before` yaml snapshot from audit row N as the live settings, then records

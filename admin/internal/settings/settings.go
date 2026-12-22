@@ -53,12 +53,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -5207,7 +5209,12 @@ func rawSecretPresent(path string, pick func(Secret) string) bool {
 // Unset secrets are filled with per-session random values (= they change on
 // every startup, so production should write them in config. This is for the
 // "starts up and just works" experience).
-func Load(path string) (Settings, error) {
+func Load(path string) (Settings, error) { return LoadOver(path, Settings{}) }
+
+// LoadOver is Load for a process that has settings already: where the file
+// holds a secret as the mask of an exported settings file (MaskedSecrets),
+// have's value stands.  Load has none to give, and takes the field as not set.
+func LoadOver(path string, have Settings) (Settings, error) {
 	s := defaults()
 	resolved := ResolvePath(path)
 	if resolved != "" {
@@ -5217,6 +5224,15 @@ func Load(path string) (Settings, error) {
 		}
 		if err := yaml.Unmarshal(raw, &s); err != nil {
 			return s, fmt.Errorf("parse %s: %w", resolved, err)
+		}
+		// The settings export, put in place of a config.yml: its secrets are
+		// masked, and the mask is in the public source.  Read as the values
+		// they were, it signed the pass cookies with a string anyone can look
+		// up, and nothing said so.
+		if names := maskedSecrets(&s); len(names) > 0 {
+			masked := s
+			s = s.WithSecretsFrom(have)
+			logMaskedSecrets(resolved, names, s.SecretsNotRefilled(masked))
 		}
 		// Strict re-parse into a throwaway, purely to surface keys the loader
 		// silently ignored: a misplaced challenge knob (flat under `challenge:`
@@ -5621,9 +5637,9 @@ var challengeSecretFieldList = []struct {
 	path string
 	ptr  func(*ChallengeValues) *string
 }{
-	{"captcha_provider.turnstile_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.TurnstileSecretKey }},
-	{"captcha_provider.hcaptcha_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.HCaptchaSecretKey }},
-	{"captcha_provider.recaptcha_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.RecaptchaSecretKey }},
+	{"captcha.turnstile_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.TurnstileSecretKey }},
+	{"captcha.hcaptcha_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.HCaptchaSecretKey }},
+	{"captcha.recaptcha_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.RecaptchaSecretKey }},
 	{"public_test_pages_password", func(v *ChallengeValues) *string { return &v.PublicTestPagesPassword }},
 }
 
@@ -5635,6 +5651,74 @@ func challengeSecretFields(v *ChallengeValues) []*string {
 		out = append(out, f.ptr(v))
 	}
 	return out
+}
+
+// eachSecret calls fn with every credential s carries: its yaml path and its
+// value, the per-site challenge records included, in one order.
+func eachSecret(s *Settings, fn func(path, value string)) {
+	for _, f := range secretFieldList {
+		fn(f.path, *f.ptr(s))
+	}
+	record := func(prefix string, v ChallengeValues) {
+		for _, f := range challengeSecretFieldList {
+			fn(prefix+f.path, *f.ptr(&v))
+		}
+	}
+	record("challenge.default.", s.Challenge.Default)
+	for _, site := range slices.Sorted(maps.Keys(s.Challenge.Sites)) {
+		record("challenge.sites."+site+".", s.Challenge.Sites[site])
+	}
+}
+
+// IsSecretMask reports whether v is what a redacted copy of the settings (the
+// export, an audit row) shows in place of a secret.  It is no secret.
+func IsSecretMask(v string) bool { return v == redactedSecret }
+
+// MaskedSecrets names, by yaml path, the secrets the config FILE at path
+// holds as that mask: it is an exported settings file, put in place as it
+// was.  nil without one, and for a file that cannot be read or parsed.
+func MaskedSecrets(path string) []string {
+	raw, err := os.ReadFile(ResolvePath(path))
+	if err != nil || !strings.Contains(string(raw), redactedSecret) {
+		return nil
+	}
+	var s Settings
+	if yaml.Unmarshal(raw, &s) != nil {
+		return nil
+	}
+	return maskedSecrets(&s)
+}
+
+func maskedSecrets(s *Settings) (paths []string) {
+	eachSecret(s, func(path, value string) {
+		if IsSecretMask(value) {
+			paths = append(paths, path)
+		}
+	})
+	return paths
+}
+
+// SecretsNotRefilled names the secrets masked holds as masks and s, which was
+// made of it with WithSecretsFrom, has no value for: the settings they came
+// back from do not have them either.
+func (s Settings) SecretsNotRefilled(masked Settings) (paths []string) {
+	names := maskedSecrets(&masked)
+	eachSecret(&s, func(path, value string) {
+		if value == "" && slices.Contains(names, path) {
+			paths = append(paths, path)
+		}
+	})
+	return paths
+}
+
+// logMaskedSecrets says which secrets of the file at path were its masks, and
+// which of them the settings read have no value for.
+func logMaskedSecrets(path string, masked, missing []string) {
+	msg := fmt.Sprintf("unmask: config %s is an exported settings file: it holds %s in place of %s, which is no value", path, redactedSecret, strings.Join(masked, ", "))
+	if len(missing) > 0 {
+		msg += "; not set here: " + strings.Join(missing, ", ") + " (a key is made where one is needed, a password or a token has to be entered again)"
+	}
+	log.Print(msg)
 }
 
 // IsSecretField reports whether a settings field holds a credential, by
@@ -5955,10 +6039,16 @@ func Update(path string, fn func(*Settings) error) error {
 // Update could run between the daemon's load and its save, and one of the
 // two writes was lost.
 func Mutate(path string, fn func(*Settings) error) (Settings, error) {
+	return MutateOver(path, Settings{}, fn)
+}
+
+// MutateOver is Mutate for a process that has settings already (LoadOver): a
+// secret the file holds masked is have's, for fn and in the file saved.
+func MutateOver(path string, have Settings, fn func(*Settings) error) (Settings, error) {
 	if path == "" {
 		// Nothing to lock: load what the environment names, let fn answer
 		// for itself, and fail the save as Save does.
-		s, err := Load(path)
+		s, err := LoadOver(path, have)
 		if err != nil {
 			return s, fmt.Errorf("load: %w", err)
 		}
@@ -5975,7 +6065,7 @@ func Mutate(path string, fn func(*Settings) error) (Settings, error) {
 		return defaults(), fmt.Errorf("save: %w", err)
 	}
 	defer unlock()
-	s, err := Load(path)
+	s, err := LoadOver(path, have)
 	if err != nil {
 		return s, fmt.Errorf("load: %w", err)
 	}

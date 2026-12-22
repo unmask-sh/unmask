@@ -12,7 +12,7 @@ func TestIsSecretField(t *testing.T) {
 		"smtp.password", "password",
 		"community_bans.token", "token",
 		"ai_advisor.api_key", "api_key",
-		"challenge.default.captcha_provider.turnstile_secret_key", "turnstile_secret_key",
+		"challenge.default.captcha.turnstile_secret_key", "turnstile_secret_key",
 		"challenge.sites.shop.public_test_pages_password", "public_test_pages_password",
 	} {
 		if !IsSecretField(p) {
