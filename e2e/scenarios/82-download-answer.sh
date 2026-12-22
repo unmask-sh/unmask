@@ -13,9 +13,11 @@
 #
 #   - a file by its type, with the mark                 -> _bvd=f.<mark>
 #   - the same from a browser that names no Sec-Fetch-Dest -> _bvd=f.<mark>
+#   - the same where a service worker passed the
+#     navigation on (Sec-Fetch-Dest: empty)             -> _bvd=f.<mark>
 #   - the same without the mark, or with something
 #     else under its name                               -> nothing added
-#   - the same as an image, or by HEAD                  -> nothing added
+#   - the same as an image, by a fetch, or by HEAD      -> nothing added
 #   - a page, a missing file                            -> nothing added
 #   - the application's attachment                      -> _bvd=a.<mark>
 #   - the application's page                            -> nothing added
@@ -87,11 +89,13 @@ M=(-H "Cookie: _bvd=$MARK")
 IP=203.0.113.120
 told   f   "a zip, the mark and a navigation"       "[unmask e2e dl zip]"  "$IP" /dl/a.zip "${M[@]}" -H "$TAB"
 told   f   "a zip, no Sec-Fetch-Dest"                "[unmask e2e dl zip]"  "$IP" /dl/a.zip "${M[@]}"
+told   f   "a zip, passed on by a service worker"   "[unmask e2e dl zip]"  "$IP" /dl/a.zip "${M[@]}" -H 'Sec-Fetch-Dest: empty' -H 'Sec-Fetch-Mode: navigate'
 told   f   "a zip, the mark among other cookies"    "[unmask e2e dl zip]"  "$IP" /dl/a.zip -H "Cookie: a=1; _bvd=$MARK; z=2" -H "$TAB"
 untold 200 "a zip, no mark"                          "[unmask e2e dl zip]"  "$IP" /dl/a.zip -H "$TAB"
 untold 200 "a zip, a mark in capitals"               "[unmask e2e dl zip]"  "$IP" /dl/a.zip -H "Cookie: _bvd=E2E82DLM" -H "$TAB"
 untold 200 "a zip, an answer sent back as the mark" "[unmask e2e dl zip]"  "$IP" /dl/a.zip -H "Cookie: _bvd=a.$MARK" -H "$TAB"
 untold 200 "a zip, asked for as an image"            "[unmask e2e dl zip]"  "$IP" /dl/a.zip "${M[@]}" -H 'Sec-Fetch-Dest: image'
+untold 200 "a zip, by a fetch"                       "[unmask e2e dl zip]"  "$IP" /dl/a.zip "${M[@]}" -H 'Sec-Fetch-Dest: empty' -H 'Sec-Fetch-Mode: cors'
 untold 200 "a zip, by HEAD"                          ""                     "$IP" /dl/a.zip "${M[@]}" -H "$TAB" -I
 
 IP=203.0.113.121

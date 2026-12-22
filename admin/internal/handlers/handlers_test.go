@@ -531,6 +531,9 @@ func TestResolveTZEncodedCookie(t *testing.T) {
 	}
 }
 
+// navigationAcceptHdr: the Accept a browser sends when it moves to a page.
+const navigationAcceptHdr = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+
 // TestIsHTMLNavigation drives the client-type detector used by
 // ServeChallengeOrJSON.  Browser document navigation -> HTML challenge;
 // fetch / XHR / explicit JSON Accept -> JSON 403.
@@ -585,6 +588,54 @@ func TestIsHTMLNavigation(t *testing.T) {
 		{
 			"bare POST with no headers falls back to method (not HTML)",
 			mk("POST", map[string]string{}),
+			false,
+		},
+		// A site's service worker that answers a navigation by asking for
+		// it itself: the destination is "empty", as a fetch's is.
+		{
+			"a navigation passed on by a service worker",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "navigate", "Accept": navigationAcceptHdr}),
+			true,
+		},
+		{
+			"a form passed on by a service worker",
+			mk("POST", map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "navigate", "Accept": navigationAcceptHdr}),
+			true,
+		},
+		{
+			"a navigation a service worker made anew",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "same-origin", "Accept": navigationAcceptHdr}),
+			true,
+		},
+		// ... and what a page asks for itself, which no tab will show.
+		{
+			"a fetch held to the site's own origin",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "same-origin", "Accept": "*/*"}),
+			false,
+		},
+		{
+			"such a fetch for a piece of HTML",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "same-origin", "Accept": "text/html"}),
+			false,
+		},
+		{
+			"such a fetch that takes XHTML before HTML",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "same-origin", "Accept": "application/xhtml+xml, text/html"}),
+			false,
+		},
+		{
+			"a script that loads whole pages by fetch",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Accept": "text/html, application/xhtml+xml"}),
+			false,
+		},
+		{
+			"a fetch with no word of its mode",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "empty", "Accept": navigationAcceptHdr}),
+			false,
+		},
+		{
+			"an image, whatever its Accept says",
+			mk("GET", map[string]string{"Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "same-origin", "Accept": navigationAcceptHdr}),
 			false,
 		},
 	}
@@ -710,6 +761,44 @@ func TestServeChallengeOrJSON_HTMLClient(t *testing.T) {
 	// a JSON 403 with the API shape.
 	if ct := rr.Header().Get("Content-Type"); strings.HasPrefix(ct, "application/json") {
 		t.Errorf("HTML client got JSON Content-Type %q (= took the API branch by mistake)", ct)
+	}
+}
+
+// On a site whose service worker passes navigations on, the answer to a
+// challenged one fills the visitor's tab: it is the page, not the JSON a
+// fetch gets.  The worker's own forms of the request, the plain navigation
+// beside them, and a fetch of the page's for the opposite.
+func TestANavigationAServiceWorkerPassesOnGetsThePage(t *testing.T) {
+	for _, c := range []struct {
+		name, method, dest, mode, accept, want string
+	}{
+		{"no worker", http.MethodGet, "document", "navigate", navigationAcceptHdr, "text/html"},
+		{"passed on", http.MethodGet, "empty", "navigate", navigationAcceptHdr, "text/html"},
+		{"made anew", http.MethodGet, "empty", "same-origin", navigationAcceptHdr, "text/html"},
+		{"a form passed on", http.MethodPost, "empty", "navigate", navigationAcceptHdr, "text/html"},
+		{"a fetch", http.MethodGet, "empty", "cors", "*/*", "application/json"},
+		{"a fetch of its own origin", http.MethodGet, "empty", "same-origin", "*/*", "application/json"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newTestHandler(t)
+			serve := func(name string, answer http.HandlerFunc) {
+				req := httptest.NewRequest(c.method, "/unmask/challenge/", nil)
+				req.Header.Set("X-Original-Host", "shop.example.com")
+				req.Header.Set("X-Original-URI", "/news")
+				req.Header.Set("X-Real-IP", "203.0.113.7")
+				req.Header.Set("Sec-Fetch-Site", "same-origin")
+				req.Header.Set("Sec-Fetch-Dest", c.dest)
+				req.Header.Set("Sec-Fetch-Mode", c.mode)
+				req.Header.Set("Accept", c.accept)
+				rr := httptest.NewRecorder()
+				answer(rr, req)
+				if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, c.want) {
+					t.Errorf("%s: answered as %s, want %s: %.80s", name, ct, c.want, rr.Body.String())
+				}
+			}
+			serve("the challenge", h.ServeChallengeOrJSON)
+			serve("the ban's page", h.ServeBanDeny)
+		})
 	}
 }
 

@@ -803,30 +803,48 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 	h.serveChallengeJSON(w, r)
 }
 
-// isHTMLNavigation reports whether the request is a top-level browser
-// navigation that can render an HTML challenge.  Prefers Sec-Fetch-Dest
-// (= sent by every modern browser and not by curl / fetch / XHR).  Falls
-// back to the Accept header.  Spoofable, so only used to pick the
-// failure-response format -- never to grant access.
+// isHTMLNavigation reports whether the request is a browser navigation that
+// can render an HTML challenge.  Prefers Sec-Fetch-Mode and Sec-Fetch-Dest
+// (= sent by every modern browser and not by curl).  Falls back to the
+// Accept header.  Spoofable, so only used to pick the failure-response
+// format -- never to grant access.
+//
+// The mode comes first: "navigate" is a navigation whatever it is for, and
+// no script can ask in it.  A site's service worker that passes navigations
+// on (respondWith(fetch(event.request)), as an offline page has it) leaves
+// the browser naming the destination "empty", as it does for a fetch -- and
+// the answer still fills the visitor's tab.
 //
 // GET requests without these signals are treated as HTML (= conservative
 // default for legacy clients / monitoring probes that still expect the
 // classic challenge HTML).
 func isHTMLNavigation(r *http.Request) bool {
+	mode, accept := r.Header.Get("Sec-Fetch-Mode"), r.Header.Get("Accept")
+	if mode == "navigate" {
+		return true
+	}
 	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" {
 		switch dest {
 		case "document", "iframe", "frame", "nested-document":
 			return true
+		case "empty":
+			// A fetch / XHR, which cannot show a page -- or a navigation
+			// the service worker made anew (fetch(event.request, {...})):
+			// that one goes out in the mode same-origin and keeps the
+			// navigation's Accept, where a fetch says */* or the one type
+			// it is after.
+			return mode == "same-origin" && strings.HasPrefix(accept, "text/html") &&
+				strings.Contains(accept, "application/xhtml+xml")
 		default:
-			// "empty" (= fetch / XHR), "script", "image", "style", "font",
-			// "worker", etc. -- never HTML.
+			// "script", "image", "style", "font", "worker", etc. -- never
+			// HTML.
 			return false
 		}
 	}
-	if mode := r.Header.Get("Sec-Fetch-Mode"); mode == "cors" || mode == "no-cors" || mode == "websocket" {
+	if mode == "cors" || mode == "no-cors" || mode == "websocket" {
 		return false
 	}
-	if strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if strings.Contains(accept, "text/html") {
 		return true
 	}
 	// No Sec-Fetch-* and no text/html in Accept.  Use the method as a final

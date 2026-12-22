@@ -243,20 +243,40 @@ func TestTheDownloadAnswerIsForWhatNoBrowserShows(t *testing.T) {
 }
 
 // Which of the two an answer is, and for which requests there is one at
-// all: a GET that is a navigation of the tab (Sec-Fetch-Dest: document, or a
-// browser that sends no such header), answered 200 or 206.  The client's
-// header is the last field of the key and both rows end on it, so a header
+// all: a GET that is a navigation of the tab, answered 200 or 206.  A
+// navigation names its destination a document, or its browser sends no such
+// header, or the site's service worker passed it on: "empty" then, as a fetch
+// says, with the mode navigate -- or same-origin and a navigation's Accept,
+// where the worker made the request anew.  What the client wrote comes down
+// to one digit, the last field of the key both rows end on, so a header
 // written to look like the fields before it changes nothing.
 func TestTheDownloadAnswerIsForANavigationThatGotAFile(t *testing.T) {
 	inc := renderHTTPInc(t, nil)
+	source, navRows := dlMapRows(t, inc, "$unmask_dl_nav")
+	const navKey = `"$http_sec_fetch_dest:$http_sec_fetch_mode:$http_accept"`
+	if source != navKey {
+		t.Fatalf("$unmask_dl_nav is keyed on %s, want %s", source, navKey)
+	}
 	source, rows := dlMapRows(t, inc, "$unmask_dl_kind")
-	const key = `"$request_method:$status:$unmask_dl_disposition$unmask_dl_type:$http_sec_fetch_dest"`
+	const key = `"$request_method:$status:$unmask_dl_disposition$unmask_dl_type:$unmask_dl_nav"`
 	if source != key {
 		t.Fatalf("$unmask_dl_kind is keyed on %s, want %s", source, key)
 	}
 	att, file := dlPattern(t, rows, "a"), dlPattern(t, rows, "f")
-	kind := func(method, status, disposition, typ, dest string) string {
-		k := method + ":" + status + ":" + disposition + typ + ":" + dest
+	// The rows of $unmask_dl_nav all answer 1: one that matches is enough.
+	if len(navRows) != 4 || strings.Join(strings.Fields(navRows[0]), " ") != `default ""` {
+		t.Fatalf("$unmask_dl_nav has the rows %q, want an empty default and three patterns", navRows)
+	}
+	nav := func(dest, mode, accept string) string {
+		for _, row := range navRows[1:] {
+			if dlPattern(t, []string{row}, "1").MatchString(dest + ":" + mode + ":" + accept) {
+				return "1"
+			}
+		}
+		return ""
+	}
+	kind := func(method, status, disposition, typ, nav string) string {
+		k := method + ":" + status + ":" + disposition + typ + ":" + nav
 		switch {
 		case att.MatchString(k):
 			return "a"
@@ -265,39 +285,57 @@ func TestTheDownloadAnswerIsForANavigationThatGotAFile(t *testing.T) {
 		}
 		return ""
 	}
+	const accept = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
 	for _, c := range []struct {
-		method, status, disposition, typ, dest string
-		want                                   string
+		method, status, disposition, typ, dest, mode, accept string
+		want                                                 string
 	}{
-		{"GET", "200", "a", "-", "document", "a"},
-		{"GET", "200", "a", "f", "document", "a"}, // a zip sent as an attachment
-		{"GET", "200", "-", "f", "document", "f"},
-		{"GET", "206", "-", "f", "document", "f"},
-		{"GET", "200", "a", "-", "", "a"}, // a browser without fetch metadata
-		{"GET", "200", "-", "f", "", "f"},
-		{"GET", "200", "-", "-", "document", ""}, // a page
-		{"GET", "200", "-", "-", "", ""},
-		{"HEAD", "200", "a", "-", "document", ""},
-		{"POST", "200", "a", "-", "document", ""},
-		{"GET", "204", "-", "f", "document", ""},
-		{"GET", "301", "a", "-", "document", ""},
-		{"GET", "304", "-", "f", "document", ""},
-		{"GET", "404", "a", "f", "document", ""},
-		{"GET", "500", "-", "f", "document", ""},
-		{"GET", "2000", "a", "-", "document", ""},
-		{"GET", "200", "a", "-", "empty", ""},
-		{"GET", "200", "a", "-", "image", ""},
-		{"GET", "200", "-", "f", "iframe", ""},
-		{"GET", "200", "-", "f", "embed", ""},
-		{"GET", "200", "a", "-", "documents", ""},
-		// The client's header spelling out an attachment on a page's answer.
-		{"GET", "200", "-", "-", ":GET:200:a-:document", ""},
-		{"GET", "200", "-", "-", "document\nGET:200:a-:document", ""},
-		{"GET", "404", "-", "-", "GET:200:a-:", ""},
+		{"GET", "200", "a", "-", "document", "navigate", accept, "a"},
+		{"GET", "200", "a", "f", "document", "navigate", accept, "a"}, // a zip sent as an attachment
+		{"GET", "200", "-", "f", "document", "navigate", accept, "f"},
+		{"GET", "206", "-", "f", "document", "navigate", accept, "f"},
+		{"GET", "200", "-", "f", "document", "", "", "f"},
+		{"GET", "200", "a", "-", "", "", accept, "a"}, // a browser without fetch metadata
+		{"GET", "200", "-", "f", "", "", "", "f"},
+		{"GET", "200", "-", "-", "document", "navigate", accept, ""}, // a page
+		{"GET", "200", "-", "-", "", "", "", ""},
+		{"HEAD", "200", "a", "-", "document", "navigate", accept, ""},
+		{"POST", "200", "a", "-", "document", "navigate", accept, ""},
+		{"GET", "204", "-", "f", "document", "navigate", accept, ""},
+		{"GET", "301", "a", "-", "document", "navigate", accept, ""},
+		{"GET", "304", "-", "f", "document", "navigate", accept, ""},
+		{"GET", "404", "a", "f", "document", "navigate", accept, ""},
+		{"GET", "500", "-", "f", "document", "navigate", accept, ""},
+		{"GET", "2000", "a", "-", "document", "navigate", accept, ""},
+		{"GET", "200", "a", "-", "image", "no-cors", "image/avif,*/*;q=0.8", ""},
+		{"GET", "200", "-", "f", "iframe", "navigate", accept, ""},
+		{"GET", "200", "-", "f", "embed", "navigate", accept, ""},
+		{"GET", "200", "a", "-", "documents", "navigate", accept, ""},
+
+		// Passed on by the site's service worker, and made anew by it.
+		{"GET", "200", "a", "-", "empty", "navigate", accept, "a"},
+		{"GET", "200", "-", "f", "empty", "navigate", accept, "f"},
+		{"GET", "200", "-", "-", "empty", "navigate", accept, ""},
+		{"HEAD", "200", "-", "f", "empty", "navigate", accept, ""},
+		{"GET", "200", "-", "f", "empty", "same-origin", accept, "f"},
+		// What a page's own script asks for.
+		{"GET", "200", "a", "-", "empty", "", "", ""},
+		{"GET", "200", "-", "f", "empty", "cors", "*/*", ""},
+		{"GET", "200", "-", "f", "empty", "cors", accept, ""},
+		{"GET", "200", "-", "f", "empty", "same-origin", "*/*", ""},
+		{"GET", "200", "-", "f", "empty", "same-origin", "text/html", ""},
+		{"GET", "200", "-", "f", "empty", "same-origin", "application/xhtml+xml, text/html", ""},
+		{"GET", "200", "-", "f", "empty", "no-cors", accept, ""},
+
+		// The client's headers spelling out an attachment on a page's answer.
+		{"GET", "200", "-", "-", ":GET:200:a-:document", "navigate", accept, ""},
+		{"GET", "200", "-", "-", "document\nGET:200:a-:1", "navigate", accept, ""},
+		{"GET", "404", "-", "-", "GET:200:a-:", "", "", ""},
+		{"GET", "200", "-", "-", "empty", "navigate:GET:200:a-:1", accept, ""},
 	} {
-		if got := kind(c.method, c.status, c.disposition, c.typ, c.dest); got != c.want {
-			t.Errorf("%s %s, disposition %q type %q, Sec-Fetch-Dest %q: kind %q, want %q",
-				c.method, c.status, c.disposition, c.typ, c.dest, got, c.want)
+		if got := kind(c.method, c.status, c.disposition, c.typ, nav(c.dest, c.mode, c.accept)); got != c.want {
+			t.Errorf("%s %s, disposition %q type %q, Sec-Fetch-Dest %q Sec-Fetch-Mode %q Accept %q: kind %q, want %q",
+				c.method, c.status, c.disposition, c.typ, c.dest, c.mode, c.accept, got, c.want)
 		}
 	}
 }

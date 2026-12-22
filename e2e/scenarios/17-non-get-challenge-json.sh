@@ -13,7 +13,9 @@
 # New behaviour: any method is accepted on the challenge endpoints.  The
 # handler inspects Sec-Fetch-Dest / Accept and picks the format:
 #
-#   - browser navigation (= Sec-Fetch-Dest: document / Accept: text/html)
+#   - browser navigation (= Sec-Fetch-Dest: document / Accept: text/html,
+#     or Sec-Fetch-Mode: navigate where the site's service worker passed the
+#     navigation on and the destination reads "empty")
 #     -> HTML challenge (= same as before for human visitors)
 #   - XHR / fetch (= Sec-Fetch-Dest: empty, Sec-Fetch-Mode: cors, etc.)
 #     -> JSON with `{error, challenge_url, retry_after, reason}`, 403 -- or
@@ -21,7 +23,8 @@
 #
 # Test plan:
 #   (a) POST directly to /unmask/_rl/api/foo as a fetch client -> 429 + JSON
-#   (b) Same path as a browser navigation -> 429 + text/html
+#   (b) Same path as a browser navigation -> 429 + text/html, and so when a
+#       service worker passed it on
 #   (c) Status MUST NOT be 405 in either case (= guards against re-introducing
 #       the method gate)
 
@@ -102,6 +105,22 @@ if ! grep -qE 'window\.UNMASK|<!doctype html>' "$tmpdir/html.body"; then
     exit 1
 fi
 log_pass "(b) Browser navigation on the rate path -> 429 HTML challenge"
+
+# The same navigation out of a service worker (respondWith(fetch(event.request))):
+# the answer fills the tab, so it is the page and not the JSON.
+code_sw=$(curl -sk -o "$tmpdir/sw.body" -w '%{http_code}' \
+    -X GET \
+    -H 'Sec-Fetch-Dest: empty' \
+    -H 'Sec-Fetch-Mode: navigate' \
+    -H 'Accept: text/html,application/xhtml+xml' \
+    -A "$UA_BROWSER" \
+    "${BASE_URL}/unmask/_rl/api/foo")
+if [ "$code_sw" != "429" ] || ! grep -qE 'window\.UNMASK|<!doctype html>' "$tmpdir/sw.body"; then
+    log_fail "A navigation passed on by a service worker: expected 429 and the challenge page, got $code_sw"
+    head -c 400 "$tmpdir/sw.body" >&2; echo >&2
+    exit 1
+fi
+log_pass "(b) a navigation passed on by a service worker -> 429 HTML challenge"
 
 # (c) Method gate guard: try a handful of methods on /unmask/challenge/.
 # All must avoid 405; the API ones must come back JSON, the HTML ones HTML.

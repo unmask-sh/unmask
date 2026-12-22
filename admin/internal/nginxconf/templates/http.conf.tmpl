@@ -2849,12 +2849,27 @@ map $sent_http_content_type $unmask_dl_type {
     default "-";
     "~*^(?:application/(?:zip|x-zip|x-zip-compressed|x-7z-compressed|x-rar|x-rar-compressed|vnd\.rar|x-lzh|x-lzh-compressed|x-lha|x-tar|x-gtar|gzip|x-gzip|x-bzip|x-bzip2|x-xz|x-lzma|zstd|x-zstd|x-compress|vnd\.ms-cab-compressed|octet-stream|x-msdownload|x-msi|vnd\.microsoft\.portable-executable|x-apple-diskimage|vnd\.android\.package-archive|x-iso9660-image|java-archive|x-rpm|x-redhat-package-manager|vnd\.debian\.binary-package|x-debian-package|force-download|x-force-download|download|x-download)|binary/octet-stream)(?:$|[; ])" f;
 }
-# The client's own header comes last and the pattern ends on it, so nothing a
-# client writes there can stand in for a field before it.
-map "$request_method:$status:$unmask_dl_disposition$unmask_dl_type:$http_sec_fetch_dest" $unmask_dl_kind {
+# Whether a request is a navigation: the browser names its destination a
+# document, or sends no such header at all.  Where the site's service worker
+# passes navigations on, the browser calls the destination "empty", as it
+# does a fetch's, and the mode tells the two apart: no script can ask in the
+# mode navigate.  A worker that makes the request anew sends it in the mode
+# same-origin with the Accept of a navigation, which no fetch has by itself.
+# (The daemon reads them so too, to choose between the challenge page and its
+# JSON answer.)  Whether it was the tab that moved or a frame in it, a
+# request passed on does not say, and it is taken for the tab.
+map "$http_sec_fetch_dest:$http_sec_fetch_mode:$http_accept" $unmask_dl_nav {
     default "";
-    "~^GET:20[06]:a.:(?:document)?$"  a;
-    "~^GET:20[06]:-f:(?:document)?$"  f;
+    "~^(?:document)?:"                                       1;
+    "~^empty:navigate:"                                      1;
+    "~^empty:same-origin:text/html.*application/xhtml\+xml"  1;
+}
+# What the client wrote is no more than a 1 here, and the last field: nothing
+# in its headers can stand in for what nginx says of the answer.
+map "$request_method:$status:$unmask_dl_disposition$unmask_dl_type:$unmask_dl_nav" $unmask_dl_kind {
+    default "";
+    "~^GET:20[06]:a.:1$"  a;
+    "~^GET:20[06]:-f:1$"  f;
 }
 map "_bvd=$unmask_dl_kind.$cookie__bvd; Path=/; Max-Age=20; SameSite=Lax" $unmask_dl_answer {
     default "";

@@ -30,7 +30,7 @@ import (
 //   - the answer is the page's own mark, and only for a file: a page, a PDF,
 //     a refusal or a redirect is answered as it always was;
 //   - only a navigation of the tab asks for it (Sec-Fetch-Dest: document, or
-//     no such header), by GET;
+//     no such header, or one the site's service worker passed on), by GET;
 //   - a request without the mark, or with anything else under that name, is
 //     answered with nothing added -- and what a client writes in its own
 //     header cannot stand in for what the answer was;
@@ -206,6 +206,7 @@ func TestNginxTellsThePageOfADownload(t *testing.T) {
 	// it: the file nginx keeps, and not the application's empty answer.
 	served := map[string]string{"/handed": "HELD\n", "/handed-page": "HELD\n"}
 	const tab = "Sec-Fetch-Dest: document\r\n"
+	const navAccept = "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n"
 	answer := func(kind string) string {
 		return "_bvd=" + kind + "." + mark + "; Path=/; Max-Age=20; SameSite=Lax"
 	}
@@ -224,6 +225,9 @@ func TestNginxTellsThePageOfADownload(t *testing.T) {
 		{"an executable", "GET", "/exe", "_bvd=" + mark, tab, "200", answer("f"), 0},
 		{"the mark among other cookies", "GET", "/att", "a=1; _bvd=" + mark + "; z=2", tab, "200", answer("a"), 0},
 		{"a zip with a cookie of the site's", "GET", "/cookie", "_bvd=" + mark, tab, "200", answer("f"), 1},
+		// The same, where the site's service worker answers the tab.
+		{"an attachment, passed on by a service worker", "GET", "/att", "_bvd=" + mark, "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: navigate\r\n" + navAccept, "200", answer("a"), 0},
+		{"a zip, made anew by a service worker", "GET", "/zip", "_bvd=" + mark, "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: same-origin\r\n" + navAccept, "200", answer("f"), 0},
 
 		// What a browser shows, or may: nothing is added.
 		{"a page", "GET", "/page", "_bvd=" + mark, tab, "200", "", 0},
@@ -237,10 +241,13 @@ func TestNginxTellsThePageOfADownload(t *testing.T) {
 		// Not a navigation of the tab, or not a GET.
 		{"an image request", "GET", "/att", "_bvd=" + mark, "Sec-Fetch-Dest: image\r\n", "200", "", 0},
 		{"a fetch", "GET", "/zip", "_bvd=" + mark, "Sec-Fetch-Dest: empty\r\n", "200", "", 0},
+		{"a fetch that names its mode", "GET", "/zip", "_bvd=" + mark, "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: cors\r\nAccept: */*\r\n", "200", "", 0},
+		{"a fetch held to its own origin", "GET", "/zip", "_bvd=" + mark, "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: same-origin\r\nAccept: */*\r\n", "200", "", 0},
 		{"a frame", "GET", "/zip", "_bvd=" + mark, "Sec-Fetch-Dest: iframe\r\n", "200", "", 0},
 		{"a HEAD", "HEAD", "/att", "_bvd=" + mark, tab, "200", "", 0},
 		// A header of the client's that spells out the fields before it.
-		{"a Sec-Fetch-Dest written to pass for an attachment", "GET", "/page", "_bvd=" + mark, "Sec-Fetch-Dest: :GET:200:a-:document\r\n", "200", "", 0},
+		{"a Sec-Fetch-Dest written to pass for an attachment", "GET", "/page", "_bvd=" + mark, "Sec-Fetch-Dest: :GET:200:a-:1\r\n", "200", "", 0},
+		{"a Sec-Fetch-Mode written so", "GET", "/page", "_bvd=" + mark, "Sec-Fetch-Dest: empty\r\nSec-Fetch-Mode: navigate:GET:200:a-:1\r\n", "200", "", 0},
 		// No mark, or something else under its name.
 		{"no mark", "GET", "/att", "", tab, "200", "", 0},
 		{"a mark of nine characters", "GET", "/att", "_bvd=" + mark + "k", tab, "200", "", 0},
