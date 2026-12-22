@@ -832,6 +832,12 @@ func cmdServe(args []string) error {
 		// ban there either.  The relay list, read live (its switch in
 		// settings > IP geo turns this off with it).
 		banMgr.SetSharedExit(h.BanSharedExit)
+		// A trusted load balancer's own address is no visitor's: where nginx
+		// does not take its word for the visitor, everyone comes from it.
+		banMgr.SetTrustedProxy(func(ip string) bool {
+			trusted, _ := nginxconf.IsTrustedLBIP(ip, h.SnapshotSettings().Nginx)
+			return trusted
+		})
 		// Native-mode honeypot auto-ban: record which trap URL was hit (= hpuri
 		// from the access-log line) as the reason, AND resolve the matched rule's
 		// per-preset / per-URL action so it is pinned onto the ban's action

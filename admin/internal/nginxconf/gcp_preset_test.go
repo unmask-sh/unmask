@@ -187,3 +187,34 @@ func TestGCPRenderReadsPastTheLBAddressesOnly(t *testing.T) {
 		t.Errorf("gateway-proxies.inc names customers' machines:\n%s", prx)
 	}
 }
+
+// The operator's own rows say whose an address is as nginx reads them, an
+// address without a length among them.  A row for every address there is, for
+// a load balancer whose own is not fixed, says it of nobody: the visitors are
+// in it, and no automatic ban would be placed on any of them.
+func TestTrustedLBRowsOfTheOperators(t *testing.T) {
+	for _, c := range []struct {
+		row, ip string
+		want    bool
+	}{
+		{"203.0.113.0/24", "203.0.113.200", true},
+		{"203.0.113.200/32", "203.0.113.200", true},
+		{"203.0.113.200", "203.0.113.200", true},
+		{"203.0.113.200", "203.0.113.201", false},
+		{"2001:db8::5", "2001:db8:0::5", true},
+		{"2001:db8::5", "2001:db8::6", false},
+		{"10.0.0.0/8", "10.1.2.3", true},
+		{"0.0.0.0/0", "198.51.100.7", false},
+		{"128.0.0.0/1", "198.51.100.7", false},
+		{"::/0", "2001:db8::5", false},
+		{"::/0", "198.51.100.7", false},
+		{"2000::/3", "2001:db8::5", false},
+		{"2001:db8::/32", "2001:db8::5", true},
+		{"fc00::/7", "fd00::1", true},
+	} {
+		n := settings.Nginx{TrustedLBExtra: []settings.TrustedLBExtra{{ID: "lb", CIDRs: []string{c.row}}}}
+		if got, _ := IsTrustedLBIP(c.ip, n); got != c.want {
+			t.Errorf("row %s, address %s: a load balancer's = %v, want %v", c.row, c.ip, got, c.want)
+		}
+	}
+}

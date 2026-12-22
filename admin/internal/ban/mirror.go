@@ -645,6 +645,10 @@ func (m *Manager) escalate64(ctx context.Context, ip, source, action string, now
 		m.skip64Log(key)
 		return
 	}
+	if m.onProxySide(key, "") {
+		m.refuseProxySide(key, "the /64-wide ban")
+		return
+	}
 	reason := fmt.Sprintf("escalated: %d addresses in the same /64 were banned within a day", len(addrs))
 	b := autoBan{ip: key, scope: ScopeIPOnly, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
 	if !m.settleAuto(&b, now) {

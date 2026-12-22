@@ -182,9 +182,9 @@ type RuleState struct {
 
 // Banner is the ban list as the engine uses it (ban.Manager).
 type Banner interface {
-	// AutoBanRefused says why an automatic ban on ip would not be placed, ""
-	// when it would.
-	AutoBanRefused(ip string) string
+	// AutoBanRefused says why an automatic ban on ip -- on it and ja4
+	// together, where ja4 is not "" -- would not be placed, "" when it would.
+	AutoBanRefused(ip, ja4 string) string
 	// IsBanned: a ban is in force on a request from (ip, ja4), whatever
 	// placed it.  IsAddressBanned: one is in force on the address as a
 	// whole, whatever fingerprint it shows.
@@ -480,7 +480,7 @@ func (e *Engine) refused(c Client) string {
 	if e.bans == nil {
 		return ""
 	}
-	if why := e.bans.AutoBanRefused(c.IP); why != "" {
+	if why := e.bans.AutoBanRefused(c.IP, c.JA4); why != "" {
 		return why
 	}
 	if Standing(e.bans, c) {

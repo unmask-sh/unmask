@@ -107,9 +107,15 @@ var headerAcronyms = map[string]string{
 // trusted LB list.  Evaluates the merge of the presets (= vendors enabled
 // via TrustedLBPresets) and extras.
 //
-// Use case: doctor's real_ip check (checkRealIP) -- an hour of recorded
+// Use cases: doctor's real_ip check (checkRealIP) -- an hour of recorded
 // client addresses all inside the LB's own ranges means nginx never restored
-// the visitor's address.
+// the visitor's address -- and the automatic bans, which none of these
+// addresses gets (ban.Manager.SetTrustedProxy).
+//
+// A row that takes in every address, or nearly (0.0.0.0/0, for a load
+// balancer whose address is not fixed), names no load balancer's: the
+// visitors are in it as well, and it is passed over here.  fc00::/7, a whole
+// private range like 10.0.0.0/8, is the widest that counts.
 //
 // The returned vendor is "gcp" / "cloudflare" / the extras' id etc.
 // Returns "" when not trusted.
@@ -125,6 +131,13 @@ func IsTrustedLBIP(ip string, n settings.Nginx) (trusted bool, vendor string) {
 		for _, cidr := range p.CIDRs {
 			_, ipnet, err := net.ParseCIDR(cidr)
 			if err != nil {
+				// An address of its own, as the page takes it.
+				if a := net.ParseIP(cidr); a != nil && a.Equal(parsed) {
+					return true, p.ID
+				}
+				continue
+			}
+			if ones, _ := ipnet.Mask.Size(); ones < 7 {
 				continue
 			}
 			if ipnet.Contains(parsed) {

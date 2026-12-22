@@ -221,7 +221,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
           <td class="paths">{{ range .Samples }}<code class="cellpop" data-full-value="{{ . }}">{{ . }}</code>{{ end }}</td>
           <td>
             {{ if eq .Outcome "banned" }}<span class="ab-outcome banned">{{ tf $.Lang "autoban.outcome.banned" .BanMin }}</span>
-            {{ else if eq .Outcome "refused" }}<span class="ab-outcome refused">{{ if eq .RefusedKind $.RefusedBypass }}{{ t $.Lang "autoban.refused.bypass" }}{{ else if eq .RefusedKind $.RefusedEgress }}{{ t $.Lang "autoban.refused.egress" }}{{ else if eq .RefusedKind $.RefusedRelay }}{{ t $.Lang "autoban.refused.relay" }}{{ else if eq .RefusedKind $.RefusedStanding }}{{ t $.Lang "autoban.refused.banned" }}{{ else }}{{ .Refused }}{{ end }}{{ if .RefusedName }} ({{ .RefusedName }}){{ end }}</span>
+            {{ else if eq .Outcome "refused" }}<span class="ab-outcome refused">{{ if eq .RefusedKind $.RefusedBypass }}{{ t $.Lang "autoban.refused.bypass" }}{{ else if eq .RefusedKind $.RefusedEgress }}{{ t $.Lang "autoban.refused.egress" }}{{ else if eq .RefusedKind $.RefusedRelay }}{{ t $.Lang "autoban.refused.relay" }}{{ else if eq .RefusedKind $.RefusedProxy }}{{ t $.Lang "autoban.refused.proxy" }}{{ else if eq .RefusedKind $.RefusedStanding }}{{ t $.Lang "autoban.refused.banned" }}{{ else }}{{ .Refused }}{{ end }}{{ if .RefusedName }} ({{ .RefusedName }}){{ end }}</span>
             {{ else }}<span class="ab-outcome observed">{{ t $.Lang "autoban.outcome.observed" }}</span>{{ end }}
             {{ if .BannedNow }}<br><span class="origin">{{ t $.Lang "autoban.banned_now" }}</span>{{ end }}
           </td>

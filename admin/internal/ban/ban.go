@@ -155,6 +155,15 @@ type Manager struct {
 	// already stays in force until it expires, and an operator's own ban is
 	// placed as ever.  Injected by the admin; nil = no address is one.
 	sharedExitFn func(ip string) (string, bool)
+	// trustedProxyFn reports whether an address is one of a load balancer's
+	// the operator trusts: no automatic ban goes there (proxy_side.go).
+	trustedProxyFn func(ip string) bool
+	// proxySideIP, proxySideAt: the address an automatic ban was last
+	// withheld from for being a proxy's, and when (ProxySideRefusal).
+	// proxySideLoggedAt: that log line's once-a-minute clock.  Under mu.
+	proxySideIP       string
+	proxySideAt       time.Time
+	proxySideLoggedAt time.Time
 	// egressSkipped: the active rows the last flush left out of the file
 	// for sitting on a CDN egress (EgressSkipped, for the pages).
 	egressSkipped int
@@ -409,14 +418,18 @@ const (
 	// RefusedRelay: a relay's exit, shared by everyone the relay sends out
 	// through it.  Followed by ":" and the relay's name.
 	RefusedRelay = "relay"
+	// RefusedProxy: a proxy's or a load balancer's own address, which every
+	// visitor behind it comes from (proxy_side.go).
+	RefusedProxy = "proxy"
 )
 
-// AutoBanRefused says why an automatic ban on ip would not be placed -- one
-// of the Refused* words, the last two with ":" and a name behind them -- or
-// "" when it would.  The same three questions AddAuto asks, for a caller
-// that wants the answer without the ban: a rule that only observes lists
-// what it would have banned, and an address no ban goes on is not that.
-func (m *Manager) AutoBanRefused(ip string) string {
+// AutoBanRefused says why an automatic ban on ip -- on it and ja4 together,
+// where ja4 is not "" -- would not be placed: one of the Refused* words,
+// RefusedEgress and RefusedRelay with ":" and a name behind them, or "" when
+// it would.  The same questions AddAuto asks, for a caller that wants the
+// answer without the ban: a rule that only observes lists what it would have
+// banned, and an address no ban goes on is not that.
+func (m *Manager) AutoBanRefused(ip, ja4 string) string {
 	if m == nil {
 		return ""
 	}
@@ -432,6 +445,9 @@ func (m *Manager) AutoBanRefused(ip string) string {
 	}
 	if relay, ok := m.isSharedExit(ip); ok {
 		return RefusedRelay + ":" + relay
+	}
+	if m.onProxySide(ip, strings.TrimSpace(ja4)) {
+		return RefusedProxy
 	}
 	return ""
 }
@@ -612,6 +628,10 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 			m.sharedExitLog(ip, relay, "the "+source+" ban")
 			return
 		}
+		if m.onProxySide(ip, ja4) {
+			m.refuseProxySide(ip, "the "+source+" ban")
+			return
+		}
 	}
 	now := time.Now().Unix()
 	// The client is banned this way already, and recently: nothing to
@@ -744,7 +764,17 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		m.sharedExitLog(ip, relay, "the "+source+" ban")
 		return
 	}
-	if net {
+	limitedTo := ja4
+	if scope == ScopeIPOnly {
+		limitedTo = ""
+	}
+	if m.onProxySide(ip, limitedTo) {
+		m.refuseProxySide(ip, "the "+source+" ban")
+		return
+	}
+	// A private address keeps its fingerprint: the /64 of an intranet, or of
+	// a proxy, is everyone's there.
+	if net && !m.onProxySide(ip, "") {
 		if a, err := netip.ParseAddr(ip); err == nil && a.Is6() && !a.Is4In6() && a.Zone() == "" {
 			if key := netip.PrefixFrom(a, 64).Masked().String(); m.isWhitelisted(key) {
 				m.skip64Log(key)
@@ -2013,6 +2043,12 @@ func (m *Manager) escalateIP(ctx context.Context, ip, source, action string, now
 	// A relay's exit likewise: the fingerprints on it are its visitors'.
 	if relay, ok := m.isSharedExit(ip); ok {
 		m.sharedExitLog(ip, relay, "the address-wide ban")
+		return
+	}
+	// A private address with several fingerprints on it is more likely a
+	// proxy's than one client's.
+	if m.onProxySide(ip, "") {
+		m.refuseProxySide(ip, "the address-wide ban")
 		return
 	}
 	// Counted from the mirror: the automatic (address, JA4) bans on the

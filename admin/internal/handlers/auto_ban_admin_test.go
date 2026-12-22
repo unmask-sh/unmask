@@ -20,7 +20,7 @@ import (
 // ban standing on another.
 type noBans struct{ placed int }
 
-func (b *noBans) AutoBanRefused(ip string) string {
+func (b *noBans) AutoBanRefused(ip, _ string) string {
 	if ip == "203.0.113.99" {
 		return "relay:Example Relay"
 	}

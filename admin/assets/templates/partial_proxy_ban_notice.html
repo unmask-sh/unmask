@@ -1,0 +1,43 @@
+{{- /*
+  proxy_ban_notice: an automatic ban was due on a proxy's or a load
+  balancer's own address and was not placed (handlers/proxy_ban_notice.go):
+  nginx does not see the visitors' addresses, so everyone behind that proxy
+  counts as one.
+
+  Part of header_tools after the bypass list notice, so it is on every
+  signed-in page, and moved under the page's <header>, below every other
+  notice there, by its script.  .ProxyBanNotice is nil -- nothing is
+  rendered -- when no ban was withheld that way in the last day.
+
+  One line: the address and when; what to do sits behind the pages' shared
+  help tip, like the other notices'.
+*/ -}}
+{{ define "proxy_ban_notice" }}{{ with .ProxyBanNotice }}
+<style>
+.pbnote{display:flex;align-items:center;gap:.5rem;padding:.35rem 1.5rem;font-size:.85rem;line-height:1.45;border-bottom:1px solid #fcd34d;background:#fffbeb;color:#78350f}
+.pbnote[hidden]{display:none}
+.pbnote-msg{min-width:0;overflow-wrap:anywhere}
+.pbnote .info-tip{margin-left:0;background:#c9a35a}
+.pbnote .info-tip:hover,.pbnote .info-tip:focus{background:#78350f}
+.pbnote .info-tip.pinned{background:#3b82f6}
+</style>
+<div id="pbnote" class="pbnote" role="alert" hidden>
+  <span class="pbnote-msg">{{ tf $.Lang "proxy_ban_notice.msg" .IP .AtHTML }}</span>
+  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang "proxy_ban_notice.title" }}">?<span class="info-popup">{{ safeHTML (tf $.Lang "proxy_ban_notice.help" (t $.Lang "settings.network.lb_realip_label")) }}</span></span>
+</div>
+<script{{ nonceAttr $ }}>
+(function(){
+  var el = document.getElementById('pbnote');
+  if (!el) return;
+  // Under the header, below every notice already there (each of them puts
+  // itself there), as the last to come.
+  var hdr = document.querySelector('header.unmask-header') || document.querySelector('header');
+  if (hdr && hdr.parentNode) {
+    var at = hdr;
+    while (at.nextElementSibling && /^(schup|rlnote|bfnote|fanote|bwnote)$/.test(at.nextElementSibling.id)) at = at.nextElementSibling;
+    hdr.parentNode.insertBefore(el, at.nextSibling);
+  }
+  el.hidden = false;
+})();
+</script>
+{{ end }}{{ end }}

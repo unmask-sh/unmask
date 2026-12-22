@@ -1172,6 +1172,12 @@ func (h *Handler) addMeToData(r *http.Request, data map[string]any) {
 		if _, ok := data["BypassWriteNotice"]; !ok {
 			data["BypassWriteNotice"] = h.bypassWriteNotice()
 		}
+		// The proxy's-address notice (partial_proxy_ban_notice.html, last):
+		// nil unless an automatic ban was withheld in the last day because
+		// every visitor would have been behind it.
+		if _, ok := data["ProxyBanNotice"]; !ok {
+			data["ProxyBanNotice"] = h.proxyBanNotice()
+		}
 		// The bell (partial_notice_bell.html): how many notices the account
 		// has not opened the list to.  One indexed count; a database that
 		// cannot answer in time shows no badge rather than holding the page.

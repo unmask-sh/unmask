@@ -27,7 +27,7 @@ type placedBan struct {
 	expiresSec                             int64
 }
 
-func (f *fakeBans) AutoBanRefused(ip string) string { return f.refused[ip] }
+func (f *fakeBans) AutoBanRefused(ip, _ string) string { return f.refused[ip] }
 
 // IsBanned and IsAddressBanned answer as ban.Manager does: a ban on the
 // address holds on every fingerprint from it, and one on a fingerprint there

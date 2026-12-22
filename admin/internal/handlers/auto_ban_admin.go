@@ -184,6 +184,7 @@ func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
 		"RefusedBypass":   ban.RefusedBypass,
 		"RefusedEgress":   ban.RefusedEgress,
 		"RefusedRelay":    ban.RefusedRelay,
+		"RefusedProxy":    ban.RefusedProxy,
 		"RefusedStanding": autoban.RefusedStanding,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

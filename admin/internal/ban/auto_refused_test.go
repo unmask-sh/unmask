@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// AutoBanRefused answers the three questions an automatic ban asks before it
-// is placed, without placing one: the bypass list, a CDN's shared address, a
-// relay's shared exit.
+// AutoBanRefused answers the questions an automatic ban asks before it is
+// placed, without placing one: the bypass list, a CDN's shared address, a
+// relay's shared exit, a proxy's own address.
 func TestAutoBanRefusedNamesWhyNoBanGoesOnAnAddress(t *testing.T) {
 	m := New(nil, "", 0)
 	m.SetWhitelist(func(ip string) bool { return ip == "198.51.100.1" })
@@ -23,19 +23,26 @@ func TestAutoBanRefusedNamesWhyNoBanGoesOnAnAddress(t *testing.T) {
 		}
 		return "", false
 	})
-	for ip, want := range map[string]string{
-		"198.51.100.1": RefusedBypass,
-		"198.51.100.2": RefusedEgress + ":ExampleCDN",
-		"198.51.100.3": RefusedRelay + ":Example Relay",
-		"198.51.100.4": "",
-		"":             "",
+	m.SetTrustedProxy(func(ip string) bool { return ip == "198.51.100.5" })
+	const ja4 = "t13d1516h2_8daaf6152771_aaaaaaaaaaaa"
+	for _, c := range []struct{ ip, ja4, want string }{
+		{"198.51.100.1", "", RefusedBypass},
+		{"198.51.100.2", "", RefusedEgress + ":ExampleCDN"},
+		{"198.51.100.3", "", RefusedRelay + ":Example Relay"},
+		{"198.51.100.4", "", ""},
+		{"198.51.100.5", ja4, RefusedProxy},
+		{"127.0.0.1", ja4, RefusedProxy},
+		{"::1", ja4, RefusedProxy},
+		{"10.1.2.3", "", RefusedProxy},
+		{"10.1.2.3", ja4, ""},
+		{"", "", ""},
 	} {
-		if got := m.AutoBanRefused(ip); got != want {
-			t.Errorf("AutoBanRefused(%q) = %q, want %q", ip, got, want)
+		if got := m.AutoBanRefused(c.ip, c.ja4); got != c.want {
+			t.Errorf("AutoBanRefused(%q, %q) = %q, want %q", c.ip, c.ja4, got, c.want)
 		}
 	}
 	var none *Manager
-	if got := none.AutoBanRefused("198.51.100.1"); got != "" {
+	if got := none.AutoBanRefused("198.51.100.1", ""); got != "" {
 		t.Errorf("no ban list refuses %q", got)
 	}
 }
