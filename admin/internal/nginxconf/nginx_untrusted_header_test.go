@@ -153,6 +153,52 @@ func TestNginxReadsPastTheLoadBalancersOwnAddress(t *testing.T) {
 	}
 }
 
+// TestNginxTakesNoWorkersWordForTheVisitor: what address nginx takes for the
+// visitor's behind Cloudflare.  Anyone's Worker sends requests to other
+// people's sites with an X-Forwarded-For of its own; Cloudflare appends the
+// address it gives all of them, which is in its published ranges.  Until
+// 0.1.64 nginx read past that as past a proxy's and took the Worker's word:
+// one request for a trap URL banned whatever address it named.
+//
+// 127.0.0.1 stands in for one of Cloudflare's proxies.
+func TestNginxTakesNoWorkersWordForTheVisitor(t *testing.T) {
+	bin, mod := os.Getenv("UNMASK_TEST_NGINX"), os.Getenv("UNMASK_TEST_NGINX_MODULE")
+	if bin == "" || mod == "" {
+		t.Skip("UNMASK_TEST_NGINX / UNMASK_TEST_NGINX_MODULE are not set")
+	}
+	const worker = "2a06:98c0:3600::103"
+	check := func(ask nginxAsker, what string, headers map[string]string, want string) {
+		t.Helper()
+		if got := ask(false, headers); got != want+"|127.0.0.1" {
+			t.Errorf("%s: %v gives %q, want the visitor %q (and the peer 127.0.0.1)", what, headers, got, want)
+		}
+	}
+	xff := func(v string) map[string]string { return map[string]string{"X-Forwarded-For": v} }
+
+	// Cloudflare beside a load balancer of the operator's: X-Forwarded-For,
+	// and the reading stops at the Workers' address.
+	mixed := startNginx(t, bin, mod,
+		"nginx:\n  trusted_lb_presets: [cloudflare]\n  trusted_lb_realip: true\n  trusted_lb_extra:\n    - id: local\n      cidrs: [\"127.0.0.1\"]\n      header: \"$http_x_client_ja4\"\n",
+		"$remote_addr|$realip_remote_addr")
+	check(mixed, "a visitor through Cloudflare", xff("198.51.100.7, 172.64.1.1"), "198.51.100.7")
+	check(mixed, "a visitor through Cloudflare over IPv6", xff("2001:db8::7, 2a06:98c0:3601::1"), "2001:db8::7")
+	check(mixed, "a Worker that writes an address of its own", xff("203.0.113.5, "+worker), worker)
+	check(mixed, "...with Cloudflare's proxy behind it", xff("203.0.113.5, "+worker+", 172.64.1.1"), worker)
+
+	// Cloudflare alone: the header no Worker can write, and no other.
+	for i := range LBIPRanges {
+		if LBIPRanges[i].ID == "cloudflare" {
+			published := LBIPRanges[i].CIDRs
+			LBIPRanges[i].CIDRs = append([]string{"127.0.0.1/32"}, published...)
+			t.Cleanup(func() { LBIPRanges[i].CIDRs = published })
+		}
+	}
+	alone := startNginx(t, bin, mod, "nginx:\n  trusted_lb_presets: [cloudflare]\n  trusted_lb_realip: true\n", "$remote_addr|$realip_remote_addr")
+	check(alone, "a visitor", map[string]string{"CF-Connecting-IP": "198.51.100.7", "X-Forwarded-For": "198.51.100.7"}, "198.51.100.7")
+	check(alone, "a Worker that writes an address of its own", map[string]string{"CF-Connecting-IP": worker, "X-Forwarded-For": "203.0.113.5, " + worker}, worker)
+	check(alone, "no CF-Connecting-IP: the peer, whatever X-Forwarded-For says", xff("203.0.113.5"), "127.0.0.1")
+}
+
 // The same rule as the rendered text says it, for the runs with no nginx at
 // hand: the untrusted header's row of the map names the connection's own
 // fingerprint (or the sentinel, where it has none), never the sentinel alone.

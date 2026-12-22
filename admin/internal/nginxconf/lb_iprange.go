@@ -20,6 +20,7 @@ package nginxconf
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"strings"
 
@@ -154,6 +155,82 @@ func EffectiveLBs(n settings.Nginx) []LBIPRange {
 	return effectiveLBs(n.TrustedLBPresets, n.TrustedLBExtra)
 }
 
+// xForwardedFor is the header every proxy appends the address it was
+// connected from to.
+const xForwardedFor = "X-Forwarded-For"
+
+// cloudflareWorkers is where the address is from that Cloudflare gives the
+// requests a Worker makes, 2a06:98c0:3600::103.  Anyone's Worker can send a
+// request to a site behind Cloudflare with an X-Forwarded-For of its own
+// making; Cloudflare keeps that and appends this address, which is inside the
+// ranges it publishes as its own.  Read past as a proxy's, it left the
+// Worker's word standing as the visitor's address: a trap URL asked for in
+// anyone's name got them banned.  The address is every Worker's, as an
+// address, and the reading stops at it.
+// https://developers.cloudflare.com/fundamentals/reference/http-headers/
+const cloudflareWorkers = "2a06:98c0:3600::/48"
+
+// realIPTrust is how nginx is to find the visitor's address behind the
+// trusted set: the ranges set_real_ip_from names, in the set's order, and the
+// header.  The host's http.inc and the gateway's include both render it.
+//
+// X-Forwarded-For is read from the right, past every trusted address.  A
+// vendor's own header names the visitor outright, but nginx reads one header
+// for all its proxies, and another load balancer passes on a header by that
+// name as the client wrote it: it is read while no other vendor and no range
+// of the operator's is in the set.  Beside another, Cloudflare's ranges are
+// read past less its Workers' -- in a row of the operator's own as well,
+// unless the row names that range itself.
+func realIPTrust(lbs []LBIPRange) (from []string, header string) {
+	for i, lb := range lbs {
+		if i == 0 {
+			header = lb.VisitorHeader
+		}
+		if lb.VisitorHeader != header {
+			header = ""
+		}
+	}
+	if header == "" {
+		header = xForwardedFor
+	}
+	for _, lb := range lbs {
+		for _, c := range lb.CIDRs {
+			if header == xForwardedFor {
+				from = append(from, carveOut(c, cloudflareWorkers)...)
+			} else {
+				from = append(from, c)
+			}
+		}
+		from = append(from, lb.XFFHops...)
+	}
+	return from, header
+}
+
+// carveOut is cidr without the range hole: the prefixes that cover the rest,
+// or cidr itself when hole is no part of it (or is all of it).
+func carveOut(cidr, hole string) []string {
+	p, errP := netip.ParsePrefix(cidr)
+	h, errH := netip.ParsePrefix(hole)
+	if errP != nil || errH != nil || p.Bits() >= h.Bits() || !p.Contains(h.Addr()) {
+		return []string{cidr}
+	}
+	var rest []string
+	for p.Bits() < h.Bits() {
+		// The two halves of p: the one the hole is in is halved again.
+		b := p.Masked().Addr().AsSlice()
+		in := netip.PrefixFrom(p.Masked().Addr(), p.Bits()+1)
+		b[p.Bits()/8] |= 0x80 >> (p.Bits() % 8)
+		upper, _ := netip.AddrFromSlice(b)
+		out := netip.PrefixFrom(upper, p.Bits()+1)
+		if out.Contains(h.Addr()) {
+			in, out = out, in
+		}
+		rest = append(rest, out.String())
+		p = in
+	}
+	return rest
+}
+
 // effectiveLBs: return the merged list of user-enabled presets + custom
 // extras.  Both empty -> empty (= trust no LB.  secure default).  Extras
 // win on ID collisions.
@@ -254,6 +331,11 @@ type LBIPRange struct {
 	// ranges nothing connects from, as far as that can be said; the exact
 	// form is the operator's own entry with the load balancer's address.
 	XFFHops []string
+	// VisitorHeader: the header this vendor names the visitor in, one address
+	// that is the vendor's own word whatever the request carried.  Empty: the
+	// vendor has none, or none worth more than X-Forwarded-For.  nginx reads
+	// it while every trusted proxy is this vendor's (realIPTrust).
+	VisitorHeader string
 	// AddedIn: release this vendor joined the catalog (v-form).  Drives the
 	// settings UI "since vX.Y.Z" label + NEW badge, like every other preset.
 	// Empty is defaulted to "v0.1.0" in data.go's init().  UpdatedIn: the last
@@ -368,6 +450,10 @@ var LBIPRanges = []LBIPRange{
 		Label:  "Cloudflare (CDN / WAF)",
 		Source: "https://www.cloudflare.com/ips/",
 		Header: "$http_cf_ja4", // read Cloudflare's native cf-ja4 header directly
+		// Cloudflare's alone to write, and what it asks origins to read;
+		// X-Forwarded-For is not (cloudflareWorkers).
+		VisitorHeader: "CF-Connecting-IP",
+		UpdatedIn:     "v0.1.64",
 		CIDRs: []string{
 			// IPv4
 			"173.245.48.0/20",

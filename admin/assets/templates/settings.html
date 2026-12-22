@@ -1487,6 +1487,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <label class="ck"><input type="checkbox" name="trusted_lb_realip" value="1" {{ if .LBRealIP }}checked{{ end }}> {{ t .Lang "settings.network.lb_realip_label" }}</label>
       <p class="desc" style="font-size:.78rem;color:#64748b;margin:.3rem 0 0">{{ safeHTML (t .Lang "settings.network.lb_realip_hint") }}</p>
       {{ if .LBRealIPHost }}<p class="desc" style="font-size:.78rem;color:#92400e;margin:.3rem 0 0">{{ safeHTML (t .Lang "settings.network.lb_realip_host_warn") }}</p>{{ end }}
+      <p class="desc" style="font-size:.78rem;color:#64748b;margin:.3rem 0 0">{{ safeHTML (t .Lang "settings.network.lb_realip_header_hint") }}</p>
     </div>
   </div>
 

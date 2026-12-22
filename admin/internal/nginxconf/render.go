@@ -827,12 +827,14 @@ type gatewayRender struct {
 	CertPath   string
 	KeyPath    string
 	Vhosts     []gatewayVhostRender
-	// The proxy target (gateway-location.inc) and the trusted proxy ranges
-	// (gateway-proxies.inc: settings > Network's trusted LB / CDN set, the
-	// same one trusted for the JA4 header); empty = the nginx image's own
+	// The proxy target (gateway-location.inc), and the trusted proxy ranges
+	// with the header they name the visitor in (gateway-proxies.inc:
+	// settings > Network's trusted LB / CDN set, the same one trusted for
+	// the JA4 header; realIPTrust); empty = the nginx image's own
 	// environment.
 	Upstream       string
 	TrustedProxies []string
+	RealIPHeader   string
 	// The shared ACME account, rendered when any certificate uses it.
 	ACME          bool
 	ACMEEmail     string
@@ -863,12 +865,7 @@ func gatewayRenderOf(s settings.Settings, outDir string) gatewayRender {
 		return gatewayRender{}
 	}
 	out := gatewayRender{Active: true, ACMEVerify: "on", Upstream: g.Upstream, HTTPNone: !g.ListenHTTP()}
-	for _, lb := range EffectiveLBs(s.Nginx) {
-		out.TrustedProxies = append(out.TrustedProxies, lb.CIDRs...)
-		// And the addresses the load balancer puts into X-Forwarded-For
-		// as its own: the gateway's real_ip reads past them too.
-		out.TrustedProxies = append(out.TrustedProxies, lb.XFFHops...)
-	}
+	out.TrustedProxies, out.RealIPHeader = realIPTrust(EffectiveLBs(s.Nginx))
 	if g.TLSInFront() {
 		out.TLSNone = true
 		out.TLSMode = "none"
@@ -1194,12 +1191,14 @@ type renderData struct {
 	// which no template ever read — removed so the data flow matches reality.
 
 	LBIPRanges []LBIPRange // per-vendor LB IP range presets (= expand as geo $unmask_lb_<id>)
-	// TrustedLBRealIP: emit set_real_ip_from for the set's ranges +
-	// real_ip_header X-Forwarded-For + real_ip_recursive on (settings >
-	// Network, trusted_lb_realip), unless the host nginx.conf declares a
-	// real_ip_header of its own (a second one in http{} is a fatal
-	// duplicate; see realIPEmission).
+	// TrustedLBRealIP: emit set_real_ip_from for the set's ranges and the
+	// real_ip_header they name the visitor in (settings > Network,
+	// trusted_lb_realip; realIPTrust), unless something else in nginx's
+	// http{} declares a real_ip_header (a second one is a fatal duplicate;
+	// see realIPEmission).
 	TrustedLBRealIP bool
+	RealIPFrom      []string
+	RealIPHeader    string
 
 	// RateZones: derived from settings.RateLimit.  Render limit_req_zone into http {}.
 	// [0] is the default zone (= when there's no name, use "unmask_rate").
@@ -1918,6 +1917,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		WebBotAuthEnabled:     s.Nginx.WebBotAuthActive(),
 		PrivacyPassEnabled:    s.Nginx.PrivacyPassActive(),
 	}
+	d.RealIPFrom, d.RealIPHeader = realIPTrust(d.LBIPRanges)
 	d.PowValidHosts, d.CaptchaValidHosts = passWindowHosts(s)
 
 	// search bots: operator-added extras + the upstream auto-rescue below.

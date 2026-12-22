@@ -1154,15 +1154,17 @@ type Nginx struct {
 	TrustedLBExtra []TrustedLBExtra `yaml:"trusted_lb_extra,omitempty"`
 
 	// TrustedLBRealIP: on native nginx, take the visitor's address from the
-	// X-Forwarded-For the trusted LB / CDN set appends, the way the gateway
+	// header the trusted LB / CDN set names it in, the way the gateway
 	// container does: http.inc then carries set_real_ip_from for every range
-	// of the set, real_ip_header X-Forwarded-For and real_ip_recursive on, so
-	// $remote_addr -- the bans, the rate limits, the cookies' binding, the
-	// log -- is the visitor behind CloudFront and not CloudFront.  Off by
-	// default: it changes nginx for every server block, and an operator who
-	// already sets real_ip_header in nginx.conf keeps their own (a second one
-	// in http{} is a duplicate-directive error; the render leaves ours out
-	// and says so when it finds theirs).
+	// of the set and real_ip_header -- X-Forwarded-For with
+	// real_ip_recursive on, or CF-Connecting-IP while Cloudflare is the whole
+	// set -- so $remote_addr -- the bans, the rate limits, the cookies'
+	// binding, the log -- is the visitor behind CloudFront and not
+	// CloudFront.  Off by default: it changes nginx for every server block,
+	// and an operator who already sets real_ip_header in nginx.conf keeps
+	// their own (a second one in http{} is a duplicate-directive error; the
+	// render leaves ours out and says so when it finds theirs).  Without
+	// effect on the gateway, which does this whenever the set is not empty.
 	TrustedLBRealIP bool `yaml:"trusted_lb_realip,omitempty"`
 
 	// CDNEgressExtra: origin-facing ranges of a CDN the hub list does not
