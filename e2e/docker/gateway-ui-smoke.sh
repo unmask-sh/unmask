@@ -35,12 +35,8 @@ case "$loc" in *err=*) fail "user step: $loc" ;; *) pass "user step accepted" ;;
 step=$(h2)
 loc=$($C -o /dev/null -w '%{http_code} %{redirect_url}' -X POST "$ADMIN_URL/admin/setup/install")
 case "$loc" in *err=*) fail "install step: $loc (after user step the wizard showed: $step)" ;; *) pass "install step: $loc" ;; esac
-# Setup ends in a re-exec of the daemon, a few seconds after the done page:
-# wait for it to happen (the log line), then for the new process to answer,
-# so no later request lands on the swap and gets its connection reset.
-for i in $(seq 1 45); do docker logs "$ADMIN_CONTAINER" 2>&1 | grep -q 'setup: re-exec' && break; sleep 1; done
-sleep 1
-for i in $(seq 1 30); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$ADMIN_URL/healthz")" = 200 ] && break; sleep 1; done
+# The wizard kept the database the daemon runs on, so the daemon goes on: only
+# a switch of database starts it over.
 # The sign-in form carries a token bound to a nonce cookie its GET sets
 # (csrf.go): fetch the form first, as a browser does, and post its token.
 ltok=$($C "$ADMIN_URL/admin/login" | grep -oE 'name="_csrf" value="[0-9a-f]+"' | grep -oE '[0-9a-f]{64}' | head -1)

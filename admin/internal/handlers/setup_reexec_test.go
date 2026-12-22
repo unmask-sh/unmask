@@ -98,4 +98,8 @@ func TestSetupWizardDBSwitchTriggersReexec(t *testing.T) {
 	if err := h.DB.PingContext(context.Background()); err != nil {
 		t.Fatalf("install closed the boot handle the daemon still serves from: %v", err)
 	}
+	// What waits for the setup starts in the daemon that starts over.
+	if setupOpen(h) {
+		t.Error("what waits for the setup starts on the database just left")
+	}
 }

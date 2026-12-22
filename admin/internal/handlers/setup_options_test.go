@@ -19,14 +19,15 @@ import (
 
 // optionsWizard: a bootstrap wizard taken through the token, db and user
 // steps on a fresh SQLite, with a config.yml the package install would have
-// left (the DB block; everything else at its default).  Returns the handler
+// left (the DB block; everything else at its default but for the directory
+// nginx's configuration is rendered into).  Returns the handler
 // and the token the cookie carries.
 func optionsWizard(t *testing.T) (*Handler, string) {
 	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "unmask.sqlite")
 	cfgPath := filepath.Join(dir, "config.yml")
-	if err := os.WriteFile(cfgPath, []byte("db:\n  driver: sqlite\n  sqlite_path: "+dbPath+"\nsecret:\n  bv_secret: 0123456789abcdef0123456789abcdef\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("db:\n  driver: sqlite\n  sqlite_path: "+dbPath+"\nsecret:\n  bv_secret: 0123456789abcdef0123456789abcdef\nnginx:\n  output_dir: "+filepath.Join(dir, "nginx")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	conn, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: dbPath})
@@ -178,6 +179,36 @@ func TestSetupWizardOptionsStep(t *testing.T) {
 		}
 		if s.Challenge.Default.ObserveOnly == nil || !*s.Challenge.Default.ObserveOnly {
 			t.Error("observe_only is not on")
+		}
+	}
+}
+
+// What the wizard's last step writes into config.yml about the release it was
+// finished on is what the running daemon goes by from then on.  It is not
+// started over any more where the database stays the one it has, and went on
+// with the marks of a config.yml that has none: a new container registered with
+// the shared-bans hub as v0.1.
+func TestSetupWizardVersionMarksAreInForce(t *testing.T) {
+	h, token := optionsWizard(t)
+	h.Version = "0.1.64"
+	prev := scheduleReexecFn
+	scheduleReexecFn = func() { t.Error("the daemon starts over with the same database") }
+	t.Cleanup(func() { scheduleReexecFn = prev })
+	if res := wizardPost(h.AdminSetupInstall, nil, token, "admin.example.test"); res.StatusCode != http.StatusFound {
+		t.Fatalf("install step: %d", res.StatusCode)
+	}
+	file, err := settings.Load(h.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := h.SnapshotSettings()
+	for _, c := range []struct{ key, live, file string }{
+		{"seen_version", live.Nginx.SeenVersion, file.Nginx.SeenVersion},
+		{"enforcement_reviewed_version", live.Nginx.EnforcementReviewedVersion, file.Nginx.EnforcementReviewedVersion},
+		{"upgrade_review_policy", live.Nginx.UpgradeReviewPolicy, file.Nginx.UpgradeReviewPolicy},
+	} {
+		if c.file == "" || c.live != c.file {
+			t.Errorf("%s: the daemon runs on %q, config.yml says %q", c.key, c.live, c.file)
 		}
 	}
 }

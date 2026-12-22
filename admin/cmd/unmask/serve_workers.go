@@ -52,6 +52,18 @@ func (g *workerGroup) Go(name string, fn func(ctx context.Context)) {
 	}()
 }
 
+// GoAfterSetup starts fn as a worker once this install is set up: at once
+// where it is, else when the wizard's last step says so
+// (handlers/setup_gate.go).  For what the daemon does towards the outside by
+// itself; until then the box makes none of those connections.
+func (g *workerGroup) GoAfterSetup(name string, h *handlers.Handler, fn func(ctx context.Context)) {
+	g.Go(name, func(ctx context.Context) {
+		if h.WaitSetupComplete(ctx) {
+			fn(ctx)
+		}
+	})
+}
+
 // Cancel ends the group's context: every worker stops at its next step.
 func (g *workerGroup) Cancel() { g.cancel() }
 
@@ -101,7 +113,7 @@ func tick(ctx context.Context, t *time.Ticker) bool {
 // only downloads something newer self-corrects and costs one conditional
 // request.
 //
-// Same gating as AutoFetch (managed paths, setup complete) at the caller:
+// Same gating as AutoFetch (managed paths, setup complete: GoAfterSetup):
 // the operator's own mmdb_path is never touched, and an install with no
 // mmdb is AutoFetch's business, not this loop's.
 func runIPGeoAutoUpdate(ctx context.Context, h *handlers.Handler, gip *ipgeo.Reader, renderNow func(nginxconf.RenderCause) error, renderOutDir func() string) {

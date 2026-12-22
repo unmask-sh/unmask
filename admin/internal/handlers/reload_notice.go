@@ -98,7 +98,7 @@ func (h *Handler) reloadNotice(lang i18n.Lang) *ReloadNotice {
 		return n
 	}
 	switch rec.Cause.Kind {
-	case nginxconf.RenderBySettings, nginxconf.RenderByRestore, nginxconf.RenderByReview:
+	case nginxconf.RenderBySettings, nginxconf.RenderByRestore, nginxconf.RenderByReview, nginxconf.RenderBySetup:
 		n.MsgKey = "reload_notice.msg_saved"
 	case nginxconf.RenderByIPRange, nginxconf.RenderByGeoIP:
 		n.MsgKey = "reload_notice.msg_auto"
@@ -142,6 +142,8 @@ func (h *Handler) renderCauseText(lang i18n.Lang, c nginxconf.RenderCause) strin
 		return i18n.T(lang, "reload_notice.cause.restore")
 	case nginxconf.RenderByReview:
 		return i18n.T(lang, "reload_notice.cause.review")
+	case nginxconf.RenderBySetup:
+		return i18n.T(lang, "reload_notice.cause.setup")
 	case nginxconf.RenderByIPRange:
 		what := ""
 		if c.Detail == "relay" {

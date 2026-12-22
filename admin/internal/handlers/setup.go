@@ -169,7 +169,7 @@ func (h *Handler) SetupNeeded(r *http.Request) (needed bool, step string) {
 			err := h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user`).Scan(&n)
 			cancel()
 			if err == nil && n > 0 {
-				h.adminSeen.Store(true)
+				h.MarkSetupComplete()
 				removeSetupToken()
 				return false, ""
 			}
@@ -211,7 +211,7 @@ func (h *Handler) SetupNeeded(r *http.Request) (needed bool, step string) {
 	if n == 0 {
 		return true, "user"
 	}
-	h.adminSeen.Store(true)
+	h.MarkSetupComplete()
 	return false, ""
 }
 
@@ -233,7 +233,7 @@ func (h *Handler) setupHasAdmin() (bool, error) {
 		return h.adminSeen.Load(), err
 	}
 	if n > 0 {
-		h.adminSeen.Store(true)
+		h.MarkSetupComplete()
 	}
 	return n > 0, nil
 }
@@ -1263,7 +1263,12 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 	// page, served meanwhile, needs no database.
 	switched := conn != h.DB
 	h.updateSettingsInMemory(func(live *settings.Settings) {
-		live.DB = s.DB
+		live.DB = cur.DB
+		// The release the wizard was finished on: what the shared-bans hub is
+		// told, what counts as new, what waits for review.
+		live.Nginx.SeenVersion = cur.Nginx.SeenVersion
+		live.Nginx.EnforcementReviewedVersion = cur.Nginx.EnforcementReviewedVersion
+		live.Nginx.UpgradeReviewPolicy = cur.Nginx.UpgradeReviewPolicy
 		// Setup wizard only touches the global Default record (= per-site
 		// overrides are introduced later via the settings tab).
 		live.Challenge.Default.ObserveOnly = cur.Challenge.Default.ObserveOnly
@@ -1294,6 +1299,15 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 		// schema, the admin) is committed, and the re-exec opens its own.
 		_ = conn.Close()
 	}
+	// nginx's configuration from what was saved, as a save of any setting
+	// writes it.  Monitor mode is in what nginx enforces from, and chosen here
+	// it was in config.yml alone: the next reload enforced, while the admin
+	// said "monitor mode".  After a switch of database too: the daemon starts
+	// over and renders, unless starting over fails.
+	changed, renderErr := renderAfterSetupFn(h.ConfigPath, h.Version)
+	if renderErr != nil {
+		log.Printf("setup: the settings are saved, but nginx's configuration could not be rendered from them: %v", renderErr)
+	}
 	// 5. seal the wizard.  removeSetupToken is a no-op when reconfiguring (the
 	// bootstrap token is already gone); drop the in-flight state by the same
 	// mode-aware key it was stored under (stateKey was captured before).
@@ -1304,11 +1318,28 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 	// a restart re-binds them.  Flag it so the done page makes the restart
 	// mandatory instead of optional.  An unchanged DB kept the live handle
 	// and needs no restart.
-	done := base + "/admin/setup/done"
+	var flags []string
 	if switched {
-		done += "?restart=1"
+		flags = append(flags, "restart=1")
+	}
+	// And what is left to do for nginx: a reload where its configuration
+	// changed, or a render by hand where it could not be written.
+	switch {
+	case renderErr != nil:
+		flags = append(flags, "render=failed")
+	case changed:
+		flags = append(flags, "reload=1")
+	}
+	done := base + "/admin/setup/done"
+	if len(flags) > 0 {
+		done += "?" + strings.Join(flags, "&")
 	}
 	http.Redirect(w, r, done, http.StatusFound)
+	if !switched {
+		// What waited for the setup starts now, on the options just taken
+		// over; after a switch, with the daemon that starts over.
+		h.MarkSetupComplete()
+	}
 	if switched {
 		// A DB switch would leave the daemon on the old database (the funnel
 		// and the serve recording silently on the wrong one) until a restart.
@@ -1316,6 +1347,21 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 		// needed.
 		scheduleReexecFn()
 	}
+}
+
+// renderAfterSetupFn renders nginx's configuration from the config.yml the
+// wizard has just written -- read back, so with the keys that are not in it --
+// and says whether anything nginx has to load changed.  A variable because
+// most of the wizard's tests save the default render directory: under test
+// it writes nothing (TestMain) but where a test says so.
+var renderAfterSetupFn = renderAfterSetup
+
+func renderAfterSetup(configPath, version string) (changed bool, err error) {
+	saved, err := settings.Load(configPath)
+	if err != nil {
+		return false, err
+	}
+	return nginxconf.RenderForChange(saved, "", version, nginxconf.RenderCause{Kind: nginxconf.RenderBySetup})
 }
 
 // scheduleReexecFn is a seam so the wizard test can pin WHEN the self-restart
@@ -1354,13 +1400,19 @@ func (h *Handler) AdminSetupDone(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "template error", http.StatusInternalServerError)
 		return
 	}
+	q := r.URL.Query()
+	g := h.cfg().Gateway
+	g.Normalize()
 	data := map[string]any{
 		"Lang":            i18n.Resolve(r),
 		"BasePath":        h.cfg().Server.BasePath,
 		"Version":         h.Version,
 		"Step":            "done",
-		"RestartRequired": r.URL.Query().Get("restart") == "1",
-		"Nonce":           CSPNonceFromRequest(r),
+		"RestartRequired": q.Get("restart") == "1",
+		"RenderFailed":    q.Get("render") == "failed",
+		// The gateway container's nginx reloads itself.
+		"ReloadNeeded": q.Get("reload") == "1" && !g.Active(),
+		"Nonce":        CSPNonceFromRequest(r),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := tmpl.ExecuteTemplate(w, "setup.html", data); err != nil {

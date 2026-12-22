@@ -265,6 +265,8 @@ type Handler struct {
 	// wizard must not appear on a live install because the prune held the
 	// lock (2026-09-08).
 	adminSeen atomic.Bool
+	// setupGate: closed until this install is set up (setup_gate.go).
+	setupGate setupGate
 
 	// communityHits caches the "Community Bans impact" 30-day figures -- the
 	// query scans the whole 30-day serve window, far too slow per page load.

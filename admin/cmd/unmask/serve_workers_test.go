@@ -5,7 +5,51 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/handlers"
 )
+
+// What the daemon does by itself towards the outside waits for the setup, and
+// starts in the daemon that ran the wizard: on the database the package sets
+// up nothing restarts it, so the shared ban list and the GeoIP databases came
+// with the next restart, whenever that was.
+func TestWorkersThatWaitForTheSetup(t *testing.T) {
+	h := &handlers.Handler{}
+	g := newWorkerGroup(context.Background())
+	started := make(chan struct{})
+	g.GoAfterSetup("waits", h, func(context.Context) { close(started) })
+	select {
+	case <-started:
+		t.Fatal("started before this install was set up")
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.MarkSetupComplete()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the setup is done and the worker never started")
+	}
+	// Set up already: at once.
+	again := make(chan struct{})
+	g.GoAfterSetup("at once", h, func(context.Context) { close(again) })
+	select {
+	case <-again:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a worker of an install that is set up never started")
+	}
+
+	// A shutdown before the setup ends the wait, and the worker never runs.
+	fresh := newWorkerGroup(context.Background())
+	var ran atomic.Bool
+	fresh.GoAfterSetup("never", &handlers.Handler{}, func(context.Context) { ran.Store(true) })
+	fresh.Cancel()
+	if !fresh.Wait(10 * time.Second) {
+		t.Fatal("a worker waiting for the setup holds up the shutdown")
+	}
+	if ran.Load() {
+		t.Fatal("a worker ran at the shutdown of an install nobody has set up")
+	}
+}
 
 // TestWorkerGroupStopsAndWaits: a worker that watches the context ends at
 // Cancel and Wait sees it; one that does not is reported at the limit, not

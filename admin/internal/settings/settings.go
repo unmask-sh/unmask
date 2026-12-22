@@ -121,10 +121,15 @@ type DB struct {
 }
 
 // Connection is the part of the section that says which database: the
-// driver and where it is.  The rest is tuning.  Two sections name the same
-// database when their Connection is equal.
+// driver and where it is.  The rest is tuning, or the other driver's: a
+// config.yml that names SQLite reads with MariaDB's defaults beside it, and
+// the setup wizard's choice has none.  Two sections name the same database
+// when their Connection is equal.
 func (d DB) Connection() DB {
-	return DB{Driver: d.Driver, SQLitePath: d.SQLitePath, MariaDB: d.MariaDB, MySQLTLS: d.MySQLTLS}
+	if d.Driver == "" || d.Driver == "sqlite" {
+		return DB{Driver: "sqlite", SQLitePath: d.SQLitePath}
+	}
+	return DB{Driver: d.Driver, MariaDB: d.MariaDB, MySQLTLS: d.MySQLTLS}
 }
 
 // SchemaUpdateDeferOver is SchemaUpdateDeferSeconds as the threshold the

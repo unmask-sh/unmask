@@ -21,6 +21,7 @@ const (
 	RenderBySettings = "settings" // a save in the admin; Detail = the section
 	RenderByRestore  = "restore"  // a settings restore from the audit log
 	RenderByReview   = "review"   // the upgrade enforcement review
+	RenderBySetup    = "setup"    // the setup wizard's last step
 	RenderByIPRange  = "iprange"  // the IP-range sync; Detail = "relay" or "sources:<n>"
 	RenderByGeoIP    = "geoip"    // the GeoIP database update
 	RenderByCLI      = "cli"      // unmask render-nginx (install, upgrade, by hand)

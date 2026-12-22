@@ -37,6 +37,11 @@ func TestMain(m *testing.M) {
 	// timed out, with nothing pointing at the cause.  The tests that pin the
 	// trigger count the calls instead.
 	scheduleReexecFn = func() {}
+	// Nor does one render from the config.yml a wizard test leaves: most of
+	// those name the default render directory, which as root is the host's
+	// own.  The test of that render gives its config a directory and puts the
+	// real function back.
+	renderAfterSetupFn = func(string, string) (bool, error) { return false, nil }
 	// The ban candidates are computed behind the page, which waits two
 	// seconds for them before it answers without a list.  A CI runner can
 	// take longer than that over a test database, and every test that reads

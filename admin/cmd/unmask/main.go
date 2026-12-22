@@ -454,12 +454,12 @@ func cmdServe(args []string) error {
 
 	// setupComplete reports whether the install wizard has been finished — i.e.
 	// an admin user exists.  First contact with the hub (community-bans register
-	// / pull) and the managed-mmdb auto-fetch are gated on it so a fresh box does
-	// NOT phone home before the operator has opened the wizard and consented: the
-	// README frames Community Bans as opt-in, and an air-gapped box would
-	// otherwise log alarming register / fetch failures before setup even starts.
-	// The wizard's post-completion auto re-exec re-evaluates this, so the first
-	// pull fires right after setup is done.
+	// / pull) and the managed-mmdb auto-fetch wait for it (workers.GoAfterSetup)
+	// so a fresh box does NOT phone home before the operator has opened the
+	// wizard and consented: the README frames Community Bans as opt-in, and an
+	// air-gapped box would otherwise log alarming register / fetch failures
+	// before setup even starts.  Read here for the start; the wizard's last step
+	// opens the gate in the running daemon (handlers/setup_gate.go).
 	setupComplete := false
 	if userRepo != nil {
 		if n, err := userRepo.Count(context.Background()); err == nil && n > 0 {
@@ -492,14 +492,6 @@ func cmdServe(args []string) error {
 		} else {
 			log.Printf("ipgeo-asn: failed to load %s (popover will not show ASN)", s.IPGeo.MMDBASNPath)
 		}
-	}
-	// First-run: pull a missing managed DB-IP Lite mmdb in the background (from
-	// the unmask.sh mirror, CC BY 4.0) so geo features come up without a manual
-	// install-ipgeo, whatever the install method was.  Reloads gip on success.
-	// Gated on setupComplete so a pre-wizard / air-gapped box doesn't reach out
-	// to the mirror (and log a fetch failure) before the operator consents.
-	if s.IPGeo.AutoFetch && setupComplete {
-		ipgeo.AutoFetchMissing(workers.Context(), s.IPGeo.MMDBPath, s.IPGeo.MMDBASNPath, gip)
 	}
 	// Tail of nginx-only access_log + 1-minute flush goroutine + ban manager
 	// only start when the DB is connected.  Nothing is hot-spawned onto a
@@ -685,6 +677,9 @@ func cmdServe(args []string) error {
 	// daemon seeds it through the exported setter rather than a struct literal.
 	h.SetSettings(s)
 	h.SetConfigSignature(configSig)
+	if setupComplete {
+		h.MarkSetupComplete()
+	}
 
 	// The relay egress list (relay package): the copy the IP-range sync keeps,
 	// and the operator's switch, read live so a settings save takes effect at
@@ -768,16 +763,25 @@ func cmdServe(args []string) error {
 	// changes, and adopted like a save (handlers/config_watch.go).
 	workers.Go("config-watch", h.RunConfigWatch)
 
+	// First run: pull a missing managed DB-IP Lite mmdb in the background (from
+	// the unmask.sh mirror, CC BY 4.0) so geo features come up without a manual
+	// install-ipgeo, whatever the install method was.  Reloads gip on success.
+	// The switch is read when the setup is done: the wizard's options step has
+	// one for it.
+	workers.GoAfterSetup("ipgeo-first-fetch", h, func(ctx context.Context) {
+		if g := h.SnapshotSettings().IPGeo; g.AutoFetch {
+			ipgeo.AutoFetchMissing(ctx, g.MMDBPath, g.MMDBASNPath, gip)
+		}
+	})
 	// Keep a managed mmdb current (runIPGeoAutoUpdate): a daily check
 	// against the snapshot's own build date.  Same gating as AutoFetch
 	// (managed paths, setup complete): the operator's own mmdb_path is
 	// never touched, and an install with no mmdb is AutoFetch's business,
-	// not this loop's.
-	if (s.IPGeo.AutoUpdate || s.IPGeo.AutoUpdateASN) && setupComplete {
-		workers.Go("ipgeo-auto-update", func(ctx context.Context) {
-			runIPGeoAutoUpdate(ctx, h, gip, renderNow, renderOutDir)
-		})
-	}
+	// not this loop's.  Its switches are the loop's to read, at each pass: one
+	// turned on in the admin needs no restart.
+	workers.GoAfterSetup("ipgeo-auto-update", h, func(ctx context.Context) {
+		runIPGeoAutoUpdate(ctx, h, gip, renderNow, renderOutDir)
+	})
 
 	// The automatic bans' rules (BAN > Auto ban).  Every rule is off until
 	// the settings turn it on, and reads them live: a change on the page
@@ -940,13 +944,10 @@ func cmdServe(args []string) error {
 		// Build the client unconditionally (the BAN button's share path needs
 		// it), but only start the register + periodic-pull loop once setup is
 		// complete, so a fresh box doesn't register with the hub before the
-		// operator has finished the wizard.  The post-setup auto re-exec starts
-		// it on the next boot.
-		if setupComplete {
-			workers.Go("community-bans", func(ctx context.Context) {
-				h.CommunityBans.Run(ctx, communitybans.PullInterval)
-			})
-		}
+		// operator has finished the wizard.
+		workers.GoAfterSetup("community-bans", h, func(ctx context.Context) {
+			h.CommunityBans.Run(ctx, communitybans.PullInterval)
+		})
 	}
 
 	// Hub-server endpoints (= /api/feed/register, /api/feed/submit) moved
