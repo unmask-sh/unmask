@@ -4237,7 +4237,7 @@ function secToHuman(s){
       <button type="button" class="ua-help-trigger" data-help-target="rl-zones-help" aria-label="?">?</button>
     </h3>
     {{/* All reference prose for the table lives in this popover: how zones
-         resolve (top-down, first match) and the deny x protected-paths
+         add up (every one that matches counts) and the deny x protected-paths
          constraint.  The constraint additionally states that affected rows
          warn automatically -- so a table with no warning reads as "this
          does not apply here", which is the actual answer an operator scans
@@ -4296,10 +4296,10 @@ function secToHuman(s){
       </thead>
       {{/* Rows are view-first, like the rule lists elsewhere: values render
            as text with a per-row edit toggle, so a table an operator only
-           reads cannot be nudged by a stray keystroke.  Order is meaning
-           here (top-down, first match wins), hence the up/down buttons --
-           the resequencer renames zone_<i>_* fields after every move so the
-           form parser's 0..N-1 loop keeps working. */}}
+           reads cannot be nudged by a stray keystroke.  The order is the
+           operator's own (every zone that matches counts, whatever its
+           place); the resequencer renames zone_<i>_* fields after every move
+           so the form parser's 0..N-1 loop keeps working. */}}
       <tbody id="zones-tbody"
              data-inherit-label="{{ $inheritLabel }}"
              data-key-inherit="{{ t .Lang "settings.rate_limit.zone_key_inherit" }}"
@@ -4404,8 +4404,8 @@ function secToHuman(s){
 </form>
 <script{{ nonceAttr . }}>
 // Zone rows: view/edit toggling, add/remove, reorder, and the deny-overlap
-// warning.  Order is semantics (top-down, first match wins), so every
-// structural change ends in rlReseq so zone_<i>_* stays 0..N-1 for the parser.
+// warning.  Every structural change ends in rlReseq so zone_<i>_* stays
+// 0..N-1 for the parser.
 (function(){
   // Literal heads of the protected paths actually enforced right now; the
   // warning below is a live cross-check against them.
