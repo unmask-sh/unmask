@@ -376,15 +376,15 @@ func TestCheckNginxStaleLibsWarnsOnlyWhenStale(t *testing.T) {
 func TestTheRestartAskedForIsOneThisHostHas(t *testing.T) {
 	s, _, _ := holdHost(t)
 	fakeProc(t, "438467", "nginx: master process /usr/sbin/nginx", sgIncidentMaps)
-	old := restartCommand
-	t.Cleanup(func() { restartCommand = old })
+	old := serviceCommand
+	t.Cleanup(func() { serviceCommand = old })
 	for _, c := range []struct{ how, render, doctor, daemon string }{
 		{"rc-service %s restart", "Restart instead:\n             sudo rc-service nginx restart\n",
 			"Run `rc-service nginx restart` — a reload will not clear this.", "  &&  rc-service unmask restart"},
 		{"", "Restart nginx\n         instead, the way it is started on this host.\n",
 			"Restart nginx — a reload will not clear this.", ", and restart unmask"},
 	} {
-		restartCommand = func(service string) string {
+		serviceCommand = func(service, _ string) string {
 			if c.how == "" {
 				return ""
 			}

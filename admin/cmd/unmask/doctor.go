@@ -80,7 +80,7 @@ func (c doctorCheck) String() string {
 func cmdDoctor(args []string) error {
 	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
 	configPath := fs.String("config", os.Getenv("UNMASK_CONFIG"), "path to config.yml")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -1661,7 +1661,7 @@ func checkNginxStaleLibs(addWarn func(t, m string)) {
 		return
 	}
 	restart := "Restart nginx"
-	if cmd := restartCommand("nginx"); cmd != "" {
+	if cmd := serviceCommand("nginx", "restart"); cmd != "" {
 		restart = "Run `" + cmd + "`"
 	}
 	addWarn("nginx running on outdated files", fmt.Sprintf(
@@ -1679,7 +1679,7 @@ func checkNginxStaleLibs(addWarn func(t, m string)) {
 // thenRestartUnmask continues a command line with this host's restart of the
 // daemon, or says it in words where there is no command to name.
 func thenRestartUnmask() string {
-	if cmd := restartCommand("unmask"); cmd != "" {
+	if cmd := serviceCommand("unmask", "restart"); cmd != "" {
 		return "  &&  " + cmd
 	}
 	return ", and restart unmask"

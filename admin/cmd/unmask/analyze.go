@@ -24,8 +24,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/unmask-sh/unmask/admin/internal/db"
 )
 
 func cmdAnalyze(args []string) error {
@@ -35,13 +33,15 @@ func cmdAnalyze(args []string) error {
 	threshold := fs.Int("threshold", 100, "min req count to suggest")
 	limit := fs.Int("limit", 20, "max rows to print")
 	site := fs.String("site", "", "filter by site")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	s, err := loadSettings(*configPath)
 	if err != nil {
 		return err
 	}
-	conn, err := db.Open(s.DB)
+	conn, err := openDB(s)
 	if err != nil {
 		return err
 	}
@@ -98,8 +98,7 @@ func cmdAnalyze(args []string) error {
 		fmt.Fprintln(os.Stdout, "  (= no matches.  Retry with a lower threshold or longer window.)")
 	}
 	fmt.Fprintln(os.Stdout)
-	fmt.Fprintln(os.Stdout, "Format for adding to ja4-verdict.map:")
-	fmt.Fprintln(os.Stdout, `  "~^t13d1517h2_<...>"     "bot_<reason>";`)
+	fmt.Fprintln(os.Stdout, "To judge one as a bot: Settings > JA4 verdict, a row with this ja4 (or its first part, as ^t13d1517h2_) and a verdict that begins with bot_.")
 	return rows.Err()
 }
 

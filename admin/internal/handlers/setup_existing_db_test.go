@@ -267,10 +267,10 @@ func TestDetectExistingDBFigureIsTheIDSpan(t *testing.T) {
 	if u, e := h.targetDBStats(cfg); u != 0 || e != 3 {
 		t.Errorf("targetDBStats = (%d, %d), want (0 users, span 3)", u, e)
 	}
-	if isMissingTableErr(errString("SQL logic error: no such table: unmask_event (1)")) != true ||
-		isMissingTableErr(errString("Error 1146 (42S02): Table 'u.unmask_event' doesn't exist")) != true ||
-		isMissingTableErr(errString("database is locked")) {
-		t.Error("isMissingTableErr must tell a missing table from a database that did not answer")
+	if !db.IsMissingTable(errString("SQL logic error: no such table: unmask_event (1)")) ||
+		!db.IsMissingTable(errString("Error 1146 (42S02): Table 'u.unmask_event' doesn't exist")) ||
+		db.IsMissingTable(errString("database is locked")) || db.IsMissingTable(nil) {
+		t.Error("IsMissingTable must tell a missing table from a database that did not answer")
 	}
 }
 

@@ -558,19 +558,12 @@ func detectExistingDB(cfg settings.DB) *existingDBInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), setupQueryBudget)
 	defer cancel()
 	if err := conn.QueryRowContext(ctx, eventSpanSQL).Scan(&info.Events); err != nil {
-		if isMissingTableErr(err) {
+		if db.IsMissingTable(err) {
 			return nil
 		}
 		info.Events, info.EventsUnknown = 0, true
 	}
 	return info
-}
-
-// isMissingTableErr: the schema is not there (SQLite "no such table", MariaDB
-// error 1146) -- as opposed to a table that exists but did not answer.
-func isMissingTableErr(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "no such table") || strings.Contains(msg, "error 1146") || strings.Contains(msg, "doesn't exist")
 }
 
 func (h *Handler) AdminSetupIndex(w http.ResponseWriter, r *http.Request) {

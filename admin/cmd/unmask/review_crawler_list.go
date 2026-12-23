@@ -14,8 +14,8 @@
 //
 // Usage:
 //
-//	unmask review-crawler-list                # fetch JSON and diff
-//	unmask review-crawler-list -url file:...  # local compare
+//	unmask review-crawler-list                    # fetch JSON and diff
+//	unmask review-crawler-list -url https://...   # another copy of it
 package main
 
 import (
@@ -36,7 +36,9 @@ func cmdReviewCrawlerList(args []string) error {
 	fs := flag.NewFlagSet("review-crawler-list", flag.ExitOnError)
 	url := fs.String("url", crawlerListURL, "source URL")
 	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	// Parse the embedded copy.
 	embedded, err := parseCrawlerList(assets.CrawlerUserAgentsJSON)

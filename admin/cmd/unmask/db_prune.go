@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -32,11 +33,13 @@ func cmdDBPrune(args []string) error {
 	retention := fs.Int("retention-days", 0, "keep this many days (default: events_retention_days from the config)")
 	mode := fs.String("mode", "delete", "delete: remove old rows in chunks | rebuild: copy the rows to keep into a new table and drop the rest (SQLite, offline only)")
 	vacuum := fs.Bool("vacuum", false, "VACUUM afterwards to give the freed space back to the filesystem (SQLite; writes a copy of the live data next to the database first, so needs that much free disk there, and a while)")
-	analyze := fs.Bool("analyze", false, "refresh the query-planner statistics afterwards (same as `unmask db-analyze`)")
+	analyze := fs.Bool("analyze", false, "refresh the query-planner statistics afterwards, as \"unmask db-analyze\" does")
 	force := fs.Bool("force", false, "run even though the daemon answers on its socket (delete mode only: it then paces itself like the daemon's own prune)")
 	skipSpace := fs.Bool("skip-space-check", false, "run rebuild / VACUUM even when the free space next to the database looks short")
 	timeout := fs.Duration("timeout", 12*time.Hour, "abort if the run takes longer than this")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	s, err := loadSettings(*configPath)
 	if err != nil {
@@ -54,7 +57,7 @@ func cmdDBPrune(args []string) error {
 	}
 	running := daemonAnswers(s.Server)
 	if running && (!*force || *mode == "rebuild" || *vacuum) {
-		hint := "stop it first (systemctl stop unmask / service unmask stop; the site keeps serving, fail-open)"
+		hint := "stop it first (" + cmp.Or(serviceCommand("unmask", "stop"), "the way it is run here") + "; the site keeps serving, fail-open)"
 		if *mode == "delete" && !*vacuum {
 			hint += ", or pass -force to prune online at the daemon's own pace"
 		}
@@ -188,7 +191,7 @@ func cmdDBPrune(args []string) error {
 		}
 	}
 	if !running {
-		say("done; start the daemon again (systemctl start unmask / service unmask start)")
+		say("done; start the daemon again (%s)", cmp.Or(serviceCommand("unmask", "start"), "the way it is run here"))
 	}
 	return nil
 }

@@ -33,13 +33,15 @@ func cmdDBAnalyze(args []string) error {
 	fs := flag.NewFlagSet("db-analyze", flag.ExitOnError)
 	configPath := fs.String("config", "", "path to config.yml")
 	timeout := fs.Duration("timeout", 10*time.Minute, "abort if ANALYZE takes longer than this")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	s, err := loadSettings(*configPath)
 	if err != nil {
 		return err
 	}
-	conn, err := db.Open(s.DB)
+	conn, err := openDB(s)
 	if err != nil {
 		return err
 	}

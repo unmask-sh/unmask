@@ -30,7 +30,9 @@ func cmdUpdateCrawlerList(args []string) error {
 	out := fs.String("out", "-", "output path (- = stdout)")
 	url := fs.String("url", crawlerListURL, "source URL")
 	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	cli := outbound.Client(*timeout)
 	req, _ := http.NewRequest(http.MethodGet, *url, nil)

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestRestartCommandNamesWhatTheHostHas(t *testing.T) {
+func TestCommandNamesWhatTheHostHas(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		files string // relative paths; a trailing slash makes a directory
@@ -39,7 +39,7 @@ func TestRestartCommandNamesWhatTheHostHas(t *testing.T) {
 		}
 		old := root
 		root = dir
-		got := RestartCommand("nginx")
+		got := Command("nginx", "restart")
 		root = old
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)

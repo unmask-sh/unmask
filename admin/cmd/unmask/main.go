@@ -81,12 +81,14 @@ var Version = "0.1.63"
 var Commit = ""
 
 func main() {
+	searchSbinForNginx()
+
 	// Resolve the init-system-specific restart command once, so every UI string
 	// that tells the operator to restart unmask shows the command that actually
 	// works on this host -- and none where there is no service manager to name,
 	// rather than a guess.  Cheap (a couple of stats); done for all subcommands
 	// so CLI help paths stay consistent too.
-	i18n.RestartCmd = restartCommand("unmask")
+	i18n.RestartCmd = serviceCommand("unmask", "restart")
 
 	if len(os.Args) < 2 {
 		usage()
@@ -170,6 +172,13 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
+		if usage := usageError(""); errors.As(err, &usage) {
+			fmt.Fprintf(os.Stderr, "unmask %s: %v\n", cmd, err)
+			os.Exit(2)
+		}
+		if db.IsMissingTable(err) {
+			err = fmt.Errorf("%w (the database lacks a table of this version: run `unmask migrate`, or start the daemon, which does the same)", err)
+		}
 		log.Fatalf("%s: %v", cmd, err)
 	}
 }
@@ -267,7 +276,11 @@ func resolveHostID(configured string) string {
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	configPath := fs.String("config", "", "path to config.yml")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		// Said, and no reason to stay down: a unit with a stray word in it has
+		// started the daemon until now.
+		log.Printf("serve: %v (ignored, with any flag after it)", err)
+	}
 	// A hangup from here on is kept for the loop below (notifyHangup).
 	hupCh := notifyHangup()
 	defer signal.Stop(hupCh)
@@ -601,6 +614,9 @@ func cmdServe(args []string) error {
 	})
 
 	log.Printf("host id: %s (recorded in the events.host column)", hostID)
+	if note := s.Secret.SigHashNote(); note != "" {
+		log.Printf("unmask: %s", note)
+	}
 
 	// The wait for the database of a set-up install that this start could
 	// not open (db_wait.go): retried until it answers, then the daemon
@@ -1865,7 +1881,9 @@ func cmdEvents(args []string) error {
 	since := fs.Int64("since", -1, "start id (-1 = from MAX(id) onward; 0 = everything)")
 	pollMs := fs.Int("poll-ms", 1000, "polling interval in ms")
 	ref := fs.String("ref", "", "look up the events carrying this support correlation id (the 'Ref' shown at the foot of the challenge / deny / ban page) and exit -- traces a blocked visitor's report back to its decision context")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 	var hosts []string
 	if h := strings.TrimSpace(*host); h != "" {
 		hosts = strings.Split(h, ",")
@@ -1875,7 +1893,7 @@ func cmdEvents(args []string) error {
 	if err != nil {
 		return err
 	}
-	conn, err := db.Open(s.DB)
+	conn, err := openDB(s)
 	if err != nil {
 		return err
 	}
@@ -1889,9 +1907,9 @@ func cmdEvents(args []string) error {
 	// --ref: one-shot lookup of a support correlation id, then exit (no tail).
 	// The ref is the operator's hook from a "I'm blocked / the page won't load"
 	// report to the exact serve event + its decision (verdict / flags / payload).
-	if want := strings.TrimSpace(*ref); want != "" {
+	if want := strings.ToLower(strings.TrimSpace(*ref)); want != "" {
 		if !validRef(want) {
-			return fmt.Errorf("invalid ref %q (expected hex digits and dashes, e.g. a1b2c-3d4e5)", want)
+			return fmt.Errorf("invalid ref %q (16 digits, 0-9 and a-f, as the page shows them)", want)
 		}
 		rows, err := events.FetchByRef(ctx, conn, want, 50)
 		if err != nil {
@@ -1927,7 +1945,8 @@ func cmdEvents(args []string) error {
 			return nil
 		default:
 		}
-		rows, err := events.FetchSince(ctx, conn, sinceID, 0, *site, *phase, hosts, 200)
+		const batch = 200
+		rows, err := events.FetchSince(ctx, conn, sinceID, 0, *site, *phase, hosts, batch)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
@@ -1955,6 +1974,9 @@ func cmdEvents(args []string) error {
 			if r.ID > sinceID {
 				sinceID = r.ID
 			}
+		}
+		if len(rows) == batch {
+			continue // more are there: a pause now would fall behind a busy site
 		}
 		select {
 		case <-ctx.Done():
@@ -1994,7 +2016,9 @@ func validRef(s string) bool {
 func cmdConfigInit(args []string) error {
 	fs := flag.NewFlagSet("config-init", flag.ExitOnError)
 	out := fs.String("out", "-", "output path (- = stdout); a file that exists is left as it is")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	bv := randHex(24)
 	cb := randHex(24)

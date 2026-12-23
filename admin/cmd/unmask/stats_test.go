@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -109,6 +111,53 @@ func TestTSVOutputIsRecordsOnly(t *testing.T) {
 }
 
 // The human form keeps its heading and shows the note inline.
+// A User-Agent is whatever the visitor sent.  A tab in one moved the count a
+// column on, so a script read the number the visitor had put there.
+func TestAVisitorsValueKeepsToItsCell(t *testing.T) {
+	var buf bytes.Buffer
+	out := &statsWriter{w: &buf, tsv: true}
+	out.row("ua", "curl/8\t99999\n\x1b[2Jx", "3")
+	if got, want := buf.String(), "ua\tcurl/8 99999  [2Jx\t3\n"; got != want {
+		t.Errorf("tsv: %q, want %q", got, want)
+	}
+	buf.Reset()
+	out = &statsWriter{w: &buf}
+	out.section("ua", "top user-agents", "user-agent", "events")
+	out.row("ua", "curl/8\t99999\x1b[2J", "3")
+	out.end()
+	if got := buf.String(); strings.Contains(got, "\x1b") || !strings.HasSuffix(got, "curl/8 99999 [2J  3\n") {
+		t.Errorf("table: %q", got)
+	}
+}
+
+// A longer list than the rankings give is refused: 201 printed thirty rows
+// and said nothing.
+func TestStatsLimitIsWhatTheRankingsGive(t *testing.T) {
+	d := openStatsTestDB(t)
+	for i := range statsLimitMax + 5 {
+		if _, err := d.Exec(`INSERT INTO unmask_event (site, host, ip_address, user_agent, phase, date_created)
+		                     VALUES ('s','h',?,?,'serve',datetime('now','-10 minutes'))`,
+			[]byte{10, 0, byte(i / 256), byte(i)}, "ua "+strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, k := range []func(context.Context, *statsWriter, *db.DB, statsOpts) error{statsTopIP, statsTopUA} {
+		var buf bytes.Buffer
+		if err := k(context.Background(), &statsWriter{w: &buf, tsv: true}, d, statsOpts{minutes: 60, limit: statsLimitMax}); err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(buf.String(), "\n"); n != statsLimitMax {
+			t.Errorf("-limit %d prints %d rows", statsLimitMax, n)
+		}
+	}
+	for _, bad := range []string{"0", "201"} {
+		var usage usageError
+		if err := cmdStats([]string{"-limit", bad}); !errors.As(err, &usage) || !strings.Contains(err.Error(), "1 to 200") {
+			t.Errorf("-limit %s: %v", bad, err)
+		}
+	}
+}
+
 func TestTableOutputKeepsHeadingsAndNotes(t *testing.T) {
 	var out bytes.Buffer
 	w := &statsWriter{w: &out, tsv: false}

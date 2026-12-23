@@ -39,7 +39,9 @@ func cmdUpdateIPRange(args []string) error {
 	requireSig := fs.Bool("require-signature", false,
 		"refuse an unsigned document even over verified TLS (for -file, and for a hub of your own: the published feed, the default -url, is refused without its signature in any case)")
 	timeout := fs.Duration("timeout", 60*time.Second, "HTTP timeout")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	s := nginxconf.NewSync()
 	s.Dir = *out

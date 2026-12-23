@@ -53,7 +53,7 @@ func openUserRepo(configPath string) (*user.Repository, *db.DB, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	conn, err := db.Open(s.DB)
+	conn, err := openDB(s)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open db: %w", err)
 	}
@@ -63,7 +63,9 @@ func openUserRepo(configPath string) (*user.Repository, *db.DB, error) {
 func cmdUserList(args []string) error {
 	fs := flag.NewFlagSet("user list", flag.ExitOnError)
 	configPath := fs.String("config", "", "path to config.yml")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	repo, conn, err := openUserRepo(*configPath)
 	if err != nil {
@@ -98,6 +100,9 @@ func cmdUserCreate(args []string) error {
 
 	if len(pos) < 1 {
 		return errors.New("usage: unmask user create <username> [-role ...] [-password ...] [-password-locked]")
+	}
+	if err := noMoreWords(fs, pos[1:]); err != nil {
+		return err
 	}
 	username := pos[0]
 	if !user.IsValidRole(*role) {
@@ -151,6 +156,9 @@ func cmdUserResetPassword(args []string) error {
 	if len(pos) < 1 {
 		return errors.New("usage: unmask user reset-password <username> [-password ...]")
 	}
+	if err := noMoreWords(fs, pos[1:]); err != nil {
+		return err
+	}
 	username := pos[0]
 	pass, err := resolvePassword(*passwordFlag, true)
 	if err != nil {
@@ -186,6 +194,9 @@ func cmdUserSetRole(args []string) error {
 	if len(pos) < 2 {
 		return errors.New("usage: unmask user set-role <username> <superadmin|admin|viewer>")
 	}
+	if err := noMoreWords(fs, pos[2:]); err != nil {
+		return err
+	}
 	username := pos[0]
 	role := pos[1]
 	if !user.IsValidRole(role) {
@@ -217,6 +228,9 @@ func cmdUserDelete(args []string) error {
 
 	if len(pos) < 1 {
 		return errors.New("usage: unmask user delete <username>")
+	}
+	if err := noMoreWords(fs, pos[1:]); err != nil {
+		return err
 	}
 	username := pos[0]
 

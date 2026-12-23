@@ -29,6 +29,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -80,7 +81,9 @@ func cmdRenderNginx(args []string) error {
 	configPath := fs.String("config", "", "path to config.yml")
 	outDir := fs.String("out-dir", "", "output dir (= falls back to nginx.output_dir in config.yml when empty); another directory gets a preview, which leaves what the running nginx reads alone")
 	dryRun := fs.Bool("dry-run", false, "render to stdout instead of files")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	s, err := loadSettings(*configPath)
 	if err != nil {
@@ -139,8 +142,9 @@ func cmdRenderNginx(args []string) error {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("# === %s ===\n%s\n", name, body)
+			fmt.Printf("# === %s ===\n%s\n", name, renderedKey.ReplaceAll(body, []byte(`${1}"(left out)";`)))
 		}
+		fmt.Fprintln(os.Stderr, "unmask render-nginx: unmask_bv_secret is left out above; -out-dir DIR writes the files whole")
 		return nil
 	}
 
@@ -166,9 +170,13 @@ func cmdRenderNginx(args []string) error {
 	return nil
 }
 
-// restartCommand names this host's restart of a service, "" where there is no
-// command to name.  A variable for the tests.
-var restartCommand = initsys.RestartCommand
+// renderedKey is the line with the key that signs the passes.  What -dry-run
+// prints is for reading, and for pasting into a question.
+var renderedKey = regexp.MustCompile(`(?m)^(\s*unmask_bv_secret\s+).*$`)
+
+// serviceCommand names the command this host has to "start", "stop" or
+// "restart" a service, "" where there is none.  A variable for the tests.
+var serviceCommand = initsys.Command
 
 // afterRender tells the operator what the render in dst is and what it leaves
 // to do.  changed: it wrote something nginx has to load; preview: dst is not
@@ -277,7 +285,7 @@ func afterRender(w io.Writer, s settings.Settings, dst string, changed, preview 
 			len(paths), plural(len(paths), "file that no longer matches", "files that no longer match"))
 		fmt.Fprintf(w, "         disk (%s).  A reload does NOT re-exec the master, so it\n",
 			staleNginxLibsList(paths))
-		if cmd := restartCommand("nginx"); cmd != "" {
+		if cmd := serviceCommand("nginx", "restart"); cmd != "" {
 			fmt.Fprintln(w, "         keeps that stale mapping and its workers can segfault.  Restart instead:")
 			fmt.Fprintln(w, "             sudo "+cmd)
 		} else {

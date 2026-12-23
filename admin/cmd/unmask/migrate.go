@@ -39,7 +39,9 @@ func cmdMigrate(args []string) error {
 	notice := fs.Bool("notice", false, "print the notice a package upgrade shows when a schema update was left for the operator, or is running (nothing otherwise); used by the package scripts")
 	by := fs.String("by", db.SchemaUpdateByCLI, "who started the run, for its record (the admin UI passes the administrator's name)")
 	skipSpace := fs.Bool("skip-space-check", false, "build indexes even when the free space next to the database looks short")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	s, err := loadSettings(*configPath)
 	if err != nil {

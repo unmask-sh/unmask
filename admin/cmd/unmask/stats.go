@@ -35,6 +35,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
@@ -61,6 +62,9 @@ var statsKinds = []statsKind{
 	{"ja4", "top TLS fingerprints", statsTopJA4},
 }
 
+// statsLimitMax is the longest list the rankings of the events package give.
+const statsLimitMax = 200
+
 type statsOpts struct {
 	minutes int
 	site    string
@@ -73,10 +77,12 @@ func cmdStats(args []string) error {
 	kind := fs.String("kind", "traffic", "what to report: "+statsKindList()+", or all")
 	since := fs.String("since", "24h", "lookback window (e.g. 90m, 24h, 7d)")
 	site := fs.String("site", "", "filter by site id (empty = every site)")
-	limit := fs.Int("limit", 20, "rows to print for the ranking reports")
+	limit := fs.Int("limit", 20, fmt.Sprintf("rows to print for the ranking reports, up to %d", statsLimitMax))
 	tsv := fs.Bool("tsv", false, "tab-separated output for scripts (no headings, no alignment)")
 	timeout := fs.Duration("timeout", 60*time.Second, "give up on a query after this long")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	minutes, err := parseLookback(*since)
 	if err != nil {
@@ -86,15 +92,15 @@ func cmdStats(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *limit < 1 {
-		*limit = 1
+	if *limit < 1 || *limit > statsLimitMax {
+		return usageError(fmt.Sprintf("-limit %d: it takes 1 to %d", *limit, statsLimitMax))
 	}
 
 	s, err := loadSettings(*configPath)
 	if err != nil {
 		return err
 	}
-	conn, err := db.Open(s.DB)
+	conn, err := openDB(s)
 	if err != nil {
 		return err
 	}
@@ -328,6 +334,9 @@ func (s *statsWriter) section(name, desc string, headings ...string) {
 }
 
 func (s *statsWriter) row(name string, cells ...string) {
+	for i, c := range cells {
+		cells[i] = oneCell(c)
+	}
 	if s.tsv {
 		fmt.Fprintln(s.w, name+"\t"+strings.Join(trimTrailingEmpty(cells), "\t"))
 		return
@@ -337,6 +346,18 @@ func (s *statsWriter) row(name string, cells ...string) {
 		kept = append(kept, "")
 	}
 	fmt.Fprintln(s.tw, strings.Join(kept[:s.cols], "\t"))
+}
+
+// oneCell keeps a value to its cell.  A User-Agent is whatever the visitor
+// sent: a tab in it moved the count one column on, and an escape sequence
+// went to the terminal.
+func oneCell(v string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, v)
 }
 
 // note is commentary, not data: it goes to stderr under -tsv so it cannot be

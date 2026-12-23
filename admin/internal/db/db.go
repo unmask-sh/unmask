@@ -813,6 +813,16 @@ func IsTransientWriteErr(err error) bool {
 		strings.Contains(s, "Lock wait timeout") || strings.Contains(s, "Deadlock found")
 }
 
+// IsMissingTable: the schema lacks a table (SQLite "no such table", MariaDB
+// error 1146), as opposed to a table that is there and did not answer.
+func IsMissingTable(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such table") || strings.Contains(msg, "error 1146") || strings.Contains(msg, "doesn't exist")
+}
+
 // ErrNoDatabase is what a write on the visitor's path returns on a daemon
 // that runs without its database: the start could not open it and the
 // daemon waits for it (cmd/unmask db_wait.go), or the install has not been

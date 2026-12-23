@@ -36,7 +36,9 @@ func cmdDBVacuum(args []string) error {
 	skipSpace := fs.Bool("skip-space-check", false, "run even when the free space next to the database looks short of what the copy and its write-back need")
 	force := fs.Bool("force", false, "run even when there is little to give back, or the daemon is expected to hold more events than it keeps (the oldest over the limit are then dropped)")
 	waitHeld := fs.Duration("wait-held", 15*time.Second, "how long to wait for the running daemon to stop writing before giving up")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	s, err := loadSettings(*configPath)
 	if err != nil {

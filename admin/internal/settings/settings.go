@@ -5262,11 +5262,7 @@ func LoadOver(path string, have Settings) (Settings, error) {
 		warnPatternIssues(resolved, s)
 	}
 	switch strings.TrimSpace(s.Secret.SigHash) {
-	case "", "sha1":
-	case "sha256":
-		log.Printf("unmask: secret.sig_hash is sha256: cookies and proof-of-work seeds are signed with HMAC-SHA256, which only the 0.1.53 module or newer verifies -- every nginx serving these sites must run it (unmask doctor checks)")
-	case "sha256-128":
-		log.Printf("unmask: secret.sig_hash is sha256-128: cookies carry a 128-bit HMAC-SHA256 signature, which only the 0.1.58 module or newer verifies -- every nginx serving these sites must run it (unmask doctor checks)")
+	case "", "sha1", "sha256", "sha256-128":
 	default:
 		log.Printf("unmask: secret.sig_hash %q is not a form the daemon knows (sha1, sha256 or sha256-128); signing with sha1", s.Secret.SigHash)
 	}
@@ -5393,6 +5389,20 @@ func BVSecretSidecarPath() string {
 // nodes verify passes with bv_secret and never need it.
 func AdminSecretSidecarPath() string {
 	return "/var/lib/unmask/admin_secret"
+}
+
+// SigHashNote names the nginx module that the form of the cookies' signature
+// needs, "" where any will do.  It is for the daemon's log at the start: an
+// install made since 0.1.58 signs with sha256-128, and there each command of
+// the operator's opened with it while Load said it.
+func (s Secret) SigHashNote() string {
+	switch strings.TrimSpace(s.SigHash) {
+	case "sha256":
+		return "secret.sig_hash is sha256: cookies and proof-of-work seeds are signed with HMAC-SHA256, which only the 0.1.53 module or newer verifies -- every nginx serving these sites must run it (unmask doctor checks)"
+	case "sha256-128":
+		return "secret.sig_hash is sha256-128: cookies carry a 128-bit HMAC-SHA256 signature, which only the 0.1.58 module or newer verifies -- every nginx serving these sites must run it (unmask doctor checks)"
+	}
+	return ""
 }
 
 // loadOrCreateBVSecret returns a persisted _bv key for the case where config.yml

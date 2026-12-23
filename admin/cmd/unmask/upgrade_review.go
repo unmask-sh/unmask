@@ -21,7 +21,9 @@ func cmdUpgradeReview(args []string) error {
 	configPath := fs.String("config", os.Getenv("UNMASK_CONFIG"), "path to config.yml")
 	apply := fs.Bool("apply", false, "acknowledge the upgrade: activate every held enforcement preset")
 	policy := fs.String("policy", "", `set the upgrade-review policy: "review" or "apply"`)
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	resolved := settings.ResolvePath(*configPath)
 	s, err := settings.Load(resolved)

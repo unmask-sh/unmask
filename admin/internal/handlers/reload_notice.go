@@ -153,7 +153,7 @@ func (h *Handler) reloadHold() bool {
 // nginxRestartCommand: how nginx is restarted on this host, "" where there is
 // no command to name.  A variable for the tests.
 var nginxRestartCommand = func() string {
-	if cmd := initsys.RestartCommand("nginx"); cmd != "" {
+	if cmd := initsys.Command("nginx", "restart"); cmd != "" {
 		return "sudo " + cmd
 	}
 	return ""

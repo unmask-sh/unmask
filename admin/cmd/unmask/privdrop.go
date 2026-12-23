@@ -118,6 +118,18 @@ func supplementaryGroups(uid, gid int) []int {
 // operator to re-run with sudo sends them in a circle.
 var droppedFromRoot string
 
+// runsAs is the user this process works as: the daemon's, where root started
+// it.
+func runsAs() string {
+	if droppedFromRoot != "" {
+		return droppedFromRoot
+	}
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return "this user"
+}
+
 // daemonIdentity reads the uid/gid off the data directory and resolves a name
 // for it (falling back to the numeric uid when the account has no passwd
 // entry, which is normal in containers).
