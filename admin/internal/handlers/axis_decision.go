@@ -88,10 +88,7 @@ func geoDecideForCountry(country string, geo settings.GeoConfig) (d axisDecision
 	}
 	act := geo.ResolvedDefaultAction()
 	if rule := geo.LookupRule(country); rule != nil {
-		act = rule.Action
-		if strings.TrimSpace(act) == "" {
-			act = geo.ResolvedDefaultRuleAction()
-		}
+		act = geo.RuleAction(rule.Action)
 		rate = geo.EffectiveRatePerMin(rule.RatePerMin)
 	}
 	switch act {

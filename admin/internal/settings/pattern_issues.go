@@ -23,10 +23,12 @@ import (
 // would end the quotes it is written between (the one value of these lists
 // the renderer does not escape).  It is not the page's whole list of refusals
 // -- the page also turns away a quote or a backslash in a UA pattern, which
-// the renderer escapes and nginx reads correctly.  Load logs what is found
-// and `unmask doctor` warns with it; nothing is rewritten or dropped.
+// the renderer escapes and nginx reads correctly.  Beside the patterns it
+// lists the rows that are not used as they are written (unappliedRows).  Load
+// logs what is found and `unmask doctor` warns with it; the file is not
+// rewritten.
 
-// PatternIssue: one pattern in config.yml that the settings page would refuse.
+// PatternIssue: one row in config.yml that the settings page would refuse.
 type PatternIssue struct {
 	// Key is the list the pattern sits in, as config.yml names it:
 	// nginx.honeypot.urls, rate_limit.zones[login].path_patterns.
@@ -34,16 +36,23 @@ type PatternIssue struct {
 	Value string
 	// Problem says what is wrong with it, for the end of a sentence.
 	Problem string
+	// Instead says what is done with a row that is not used as it is written;
+	// empty for a pattern, which is.
+	Instead string
 }
 
 // String reads as the body of a log line or of a doctor warning.
 func (i PatternIssue) String() string {
+	if i.Instead != "" {
+		return i.Key + ": " + i.Problem + "; " + i.Instead
+	}
 	return fmt.Sprintf("%s: the pattern %q %s", i.Key, i.Value, i.Problem)
 }
 
 // PatternIssues lists the rows of the rule lists that would break the
-// rendered configuration or the daemon's matching, list by list.  An empty
-// row is not a pattern (the settings page skips it too).
+// rendered configuration or the daemon's matching, list by list, and those
+// that are not applied as written.  An empty row is not a pattern (the
+// settings page skips it too).
 func (s Settings) PatternIssues() []PatternIssue {
 	var out []PatternIssue
 	add := func(key, value, problem string) {
@@ -141,13 +150,17 @@ func (s Settings) PatternIssues() []PatternIssue {
 			compiles(key, p, p)
 		}
 	}
-	return out
+	return append(out, s.unappliedRows()...)
 }
 
 // warnPatternIssues logs what PatternIssues lists, once per load of a config
 // file.
 func warnPatternIssues(resolved string, s Settings) {
 	for _, is := range s.PatternIssues() {
+		if is.Instead != "" {
+			log.Printf("unmask: config %s: %s. Correct it in the file, or on the settings page.", resolved, is)
+			continue
+		}
 		log.Printf("unmask: config %s: %s. The settings page would not have taken this row; here it is used as written, so run nginx -t before the next reload, or correct the row.", resolved, is)
 	}
 }

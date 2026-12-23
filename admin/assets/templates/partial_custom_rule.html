@@ -29,6 +29,7 @@
       <div class="cr-rule{{ if not .Enabled }} disabled-row{{ end }}{{ if .Draft }} cr-draft{{ end }}{{ if or .Draft .Blank }} editing{{ end }}" data-cr data-key="{{ .Key }}"{{ if .Draft }} id="cr-draft"{{ else if .ID }} id="rule-{{ .ID }}"{{ end }}>
         <input type="hidden" name="cr_id" value="{{ .ID }}"><input type="hidden" name="cr_key" value="{{ .Key }}"><input type="hidden" name="cr_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="cr_updated_at" value="{{ .UpdatedAt }}">
         {{ if .Draft }}<p class="cr-draft-note">{{ t .Lang "settings.cr.draft_note" }}</p>{{ end }}
+        {{ if .NotApplied }}<p class="cr-draft-note">{{ tf .Lang "settings.cr.not_applied" .NotApplied }}</p>{{ else if .LeftOut }}<p class="cr-draft-note">{{ tf .Lang "settings.cr.left_out" .LeftOut }}</p>{{ end }}
         <div class="cr-head">
           <label class="cr-toggle"><input type="checkbox" class="cr-enabled-cb" {{ if .Enabled }}checked{{ end }}><input type="hidden" name="cr_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">{{ t .Lang "settings.cr.enabled" }}</label>
           {{/* The row as the list shows it: the name, the condition lines as

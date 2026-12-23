@@ -291,6 +291,12 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		}
 	}
 	cur := full.Nginx
+	// A country's row shows the action it is applied with: a word that is none,
+	// in a config.yml written by hand, is one that inherits.
+	cur.Geo.Rules = append([]settings.GeoRule(nil), cur.Geo.Rules...)
+	for i := range cur.Geo.Rules {
+		cur.Geo.Rules[i].Action = settings.NetActionWord(cur.Geo.Rules[i].Action)
+	}
 	seenVer := cur.SeenVersion
 	// Operator's cookie TZ -- the `Format("...MST")` strings inside this view
 	// (mtime / oldest event / oldest cookie minute) shift to it.  Falls back
@@ -5958,7 +5964,7 @@ func (h *Handler) asnProviderView(cfg settings.AsnConfig) []asnProviderRow {
 		}
 		if s, ok := sel[hp.ID]; ok {
 			row.Enabled = s.Enabled
-			row.Action = s.Action
+			row.Action = settings.NetActionWord(s.Action)
 			row.RateStr = rateStr(s.RatePerMin)
 		}
 		if haveCounts {
@@ -5993,7 +5999,7 @@ func rateStr(r *int) string {
 func asnCustomRuleView(cfg settings.AsnConfig) []asnCustomRow {
 	out := make([]asnCustomRow, 0, len(cfg.Rules))
 	for _, r := range cfg.Rules {
-		row := asnCustomRow{Label: r.Label, Action: r.Action, RateStr: rateStr(r.RatePerMin), Enabled: r.Enabled, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		row := asnCustomRow{Label: r.Label, Action: settings.NetActionWord(r.Action), RateStr: rateStr(r.RatePerMin), Enabled: r.Enabled, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 		if r.ASN != 0 {
 			row.Value = "AS" + strconv.FormatUint(uint64(r.ASN), 10)
 		} else {

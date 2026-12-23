@@ -41,6 +41,10 @@ type customRuleView struct {
 	Lang    i18n.Lang // the card template reads its labels through this
 	Draft   bool      // an unsaved card from the hunt or the assistant (?new=1)
 	Blank   bool      // the page's template for "new rule"
+	// NotApplied: why nginx was not given the rule, for one a config.yml
+	// holds and the save would refuse; LeftOut, the values it was given
+	// without.
+	NotApplied, LeftOut string
 	// RateDefault names what the rate limit answers with when the rule
 	// picks no answer of its own: the rate-limit tab's mode, as the row's
 	// radios name it, so the operator need not look it up.
@@ -64,6 +68,11 @@ func (h *Handler) customRuleViews(rules []settings.CustomRule, lang i18n.Lang) [
 		if st, ok := stats[r.ID]; ok {
 			v.HitsDay, v.LastHit = int(st.Day), st.Last
 		}
+		_, left, err := r.Readable()
+		if err != nil {
+			v.NotApplied = err.Error()
+		}
+		v.LeftOut = strings.Join(left, "; ")
 		out = append(out, v)
 	}
 	return out

@@ -2611,16 +2611,9 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			d.GeoRules = append(d.GeoRules, GeoRuleRender{Country: cc, Action: settings.GeoActionSkip})
 			continue
 		}
-		action := strings.TrimSpace(r.Action)
-		if action == "" {
-			// A registered country's blank action inherits DefaultRuleAction,
-			// not the unmatched-country default (mirrors geoDecideForCountry).
-			action = s.Nginx.Geo.ResolvedDefaultRuleAction()
-		}
-		if !settings.IsValidGeoAction(action) {
-			action = settings.GeoActionSkip
-		}
-		d.GeoRules = append(d.GeoRules, GeoRuleRender{Country: cc, Action: action})
+		// A registered country's blank action inherits DefaultRuleAction, not
+		// the unmatched-country default (geoDecideForCountry reads it so too).
+		d.GeoRules = append(d.GeoRules, GeoRuleRender{Country: cc, Action: s.Nginx.Geo.RuleAction(r.Action)})
 	}
 	sort.Slice(d.GeoRules, func(i, j int) bool { return d.GeoRules[i].Country < d.GeoRules[j].Country })
 	for _, cc := range crCountries {
@@ -2687,16 +2680,9 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 				return
 			}
 			seenKey[key] = true
-			act := strings.TrimSpace(action)
-			if act == "" {
-				act = d.AsnDefaultAction
-			}
-			if !settings.IsValidGeoAction(act) {
-				act = settings.GeoActionSkip
-			}
 			t.Value = key
 			targets = append(targets, t)
-			d.AsnRules = append(d.AsnRules, AsnRuleRender{Key: key, Action: act})
+			d.AsnRules = append(d.AsnRules, AsnRuleRender{Key: key, Action: action}) // resolved by WalkEntries
 		}
 		// Exact-ASN rules first (more specific), then org rules, then the
 		// providers' own AS numbers, where a provider ranks: under the custom

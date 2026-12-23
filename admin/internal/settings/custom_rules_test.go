@@ -73,8 +73,8 @@ func TestNormalizeCustomRule(t *testing.T) {
 		t.Errorf("the error does not name the line: %v", err)
 	}
 	var n Nginx
-	n.CustomRules = []CustomRule{{ID: "a", Enabled: true, Conditions: []CustomCondition{{Kind: "ip", Values: []string{"203.0.113.5"}}}, Action: "deny"}, {ID: "b", Enabled: false, Conditions: []CustomCondition{{Kind: "ip", Values: []string{"203.0.113.6"}}}, Action: "deny"}, {ID: "c", Enabled: true, Action: "deny"}}
-	if got := n.EnabledCustomRules(); len(got) != 1 || got[0].ID != "a" {
+	n.CustomRules = []CustomRule{{ID: "ra", Enabled: true, Conditions: []CustomCondition{{Kind: "ip", Values: []string{"203.0.113.5"}}}, Action: "deny"}, {ID: "rb", Enabled: false, Conditions: []CustomCondition{{Kind: "ip", Values: []string{"203.0.113.6"}}}, Action: "deny"}, {ID: "rc", Enabled: true, Action: "deny"}}
+	if got := n.EnabledCustomRules(); len(got) != 1 || got[0].ID != "ra" {
 		t.Errorf("enabled: %+v", got)
 	}
 }

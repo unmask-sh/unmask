@@ -179,13 +179,9 @@ func NetAxisConfigured(n settings.Nginx) bool {
 		if !r.Enabled {
 			continue
 		}
-		if act := strings.TrimSpace(r.Action); act == "" || act == settings.GeoActionSkip {
-			if act == "" && n.Geo.ResolvedDefaultRuleAction() != settings.GeoActionSkip {
-				return true
-			}
-			continue
+		if n.Geo.RuleAction(r.Action) != settings.GeoActionSkip {
+			return true
 		}
-		return true
 	}
 	return n.Asn.HasEnabled()
 }

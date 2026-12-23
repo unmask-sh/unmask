@@ -1,0 +1,245 @@
+package settings
+
+import (
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// What the settings page checks in a rule besides its patterns: the action's
+// word, a custom rule's conditions, an address, a zone's name.  A config.yml
+// written by hand or by a configuration manager never passes the page, and
+// such a row was dropped, or read as one that does nothing, without a word: a
+// country's `action: block` was rendered as skip while the tab listed the rule
+// as enabled and `unmask doctor` found nothing wrong.
+
+// errCustomRuleIdle: the rule counts what it matches and does nothing else.
+// The page does not save one; a config.yml may hold one.
+var errCustomRuleIdle = errors.New("nothing to do: tick an answer on a match or a rate limit")
+
+// Readable returns the rule as the custom-rules page would have saved it, or
+// why it cannot be applied.  A value that cannot be read is left out where its
+// line has others -- any of them is enough, so the rule matches no more than it
+// says -- and named in left.  A line of its own is not left out: all of them
+// have to hold, and what remained matched more than the rule says.  "path
+// ^/api/ and method DELETE" with a deny answered 403 to all of /api/.
+func (r CustomRule) Readable() (read CustomRule, left []string, err error) {
+	conds := make([]CustomCondition, len(r.Conditions))
+	for i, c := range r.Conditions {
+		line := fmt.Sprintf("condition %d (%s)", i+1, c.Kind)
+		var known []string
+		var why error
+		for _, v := range c.Values {
+			one := CustomCondition{Kind: c.Kind, Values: []string{v}}
+			switch err := NormalizeCustomCondition(&one); {
+			case errors.Is(err, ErrEmptyCondition):
+			case err != nil:
+				why = err
+				left = append(left, line+": "+err.Error())
+			default:
+				known = append(known, one.Values...)
+			}
+		}
+		if len(known) == 0 && why != nil {
+			return r, nil, fmt.Errorf("%s: %w", line, why)
+		}
+		if len(known) == 0 {
+			return r, nil, errors.New(line + " has no value")
+		}
+		if CustomCondIsRegex(strings.ToLower(strings.TrimSpace(c.Kind))) && len(known) > 1 {
+			known = []string{joinRegexes(known)}
+		}
+		c.Values = known
+		conds[i] = c
+	}
+	r.Conditions = conds
+	if err := NormalizeCustomRule(&r); err != nil && !errors.Is(err, errCustomRuleIdle) {
+		return r, nil, err
+	}
+	return r, left, nil
+}
+
+// joinRegexes is one expression for any of several, which is what a line of
+// several regexes means: the page has one field a line and a comma in it is
+// part of the pattern, so a saved page turned "^/a" and "^/b" into the one
+// expression "^/a, ^/b", which matches neither.  An expression with a group or
+// a flag of its own keeps it to itself.
+func joinRegexes(values []string) string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		if strings.Contains(v, "(?") {
+			v = "(?:" + v + ")"
+		}
+		out[i] = v
+	}
+	return strings.Join(out, "|")
+}
+
+// readCustomRules brings the rules of a config.yml into the form the page
+// saves, in place, so that the renderer, the daemon and the page read the same
+// rule.  A rule without an id, or with one that is not of the id's form or is
+// another rule's, gets one made from what the rule says: the same in every
+// process that loads the file, since the access log names the rule by it.  A
+// rule with none was listed as enabled and never rendered.  A rule with a part
+// that cannot be read stays as it is written, for the page to show;
+// unappliedRows says what is wrong with it.
+func readCustomRules(rules []CustomRule) {
+	taken := map[string]bool{}
+	for i := range rules {
+		r := &rules[i]
+		id := strings.ToLower(strings.TrimSpace(r.ID))
+		if !customRuleIDRE.MatchString(id) || taken[id] {
+			h := fnv.New64a()
+			fmt.Fprintf(h, "%q %q %d %q %+v", r.Label, r.Action, r.RatePerMin, r.RateAction, r.Conditions)
+			made := "cr" + strconv.FormatUint(h.Sum64(), 36)
+			id = made
+			for n := int64(1); taken[id]; n++ {
+				id = made + strconv.FormatInt(n, 36)
+			}
+		}
+		r.ID, taken[id] = id, true
+		if read, left, err := r.Readable(); err == nil && len(left) == 0 {
+			*r = read
+		}
+	}
+}
+
+// unappliedRows lists the enabled rows that are not used as they are written:
+// a word that is no action, a custom rule that cannot be read, an address that
+// is none, a rate zone without a name of its own.  PatternIssues reports them.
+func (s Settings) unappliedRows() []PatternIssue {
+	var out []PatternIssue
+	say := func(key, problem, instead string) {
+		out = append(out, PatternIssue{Key: key, Problem: problem, Instead: instead})
+	}
+	off := func(rows []bool, i int) bool { return i < len(rows) && rows[i] }
+	word := func(key, got, instead string, known ...string) {
+		if got = strings.TrimSpace(got); got != "" && !slices.Contains(known, got) {
+			say(key, fmt.Sprintf("%q is not one of %s", got, strings.Join(known, ", ")), instead)
+		}
+	}
+	chain := func(key, got string) {
+		word(key, got, "the default is used", RateChallengePoWOnly, RateChallengeCaptchaOnly, RateChallengePoWThenCaptcha, RateChallengeDeny)
+	}
+	n := s.Nginx
+
+	// The country and the network rules: netAction reads these in any case.
+	axis := func(key, got, instead string) {
+		word(key, strings.ToLower(got), instead, GeoActionSkip, GeoActionPoWOnly, GeoActionCaptchaOnly, GeoActionPoWThenCaptcha, GeoActionDeny)
+	}
+	asNone := func(inherited string) string {
+		return "the rule does what one without an action does (" + inherited + ")"
+	}
+	axis("nginx.geo.default_action", n.Geo.DefaultAction, GeoActionSkip+" is used")
+	axis("nginx.geo.default_rule_action", n.Geo.DefaultRuleAction, GeoActionPoWThenCaptcha+" is used")
+	for _, r := range n.Geo.Rules {
+		if r.Enabled {
+			axis("nginx.geo.rules["+r.Country+"].action", r.Action, asNone(n.Geo.ResolvedDefaultRuleAction()))
+		}
+	}
+	axis("nginx.asn.default_action", n.Asn.DefaultAction, GeoActionSkip+" is used")
+	axis("nginx.asn.default_rule_action", n.Asn.DefaultRuleAction, GeoActionPoWThenCaptcha+" is used")
+	for _, r := range n.Asn.Rules {
+		name := r.Org
+		if name == "" {
+			name = fmt.Sprintf("AS%d", r.ASN)
+		}
+		if r.Enabled {
+			axis("nginx.asn.rules["+name+"].action", r.Action, asNone(n.Asn.ResolvedDefaultRuleAction()))
+		}
+	}
+	for _, p := range n.Asn.Providers {
+		if p.Enabled {
+			axis("nginx.asn.providers["+p.ID+"].action", p.Action, asNone(n.Asn.ResolvedDefaultRuleAction()))
+		}
+	}
+
+	for i, r := range n.CustomRules {
+		if !r.Enabled {
+			continue
+		}
+		key := fmt.Sprintf("nginx.custom_rules[%d]", i)
+		if r.Label != "" {
+			key += " (" + r.Label + ")"
+		}
+		_, left, err := r.Readable()
+		if err != nil {
+			say(key, err.Error(), "the rule is not applied")
+		}
+		for _, l := range left {
+			say(key, l, "the rule is applied without that value")
+		}
+	}
+
+	// The lists' own rows and defaults that name a chain.
+	chain("nginx.honeypot.default_action", n.Honeypot.DefaultAction)
+	for _, u := range n.Honeypot.URLs {
+		if !u.Disabled {
+			chain("nginx.honeypot.urls["+u.Path+"].action", u.Action)
+		}
+	}
+	chain("nginx.challenge_targets.default_action", n.ChallengeTargets.DefaultAction)
+	for i, p := range n.ChallengeTargets.Extra {
+		if i < len(n.ChallengeTargets.ExtraAction) && !off(n.ChallengeTargets.ExtraDisabled, i) {
+			chain("nginx.challenge_targets.extra_action["+p+"]", n.ChallengeTargets.ExtraAction[i])
+		}
+	}
+	chain("nginx.ja4_verdicts.default_action", n.JA4Verdicts.DefaultAction)
+	chain("nginx.bans.manual_default_action", n.Bans.ManualDefaultAction)
+	for i, e := range n.JA4Verdicts.Extra {
+		if !off(n.JA4Verdicts.ExtraDisabled, i) {
+			word("nginx.ja4_verdicts.extra["+e.Pattern+"].action", e.Action, "the row counts as ok", "bot", "suspect", "ok")
+		}
+	}
+	for _, m := range []struct {
+		key, instead string
+		modes        map[string]string
+	}{
+		{"nginx.search_bots.upstream_group_mode", "the group keeps its own default", n.SearchBots.UpstreamGroupMode},
+		{"nginx.search_bots.upstream_pattern_mode", "the crawler follows its group", n.SearchBots.UpstreamPatternMode},
+	} {
+		names := make([]string, 0, len(m.modes))
+		for name := range m.modes {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			word(m.key+"["+name+"]", m.modes[name], m.instead, "white", "black", "none")
+		}
+	}
+
+	addresses := func(key string, rows []string, disabled []bool) {
+		for i, a := range rows {
+			if a = strings.TrimSpace(a); a == "" || off(disabled, i) || net.ParseIP(a) != nil {
+				continue
+			}
+			if _, _, err := net.ParseCIDR(a); err != nil {
+				say(key, fmt.Sprintf("%q is not an address or a range", a), "the row is not applied")
+			}
+		}
+	}
+	addresses("nginx.bypass_ips", n.BypassIPs, n.BypassIPsDisabled)
+	addresses("nginx.stats_exclude_ips", n.StatsExcludeIPs, nil)
+
+	zones := map[string]bool{}
+	for i, z := range s.RateLimit.Zones {
+		if z.Disabled {
+			continue
+		}
+		name := strings.TrimSpace(z.Name)
+		if name == "" {
+			say(fmt.Sprintf("rate_limit.zones[%d]", i), "the zone has no name", "it is not applied")
+			continue
+		}
+		of := strings.TrimSpace(z.Site) + " " + name
+		if zones[of] {
+			say("rate_limit.zones["+name+"]", "another zone has the same name", "the first of them is applied")
+		}
+		zones[of] = true
+	}
+	return out
+}

@@ -1533,9 +1533,9 @@ func (b BansConfig) ResolveAction(source, honeypotDefault string) string {
 // long-tail of the world) is `DefaultAction`.  Each rule may also opt the
 // country IN or OUT of rate-limit counting independently of its access action.
 //
-// Action values (= rule-level AND DefaultAction):
-//   - ""               : pass-through, no geo intervention (default)
-//   - "pass"           : same as "" (explicit allowlist marker for clarity)
+// Action values (= rule-level AND DefaultAction; netAction reads them):
+//   - ""               : a rule's inherits DefaultRuleAction; DefaultAction's is skip
+//   - "skip"           : no geo intervention (the allowlist marker)
 //   - "pow_only"
 //   - "captcha_only"
 //   - "pow_then_captcha"
@@ -1545,9 +1545,9 @@ func (b BansConfig) ResolveAction(source, honeypotDefault string) string {
 // already cleared CAPTCHA is not re-blocked by a country list change.
 type GeoConfig struct {
 	// DefaultAction: applied to countries that do not match any rule.
-	// Empty -> "pass" (= blocklist semantics, the common case).
+	// Empty -> "skip" (= blocklist semantics, the common case).
 	// Set to a challenge action or "deny" for allowlist semantics
-	// (= the matching rules carry "pass" for the few allowed countries).
+	// (= the matching rules carry "skip" for the few allowed countries).
 	DefaultAction string `yaml:"default_action,omitempty"`
 	// DefaultRuleAction: what a REGISTERED rule with a blank action inherits.
 	// Distinct from DefaultAction (= unmatched countries): registering a
@@ -1785,12 +1785,6 @@ func NormalizeCustomRule(r *CustomRule) error {
 	if r.RatePerMin == 0 {
 		r.RateAction = ""
 	}
-	// A rule has to do something: an answer on a match, a rate limit, or
-	// both.  Neither would only count, which the form's two ticks cannot
-	// express; the save refuses it.
-	if r.Action == CustomRuleMonitor && r.RatePerMin == 0 {
-		return errors.New("nothing to do: tick an answer on a match or a rate limit")
-	}
 	conds := r.Conditions[:0]
 	for i := range r.Conditions {
 		c := r.Conditions[i]
@@ -1805,6 +1799,12 @@ func NormalizeCustomRule(r *CustomRule) error {
 	r.Conditions = conds
 	if len(conds) == 0 {
 		return errors.New("at least one condition is needed")
+	}
+	// A rule has to do something: an answer on a match, a rate limit, or
+	// both.  Neither would only count, which the form's two ticks cannot
+	// express; the save refuses it.
+	if r.Action == CustomRuleMonitor && r.RatePerMin == 0 {
+		return errCustomRuleIdle
 	}
 	return nil
 }
@@ -1843,11 +1843,15 @@ func CustomRuleDraftQuery(r CustomRule) string {
 	return "?new=1&" + enc
 }
 
-// EnabledCustomRules returns the rules that render, in order.
+// EnabledCustomRules returns the rules that render, in order: the enabled
+// ones that can be read (Readable).
 func (n Nginx) EnabledCustomRules() []CustomRule {
 	var out []CustomRule
 	for _, r := range n.CustomRules {
-		if r.Enabled && r.ID != "" && r.HasCondition() && IsValidCustomRuleAction(r.Action) {
+		if !r.Enabled || r.ID == "" {
+			continue
+		}
+		if r, _, err := r.Readable(); err == nil {
 			out = append(out, r)
 		}
 	}
@@ -1889,6 +1893,22 @@ const (
 	GeoActionDeny           = RateChallengeDeny
 )
 
+// netAction reads the action a country or network rule is written with:
+// lower-cased and trimmed, and one that is no action is taken as none, which
+// leaves the row what it inherits.  "block" and "Deny" used to be rendered as
+// skip, so the rule was listed as enabled and did nothing.  PatternIssues
+// names them.
+func netAction(word, inherited string) string {
+	if w := strings.ToLower(strings.TrimSpace(word)); w != "" && IsValidGeoAction(w) {
+		return w
+	}
+	return inherited
+}
+
+// NetActionWord is a country or network rule's action as the page shows it:
+// the word the rule is applied with, "" (inherits) for one that is no action.
+func NetActionWord(word string) string { return netAction(word, "") }
+
 // IsValidGeoAction validates an action submitted via form / yaml.  Empty
 // is allowed (= inherit DefaultAction at evaluation time).
 func IsValidGeoAction(a string) bool {
@@ -1904,20 +1924,19 @@ func IsValidGeoAction(a string) bool {
 // ResolvedDefaultAction: empty -> "skip" (= no country-based intervention
 // for the long tail of unmatched countries).
 func (g GeoConfig) ResolvedDefaultAction() string {
-	if g.DefaultAction == "" {
-		return GeoActionSkip
-	}
-	return g.DefaultAction
+	return netAction(g.DefaultAction, GeoActionSkip)
 }
 
 // ResolvedDefaultRuleAction: the inherit target for a registered rule with a
 // blank action.  Empty -> pow_then_captcha (registering a country means "act
 // on it"; a challenge is the safe default, deny would over-block).
 func (g GeoConfig) ResolvedDefaultRuleAction() string {
-	if g.DefaultRuleAction == "" {
-		return RateChallengePoWThenCaptcha
-	}
-	return g.DefaultRuleAction
+	return netAction(g.DefaultRuleAction, RateChallengePoWThenCaptcha)
+}
+
+// RuleAction: what a registered rule written with word does.
+func (g GeoConfig) RuleAction(word string) string {
+	return netAction(word, g.ResolvedDefaultRuleAction())
 }
 
 // EffectiveRatePerMin resolves a rule's rate the same way AsnConfig does:
@@ -1955,11 +1974,7 @@ func (g GeoConfig) RateRules() []GeoRateRule {
 		if rate <= 0 {
 			continue
 		}
-		act := strings.TrimSpace(r.Action)
-		if act == "" {
-			act = g.ResolvedDefaultRuleAction()
-		}
-		out = append(out, GeoRateRule{Country: cc, RatePerMin: rate, Action: act})
+		out = append(out, GeoRateRule{Country: cc, RatePerMin: rate, Action: g.RuleAction(r.Action)})
 	}
 	return out
 }
@@ -2104,20 +2119,19 @@ type AsnRule struct {
 // ResolvedDefaultAction: empty -> "skip" (no ASN intervention for the long
 // tail of unmatched networks).
 func (a AsnConfig) ResolvedDefaultAction() string {
-	if a.DefaultAction == "" {
-		return GeoActionSkip
-	}
-	return a.DefaultAction
+	return netAction(a.DefaultAction, GeoActionSkip)
 }
 
 // ResolvedDefaultRuleAction: the inherit target for a registered rule /
 // provider with a blank action.  Empty -> pow_then_captcha (enabling a
 // network entry means "act on it"; a challenge is the safe default).
 func (a AsnConfig) ResolvedDefaultRuleAction() string {
-	if a.DefaultRuleAction == "" {
-		return RateChallengePoWThenCaptcha
-	}
-	return a.DefaultRuleAction
+	return netAction(a.DefaultRuleAction, RateChallengePoWThenCaptcha)
+}
+
+// RuleAction: what a registered rule or provider written with word does.
+func (a AsnConfig) RuleAction(word string) string {
+	return netAction(word, a.ResolvedDefaultRuleAction())
 }
 
 // ResolveAction returns the action to apply to a visitor resolved to the
@@ -2150,12 +2164,7 @@ func (a AsnConfig) effectiveRate(override *int) int {
 func (a AsnConfig) ResolveRule(asn uint, org string) (action string, ratePerMin int, matched bool) {
 	// A registered row's blank action inherits DefaultRuleAction -- NOT the
 	// unmatched-network DefaultAction (a registered row exists to act).
-	resolve := func(raw string) string {
-		if strings.TrimSpace(raw) == "" {
-			return a.ResolvedDefaultRuleAction()
-		}
-		return raw
-	}
+	resolve := a.RuleAction
 	// 1. exact AS number custom rule (most specific).
 	if asn != 0 {
 		for i := range a.Rules {
@@ -2204,12 +2213,7 @@ type AsnRateRule struct {
 // effective rate of 0 stay with the ordinary immediate-action geo block
 // (EnabledASNRules / EnabledOrgPatterns).
 func (a AsnConfig) RateRules() []AsnRateRule {
-	act := func(raw string) string {
-		if strings.TrimSpace(raw) == "" {
-			return a.ResolvedDefaultRuleAction()
-		}
-		return raw
-	}
+	act := a.RuleAction
 	var out []AsnRateRule
 	for i := range a.Rules {
 		r := &a.Rules[i]
@@ -2250,13 +2254,10 @@ func (a AsnConfig) EnabledOrgPatterns() []struct {
 		Action  string
 	}
 	add := func(pat, act string) {
-		if strings.TrimSpace(act) == "" {
-			act = a.ResolvedDefaultRuleAction()
-		}
 		out = append(out, struct {
 			Pattern string
 			Action  string
-		}{pat, act})
+		}{pat, a.RuleAction(act)})
 	}
 	for i := range a.Rules {
 		// Effective-rate>0 rules are the "throttle" mode -- they render as a rate
@@ -2294,14 +2295,10 @@ func (a AsnConfig) EnabledASNRules() []struct {
 		// Skip effective-rate>0 rules -- they render as a rate zone (RateRules),
 		// not the immediate-action geo block (see EnabledOrgPatterns).
 		if r.Enabled && r.ASN != 0 && r.Org == "" && a.effectiveRate(r.RatePerMin) == 0 {
-			act := r.Action
-			if strings.TrimSpace(act) == "" {
-				act = a.ResolvedDefaultRuleAction()
-			}
 			out = append(out, struct {
 				ASN    uint
 				Action string
-			}{r.ASN, act})
+			}{r.ASN, a.RuleAction(r.Action)})
 		}
 	}
 	return out
@@ -2329,10 +2326,7 @@ func (a AsnConfig) EnabledProviderASNs() []struct {
 		if hp == nil {
 			continue
 		}
-		act := p.Action
-		if strings.TrimSpace(act) == "" {
-			act = a.ResolvedDefaultRuleAction()
-		}
+		act := a.RuleAction(p.Action)
 		for _, n := range hp.ASNs {
 			out = append(out, struct {
 				ASN    uint
@@ -2369,10 +2363,7 @@ func (a AsnConfig) WalkEntries() []AsnWalkEntry {
 		if rate > 0 {
 			return GeoActionSkip
 		}
-		if strings.TrimSpace(raw) == "" {
-			return a.ResolvedDefaultRuleAction()
-		}
-		return raw
+		return a.RuleAction(raw)
 	}
 	var out []AsnWalkEntry
 	for i := range a.Rules {
@@ -5315,6 +5306,7 @@ func LoadOver(path string, have Settings) (Settings, error) {
 	normalizeDBDriver(&s)
 	s.Gateway.Normalize()
 	BackfillExtraVerdictIDs(&s)
+	readCustomRules(s.Nginx.CustomRules)
 	// Rate-limit preset backfill, stamp persisted to a sibling file so
 	// the "do not reappear after operator delete" guarantee survives a
 	// restart.  yaml.Marshal-backed Save() can't be used (= clobbers
@@ -5898,6 +5890,7 @@ func LoadFromYAML(body string) (Settings, error) {
 	relocateLegacyAppearance(&s, []byte(body))
 	normalizeDBDriver(&s)
 	s.Gateway.Normalize()
+	readCustomRules(s.Nginx.CustomRules)
 	return s, nil
 }
 
