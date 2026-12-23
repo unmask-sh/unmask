@@ -59,7 +59,7 @@ func TestPathMatcherCaseParityWithNativeRender(t *testing.T) {
 		return false
 	}
 
-	pm := h.bypassMatchers(h.cfg(), "")
+	pm := h.exemptPathsFor(h.cfg(), "")
 	_, hpUpper := nginxconf.ResolveHoneypotAction("/TRAP/x", "", s.Nginx)
 	for _, c := range []struct {
 		name    string
@@ -67,8 +67,8 @@ func TestPathMatcherCaseParityWithNativeRender(t *testing.T) {
 		upper   string
 		daemon  bool
 	}{
-		{"geo exempt", "^/feed", "/FEED", matchPath("/FEED", pm.geoExempt)},
-		{"asn exempt", "^/rss", "/RSS", matchPath("/RSS", pm.asnExempt)},
+		{"geo exempt", "^/feed", "/FEED", matchPath("/FEED", pm.geo)},
+		{"asn exempt", "^/rss", "/RSS", matchPath("/RSS", pm.asn)},
 		{"protected", "^/wp-admin/", "/WP-ADMIN/", protectedModeForOrig(s.Nginx, "", "/WP-ADMIN/") != ""},
 		{"honeypot", "^/trap/", "/TRAP/x", hpUpper},
 	} {
@@ -88,9 +88,9 @@ func TestPassListsAreCaseSensitiveBlockListsAreNot(t *testing.T) {
 	s.Nginx.Geo.ExemptPaths = []settings.BypassPath{{Path: "^/static/"}}
 	s.Nginx.ProtectedPaths.Paths = []settings.ProtectedPath{{Path: "^/wp-admin/", Mode: nginxconf.ProtectedModeCaptcha}}
 	h.SetSettings(s)
-	pm := h.bypassMatchers(h.cfg(), "")
+	pm := h.exemptPathsFor(h.cfg(), "")
 
-	if matchPath("/STATIC/x.js", pm.geoExempt) {
+	if matchPath("/STATIC/x.js", pm.geo) {
 		t.Error("a pass list must not skip enforcement on a case variant it was never given")
 	}
 	if protectedModeForOrig(h.cfg().Nginx, "", "/WP-ADMIN/") == "" {

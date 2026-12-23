@@ -342,8 +342,8 @@ func (h *Handler) netChallengeReason(ip string, cfg settings.Settings, asnExempt
 // posture refuses and the visitor is handed that rule's screen again.  An
 // empty URI (a direct hit on the challenge route) is exempt from nothing.
 func (h *Handler) netChallengeReasonFor(ip, uri, site string, snap *settings.Settings) (reason, chMode, entry string) {
-	m := h.bypassMatchers(snap, site)
-	return h.netChallengeReason(ip, *snap, matchPath(uri, m.asnExempt), matchPath(uri, m.geoExempt))
+	exempt := h.exemptPathsFor(snap, site)
+	return h.netChallengeReason(ip, *snap, matchPath(uri, exempt.asn), matchPath(uri, exempt.geo))
 }
 
 // communityBansMatcher returns the enforceable shared feed, or nil when this

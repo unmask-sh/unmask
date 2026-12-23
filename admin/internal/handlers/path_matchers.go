@@ -6,34 +6,40 @@ package handlers
 import (
 	"regexp"
 	"sync"
+	"sync/atomic"
 
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-type pathMatchers struct {
-	geoExempt []*regexp.Regexp // country-axis-only exemption (RSS/Atom feeds etc.); the other axes still run
-	asnExempt []*regexp.Regexp // ASN-axis-only exemption; the other axes still run
-	ipBypass  *nginxconf.IPBypassMatcher
+// exemptPaths: the paths one site keeps out of an axis, compiled.
+type exemptPaths struct {
+	geo []*regexp.Regexp // country-axis-only exemption (RSS/Atom feeds etc.); the other axes still run
+	asn []*regexp.Regexp // ASN-axis-only exemption; the other axes still run
 }
 
-// The matcher cache: one compile per (settings generation, site), kept for
-// the generation.  The generation is the pointer the handler PUBLISHES
-// (settingsPtr via h.cfg()) — settings updates swap that pointer, so a save
-// drops every site's compile at once.  Sites are kept side by side, so two
-// sites served in turn do not evict each other on every request.
-//
-// The Host header names the site, so the set of keys is not the
-// operator's to bound: past matchersCacheSites entries the map is dropped
-// and starts over, which costs a stranger one compile per request and
-// never more memory than the cap.
-var (
-	matchersMu     sync.Mutex
-	matchersSnap   *settings.Settings
-	matchersBySite map[string]pathMatchers
-)
+// exemptBySite: every site's, for one PUBLISHED settings snapshot (settingsPtr
+// via h.cfg()) -- a settings save swaps that pointer.  It has an entry for
+// each site a row names and the one of all the others under "": the Host
+// header names the site, so what a stranger can ask for is not what is kept.
+type exemptBySite struct {
+	snap *settings.Settings
+	of   map[string]exemptPaths
+}
 
-const matchersCacheSites = 256
+var exemptNow atomic.Pointer[exemptBySite]
+
+// The addresses the challenge is not asked of, for one snapshot and one load
+// of the crawler ranges (nginxconf.IPRangeGeneration).  Some thousand ranges
+// parsed: it was part of what is kept per site, so a request that came with a
+// new Host had them parsed again while the others waited, and a pull of the
+// ranges was not seen until the next save.
+var (
+	bypassIPMu   sync.Mutex
+	bypassIPSnap *settings.Settings
+	bypassIPGen  uint64
+	bypassIPNow  *nginxconf.IPBypassMatcher
+)
 
 // reCache memoizes compiled patterns by their STRING, which always compiles to
 // the same regex -- so it is staleness-free, and a settings save does not
@@ -56,58 +62,74 @@ func compileCachedRe(pattern string) *regexp.Regexp {
 	return re
 }
 
-// bypassMatchers: build the per-site matchers from settings.  The exempt
-// lists come from ResolveExemptPaths(site), so a row's Site filter is
-// honored once, here, and the downstream matchers stay site-agnostic.
+// challengeBypass: the preset ranges (Googlebot etc.), the enabled bypass_ips
+// rows and stats_exclude, CIDR-aware -- exactly the set the native geo
+// $is_bypass_ip block bakes in.  This is the challenge matcher, NOT the ban
+// guard (BanMgr's whitelist is the narrower NewIPBypassMatcher set without
+// stats_exclude).
 //
 // snap must be the PUBLISHED snapshot pointer (h.cfg()), not the address of
-// a local copy — the cache above keys on it.
-func (h *Handler) bypassMatchers(snap *settings.Settings, site string) pathMatchers {
-	matchersMu.Lock()
-	defer matchersMu.Unlock()
-	if matchersSnap != snap || len(matchersBySite) >= matchersCacheSites {
-		matchersSnap = snap
-		matchersBySite = map[string]pathMatchers{}
+// a local copy -- the caches above key on it.
+func (h *Handler) challengeBypass(snap *settings.Settings) *nginxconf.IPBypassMatcher {
+	gen := nginxconf.IPRangeGeneration()
+	bypassIPMu.Lock()
+	defer bypassIPMu.Unlock()
+	if bypassIPNow == nil || bypassIPSnap != snap || bypassIPGen != gen {
+		bypassIPNow = nginxconf.NewChallengeBypassMatcher(snap.Nginx)
+		bypassIPSnap, bypassIPGen = snap, gen
 	}
-	if pm, ok := matchersBySite[site]; ok {
-		return pm
-	}
-	n := snap.Nginx
-	pm := pathMatchers{}
+	return bypassIPNow
+}
 
-	// bypass IPs (CHALLENGE side): preset ranges (Googlebot etc.) + enabled
-	// bypass_ips rows + stats_exclude, CIDR-aware -- exactly the set the native
-	// geo $is_bypass_ip block bakes in.  This is the challenge matcher, NOT
-	// the ban guard (BanMgr's whitelist is the narrower NewIPBypassMatcher
-	// set without stats_exclude).
-	pm.ipBypass = nginxconf.NewChallengeBypassMatcher(n)
-
-	// Per-axis exempt paths (no presets); each list is matched to skip ONLY
-	// its own axis.  They compile case-SENSITIVE, the same as the native
-	// render's "~" maps: for a list whose entries SKIP enforcement the
-	// narrower reading is the safe one.  An operator who wants it relaxed
-	// writes "(?i)" into the pattern: both PCRE (nginx) and RE2 (Go) honour
-	// it.
-	compileExemptRows := func(rows []settings.BypassPath) (out []*regexp.Regexp) {
-		for _, row := range rows {
-			if row.Disabled {
-				continue
-			}
-			if re := compileCachedRe(settings.PatternRegex(row.Path)); re != nil {
-				out = append(out, re)
+// exemptPathsFor: the per-axis exempt paths (no presets) of one site; each
+// list is matched to skip ONLY its own axis.  They come from
+// ResolveExemptPaths(site), so a row's Site filter is honored once, here, and
+// the downstream matchers stay site-agnostic.
+//
+// They compile case-SENSITIVE, the same as the native render's "~" maps: for
+// a list whose entries SKIP enforcement the narrower reading is the safe one.
+// An operator who wants it relaxed writes "(?i)" into the pattern: both PCRE
+// (nginx) and RE2 (Go) honour it.
+//
+// snap must be the PUBLISHED snapshot pointer, as for challengeBypass.
+func (h *Handler) exemptPathsFor(snap *settings.Settings, site string) exemptPaths {
+	now := exemptNow.Load()
+	if now == nil || now.snap != snap {
+		geo, asn := snap.Nginx.Geo, snap.Nginx.Asn
+		now = &exemptBySite{snap: snap, of: map[string]exemptPaths{}}
+		add := func(site string) {
+			if _, have := now.of[site]; !have {
+				now.of[site] = exemptPaths{geo: compileExemptRows(geo.ResolveExemptPaths(site)), asn: compileExemptRows(asn.ResolveExemptPaths(site))}
 			}
 		}
-		return out
+		add("")
+		for _, rows := range [][]settings.BypassPath{geo.ExemptPaths, asn.ExemptPaths} {
+			for _, row := range rows {
+				add(row.Site)
+			}
+		}
+		exemptNow.Store(now)
 	}
-	pm.geoExempt = compileExemptRows(n.Geo.ResolveExemptPaths(site))
-	pm.asnExempt = compileExemptRows(n.Asn.ResolveExemptPaths(site))
+	if own, ok := now.of[site]; ok {
+		return own
+	}
+	return now.of[""]
+}
 
-	matchersBySite[site] = pm
-	return pm
+func compileExemptRows(rows []settings.BypassPath) (out []*regexp.Regexp) {
+	for _, row := range rows {
+		if row.Disabled {
+			continue
+		}
+		if re := compileCachedRe(settings.PatternRegex(row.Path)); re != nil {
+			out = append(out, re)
+		}
+	}
+	return out
 }
 
 // matchPath reports whether the URI hits any of the compiled patterns.
-// site filtering happened once in bypassMatchers, so this is a flat scan.
+// site filtering happened once in exemptPathsFor, so this is a flat scan.
 func matchPath(uri string, list []*regexp.Regexp) bool {
 	for _, re := range list {
 		if re.MatchString(uri) {

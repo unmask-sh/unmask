@@ -28,31 +28,31 @@ func TestAxisExemptPathMatchers(t *testing.T) {
 		}
 	})
 
-	pm := h.bypassMatchers(h.cfg(), "")
-	// geo list: /feed matches geoExempt ONLY.
-	if !matchPath("/feed.xml", pm.geoExempt) {
+	pm := h.exemptPathsFor(h.cfg(), "")
+	// geo list: /feed matches geo ONLY.
+	if !matchPath("/feed.xml", pm.geo) {
 		t.Error("/feed.xml should be geo-exempt (global rule)")
 	}
-	if matchPath("/feed.xml", pm.asnExempt) {
+	if matchPath("/feed.xml", pm.asn) {
 		t.Error("/feed is geo-only; must NOT be asn-exempt")
 	}
-	// asn list: /rss matches asnExempt ONLY.
-	if !matchPath("/rss.xml", pm.asnExempt) {
+	// asn list: /rss matches asn ONLY.
+	if !matchPath("/rss.xml", pm.asn) {
 		t.Error("/rss.xml should be asn-exempt (global rule)")
 	}
-	if matchPath("/rss.xml", pm.geoExempt) {
+	if matchPath("/rss.xml", pm.geo) {
 		t.Error("/rss is asn-only; must NOT be geo-exempt")
 	}
 	// site filter + disabled rows.
-	if matchPath("/atom.xml", pm.geoExempt) {
+	if matchPath("/atom.xml", pm.geo) {
 		t.Error("/atom is shop-only; must not match on the global site")
 	}
-	if matchPath("/gone", pm.geoExempt) {
+	if matchPath("/gone", pm.geo) {
 		t.Error("disabled row must not be compiled")
 	}
 	// Per-site: on shop.example.com the /atom rule activates.
-	pmShop := h.bypassMatchers(h.cfg(), "shop.example.com")
-	if !matchPath("/atom.xml", pmShop.geoExempt) {
+	pmShop := h.exemptPathsFor(h.cfg(), "shop.example.com")
+	if !matchPath("/atom.xml", pmShop.geo) {
 		t.Error("/atom should be geo-exempt on shop.example.com")
 	}
 }

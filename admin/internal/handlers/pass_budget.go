@@ -436,7 +436,7 @@ func (h *Handler) countPass(ip, ja4, site, kind, id string) {
 	if !nginxconf.PassBudgetActive(*cfg) {
 		return
 	}
-	if h.bypassMatchers(cfg, "").ipBypass.Match(ip) || relayBindKey(ip) != "" {
+	if h.challengeBypass(cfg).Match(ip) || relayBindKey(ip) != "" {
 		return
 	}
 	// The settings every client re-solves after: the default challenge's,

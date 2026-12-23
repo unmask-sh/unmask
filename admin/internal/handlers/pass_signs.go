@@ -267,7 +267,7 @@ func (h *Handler) notePass(by int, c autoban.Client, id, kind string, marked boo
 	if !noPage && !rate {
 		return
 	}
-	if h.bypassMatchers(h.cfg(), "").ipBypass.Match(c.IP) || relayBindKey(c.IP) != "" {
+	if h.challengeBypass(h.cfg()).Match(c.IP) || relayBindKey(c.IP) != "" {
 		return
 	}
 	idh := passIDHash(id)

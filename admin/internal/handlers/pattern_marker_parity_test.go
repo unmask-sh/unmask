@@ -62,17 +62,17 @@ func TestMarkerPatternsMeanTheSameOnBothWires(t *testing.T) {
 	}
 
 	// The daemon's exempt-path matchers read the same patterns.
-	pm := h.bypassMatchers(h.cfg(), "")
+	pm := h.exemptPathsFor(h.cfg(), "")
 	for _, c := range []struct {
 		name string
 		res  []*regexp.Regexp
 		uri  string
 		want bool
 	}{
-		{"geo exact", pm.geoExempt, "/rss.xml", true},
-		{"geo exact, escaped dot", pm.geoExempt, "/rssXxml", false},
-		{"geo exact, longer", pm.geoExempt, "/rss.xml/more", false},
-		{"asn contains", pm.asnExempt, "/feeds/atom", true},
+		{"geo exact", pm.geo, "/rss.xml", true},
+		{"geo exact, escaped dot", pm.geo, "/rssXxml", false},
+		{"geo exact, longer", pm.geo, "/rss.xml/more", false},
+		{"asn contains", pm.asn, "/feeds/atom", true},
 	} {
 		if got := matchPath(c.uri, c.res); got != c.want {
 			t.Errorf("%s: matchPath(%q) = %v, want %v", c.name, c.uri, got, c.want)

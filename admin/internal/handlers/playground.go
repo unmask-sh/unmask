@@ -151,7 +151,7 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 
 	// 3. The bypass IPs as nginx has them: the operator's rows, ranges
 	// included, and the enabled presets' published ranges.
-	bypassIP := in.IP != "" && h.bypassMatchers(snap, "").ipBypass.Match(in.IP)
+	bypassIP := in.IP != "" && h.challengeBypass(snap).Match(in.IP)
 
 	// 4. summary: the final behavior to surface to the user.
 	mark, text := playgroundAnswer(snap, i18n.Resolve(r), in.UA, match, bypassIP, rangeVerified, gate)
