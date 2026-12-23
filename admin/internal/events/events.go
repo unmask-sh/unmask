@@ -4,6 +4,7 @@ package events
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -289,15 +290,17 @@ func GlobalFlusherSetConfig(batchSize, intervalMs int) {
 }
 
 // GlobalFlusherDropped returns the number of events let go because they could
-// not be written in time: at a full queue, and at the cap of what is kept
-// while the database refuses writes.  The second kind was counted and shown
-// nowhere, so the hours a full disk or a locked database cost had no trace on
-// a page or in /metrics.  Used by metrics / status.
+// not be written in time: at a full queue, at the cap of what is kept while
+// the database refuses writes, and by a server that gave no answer
+// (unanswered).  The second kind was counted and shown nowhere, so the hours
+// a full disk or a locked database cost had no trace on a page or in
+// /metrics.  Used by metrics / status.
 func GlobalFlusherDropped() uint64 {
+	n := unanswered.Load()
 	if f := globalFlusher.Load(); f != nil {
-		return f.DroppedCount() + f.DroppedOnErrorCount()
+		n += f.DroppedCount() + f.DroppedOnErrorCount()
 	}
-	return 0
+	return n
 }
 
 // InsertAsync detaches event writes from the request hot path.
@@ -852,12 +855,11 @@ func insertDirect(ctx context.Context, d *db.DB, e *Event) error {
 // (db.HoldWrites) the direct write is not tried: the lock is another
 // process's for minutes, and the flusher keeps the rows until it is free.
 //
-// On SQLite the direct write does not end with ctx: within bounds it, and a
-// statement nothing interrupts has either written the row or not, so a row
-// is neither lost to a client that hung up meanwhile nor written twice.
-// MariaDB's writers do not wait on one another this way; there the write is
-// Insert's, and a row whose statement ended with ctx is let go, since it
-// may have been written.
+// The direct write does not end with ctx: a statement nothing interrupts has
+// either written the row or not, so a row is neither lost to a client that
+// hung up meanwhile nor written twice.  MariaDB's writers do not wait on one
+// another the way SQLite's do, and there within is for the connection alone
+// (insertOnServer).
 func InsertWithin(ctx context.Context, d *db.DB, e *Event, within time.Duration) bool {
 	if d == nil || e == nil {
 		return false
@@ -873,18 +875,15 @@ func InsertWithin(ctx context.Context, d *db.DB, e *Event, within time.Duration)
 		enqueue(d, e)
 		return false
 	}
-	if d.Driver != db.DriverSQLite {
-		err := insertDirect(ctx, d, e)
-		if err != nil && ctx.Err() == nil {
-			enqueue(d, e)
-		}
-		return err == nil
-	}
 	args := prepareInsertArgs(e)
 	if args == nil {
 		return false // a row no writer takes (insertDirect, the flusher's insertArgs)
 	}
-	if _, err := d.ExecWithin(context.WithoutCancel(ctx), within, insertStmt, args...); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if d.Driver != db.DriverSQLite {
+		return insertOnServer(ctx, d, e, within, args)
+	}
+	if _, err := d.ExecWithin(ctx, within, insertStmt, args...); err != nil {
 		// A lock that outlasted the wait, or no connection free in time, is
 		// the case this is for, and the flusher reports what it cannot
 		// write.  Anything else is worth a line here.
@@ -896,6 +895,51 @@ func InsertWithin(ctx context.Context, d *db.DB, e *Event, within time.Duration)
 	}
 	written.add(writtenKeyOf(e), 1)
 	return true
+}
+
+// serverInsertMax is how long a row InsertWithin sends to a MariaDB may stay
+// without an answer: longer than the server itself waits for a lock (50
+// seconds), so that a row which met one comes back refused, for the flusher.
+var serverInsertMax = time.Minute
+
+// unanswered counts the rows sent to a MariaDB that gave no answer within
+// serverInsertMax.  They may be in the table or not, so nothing writes them
+// again, and GlobalFlusherDropped has them among the events let go.
+var unanswered atomic.Uint64
+
+// insertOnServer is InsertWithin on a MariaDB.  The row goes to the flusher
+// while nothing of it has been sent (no connection free within the time
+// given) and when the server refused it.
+//
+// It ran under the request's context, and while the database was slow a
+// closed tab or a lost connection ended the statement: the row was then in no
+// table, in no queue, in no count and in no log.
+func insertOnServer(ctx context.Context, d *db.DB, e *Event, within time.Duration, args []any) bool {
+	cctx, cancel := context.WithTimeout(ctx, within)
+	conn, err := d.Conn(cctx)
+	cancel()
+	if err != nil {
+		enqueue(d, e)
+		return false
+	}
+	defer conn.Close()
+	wctx, cancel := context.WithTimeout(ctx, serverInsertMax)
+	defer cancel()
+	if _, err = conn.ExecContext(wctx, insertStmt, args...); err == nil {
+		written.add(writtenKeyOf(e), 1)
+		return true
+	}
+	if wctx.Err() != nil {
+		log.Printf("unmask_event insert: no answer from the database in %v; the row may be missing (%d such rows since the start)", serverInsertMax, unanswered.Add(1))
+		return false
+	}
+	// A connection the server had closed while it was idle was not sent
+	// anything either; that is no failure.
+	if !errors.Is(err, driver.ErrBadConn) {
+		log.Printf("unmask_event insert failed: %v", err)
+	}
+	enqueue(d, e)
+	return false
 }
 
 // Row is one row produced by tail / SSE.  Distinct from Event used for Insert
