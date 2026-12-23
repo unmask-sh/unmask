@@ -547,8 +547,8 @@ func (h *Handler) bodyRebindEligible(r *http.Request, site string) bool {
 	if strings.Contains(r.URL.Path, "/_rl/") || strings.Contains(r.URL.Path, "/admin/test/") {
 		return false
 	}
-	q := r.URL.Query()
-	if strings.TrimSpace(q.Get("_force")) != "" || q.Get("_test_ja4") == "1" || strings.TrimSpace(q.Get("_preview")) == "1" {
+	q := pageQuery(r)
+	if strings.TrimSpace(q.Get("_force")) != "" || q.Get("_test_ja4") == "1" || previewAsked(r) {
 		return false
 	}
 	if r.Header.Get("X-Honeypot-Hit") == "1" || r.Header.Get("X-Banned") == "1" {

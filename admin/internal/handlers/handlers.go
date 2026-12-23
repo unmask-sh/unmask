@@ -150,7 +150,7 @@ var challengeThemes = map[string]bool{
 // pickChallengeTheme picks one in the order ?theme= query (preview) >
 // settings > "auto", validates against the allowlist, and returns it.
 func pickChallengeTheme(r *http.Request, configured string) string {
-	if q := strings.TrimSpace(r.URL.Query().Get("theme")); q != "" {
+	if q := strings.TrimSpace(pageQuery(r).Get("theme")); q != "" {
 		if challengeThemes[q] {
 			return q
 		}
@@ -1593,7 +1593,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	test := "0"
-	if r.URL.Query().Get("_test_ja4") == "1" {
+	if pageQuery(r).Get("_test_ja4") == "1" {
 		test = "1"
 		forceReason = "test"
 	}
@@ -1987,7 +1987,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// The floor pads only the perceived stay: pow_elapsed_ms keeps reporting
 	// the pure solve time (challenge.js captures it before the hold).
 	minDisplay := ch.ResolvedMinDisplayMS()
-	if v := strings.TrimSpace(r.URL.Query().Get("_pow_display")); v != "" {
+	if v := strings.TrimSpace(pageQuery(r).Get("_pow_display")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 30000 {
 			minDisplay = n
 		}
@@ -2354,21 +2354,27 @@ func (h *Handler) isAdminTestRoute(r *http.Request) bool {
 	return strings.HasPrefix(strings.TrimPrefix(r.URL.Path, h.basePath()), "/admin/test/")
 }
 
-// previewAsked reports whether ?_preview=1 was said to this page itself: by
-// the theme tab's previews, which load the challenge at its own address.
+// pageQuery is the query said to the challenge page itself, the one place its
+// switches are read from: by the theme tab's previews and the test pages,
+// which load the page at its own address.
 //
-// Not where the query is a visitor's page's.  The dispatcher hands the
+// Empty where the query is a visitor's page's.  The dispatcher hands the
 // request over as /challenge/?_orig=<the page> and nginx appends the page's
 // own arguments after that; the rate route carries them whole.  A page whose
 // URL says _preview=1 there -- a CMS's draft link, or a link made to say so
 // -- was served as a preview: no silent rebind, the visible style, and the
-// colours named in the link.
-func previewAsked(r *http.Request) bool {
+// colours named in the link; one that says theme=dark, in that theme.
+func pageQuery(r *http.Request) url.Values {
 	q := r.URL.Query()
-	if strings.TrimSpace(q.Get("_preview")) != "1" {
-		return false
+	if q.Get("_orig") != "" || strings.Contains(r.URL.Path, "/_rl/") {
+		return nil
 	}
-	return q.Get("_orig") == "" && !strings.Contains(r.URL.Path, "/_rl/")
+	return q
+}
+
+// previewAsked reports whether ?_preview=1 was said to this page itself.
+func previewAsked(r *http.Request) bool {
+	return strings.TrimSpace(pageQuery(r).Get("_preview")) == "1"
 }
 
 // testPagePrefix derives the /test/ index prefix from r.URL.Path.
