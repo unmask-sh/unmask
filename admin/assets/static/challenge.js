@@ -1308,6 +1308,35 @@
            /^\/unmask\/(admin\/)?test(\/|$)/.test(path);
   }
 
+  // passIsOnHttps: whether the https side of this site holds a pass this page
+  // is barred from replacing.  Asked by its name: a cookie called _bv that
+  // cannot be set, by a page that has just set another one.  An address is
+  // sent there once in ten minutes, and five of them in half a minute, as a
+  // site that sends https back to http would have the browser go round for good.
+  // Not on another port than http's own, whose https counterpart nothing
+  // names; not on a page that answers a form, which goes back to the form
+  // (returnToForm); and not where the request had a _bv the script does not
+  // see (bv_sent: a proxy in front makes every cookie HttpOnly).  A pass of
+  // the https side is not sent here, so that one is this side's own, and
+  // there need be no https side at all.
+  function passIsOnHttps(){
+    if(location.protocol!=='http:'||location.port||ownPage(location.pathname)) return false;
+    if(window.UNMASK&&(window.UNMASK.form_back===1||window.UNMASK.bv_sent===1)) return false;
+    var KEY='unmask_https',here=location.host+location.pathname+location.search,now=Date.now(),sent=[];
+    try {
+      if(/(?:^|;\s*)_bv=/.test(document.cookie)) return false;
+      document.cookie='_bv=0;path=/;SameSite=Lax';
+      if(/(?:^|;\s*)_bv=/.test(document.cookie)){
+        document.cookie='_bv=;path=/;expires=Thu, 01 Jan 1970 00:00:00 GMT;SameSite=Lax';
+        return false;
+      }
+      try { sent=JSON.parse(sessionStorage.getItem(KEY)).filter(function(s){ return now-s[1]<600000; }); } catch(_) {}
+      if(sent.some(function(s){ return s[0]===here; })||sent.filter(function(s){ return now-s[1]<30000; }).length>=5) return false;
+      sessionStorage.setItem(KEY,JSON.stringify(sent.concat([[here,now]])));
+      return true;
+    } catch(_) { return false; }
+  }
+
   function returnToArrival(to){
     try {
       if (!window.UNMASK || window.UNMASK.step_back !== 1) return false;
@@ -1947,6 +1976,17 @@
       bv_secure: location.protocol === 'https:',
       cookie_jar_len: _jarProbeLen
     });
+    return;
+  }
+
+  // The jar works.  May this page put the pass in it?  On http not where the
+  // https side of the site holds one: that cookie is Secure, so this page
+  // neither sees it nor may set another of its name (RFC 6265bis), and what
+  // the visitor solves here would be thrown away, under a screen that tells
+  // them to turn on the cookies they have on.  They have passed, and the same
+  // address on https knows them.
+  if(passIsOnHttps()){
+    leave('https://'+location.host+location.pathname+location.search+location.hash);
     return;
   }
 

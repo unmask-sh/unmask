@@ -69,6 +69,31 @@ func TestChallengeSaysWhetherTheVisitorStartedTheVisit(t *testing.T) {
 	}
 }
 
+// The http side of a site that answers on https too: the page's script takes a
+// name it cannot set in the cookie jar for a pass of the https side, and goes
+// there (challenge.js passIsOnHttps).  A proxy that makes every cookie
+// HttpOnly looks the same to it.  Only that one comes with the request, and
+// the page says so.
+func TestChallengeSaysWhetherTheRequestHadAPass(t *testing.T) {
+	h := newTestHandler(t)
+	for cookie, want := range map[string]string{
+		"":                "bv_sent: /*__BV_SENT__*/0,",
+		"_bvj=x; theme=1": "bv_sent: /*__BV_SENT__*/0,",
+		"_bv=stale":       "bv_sent: /*__BV_SENT__*/1,",
+	} {
+		req := httptest.NewRequest("GET", "/unmask/challenge/?_orig=%2F", nil)
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeChallenge(w, req)
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("with the cookies %q the page does not carry %s", cookie, want)
+		}
+	}
+}
+
 func TestBackRelayPage(t *testing.T) {
 	h := newTestHandler(t)
 	w := httptest.NewRecorder()

@@ -126,6 +126,11 @@ const (
 	// formPagePlaceholder: that page's path and query, to open where the
 	// browser has no way back to it (a form that opened a tab of its own).
 	formPagePlaceholder = `/*__FORM_PAGE__*/""`
+	// bvSentPlaceholder: 1 when the request had a pass cookie, of whatever
+	// worth.  On http it tells a cookie of this side that the page's script
+	// does not see (HttpOnly, added by a proxy) from one the https side holds,
+	// which no request here carries (challenge.js passIsOnHttps).
+	bvSentPlaceholder = `/*__BV_SENT__*/0`
 	// refPlaceholder marks where challenge.html's footer prints the support
 	// correlation id.  Unlike the JS-literal placeholders above this sits in the
 	// HTML body as a comment, so an un-substituted build (or a stripped footer)
@@ -1891,6 +1896,10 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// from it.)
 	if r.Header.Get("Sec-Fetch-User") == "?1" {
 		body = bytes.ReplaceAll(body, []byte(byUserPlaceholder), []byte(`/*__BY_USER__*/1`))
+	}
+
+	if _, err := r.Cookie("_bv"); err == nil {
+		body = bytes.ReplaceAll(body, []byte(bvSentPlaceholder), []byte(`/*__BV_SENT__*/1`))
 	}
 
 	if isForm {
