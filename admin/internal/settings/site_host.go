@@ -29,3 +29,54 @@ func ValidSiteHost(site string) bool {
 	}
 	return !mapReservedWords[strings.ToLower(site)]
 }
+
+// SiteNameMax: the characters of a host name the daemon keeps as the site of
+// a request (the width of the site column).
+const SiteNameMax = 64
+
+// SiteName is site in the form a request's is held against: lower case,
+// without the final dot of an absolute name.
+func SiteName(site string) string {
+	return strings.ToLower(strings.TrimRight(strings.TrimSpace(site), "."))
+}
+
+// normalizeSiteNames puts the sites a config names in that form: a row's, and
+// the keys of the per-site records.  nginx's maps look a host up without
+// regard to case and the daemon compares the names as they are, so a row
+// written "Shop.Example.com" was in force there and unknown here: over the
+// limit of a zone whose answer is deny the client was offered a challenge,
+// and a trap's own action was not found.
+func normalizeSiteNames(s *Settings) {
+	n := &s.Nginx
+	for _, rows := range [][]BypassPath{n.BypassPaths.Paths, n.Geo.ExemptPaths, n.Asn.ExemptPaths} {
+		for i := range rows {
+			rows[i].Site = SiteName(rows[i].Site)
+		}
+	}
+	for i := range n.ProtectedPaths.Paths {
+		n.ProtectedPaths.Paths[i].Site = SiteName(n.ProtectedPaths.Paths[i].Site)
+	}
+	for i := range n.Honeypot.URLs {
+		n.Honeypot.URLs[i].Site = SiteName(n.Honeypot.URLs[i].Site)
+	}
+	for i := range s.RateLimit.Zones {
+		s.RateLimit.Zones[i].Site = SiteName(s.RateLimit.Zones[i].Site)
+	}
+	siteKeys(s.Challenge.Sites)
+	siteKeys(s.Branding.Sites)
+}
+
+// siteKeys renames the keys of a per-site map to that form.  One that is
+// there under both names keeps the record of the right one.
+func siteKeys[V any](m map[string]V) {
+	for k, v := range m {
+		name := SiteName(k)
+		if name == k {
+			continue
+		}
+		delete(m, k)
+		if _, taken := m[name]; !taken {
+			m[name] = v
+		}
+	}
+}

@@ -57,7 +57,10 @@ func TestSitesSaveRefusesModeMarker(t *testing.T) {
 	h.ConfigPath = cfgPath
 	h.SetSettings(s)
 
-	for _, bad := range []string{"contains:shop2.example.com", "exact:shop2.example.com", "https://shop2.example.com"} {
+	for _, bad := range []string{"contains:shop2.example.com", "exact:shop2.example.com", "https://shop2.example.com",
+		// What a host name cannot hold was dropped, and the rest saved.
+		"*.example.com", "shop2.example.com/path", "shop 2.example.com", "日本語.jp",
+		strings.Repeat("a", 60) + ".example.com"} {
 		msg := postSites(t, h, []string{"shop.example.com", bad})
 		if !strings.Contains(msg, bad) {
 			t.Errorf("%q must be refused naming the value, got err=%q", bad, msg)
@@ -71,15 +74,15 @@ func TestSitesSaveRefusesModeMarker(t *testing.T) {
 		}
 	}
 
-	if msg := postSites(t, h, []string{"shop.example.com", "shop2.example.com:8080"}); msg != "" {
+	if msg := postSites(t, h, []string{"shop.example.com", "Shop2.example.com.:8080", "[2001:db8::1]:443", "2001:db8::2", "default"}); msg != "" {
 		t.Fatalf("a numeric port is not a marker, got err=%q", msg)
 	}
 	saved, err := settings.Load(cfgPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved.Sites.Defined) != 2 || saved.Sites.Defined[1] != "shop2.example.com" {
-		t.Errorf("want the port stripped and the host kept, got %v", saved.Sites.Defined)
+	if got := strings.Join(saved.Sites.Defined, " "); got != "shop.example.com shop2.example.com 2001:db8::1 2001:db8::2 default" {
+		t.Errorf("want the port stripped and the host kept, got %v", got)
 	}
 }
 

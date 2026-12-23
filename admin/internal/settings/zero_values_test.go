@@ -40,6 +40,7 @@ var zeroMeansDefault = map[string]string{
 	"community_bans.feed_url":            "as aggregate_url",
 	"community_bans.register_url":        "as aggregate_url",
 	"community_bans.submit_url":          "as aggregate_url",
+	"server.base_path":                   "not a choice: always /unmask (normalizeBasePath)",
 	"nginx.honeypot.ban_file_path":       "a path, config file only; no path means the stock one",
 
 	// A quantity that has to be positive.  The settings page refuses a zero

@@ -4244,10 +4244,11 @@ func applyHoneypotForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) error
 		if i < len(sites) {
 			site = strings.TrimSpace(sites[i])
 		}
-		// The Site keys nginx's host maps: a host name or nothing
-		// (settings.ValidSiteHost).
-		if p != "" && site != "" && !settings.ValidSiteHost(site) {
-			return &listFieldError{Field: "honeypot_url_site", Value: site, Msg: i18n.Tf(lang, "err.site_host", site)}
+		if p != "" {
+			var err error
+			if site, err = rowSite(site, "honeypot_url_site", lang); err != nil {
+				return err
+			}
 		}
 		if i < len(actions) {
 			v := strings.TrimSpace(actions[i])
@@ -4696,10 +4697,11 @@ func applyProtectedForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) erro
 		if i < len(sites) {
 			site = strings.TrimSpace(sites[i])
 		}
-		// The Site keys nginx's host maps: a host name or nothing
-		// (settings.ValidSiteHost).
-		if p != "" && site != "" && !settings.ValidSiteHost(site) {
-			return &listFieldError{Field: "protected_site", Value: site, Msg: i18n.Tf(lang, "err.site_host", site)}
+		if p != "" {
+			var err error
+			if site, err = rowSite(site, "protected_site", lang); err != nil {
+				return err
+			}
 		}
 		if p == "" {
 			continue
@@ -4937,10 +4939,11 @@ func applyBypassPathsForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) er
 		if i < len(methodsArr) {
 			methods = strings.TrimSpace(methodsArr[i])
 		}
-		// The Site keys nginx's host maps: a host name or nothing
-		// (settings.ValidSiteHost).
-		if p != "" && site != "" && !settings.ValidSiteHost(site) {
-			return &listFieldError{Field: "bp_site", Value: site, Msg: i18n.Tf(lang, "err.site_host", site)}
+		if p != "" {
+			var err error
+			if site, err = rowSite(site, "bp_site", lang); err != nil {
+				return err
+			}
 		}
 		if p == "" {
 			continue
@@ -5017,10 +5020,11 @@ func applyExemptPathsForm(dst *[]settings.BypassPath, prefix string, r *http.Req
 		if i < len(sites) {
 			site = strings.TrimSpace(sites[i])
 		}
-		// The Site keys nginx's host maps: a host name or nothing
-		// (settings.ValidSiteHost).
-		if p != "" && site != "" && !settings.ValidSiteHost(site) {
-			return &listFieldError{Field: prefix + "_site", Value: site, Msg: i18n.Tf(lang, "err.site_host", site)}
+		if p != "" {
+			var err error
+			if site, err = rowSite(site, prefix+"_site", lang); err != nil {
+				return err
+			}
 		}
 		if p == "" {
 			continue
@@ -5592,13 +5596,10 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			paths = append(paths, line)
 		}
 		// site: optional per-row Host filter (= multi-site v2 step b).
-		// Empty value -> zone applies to every vhost.  No normalisation is
-		// required here -- the resolver compares against the same form-of-host
-		// that was written through the picker / datalist, and the site list
-		// supplied to .Sites already comes from the canonical observed pool.
-		site := strings.TrimSpace(r.FormValue(prefix + "site"))
-		if site != "" && !settings.ValidSiteHost(site) {
-			return refuse("zone %s: site %q is not a host name (letters, digits, '.', '-', '_'; not default / include / hostnames / volatile)", name, site)
+		// Empty value -> zone applies to every vhost.
+		site, err := rowSite(r.FormValue(prefix+"site"), prefix+"site", i18n.LangEN)
+		if err != nil {
+			return refuse("zone %s: %v", name, err)
 		}
 		// key: per-zone counter-key kind.  Empty = inherit the install-wide
 		// key ("ip" is NOT normalised away here: at zone level it means "pin

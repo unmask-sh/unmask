@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -20,6 +21,25 @@ func firstNonEmpty(vs ...string) string {
 		}
 	}
 	return ""
+}
+
+// rowSite reads the site a settings row is for, in the form a request's is
+// held against (settings.SiteName); empty for a row of every site.  It keys
+// nginx's host maps, so it is a host name (settings.ValidSiteHost), and one
+// the daemon keeps whole: with a longer name the row was in force in nginx
+// alone, since normalizeSite cuts a request's.
+func rowSite(typed, field string, lang i18n.Lang) (string, error) {
+	typed = strings.TrimSpace(typed)
+	site := settings.SiteName(typed)
+	switch {
+	case typed == "":
+		return "", nil
+	case !settings.ValidSiteHost(site):
+		return "", &listFieldError{Field: field, Value: typed, Msg: i18n.Tf(lang, "err.site_host", typed)}
+	case len(site) > settings.SiteNameMax:
+		return "", &listFieldError{Field: field, Value: typed, Msg: i18n.Tf(lang, "err.site_long", typed, settings.SiteNameMax)}
+	}
+	return site, nil
 }
 
 // normalizeSite turns a request Host into a stable site identifier:
@@ -54,8 +74,8 @@ func normalizeSite(host string) string {
 			return -1
 		}
 	}, host)
-	if len(host) > 64 {
-		host = host[:64]
+	if len(host) > settings.SiteNameMax {
+		host = host[:settings.SiteNameMax]
 	}
 	if host == "" {
 		return defaultSite

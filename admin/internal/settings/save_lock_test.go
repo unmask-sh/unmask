@@ -15,7 +15,7 @@ func TestSaveLeavesOnlyTheFileAndTheLock(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yml")
 	s := defaults()
-	s.Server.BasePath = "/one"
+	s.Server.Bind = "127.0.0.9"
 	if err := Save(s, path); err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +32,8 @@ func TestSaveLeavesOnlyTheFileAndTheLock(t *testing.T) {
 		t.Errorf("the dir after a save: %v", names)
 	}
 	back, err := Load(path)
-	if err != nil || back.Server.BasePath != "/one" {
-		t.Errorf("the saved file loads as %q (%v)", back.Server.BasePath, err)
+	if err != nil || back.Server.Bind != "127.0.0.9" {
+		t.Errorf("the saved file loads as %q (%v)", back.Server.Bind, err)
 	}
 }
 

@@ -18,7 +18,7 @@ func TestDenyColorsSaveLoadRender(t *testing.T) {
 		lightBg, lightText       = "#2244aa", "#ffeecc"
 		darkBg, darkText         = "#112233", "#ddccbb"
 		banLightBg, banLightText = "#0a3d62", "#f5f6fa" // ban carries its OWN colors
-		siteBg, siteText         = "#abcdef", "#123456" // siteA's per-site rate override
+		siteBg, siteText         = "#abcdef", "#123456" // site-a's per-site rate override
 	)
 
 	var s settings.Settings
@@ -29,9 +29,9 @@ func TestDenyColorsSaveLoadRender(t *testing.T) {
 	s.Branding.Default.DenyBanColors = map[string]settings.ChallengeThemeColors{
 		"light": {Bg: banLightBg, Text: banLightText},
 	}
-	// per-site override: siteA recolors the rate deny light differently.
+	// per-site override: site-a recolors the rate deny light differently.
 	s.Branding.Sites = map[string]settings.BrandingValues{
-		"siteA": {DenyRateColors: map[string]settings.ChallengeThemeColors{
+		"site-a": {DenyRateColors: map[string]settings.ChallengeThemeColors{
 			"light": {Bg: siteBg, Text: siteText},
 		}},
 	}
@@ -54,9 +54,9 @@ func TestDenyColorsSaveLoadRender(t *testing.T) {
 		t.Fatalf("default rate dark = (%q,%q), want (%q,%q)", bg, text, darkBg, darkText)
 	}
 
-	// 2. per-site resolution: siteA owns its rate light; an unknown site -> Default.
-	if bg, _ := loaded.Branding.Resolve("siteA").DenyRateColorsFor("light"); bg != siteBg {
-		t.Fatalf("siteA rate light bg = %q, want %q", bg, siteBg)
+	// 2. per-site resolution: site-a owns its rate light; an unknown site -> Default.
+	if bg, _ := loaded.Branding.Resolve("site-a").DenyRateColorsFor("light"); bg != siteBg {
+		t.Fatalf("site-a rate light bg = %q, want %q", bg, siteBg)
 	}
 	if bg, _ := loaded.Branding.Resolve("other").DenyRateColorsFor("light"); bg != lightBg {
 		t.Fatalf("unknown-site rate light bg = %q, want Default %q", bg, lightBg)

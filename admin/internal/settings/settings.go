@@ -758,7 +758,7 @@ type Server struct {
 	// TCP loopback, and OS-level access control via socket file owner/mode.
 	Bind     string `yaml:"bind"`
 	Port     int    `yaml:"port"`
-	BasePath string `yaml:"base_path"`
+	BasePath string `yaml:"base_path"` // always "/unmask" once loaded (normalizeBasePath)
 	// SocketMode: file permission for the unix domain socket. Written as an
 	// octal string (= "0660" etc.). Empty → default 0660 (= owner rw,
 	// group rw, other none). Group access (= 0660) is required so the
@@ -5029,7 +5029,7 @@ func defaults() Settings {
 		Server: Server{
 			Bind:     "127.0.0.1",
 			Port:     9477,
-			BasePath: "/unmask",
+			BasePath: basePath,
 		},
 		NginxLog: NginxLog{
 			Enabled:    true,
@@ -5303,6 +5303,10 @@ func LoadOver(path string, have Settings) (Settings, error) {
 			log.Printf("unmask: WARNING: secret.admin_secret is not set in %q and a generated key could NOT be persisted (%s unreadable or unwritable) -- the admin's sessions and CSRF tokens are signed with a key this process alone holds, so every operator is signed out when it restarts. Set secret.admin_secret in config.yml to a random string (`openssl rand -hex 24` prints one).", resolved, AdminSecretSidecarPath())
 		}
 	}
+	if was := normalizeBasePath(&s); was != "" {
+		log.Printf("unmask: config %s sets server.base_path to %q, and %s is used: the nginx side and the challenge page ask the daemon for %s/ only.  Remove the line.", resolved, was, basePath, basePath)
+	}
+	normalizeSiteNames(&s)
 	normalizeDBDriver(&s)
 	s.Gateway.Normalize()
 	BackfillExtraVerdictIDs(&s)
@@ -5882,12 +5886,33 @@ func normalizeDBDriver(s *Settings) {
 	}
 }
 
+// basePath is where the daemon answers.  Not a choice: the rendered conf, the
+// snippets a site includes and challenge.js name it, some ninety times.
+const basePath = "/unmask"
+
+// normalizeBasePath puts that path where a config names another, and returns
+// what stood there.  With another one the daemon's routes alone moved: every
+// visitor who needed a challenge, and the admin through nginx, got "404 page
+// not found", while the daemon answered the doctor.
+func normalizeBasePath(s *Settings) (was string) {
+	if strings.TrimRight(strings.TrimSpace(s.Server.BasePath), "/") != basePath {
+		was = s.Server.BasePath
+		if was == "" {
+			was = "(empty)"
+		}
+	}
+	s.Server.BasePath = basePath
+	return was
+}
+
 func LoadFromYAML(body string) (Settings, error) {
 	s := defaults()
 	if err := yaml.Unmarshal([]byte(body), &s); err != nil {
 		return Settings{}, err
 	}
 	relocateLegacyAppearance(&s, []byte(body))
+	normalizeBasePath(&s)
+	normalizeSiteNames(&s)
 	normalizeDBDriver(&s)
 	s.Gateway.Normalize()
 	readCustomRules(s.Nginx.CustomRules)

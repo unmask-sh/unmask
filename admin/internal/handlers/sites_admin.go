@@ -78,25 +78,29 @@ func (h *Handler) ghostSites(ctx context.Context, hours int) []GhostSite {
 // the host, so "contains:shop.example.com" -- the pattern-mode marker the
 // value-list chip used to add to every new row (0.1.25..0.1.40) -- or
 // "https://shop.example.com" would quietly become the site "contains" /
-// "https".  A numeric port is what the strip is for (a Host header carries
-// one); anything else after a colon is a marker or a scheme, and the row is
-// named instead of folded.
+// "https"; and it drops what a host name cannot hold, so "*.example.com"
+// became ".example.com" and a name with a path one with the path's letters:
+// saved, and no request's.  A numeric port is what the strip is for (a Host
+// header carries one); any other row is named instead of folded.
 func siteDefinedFormError(r *http.Request, lang i18n.Lang) error {
 	for _, raw := range r.Form["site_defined"] {
 		v := strings.TrimSpace(raw)
 		if v == "" {
 			continue
 		}
-		bad := strings.Contains(v, "://")
-		if !bad {
-			if _, port, err := net.SplitHostPort(v); err == nil {
-				if _, perr := strconv.Atoi(port); perr != nil {
-					bad = true
-				}
-			}
+		name, numeric := v, true
+		if host, port, err := net.SplitHostPort(v); err == nil {
+			_, perr := strconv.Atoi(port)
+			name, numeric = host, perr == nil
 		}
-		if bad {
+		name = settings.SiteName(strings.Trim(name, "[]"))
+		// normalizeSite keeps an IPv6 address without its brackets, and calls
+		// a request without a host "default".
+		if !numeric || net.ParseIP(name) == nil && name != defaultSite && !settings.ValidSiteHost(name) {
 			return &listFieldError{Field: "site_defined", Value: raw, Msg: i18n.Tf(lang, "err.site_bare_hostname", v)}
+		}
+		if len(name) > settings.SiteNameMax {
+			return &listFieldError{Field: "site_defined", Value: raw, Msg: i18n.Tf(lang, "err.site_long", v, settings.SiteNameMax)}
 		}
 	}
 	return nil
