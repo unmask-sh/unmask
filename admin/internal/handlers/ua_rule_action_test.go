@@ -69,6 +69,9 @@ func TestAStoppedNameIsStoppedOnTheWhiteListToo(t *testing.T) {
 	if !uaRequiresCaptchaGrade(both, cfg) {
 		t.Errorf("%q: the list's chain ends in a CAPTCHA, and nginx asks for one", both)
 	}
+	if got := uaListedEntry(both, *n); !strings.HasPrefix(got, "crawler:") || !strings.Contains(got, "python-requests") {
+		t.Errorf("%q: the event names %q as what stopped it, want python-requests", both, got)
+	}
 	if listed, cat, _ := lookupUAListed("partner-sync/1.2", *n); listed != "extra" || cat != "search_ai" {
 		t.Errorf("the white-listed name alone: %q/%q, want the white row", listed, cat)
 	}

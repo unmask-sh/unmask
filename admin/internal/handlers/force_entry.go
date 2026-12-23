@@ -174,19 +174,11 @@ func (h *Handler) knownProtectedPattern(p, site string) bool {
 
 // uaListedEntry: the UA filter row lookupUAListed's "challenge" verdict
 // came from -- the same branches in the same order, so the two never
-// disagree on which row fired.  "" when the UA is listed as a rescue, or
-// not at all.
+// disagree on which row fired.  "" when none of them lists the UA; one that
+// the white list has as well is stopped all the same.
 func uaListedEntry(ua string, n settings.Nginx) string {
 	if ua == "" {
 		return ""
-	}
-	for i, p := range n.SearchBots.Extra {
-		if i < len(n.SearchBots.ExtraDisabled) && n.SearchBots.ExtraDisabled[i] {
-			continue
-		}
-		if matchedRegex(p, ua) {
-			return "" // a rescue, not a target
-		}
 	}
 	disabledCT := map[string]bool{}
 	for _, id := range n.ChallengeTargets.DisabledPresets {
