@@ -136,6 +136,7 @@ func cmdDoctor(args []string) error {
 		nginxconf.SetDryRunSupported(dryOK)
 		nginxconf.SetNginxVersion(ngxVer)
 	}
+	checkDetoursNginx(s, ngxVer, addWarn)
 	switch diag := nginxconf.DiagnoseComposeMode(s, ngxVer, ngxDetected, dryOK); diag.Level {
 	case nginxconf.ComposeDiagError:
 		addErr(diag.Label, diag.Message)
