@@ -14,6 +14,9 @@
      rows do (patModeLabel): one chip ahead of them when they share a mode --
      every shipped preset is a regex -- or one after each when they do not.
      Lang, Mode (presetMode in settings_admin.go: "" when mixed), Pats. */}}
+{{/* heldMark: a protection an update added, whose box is ticked and which is not
+     in force until the operator reviews it (enforcement_review.go). */}}
+{{ define "heldMark" }}<a class="held-mark" href="{{ .BasePath }}/admin/" title="{{ t .Lang "settings.held_title" }}">{{ t .Lang "settings.held" }}</a>{{ end }}
 {{ define "presetPats" }}{{ if .Mode }}<span class="pat-lit lead" data-mode="{{ .Mode }}">{{ patModeName .Lang .Mode }}</span>{{ range $i, $p := .Pats }}{{ if $i }} · {{ end }}{{ patText $p }}{{ end }}{{ else }}{{ range $i, $p := .Pats }}{{ if $i }} · {{ end }}{{ patText $p }}<span class="pat-lit" data-mode="{{ patMode $p }}">{{ patModeLabel $.Lang $p }}</span>{{ end }}{{ end }}{{ end }}
 
 {{/* ruleButtons: the shared per-row action buttons for every rule-list.  One
@@ -257,6 +260,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 /* highlight new presets (= added by version up + not yet acknowledged by user) */
 .preset.is-new{background:#fef3c7;border-radius:.25rem;padding:.45rem .55rem;margin:.15rem -.55rem}
 .preset.is-new .ttl{color:#92400e}
+.held-mark{display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:.65rem;padding:0 .35rem;border-radius:.2rem;margin-left:.4rem;font-weight:700;text-decoration:none}
 /* A preset that is off keeps the action picked for it (the field is sent), and
    shows that it is not in use. */
 .preset:has(> input[type="checkbox"]:not(:checked)) .preset-action-sel{opacity:.5}
@@ -2390,7 +2394,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <div class="preset{{ if .IsNew }} is-new{{ end }}">
         <input type="checkbox" name="black_presets" value="{{ .ID }}" {{ if .Enabled }}checked{{ end }} id="black-{{ .ID }}">
         <label for="black-{{ .ID }}" class="lbl">
-          <div class="ttl">{{ .Label }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
+          <div class="ttl">{{ .Label }}{{ if index $.Held (print "challenge-target/" .ID) }}{{ template "heldMark" $ }}{{ end }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
           <div class="pat">{{ template "presetPats" (dict "Lang" $.Lang "Mode" .Mode "Pats" .Patterns) }}</div>
         </label>
         <select class="preset-action-sel" name="black_preset_action__{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.ua.upstream.action_title" }}" title="{{ t $.Lang "settings.ua.upstream.action_title" }}">
@@ -2509,7 +2513,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
     <div class="field" style="padding:.75rem .9rem;background:#eff6ff;border:1px solid #93c5fd;border-radius:.3rem">
       <label style="display:flex;align-items:center;gap:.5rem;font-weight:600;color:#1e40af;margin:0">
         <input type="checkbox" name="ua_tls_consistency" value="1" {{ if not .Global.UATLSConsistencyDisabled }}checked{{ end }}>
-        {{ t .Lang "settings.ua.uatls_toggle" }}
+        {{ t .Lang "settings.ua.uatls_toggle" }} {{ if index .Held "ua/ua_tls_consistency" }}{{ template "heldMark" . }}{{ end }}
       </label>
       <div class="note" style="margin-top:.55rem;color:#1e40af;line-height:1.65">{{ safeHTML (t .Lang "settings.ua.uatls_help") }}</div>
     </div>
@@ -3050,7 +3054,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       <div class="preset{{ if .IsNew }} is-new{{ end }}">
         <input type="checkbox" name="enabled_presets" value="{{ .ID }}" {{ if .Enabled }}checked{{ end }} id="ja4-{{ .ID }}">
         <label for="ja4-{{ .ID }}" class="lbl">
-          <div class="ttl">{{ .Label }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
+          <div class="ttl">{{ .Label }}{{ if index $.Held (print "ja4/" .ID) }}{{ template "heldMark" $ }}{{ end }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
           <div class="pat">{{ range $i, $r := .Rules }}{{ if $i }}<br>{{ end }}<span class="pat-lit lead" data-mode="{{ patMode $r.Pattern }}">{{ patModeLabel $.Lang $r.Pattern }}</span>{{ $r.Pattern }} → <span class="verdict">{{ $r.Verdict }}</span> <span class="action-pill action-{{ $r.Action }}">{{ t $.Lang (printf "settings.ja4.action_label.%s" $r.Action) }}</span>{{ end }}</div>
         </label>
         <select class="preset-action-sel" name="ja4_preset_action__{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.ua.upstream.action_title" }}" title="{{ t $.Lang "settings.ua.upstream.action_title" }}">
@@ -3215,7 +3219,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       <div class="preset{{ if .IsNew }} is-new{{ end }}">
         <input type="checkbox" name="honeypot_preset_enabled" value="{{ .ID }}" {{ if .Enabled }}checked{{ end }} id="hp-{{ .ID }}">
         <label for="hp-{{ .ID }}" class="lbl">
-          <div class="ttl">{{ .Label }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
+          <div class="ttl">{{ .Label }}{{ if index $.Held (print "honeypot/" .ID) }}{{ template "heldMark" $ }}{{ end }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
           <div class="pat">{{ template "presetPats" (dict "Lang" $.Lang "Mode" .Mode "Pats" .Patterns) }}</div>
         </label>
         {{/* Per-preset action.  This control was once removed as a no-op, but the
@@ -4148,14 +4152,14 @@ function secToHuman(s){
     </h3>
     <div class="note" style="margin-bottom:.6rem">{{ safeHTML (t .Lang "settings.rate_limit.reuse_desc") }}</div>
     <div id="rl-reuse" style="display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.4rem">
-      <label style="display:flex;align-items:center;gap:.45rem;margin:0;cursor:pointer"><input type="checkbox" name="reuse_enabled" value="1" {{ if not $ru.Disabled }}checked{{ end }}> {{ t .Lang "settings.rate_limit.reuse_enabled" }}</label>
+      <label style="display:flex;align-items:center;gap:.45rem;margin:0;cursor:pointer"><input type="checkbox" name="reuse_enabled" value="1" {{ if not $ru.Disabled }}checked{{ end }}> {{ t .Lang "settings.rate_limit.reuse_enabled" }} {{ if index .Held "rate-limit/reuse_cap" }}{{ template "heldMark" . }}{{ end }}</label>
       {{/* One pass's budget is one setting in two fields: so many requests
            every so many minutes.  The figure is at least the minutes (nginx
            refills a whole request a minute at the least); the server refuses
            anything else, and the script under the card says so on the field
            before the save. */}}
       <span id="rl-reuse-pass" role="group" aria-label="{{ t .Lang "settings.rate_limit.reuse_pass" }}" style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:.3rem .45rem">
-        <label for="rl-reuse-pass-n" style="margin:0">{{ t .Lang "settings.rate_limit.reuse_pass" }}</label>
+        <label for="rl-reuse-pass-n" style="margin:0">{{ t .Lang "settings.rate_limit.reuse_pass" }}</label> {{ if index .Held "rate-limit/reuse_pass" }}{{ template "heldMark" . }}{{ end }}
         <input id="rl-reuse-pass-n" type="number" name="reuse_pass_requests" aria-label="{{ t .Lang "settings.rate_limit.reuse_pass_requests" }}" min="1" max="{{ reusePassMaxRequests }}" step="1" placeholder="{{ reusePassSeedRequests }}" value="{{ if gt $ru.PassRequests 0 }}{{ $ru.PassRequests }}{{ end }}" style="width:6rem">
         <span>{{ t .Lang "settings.rate_limit.reuse_pass_per" }}</span>
         <input type="number" name="reuse_pass_minutes" aria-label="{{ t .Lang "settings.rate_limit.reuse_pass_minutes" }}" min="1" max="{{ reusePassMaxMinutes }}" step="1" placeholder="{{ reusePassSeedMinutes }}" value="{{ if gt $ru.PassMinutes 0 }}{{ $ru.PassMinutes }}{{ end }}" style="width:4.5rem">
@@ -4208,7 +4212,7 @@ function secToHuman(s){
     </h3>
     <div class="note" style="margin-bottom:.6rem">{{ safeHTML (t .Lang "settings.rate_limit.pass_budget_desc") }}</div>
     <div id="rl-pass-budget" style="display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.4rem">
-      <label style="display:flex;align-items:center;gap:.45rem;margin:0;cursor:pointer"><input type="checkbox" name="pass_budget_enabled" value="1" {{ if not $pb.Disabled }}checked{{ end }}> {{ t .Lang "settings.rate_limit.pass_budget_enabled" }}</label>
+      <label style="display:flex;align-items:center;gap:.45rem;margin:0;cursor:pointer"><input type="checkbox" name="pass_budget_enabled" value="1" {{ if not $pb.Disabled }}checked{{ end }}> {{ t .Lang "settings.rate_limit.pass_budget_enabled" }} {{ if index .Held "rate-limit/pass_budget" }}{{ template "heldMark" . }}{{ end }}</label>
       <label style="display:flex;align-items:center;gap:.45rem;margin:0">{{ t .Lang "settings.rate_limit.pass_budget_per_day" }}
         <input type="number" name="pass_budget_per_day" min="20" max="1000000" step="1" placeholder="{{ passBudgetSeedPerDay }}" value="{{ if gt $pb.PerDay 0 }}{{ $pb.PerDay }}{{ end }}" style="width:6rem"></label>
       <label style="display:flex;align-items:center;gap:.45rem;margin:0">{{ t .Lang "settings.rate_limit.pass_budget_action" }}

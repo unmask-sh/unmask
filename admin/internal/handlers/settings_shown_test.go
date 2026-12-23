@@ -31,6 +31,38 @@ func saveTab(t *testing.T, h *Handler, tab, section string, change func(url.Valu
 
 func untouched(url.Values) {}
 
+// A protection an update added waits for the operator's review.  Its box is
+// ticked on its tab, and only the overview page said that it is not in force.
+func TestAProtectionHeldForReviewIsMarked(t *testing.T) {
+	mark := `class="held-mark"`
+	marks := func(reviewed string) map[string]int {
+		h := networkTabHandler(t, func(s *settings.Settings) {
+			s.Nginx.UpgradeReviewPolicy, s.Nginx.EnforcementReviewedVersion = settings.UpgradeReviewReview, reviewed
+		})
+		out := map[string]int{}
+		for _, tab := range []string{"rate-limit", "ua-filter", "ja4-verdicts", "honeypot"} {
+			out[tab] = strings.Count(draftPage(t, h, tab, nil), mark)
+		}
+		return out
+	}
+	old := marks("v0.0.1")
+	for tab, n := range old {
+		if n == 0 {
+			t.Errorf("%s: nothing was reviewed, and nothing has a mark", tab)
+		}
+	}
+	// The reuse cap and the pass budget; the cap's own tier is not named
+	// beside it.
+	if old["rate-limit"] != 2 {
+		t.Errorf("the rate limit tab has %d marks, want 2", old["rate-limit"])
+	}
+	for tab, n := range marks("v99.0.0") {
+		if n != 0 {
+			t.Errorf("%s: %d marks with everything reviewed", tab, n)
+		}
+	}
+}
+
 // The action picked for a preset stays when the preset is turned off.
 func TestAPresetThatIsOffKeepsItsAction(t *testing.T) {
 	h := networkTabHandler(t, func(s *settings.Settings) {

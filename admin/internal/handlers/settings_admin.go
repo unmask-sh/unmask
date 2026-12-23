@@ -264,6 +264,17 @@ func (w headerWriter) Header() http.Header         { return w.header }
 func (w headerWriter) Write(b []byte) (int, error) { return len(b), nil }
 func (w headerWriter) WriteHeader(int)             {}
 
+// heldMarks names the protections that came with an update and wait for the
+// operator's review, by "category/id": their box is ticked and they are not in
+// force, which only the overview page said.
+func heldMarks(s settings.Settings) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range nginxconf.HeldEnforcementPresets(s) {
+		out[p.Category+"/"+p.ID] = true
+	}
+	return out
+}
+
 // settingsViewData: passes the per-tab data needed by the template.
 // Takes w so flash cookies can be cleared (= readFlash drops them via Set-Cookie).
 func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab string) map[string]any {
@@ -956,6 +967,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"SearchBotsRules": pairRules(cur.SearchBots.Extra, cur.SearchBots.ExtraTitle, cur.SearchBots.ExtraDisabled, cur.SearchBots.ExtraCreatedAt, cur.SearchBots.ExtraUpdatedAt, nil),
 		"Upstream":        upstream,
 		"JA4Groups":       ja4Groups,
+		"Held":            heldMarks(full),
 		"JA4Rules":        ja4ExtraRules,
 		"JA4Verdicts":     cur.JA4Verdicts,
 		"JA4PresetAction": cur.JA4Verdicts.PresetAction,
