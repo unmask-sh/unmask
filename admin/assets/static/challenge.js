@@ -223,17 +223,22 @@
       var pl=pq.get('_preview_lang');
       if(isPrev&&pl&&L[pl])return pl;
     }catch(_){}
-    // from URL path: /ja/..., /en/..., etc.
+    // The languages the browser asks for, in its order, that this page
+    // speaks: zh-TW, zh-Hant -> zht, zh-CN, zh-Hans -> zh.
+    var nl=navigator.languages,want=[];
+    if(!nl||!nl.length)nl=[navigator.language||navigator.userLanguage||'en'];
+    for(var i=0;i<nl.length;i++){
+      var tag=String(nl[i]).toLowerCase(),code=tag.split('-')[0];
+      if(code==='zh'&&/tw|hant|hk|mo/.test(tag))code='zht';
+      if(L[code])want.push(code);
+    }
+    // A site that keeps its languages in the path (/ja/..., /en/...) is read
+    // in the one the visitor is on -- by someone who reads it: /id/1234 is a
+    // number and /it/ a department, and the page came up in Indonesian or
+    // Italian for a visitor who knows neither.
     var m=location.pathname.match(/^\/(en|ja|zh|zht|ko|es|pt|fr|de|ru|it|tr|pl|vi|th|id|ar|hi)\//);
-    if(m&&L[m[1]])return m[1];
-    // navigator.language
-    var nl=(navigator.language||navigator.userLanguage||'en').toLowerCase();
-    // zh-TW,zh-Hant → zht, zh-CN,zh-Hans → zh
-    if(/^zh.*(tw|hant|hk|mo)/i.test(nl))return 'zht';
-    if(/^zh/i.test(nl))return 'zh';
-    var code=nl.split('-')[0];
-    if(L[code])return code;
-    return 'en';
+    if(m&&want.indexOf(m[1])>=0)return m[1];
+    return want[0]||'en';
   }
 
   var lang=detectLang();

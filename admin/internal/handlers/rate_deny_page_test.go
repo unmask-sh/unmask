@@ -14,6 +14,8 @@ func TestDenyLangFromAccept(t *testing.T) {
 		{"ja,en;q=0.8", "ja"},
 		{"fr-FR,fr;q=0.9,en;q=0.8", "fr"},
 		{"zh-Hant", "zh-Hant"},
+		{"zh-Hant-HK,en;q=0.5", "zh-Hant"},
+		{"zh-Hans-CN,en;q=0.5", "zh"},
 		{"zh-TW,zh;q=0.9", "zh-Hant"},
 		{"zh-CN,zh;q=0.9", "zh"},
 		{"xx-YY,de;q=0.5", "de"}, // unknown primary skipped, de matched next

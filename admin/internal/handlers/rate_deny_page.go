@@ -119,7 +119,7 @@ func denyLangFromAccept(accept string) string {
 		if tag == "" {
 			continue
 		}
-		if tag == "zh-hant" || strings.HasPrefix(tag, "zh-tw") ||
+		if strings.HasPrefix(tag, "zh-hant") || strings.HasPrefix(tag, "zh-tw") ||
 			strings.HasPrefix(tag, "zh-hk") || strings.HasPrefix(tag, "zh-mo") {
 			return "zh-Hant"
 		}
