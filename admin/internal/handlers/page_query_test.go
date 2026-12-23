@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,7 +13,20 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-var pageThemeRe = regexp.MustCompile(`theme: /\*__THEME__\*/"([^"]*)"`)
+var (
+	pageThemeRe    = regexp.MustCompile(`theme: /\*__THEME__\*/"([^"]*)"`)
+	bounceTargetRe = regexp.MustCompile(`var o=("(?:[^"\\]|\\.)*")`)
+)
+
+// bounceTargetOf is where the hand-over's page sends the visitor.
+func bounceTargetOf(t *testing.T, w *httptest.ResponseRecorder) (to string) {
+	t.Helper()
+	m := bounceTargetRe.FindStringSubmatch(w.Body.String())
+	if m == nil || json.Unmarshal([]byte(m[1]), &to) != nil {
+		t.Fatalf("no hand-over page (%d): %.300s", w.Code, w.Body.String())
+	}
+	return to
+}
 
 // asked is a request as nginx's challenge route has it: target is what the
 // daemon is asked for, original the address the visitor asked for.
@@ -94,6 +108,68 @@ func TestAPagesOwnQueryIsNoSwitchOfTheChallenges(t *testing.T) {
 		if got := theme(serve(target, original)); got != plain {
 			t.Errorf("%s: the challenge is in the theme %q its page's own argument names, want the site's %q", original, got, plain)
 		}
+	}
+}
+
+// The JSON answer says "redirect the visitor to challenge_url".  The way back
+// from there is the page the call was made from: it named the call's address
+// only, which challenge.js does not take for a page (everyone ended on the
+// top page) and the hand-over of a visitor whose address had changed did (the
+// call's answer filled the tab).
+func TestTheChallengeURLLeadsBackToThePage(t *testing.T) {
+	h := passHandler(t)
+	const page = "/orders?tab=new&q=a%26b"
+	challengeURL := func(referer string) *url.URL {
+		r := asked(http.MethodGet, "/unmask/challenge/", "/api/items?page=2", "empty")
+		r.Header.Set("Referer", referer)
+		w := httptest.NewRecorder()
+		h.ServeChallengeOrJSON(w, r)
+		var out struct {
+			ChallengeURL string `json:"challenge_url"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("a fetch got no JSON (%d): %.200s", w.Code, w.Body.String())
+		}
+		u, err := url.Parse(out.ChallengeURL)
+		if err != nil || u.Path != "/unmask/challenge/" {
+			t.Fatalf("challenge_url %q: %v", out.ChallengeURL, err)
+		}
+		return u
+	}
+	u := challengeURL("https://example.com" + page)
+	if got := u.Query().Get("_return"); got != page {
+		t.Errorf("challenge_url leads back to %q, the call was made from %q", got, page)
+	}
+	if got := u.Query().Get("_orig"); got != "/api/items?page=2" {
+		t.Errorf("challenge_url names %q as what was refused", got)
+	}
+	if got := challengeURL("https://elsewhere.example/x").Query(); got.Has("_return") {
+		t.Errorf("a page of another site is where challenge_url leads back to: %v", got)
+	}
+
+	// Opened by a visitor whose address has changed: handed over at once.
+	for i, c := range []struct{ ret, want string }{
+		{"&_return=" + url.QueryEscape(page), page},
+		{"", "/"},
+		{"&_return=" + url.QueryEscape("//elsewhere.example/x"), "/"},
+		{"&_return=" + url.QueryEscape("/unmask/challenge/?_orig=%2F"), "/"},
+	} {
+		target := "/unmask/challenge/?_orig=" + url.QueryEscape("/api/items?page=2") + c.ret
+		w := httptest.NewRecorder()
+		h.ServeChallengeOrJSON(w, withRoamingPass(asked(http.MethodGet, target, target, "document"), "linchurl"+string(rune('a'+i))+"00000000000000"))
+		if mode := w.Header().Get("X-Unmask-Mode"); mode != "rebind" {
+			t.Fatalf("%s was not handed over (mode %q, status %d)", target, mode, w.Code)
+		}
+		if to := bounceTargetOf(t, w); to != c.want {
+			t.Errorf("%s hands the visitor over to %q, want %q", target, to, c.want)
+		}
+	}
+
+	// A page asked for is handed over to itself, as before.
+	w := httptest.NewRecorder()
+	h.ServeChallengeOrJSON(w, withRoamingPass(asked(http.MethodGet, "/unmask/challenge/?_orig="+url.QueryEscape(page), page, "document"), "linpage00000000000000000"))
+	if to := bounceTargetOf(t, w); to != page {
+		t.Errorf("a page asked for at its own address is handed over to %q, want %q", to, page)
 	}
 }
 

@@ -988,10 +988,19 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 
 	// challenge_url the client can redirect the user to.  Default-site form;
 	// per-site challenges still work because the visit reaches the same
-	// handler with `{site}` in the URL anyway.
-	chURL := "/unmask/challenge/"
+	// handler with `{site}` in the URL anyway.  _return is the page the call
+	// was made from, where a pass takes the visitor back to: _orig is the
+	// call's own address, which is no page to load, and without the other
+	// everyone ended on the site's top page.
+	chURL, back := "/unmask/challenge/", url.Values{}
 	if origPath != "" {
-		chURL += "?_orig=" + url.QueryEscape(origPath)
+		back.Set("_orig", origPath)
+	}
+	if page, ok := sentFromThisHost(r, h.basePath()); ok && page != "" {
+		back.Set("_return", page)
+	}
+	if len(back) > 0 {
+		chURL += "?" + back.Encode()
 	}
 
 	// Event recording so the dashboard funnel still counts this as a serve
@@ -1381,6 +1390,25 @@ func unmaskEndpoint(uri, basePath string) bool {
 func visitorOrigURI(r *http.Request, basePath string) string {
 	uri, _ := visitorOrig(r, basePath)
 	return uri
+}
+
+// askedPage is the page to send a visitor on to whom the challenge route lets
+// through by itself -- a pass re-bound, the breaker's pass-through:
+// visitorOrigURI, but for one who opened the challenge at its own address.
+// There _orig is the address of the call the JSON answer refused
+// (serveChallengeJSON), and going to it filled the tab with that call's
+// answer.  _return names the page the call was made from, as it does for
+// challenge.js; without one it is the site's top page.
+func (h *Handler) askedPage(r *http.Request) string {
+	uri, asSent := visitorOrig(r, h.basePath())
+	if asSent || !unmaskEndpoint(strings.TrimSpace(r.Header.Get("X-Original-URI")), h.basePath()) {
+		return uri
+	}
+	back := r.URL.Query().Get("_return")
+	if !isLocalRedirect(back) || unmaskEndpoint(back, h.basePath()) || strings.HasPrefix(back, h.basePath()+"/_rl/") {
+		return "/"
+	}
+	return back
 }
 
 // visitorOrig is visitorOrigURI with whether the URI is the header's, as sent,
@@ -1918,10 +1946,9 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		target := "/"
 		if rlOrigURI != "" {
 			target = rlOrigURI
-		} else if orig := strings.TrimSpace(visitorOrigURI(r, h.basePath())); isLocalRedirect(orig) {
-			// _orig is what every dispatcher sends (protect.inc's rewrite, the
-			// apache snippet).  This read "orig" for a long time, so a visitor
-			// let through by the breaker landed on / instead of their page.
+		} else if orig := strings.TrimSpace(h.askedPage(r)); isLocalRedirect(orig) {
+			// This read "orig" for a long time, so a visitor let through by
+			// the breaker landed on / instead of their page.
 			target = orig
 		}
 		if !isLocalRedirect(target) {

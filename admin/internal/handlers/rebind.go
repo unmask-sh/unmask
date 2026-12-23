@@ -500,7 +500,7 @@ func (h *Handler) tryRebind(w http.ResponseWriter, r *http.Request, site, bt str
 	if !h.rebind(w, r, site, bt) {
 		return false
 	}
-	h.serveRebindRedirect(w, rebindBounceTarget(visitorOrigURI(r, h.basePath())))
+	h.serveRebindRedirect(w, rebindBounceTarget(h.askedPage(r)))
 	return true
 }
 
