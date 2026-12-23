@@ -88,3 +88,33 @@ func TestForgotPasswordIssuesNothingForASuspendedAccount(t *testing.T) {
 		t.Error("no link was issued after the account was put back")
 	}
 }
+
+// A phone's keyboard writes the first letter large, and the page answers the
+// same whether an account was found or not: the case of an address does not
+// count, as on MariaDB.  The mail goes to the address the account has.  Of two
+// accounts whose addresses differ in nothing else, the one typed is meant.
+func TestForgotPasswordTakesAnAddressInOtherCapitals(t *testing.T) {
+	h, stub := newInviteTestHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
+	carol, err := h.UserRepo.CreateWithProfile(context.Background(), "carol", "test-password-carol", "admin", "carol@example.com", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgotPost(t, h, "Carol@Example.com", "en")
+	if mail := stub.waitMessage(t); !strings.Contains(mail, "carol@example.com") || strings.Contains(mail, "Carol@Example.com") {
+		t.Errorf("the link did not go to the address the account has:\n%s", mail)
+	}
+	if !hasResetToken(t, h, carol.ID) {
+		t.Error("no link was issued for the account")
+	}
+
+	caps, err := h.UserRepo.CreateWithProfile(context.Background(), "carol2", "test-password-carol2", "admin", "Carol@example.com", false)
+	if err != nil {
+		t.Skipf("the database holds no two addresses that differ in the case alone: %v", err)
+	}
+	for typed, want := range map[string]int64{"carol@example.com": carol.ID, "Carol@example.com": caps.ID, "CAROL@example.com": carol.ID} {
+		if u, err := h.UserRepo.GetByEmail(context.Background(), typed); err != nil || u.ID != want {
+			t.Errorf("%s finds %+v (%v), want the account %d", typed, u, err, want)
+		}
+	}
+}

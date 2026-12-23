@@ -959,8 +959,11 @@ func clearResetToken(ctx context.Context, r *Repository, userID int64) error {
 }
 
 // GetByEmail: for forgot-password, look up by email instead of username.
-// When multiple users share the same email (= possible at the data level),
-// return the first one.  ErrNotFound when missing.
+// The case of the letters does not count, on either database: a phone's
+// keyboard writes the first one large.  Two accounts can differ in nothing
+// else on SQLite, so the address as it was typed comes first; the caller's mail
+// goes to the address the account has, never to the one typed.  ErrNotFound
+// when missing.
 func (r *Repository) GetByEmail(ctx context.Context, email string) (*User, error) {
 	email = strings.TrimSpace(email)
 	if email == "" {
@@ -968,7 +971,7 @@ func (r *Repository) GetByEmail(ctx context.Context, email string) (*User, error
 	}
 	row := r.DB.QueryRowContext(ctx,
 		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen, session_stamp
-		 FROM unmask_user WHERE email = ? ORDER BY id LIMIT 1`, email)
+		 FROM unmask_user WHERE LOWER(email) = LOWER(?) ORDER BY CASE WHEN email = ? THEN 0 ELSE 1 END, id LIMIT 1`, email, email)
 	return scanUser(row)
 }
 

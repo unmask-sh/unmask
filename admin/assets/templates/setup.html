@@ -215,7 +215,7 @@ p.lead.or-else{font-size:.82rem;color:#64748b;margin:0 0 .6rem}
   <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}">
       <div class="field">
         <label for="su_username">{{ t .Lang "setup.user.username" }}</label>
-        <input type="text" name="username" id="su_username" autocomplete="username" required placeholder="admin" value="{{ .PrefillUsername }}">
+        <input type="text" name="username" id="su_username" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="admin" value="{{ .PrefillUsername }}">
         <div class="hint">{{ safeHTML (t .Lang "setup.user.username_hint") }}</div>
       </div>
       <div class="field">

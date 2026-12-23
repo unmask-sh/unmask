@@ -55,7 +55,7 @@ button:hover { background: #1d4ed8; }
   {{end}}
 
   <label for="username">{{ t .Lang "login.username_label" }}</label>
-  <input id="username" name="username" type="text" autofocus autocomplete="username" required>
+  <input id="username" name="username" type="text" autofocus autocomplete="username" autocapitalize="off" spellcheck="false" required>
 
   <label for="password">{{ t .Lang "login.password_label" }}</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required>
