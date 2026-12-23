@@ -23,6 +23,7 @@ case "${UNMASK_AUTORELOAD:-1}" in 0|false|no|off) exit 0 ;; esac
 WATCH="/etc/unmask/http.inc /etc/unmask/upstream.conf /etc/unmask/server.inc /etc/unmask/protect.inc /etc/unmask/forward-auth-lbtrust.conf /etc/unmask/community-bans-ip.map /etc/unmask/community-bans-ja4.map /etc/unmask/community-bans-ipja4.map /etc/unmask/gateway-server.inc /etc/unmask/gateway-tls.inc /etc/unmask/gateway-acme.inc /etc/unmask/gateway-vhosts.inc /etc/unmask/gateway-location.inc /etc/unmask/gateway-proxies.inc"
 INTERVAL="${UNMASK_AUTORELOAD_INTERVAL:-3}"
 RETRY="${UNMASK_AUTORELOAD_RETRY:-30}"
+case "$RETRY" in *[!0-9]*|0?*) RETRY=30 ;; esac # "30s", and "08", would end the watcher where it is added to a time
 
 sig() {
     # Content signature over the files that exist; a missing file simply
