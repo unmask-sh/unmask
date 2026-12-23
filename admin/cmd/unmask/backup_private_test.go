@@ -28,7 +28,7 @@ func TestBackupLeavesNoCopyBehind(t *testing.T) {
 	say := func(string, ...any) {}
 
 	out := t.TempDir()
-	path, err := runBackup(context.Background(), config, out, time.Date(2026, 11, 11, 23, 0, 0, 0, time.UTC), say)
+	path, err := runBackup(context.Background(), config, out, false, time.Date(2026, 11, 11, 23, 0, 0, 0, time.UTC), say)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestBackupLeavesNoCopyBehind(t *testing.T) {
 	out2 := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := runBackup(ctx, config, out2, time.Date(2026, 11, 11, 23, 1, 0, 0, time.UTC), say); err == nil {
+	if _, err := runBackup(ctx, config, out2, false, time.Date(2026, 11, 11, 23, 1, 0, 0, time.UTC), say); err == nil {
 		t.Error("a cancelled run reported an archive")
 	}
 	if ents, _ := os.ReadDir(out2); len(ents) != 0 {

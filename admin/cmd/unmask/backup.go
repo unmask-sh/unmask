@@ -8,10 +8,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,11 +30,12 @@ import (
 // the write-ahead log included -- which a copy of unmask.sqlite made by hand
 // lacks, so it opens with its last minutes missing or not at all.  The
 // logos uploaded on the Page design tab (settings.DefaultBrandingLogoDir,
-// named by the config's logo_path entries) go in under branding/.  Nothing
-// else under /var/lib/unmask needs keeping: the nginx snippets come back
-// from `unmask render-nginx`, the GeoIP and IP range files from their update
-// commands.  A MariaDB install backs its database up with mysqldump, and
-// the archive then holds config.yml and the logos alone.
+// named by the config's logo_path entries) go in under branding/, and a key
+// that config.yml leaves to a file beside the database (keyFiles) under that
+// file's name.  Nothing else under /var/lib/unmask needs keeping: the nginx
+// snippets come back from `unmask render-nginx`, the GeoIP and IP range
+// files from their update commands.  A MariaDB install backs its database up
+// with mysqldump, and the archive then holds the rest alone.
 //
 // Taken before a package upgrade, the archive is what a downgrade restores.
 // The schema only moves forward (internal/db/migrator.go), so the older
@@ -41,11 +44,14 @@ func cmdBackup(args []string) error {
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
 	configPath := fs.String("config", "", "path to config.yml")
 	out := fs.String("out", "", "directory the archive is written to (default: the database's directory on SQLite, else the current one)")
+	skipSpace := fs.Bool("skip-space-check", false, "run even when the free space there looks short of what the copy of the database needs")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), backupUsage)
 		fs.PrintDefaults()
 	}
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	say := func(f string, a ...any) { fmt.Printf("backup: "+f+"\n", a...) }
 	// Ctrl-C or a stop cancels the run, which then takes its partial files
@@ -53,7 +59,7 @@ func cmdBackup(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); stop() }()
-	path, err := runBackup(ctx, *configPath, *out, time.Now(), say)
+	path, err := runBackup(ctx, *configPath, *out, *skipSpace, time.Now(), say)
 	if err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
@@ -61,15 +67,20 @@ func cmdBackup(args []string) error {
 	return nil
 }
 
-const backupUsage = `usage: unmask backup [-config PATH] [-out DIR]
+const backupUsage = `usage: unmask backup [-config PATH] [-out DIR] [-skip-space-check]
 
 Writes DIR/unmask-backup-<yyyymmdd-hhmmss, UTC>.tar.gz holding config.yml,
 the logos uploaded on the Page design tab (branding/, from
-/var/lib/unmask/branding) and, on SQLite, a consistent copy of the database,
+/var/lib/unmask/branding), the keys config.yml leaves to a file of their own
+(bv_secret, admin_secret) and, on SQLite, a consistent copy of the database,
 taken with VACUUM INTO while the daemon keeps running (what is still in the
-write-ahead log is in the copy).  On MariaDB the archive holds config.yml
-and the logos alone: back the database up with mysqldump.  Take one before
-a package upgrade -- the schema only moves forward, so going back to the
+write-ahead log is in the copy).  On MariaDB the archive holds the rest
+alone: back the database up with mysqldump.
+
+Started as root, it works as the daemon's user (unmask), so DIR has to be one
+that user can write to: install -d -m 0700 -o unmask DIR
+
+Take one before a package upgrade -- the schema only moves forward, so going back to the
 older version needs the database from before it.
 
 Restore:
@@ -80,6 +91,8 @@ Restore:
                                file to db.sqlite_path from that config, after
                                removing the -wal and -shm files next to it;
                                the branding/ files to /var/lib/unmask/branding/;
+                               bv_secret and admin_secret, where the archive has
+                               them, to /var/lib/unmask/ (mode 0600);
                                chown all of them to the daemon's user (unmask)
   4. start the daemon          systemctl start unmask  (rc-service unmask start)
 To return to an older version, install that version between steps 3 and 4.
@@ -88,7 +101,7 @@ To return to an older version, install that version between steps 3 and 4.
 
 // runBackup writes the archive and returns its path.  now names the file;
 // say reports what went in, and what did not.
-func runBackup(ctx context.Context, configPath, outDir string, now time.Time, say func(string, ...any)) (string, error) {
+func runBackup(ctx context.Context, configPath, outDir string, skipSpace bool, now time.Time, say func(string, ...any)) (string, error) {
 	s, err := loadSettings(configPath)
 	if err != nil {
 		return "", err
@@ -109,7 +122,7 @@ func runBackup(ctx context.Context, configPath, outDir string, now time.Time, sa
 		}
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return "", err
+		return "", notWritable(outDir, err)
 	}
 	stamp := now.UTC().Format("20060102-150405")
 	path := filepath.Join(outDir, "unmask-backup-"+stamp+".tar.gz")
@@ -124,7 +137,7 @@ func runBackup(ctx context.Context, configPath, outDir string, now time.Time, sa
 	// complete or not.
 	work, err := os.MkdirTemp(outDir, ".unmask-backup-"+stamp+"-")
 	if err != nil {
-		return "", err
+		return "", notWritable(outDir, err)
 	}
 	defer os.RemoveAll(work)
 	// Written under a temporary name and renamed when complete, so a run
@@ -157,6 +170,27 @@ func runBackup(ctx context.Context, configPath, outDir string, now time.Time, sa
 		say("%s  %s  (%s)", name, humanBytesCLI(n), p)
 	}
 
+	for i, key := range [2]string{s.Secret.BVSecret, s.Secret.AdminSecret} {
+		p := backupKeyFiles[i]
+		raw, err := os.ReadFile(p)
+		if errors.Is(err, iofs.ErrNotExist) {
+			continue
+		}
+		name := filepath.Base(p)
+		if err != nil {
+			say("%s: %v; not in the archive", name, err)
+			continue
+		}
+		if key == "" || strings.TrimSpace(string(raw)) != key {
+			continue // left from before config.yml had a key of its own
+		}
+		n, err := addFileToTar(tw, p, name, now)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+		say("%s  %s  (%s)", name, humanBytesCLI(n), p)
+	}
+
 	switch {
 	case !sqlite:
 		say("database: %s is not in the archive; back it up with mysqldump", s.DB.Driver)
@@ -168,7 +202,7 @@ func runBackup(ctx context.Context, configPath, outDir string, now time.Time, sa
 		// leftover from an earlier run would otherwise make every later
 		// run fail.
 		snap := filepath.Join(work, "snapshot.sqlite")
-		if err := sqliteSnapshot(ctx, s.DB, snap); err != nil {
+		if err := sqliteSnapshot(ctx, s.DB, snap, skipSpace); err != nil {
 			return "", fmt.Errorf("database snapshot: %w", err)
 		}
 		if err := ctx.Err(); err != nil {
@@ -202,6 +236,30 @@ func runBackup(ctx context.Context, configPath, outDir string, now time.Time, sa
 	}
 	return path, nil
 }
+
+// backupDirFree is db.DirFree; a var for the test.
+var backupDirFree = db.DirFree
+
+// backupDiskNeed: what a backup writes while it runs -- the copy of the
+// database, and beside it the archive, for which half the copy is allowed
+// (gzip brings a database of requests to about a third).
+func backupDiskNeed(live int64) int64 { return live + live/2 }
+
+// notWritable says, of a directory the archive cannot go to, whose right to
+// write there is missing: root started this, and is not who it runs as.
+func notWritable(dir string, err error) error {
+	if !errors.Is(err, iofs.ErrPermission) {
+		return err
+	}
+	who := runsAs()
+	return fmt.Errorf("%w -- this command works as %s, the daemon's user: make the directory that user's (`sudo install -d -m 0700 -o %s %s`), or name another with -out",
+		err, who, who, dir)
+}
+
+// backupKeyFiles: where the two keys are that config.yml may leave out.  A
+// restored install without them makes up new ones: every visitor proves
+// themselves again, and every operator signs in again.  A var for the test.
+var backupKeyFiles = [2]string{settings.BVSecretSidecarPath(), settings.AdminSecretSidecarPath()}
 
 // backupBrandingDir: where the uploaded logos are; a var for the test.
 var backupBrandingDir = settings.DefaultBrandingLogoDir
@@ -244,7 +302,12 @@ func brandingLogoFiles(s settings.Settings) []string {
 // sqliteSnapshot writes a consistent copy of the database to dst with
 // VACUUM INTO: one read transaction, the committed pages of the write-ahead
 // log included, the daemon's own writes undisturbed.  dst must not exist.
-func sqliteSnapshot(ctx context.Context, cfg settings.DB, dst string) error {
+//
+// Refused, unless skipSpace, where dst's file system has no room for the copy
+// and the archive that is then made of it: run into the end of the disk, the
+// copy fails, and so does whatever else writes there meanwhile -- the daemon,
+// nginx's logs.
+func sqliteSnapshot(ctx context.Context, cfg settings.DB, dst string, skipSpace bool) error {
 	// A maintenance connection: a single one, with SQLite's temporary
 	// storage on disk, as VACUUM's is the size of the database.
 	conn, err := db.OpenMaintenance(cfg)
@@ -252,6 +315,17 @@ func sqliteSnapshot(ctx context.Context, cfg settings.DB, dst string) error {
 		return err
 	}
 	defer conn.Close()
+	if !skipSpace {
+		sp, err := conn.Space(ctx)
+		if err != nil {
+			return err
+		}
+		need, dir := backupDiskNeed(sp.LiveBytes), filepath.Dir(filepath.Dir(dst))
+		if free, err := backupDirFree(dir); err == nil && spaceShort(need, free) {
+			return fmt.Errorf("the copy (%s) and the archive made of it need about %s free in %s, and %s is available: name a directory with more room with -out, or pass -skip-space-check to go ahead anyway",
+				humanBytesCLI(sp.LiveBytes), humanBytesCLI(spaceWithMargin(need)), dir, humanBytesCLI(free))
+		}
+	}
 	// The target is an expression, so it binds like any value.
 	_, err = conn.ExecContext(ctx, "VACUUM INTO ?", dst)
 	return err

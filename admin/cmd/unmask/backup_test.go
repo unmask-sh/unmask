@@ -57,6 +57,7 @@ func readTarGz(t *testing.T, path string) map[string][]byte {
 // the file would not.  The temporary snapshot the copy was taken from is
 // gone afterwards, and the daemon's own file is as it was.
 func TestBackupArchivesConfigAndDatabase(t *testing.T) {
+	ownBackupKeys(t)
 	config, database := migrateConfig(t, "")
 	d, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: database})
 	if err != nil {
@@ -79,7 +80,7 @@ func TestBackupArchivesConfigAndDatabase(t *testing.T) {
 
 	out := t.TempDir()
 	var said []string
-	path, err := runBackup(context.Background(), config, out, time.Date(2026, 10, 24, 1, 2, 3, 0, time.UTC), func(f string, a ...any) {
+	path, err := runBackup(context.Background(), config, out, false, time.Date(2026, 10, 24, 1, 2, 3, 0, time.UTC), func(f string, a ...any) {
 		said = append(said, strings.TrimSpace(strings.ReplaceAll(f, "%s", "x")))
 	})
 	if err != nil {
@@ -143,6 +144,7 @@ func TestBackupArchivesConfigAndDatabase(t *testing.T) {
 // A MariaDB install gets config.yml alone, and is told the database is
 // mysqldump's to keep.
 func TestBackupMariaDBHoldsConfigAlone(t *testing.T) {
+	ownBackupKeys(t)
 	dir := t.TempDir()
 	config := filepath.Join(dir, "config.yml")
 	body := "db:\n  driver: mariadb\n  mariadb:\n    host: db.example\n    port: 3306\n" +
@@ -151,7 +153,7 @@ func TestBackupMariaDBHoldsConfigAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	var said []string
-	path, err := runBackup(context.Background(), config, dir, time.Now(), func(f string, a ...any) { said = append(said, f) })
+	path, err := runBackup(context.Background(), config, dir, false, time.Now(), func(f string, a ...any) { said = append(said, f) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +170,7 @@ func TestBackupMariaDBHoldsConfigAlone(t *testing.T) {
 // directory, plus a logo the config names elsewhere; a logo_path to a file
 // that is gone is skipped, and the same file is never archived twice.
 func TestBackupArchivesBrandingLogos(t *testing.T) {
+	ownBackupKeys(t)
 	dir := t.TempDir()
 	branding := filepath.Join(dir, "branding")
 	if err := os.MkdirAll(branding, 0o755); err != nil {
@@ -195,7 +198,7 @@ func TestBackupArchivesBrandingLogos(t *testing.T) {
 		t.Fatal(err)
 	}
 	var said []string
-	path, err := runBackup(context.Background(), config, dir, time.Now(), func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) })
+	path, err := runBackup(context.Background(), config, dir, false, time.Now(), func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +218,18 @@ func TestBackupArchivesBrandingLogos(t *testing.T) {
 	if !strings.Contains(strings.Join(said, "\n"), "branding/logo.png") {
 		t.Errorf("the run must name each logo it copied: %v", said)
 	}
+}
+
+// ownBackupKeys gives the backup key files of the test's own, none of them
+// there yet.  Where /var/lib/unmask can be written to -- the tests run as root
+// -- loading a config.yml without an admin_secret makes the host's, and the
+// archive rightly holds it.
+func ownBackupKeys(t *testing.T) (bv, admin string) {
+	t.Helper()
+	was, dir := backupKeyFiles, t.TempDir()
+	t.Cleanup(func() { backupKeyFiles = was })
+	backupKeyFiles = [2]string{filepath.Join(dir, "bv_secret"), filepath.Join(dir, "admin_secret")}
+	return backupKeyFiles[0], backupKeyFiles[1]
 }
 
 func keysOf(m map[string][]byte) []string {
