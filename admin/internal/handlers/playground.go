@@ -154,7 +154,7 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 	bypassIP := in.IP != "" && h.challengeBypass(snap).Match(in.IP)
 
 	// 4. summary: the final behavior to surface to the user.
-	mark, text := playgroundAnswer(snap, i18n.Resolve(r), in.UA, match, bypassIP, rangeVerified, gate)
+	mark, text := playgroundAnswer(snap, i18n.Resolve(r), in.UA, in.JA4, match, bypassIP, rangeVerified, gate)
 
 	out := map[string]any{
 		"ok":             1,
@@ -193,10 +193,12 @@ func matchedRegex(pat, s string) bool {
 // playgroundAnswer is what a first visit gets -- no pass cookie, and a page
 // that no path, country, network or custom rule names -- and its mark: ok,
 // cond, warn, block or human.  In nginx's order: the bypass IPs, an outright
-// denial, the stop list, a crawler known by its name, the global posture.  The
-// lists are read through the functions the challenge serve asks, so the tab
+// denial, the stop list, a crawler known by its name, the global posture.  An
+// old browser, and a name that its TLS fingerprint contradicts, get the page of
+// a tier of their own in place of the stop list's or the posture's (serveChain).
+// The lists are read through the functions the challenge serve asks, so the tab
 // that links here and this page cannot say two things.
-func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua string, match *playgroundJA4Match, bypassIP, rangeVerified bool, gate string) (mark, text string) {
+func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, match *playgroundJA4Match, bypassIP, rangeVerified bool, gate string) (mark, text string) {
 	if bypassIP {
 		return "ok", i18n.T(lang, "playground.sum.bypass_ip")
 	}
@@ -225,12 +227,30 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua string, match *pl
 	if ja4Bot {
 		ja4Chain = nginxconf.EffectiveJA4BotChain(match.Verdict, *s)
 	}
+	tier, tierChain := "", ""
+	if staleBrowserUA(ua, s.Global) {
+		tier, tierChain = "stale", s.Global.StaleBrowserResolvedAction()
+	}
+	if tierChain != settings.RateChallengeDeny && nginxconf.UATLSMismatch(*s, ua, ja4) != "" {
+		tier, tierChain = "ua_tls", s.Global.UATLSResolvedAction()
+	}
+	// A row or a fingerprint that asks for a CAPTCHA's pass has a tier's proof
+	// of work go on to one.
+	ends := nginxconf.ChainEndsInCaptcha
+	if tierChain == settings.RateChallengePoWOnly && (stopped && ends(chain) || ends(ja4Chain)) {
+		tierChain = settings.RateChallengePoWThenCaptcha
+	}
 	switch {
 	case stopped && chain == settings.RateChallengeDeny:
 		return "block", i18n.Tf(lang, "playground.sum.ua_deny", listed)
 	case ja4Chain == settings.RateChallengeDeny:
 		return "block", i18n.Tf(lang, "playground.sum.ja4_deny", match.Verdict)
+	case stopped && tierChain == settings.RateChallengeDeny:
+		return "block", i18n.T(lang, "playground.sum.stale_deny")
 	case stopped:
+		if tier != "" {
+			chain = tierChain
+		}
 		return "block", i18n.Tf(lang, "playground.sum.ua_stopped", listed, chainName(chain))
 	case category == "search_ai":
 		return "ok", i18n.T(lang, "playground.sum.own_pass")
@@ -251,6 +271,13 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua string, match *pl
 	mark = "warn"
 	if classify.IsKnownBrowser(ua) {
 		posture, kind, mark = s.Global.KnownBrowserAction, "browser", "human"
+	}
+	switch {
+	case tier == "" || posture == settings.RateChallengeDeny:
+	case tierChain == settings.RateChallengeDeny:
+		return "block", i18n.T(lang, "playground.sum.stale_deny")
+	default:
+		return "block", i18n.Tf(lang, "playground.sum."+tier, chainName(tierChain), life(tierChain))
 	}
 	if posture == "pass" {
 		return "ok", i18n.T(lang, "playground.sum.posture_pass_"+kind)

@@ -287,11 +287,11 @@ func headerAxisFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
 // outdated Chrome / Firefox major, as nginx's stale-browser map decides it, so
 // the force_reason="stale" attribution never drifts from the actual decision.
 func staleBrowserFiresForServe(r *http.Request, g settings.GlobalConfig) bool {
-	if !g.StaleBrowserEnabled() {
-		return false
-	}
-	ua := firstNonEmpty(r.Header.Get("X-Original-UA"), r.Header.Get("User-Agent"))
-	return classify.IsStaleBrowser(ua, g.CurrentChromeMajorResolved(), g.CurrentFirefoxMajorResolved(),
+	return staleBrowserUA(firstNonEmpty(r.Header.Get("X-Original-UA"), r.Header.Get("User-Agent")), g)
+}
+
+func staleBrowserUA(ua string, g settings.GlobalConfig) bool {
+	return g.StaleBrowserEnabled() && classify.IsStaleBrowser(ua, g.CurrentChromeMajorResolved(), g.CurrentFirefoxMajorResolved(),
 		g.FirefoxESRMajors(), g.StaleBrowserLagN(), g.FirefoxStaleLagN())
 }
 

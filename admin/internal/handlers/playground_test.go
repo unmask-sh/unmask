@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 // an address inside a bypassed range was not bypassed, and the pass was good
 // for three days whatever the settings said.
 func TestPlaygroundReadsTheTabs(t *testing.T) {
+	pinBrowserBaselines(t)
 	h := newTestHandler(t)
 	s, err := settings.LoadFromYAML(`nginx:
   bypass_ips: [198.51.100.0/24]
@@ -23,12 +25,15 @@ func TestPlaygroundReadsTheTabs(t *testing.T) {
   challenge_targets: {extra: ['contains:BadTool', 'contains:WorseTool'], extra_action: ['', deny]}
   ja4_verdicts: {default_action: captcha_only, extra: [{pattern: t13d9999h2_, verdict: mine, action: bot}, {pattern: t13d8888h2_, verdict: watched, action: suspect}]}
 challenge: {default: {pow_cookie_valid_seconds: 432000, captcha_cookie_valid_seconds: 28800}}
+global: {stale_browser_challenge: true, stale_browser_action: captcha_only}
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.SetSettings(s)
-	const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	var chrome, old = chromeUA(strconv.Itoa(testCurChrome)), chromeUA("120")
+	const onChrome = "t13d1516h2_8daaf6152771_02713d6af862"
+	const safari = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15"
 	for _, c := range []struct{ what, ua, ip, ja4, mark, says string }{
 		{"a row of the tab's own pass list", "MyMonitor/1.0", "", "", "ok", "自分で足した行"},
 		{"a row of the tab's own stop list", "BadTool/2.0", "", "", "block", "自分で足した行) に当たるので"},
@@ -41,7 +46,23 @@ challenge: {default: {pow_cookie_valid_seconds: 432000, captcha_cookie_valid_sec
 		{"a browser with a bot's fingerprint", chrome, "", "t13d9999h2_0", "block", "CAPTCHA です。通れば 8 時間"},
 		{"a browser with a suspect one", chrome, "", "t13d8888h2_0", "warn", "ログに残すだけ"},
 		{"no name at all", "", "", "", "warn", "ブラウザ以外"},
+		{"a browser far behind its release", old, "", "", "block", "かなり古い版のブラウザ"},
+		{"...on the stop list", old + " BadTool/2.0", "", "", "block", "自分で足した行) に当たるので、確認画面 (CAPTCHA)"},
+		{"...whose row denies", old + " WorseTool/2.0", "", "", "block", "403"},
+		{"...from a bypassed address", old, "198.51.100.7", "", "ok", "素通し IP"},
+		{"Safari's name over Chrome's fingerprint", safari, "", onChrome, "block", "食い違う"},
+		{"Chrome's name over its own", chrome, "", onChrome, "human", "(PoW) を出し"},
+		{"with a proof of work for old browsers", old, "", "", "block", "確認画面は PoW です。通れば 5 日間"},
+		{"...on a stop list whose rows ask for a CAPTCHA", old + " BadTool/2.0", "", "", "block", "確認画面 (PoW → CAPTCHA)"},
+		{"...with a bot's fingerprint, which asks for one too", old, "", "t13d9999h2_0", "block", "確認画面は PoW → CAPTCHA です。通れば 8 時間"},
+		{"with old browsers refused", old, "", "", "block", "403"},
+		{"...on the stop list", old + " BadTool/2.0", "", onChrome, "block", "かなり古い版のブラウザ"},
 	} {
+		if action := map[string]string{"with a proof of work for old browsers": settings.RateChallengePoWOnly, "with old browsers refused": settings.RateChallengeDeny}[c.what]; action != "" {
+			now := *h.cfg()
+			now.Global.StaleBrowserAction = action
+			h.SetSettings(now)
+		}
 		b, _ := json.Marshal(map[string]string{"ua": c.ua, "ip": c.ip, "ja4": c.ja4})
 		rr := httptest.NewRecorder()
 		h.AdminPlaygroundEval(rr, jaRequest(http.MethodPost, "/unmask/admin/api/playground/eval", strings.NewReader(string(b))))

@@ -199,6 +199,9 @@ func TestUATLSMapSemantics(t *testing.T) {
 		if got := decide(c.ja4, c.ua); got != c.want {
 			t.Errorf("%s: mismatch = %q, want %q", c.name, got, c.want)
 		}
+		if got := UATLSMismatch(settings.Settings{}, c.ua, c.ja4); got != c.want {
+			t.Errorf("%s: the simulator finds %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -250,6 +253,9 @@ func TestUATLSReverseSemantics(t *testing.T) {
 		want := func(ja4, ua, exp, why string) {
 			if got := decide(ja4, ua); got != exp {
 				t.Errorf("reverse on=%v: %s: got %q, want %q", on, why, got, exp)
+			}
+			if got := UATLSMismatch(settings.Settings{Global: settings.GlobalConfig{UATLSReverseCheck: on}}, ua, ja4); (got == "reverse") != (exp == "1") {
+				t.Errorf("reverse on=%v: %s: the simulator finds %q", on, why, got)
 			}
 		}
 		if !on {
