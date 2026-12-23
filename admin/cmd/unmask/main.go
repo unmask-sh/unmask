@@ -463,7 +463,8 @@ func cmdServe(args []string) error {
 
 	// setupComplete reports whether the install wizard has been finished — i.e.
 	// an admin user exists.  First contact with the hub (community-bans register
-	// / pull) and the managed-mmdb auto-fetch wait for it (workers.GoAfterSetup)
+	// / pull, the crawler ranges, the browser versions) and the managed-mmdb
+	// auto-fetch wait for it (workers.GoAfterSetup)
 	// so a fresh box does NOT phone home before the operator has opened the
 	// wizard and consented: the README frames Community Bans as opt-in, and an
 	// air-gapped box would otherwise log alarming register / fetch failures
@@ -1004,7 +1005,7 @@ func cmdServe(args []string) error {
 	ipSync.PullCDN = true
 	ipSync.PullAICatalog = h.WantsAICatalog
 	h.IPRangeSync = ipSync
-	workers.Go("iprange-sync", ipSync.Start)
+	workers.GoAfterSetup("iprange-sync", h, ipSync.Start)
 
 	// Same hub-subscribe pattern for the stale-browser tier's current-stable
 	// baselines (Chrome / Firefox + ESR).  Always on and harmless when the
@@ -1019,7 +1020,7 @@ func cmdServe(args []string) error {
 	bmSync.RequireSignature = s.Nginx.SyncRequireSignature || s.Nginx.SyncInsecureTLS
 	bmSync.Disabled = syncOff
 	h.BrowserSync = bmSync
-	workers.Go("browser-majors-sync", bmSync.Start)
+	workers.GoAfterSetup("browser-majors-sync", h, bmSync.Start)
 
 	// The AI provider's own model list, for the pickers (off with the advisor).
 	workers.Go("ai-model-list", h.RunModelList)
