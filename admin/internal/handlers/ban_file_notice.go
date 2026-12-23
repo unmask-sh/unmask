@@ -35,17 +35,31 @@ const banFileNoticeTTL = 30 * time.Second
 // the tests.
 var banFileFailsAfter = 90 * time.Second
 
-// banFileNotice: the notice for this render, from a verdict at most
-// banFileNoticeTTL old.
+// banFileNotice: the notice for this render.
 func (h *Handler) banFileNotice() *BanFileNotice {
 	if h == nil {
 		return nil
 	}
-	// Not at the first failure: a write the database could not serve at once
-	// is made at the next tick.
-	if since, why := h.BanMgr.FlushFailing(); why != "" && time.Since(since) > banFileFailsAfter {
+	if why := h.banFileWriteFailing(); why != "" {
 		return &BanFileNotice{Path: h.cfg().Nginx.Honeypot.BanFilePath, WriteErr: why}
 	}
+	return h.banFileUnreadable()
+}
+
+// banFileWriteFailing: why the daemon cannot write the list, "" while it can.
+// Not at the first failure: a write the database could not serve at once is
+// made at the next tick.
+func (h *Handler) banFileWriteFailing() string {
+	since, why := h.BanMgr.FlushFailing()
+	if time.Since(since) <= banFileFailsAfter {
+		return ""
+	}
+	return why
+}
+
+// banFileUnreadable: the notice that nginx's worker cannot read the list, from
+// a verdict at most banFileNoticeTTL old; nil where it can.
+func (h *Handler) banFileUnreadable() *BanFileNotice {
 	h.banFileMu.Lock()
 	defer h.banFileMu.Unlock()
 	if !h.banFileAt.IsZero() && time.Since(h.banFileAt) < banFileNoticeTTL {
@@ -72,8 +86,8 @@ func (h *Handler) banFileNotice() *BanFileNotice {
 
 // defaultBanFileCheck: the verdict for this install's ban list.  OK -- no
 // notice -- where there is no list to read: no path configured, no list
-// written since the daemon started (one it cannot write is asked about
-// before this; a test instance writing nowhere has none), or
+// written since the daemon started (one it cannot write is
+// banFileWriteFailing's; a test instance writing nowhere has none), or
 // the file absent.  banfile.Check itself answers ErrNoNginx on a host
 // without nginx, which the notice treats as nothing to say.
 func (h *Handler) defaultBanFileCheck() banfile.Verdict {

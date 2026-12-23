@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"html"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,6 +126,21 @@ func TestTheNoticeOfABanListThatIsNotWritten(t *testing.T) {
 	if n := notice("ja"); !strings.Contains(n, "書けていません") || strings.Contains(n, "ban_file_notice.") {
 		t.Errorf("ja: %s", n)
 	}
+	// Two alerts of their own: nginx reads the list from before here, and the
+	// one for a list its worker cannot read says that no ban is enforced.
+	metrics := func(lines ...string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/unmask/metrics", nil)
+		r.RemoteAddr = "127.0.0.1:5555"
+		rr := httptest.NewRecorder()
+		h.Metrics(rr, r)
+		for _, l := range lines {
+			if !strings.Contains(rr.Body.String(), l+"\n") {
+				t.Errorf("metrics lack %q", l)
+			}
+		}
+	}
+	metrics("unmask_ban_file_write_failing 1", "unmask_ban_file_worker_readable 1")
 	if err := os.Remove(inTheWay); err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +149,7 @@ func TestTheNoticeOfABanListThatIsNotWritten(t *testing.T) {
 	if n := notice("en"); n != "" {
 		t.Errorf("the notice stays although the list is written: %s", n)
 	}
+	metrics("unmask_ban_file_write_failing 0")
 }
 
 // TestNoBanFileNoticeWithoutAList: an install with no ban list written (no

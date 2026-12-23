@@ -196,6 +196,7 @@ func TestMetricsExpositionIsWellFormed(t *testing.T) {
 		"unmask_native_failsafe_active":      "gauge",
 		"unmask_nginx_config_stale":          "gauge",
 		"unmask_ban_file_worker_readable":    "gauge",
+		"unmask_ban_file_write_failing":      "gauge",
 		"unmask_nginxlog_dropped_total":      "counter",
 		"unmask_events_bad_rows_total":       "counter",
 		"unmask_events_dropped_total":        "counter",

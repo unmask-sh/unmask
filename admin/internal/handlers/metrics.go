@@ -11,6 +11,7 @@
 //	unmask_native_failsafe_active                  1 while the plugin's fail-safe has the module stripped (gauge)
 //	unmask_nginx_config_stale                      1 while a render waits for its reload (gauge)
 //	unmask_ban_file_worker_readable                0 when nginx's worker cannot read the ban list (gauge)
+//	unmask_ban_file_write_failing                  1 while the daemon cannot write the ban list (gauge)
 //	unmask_nginxlog_dropped_total                  access-log lines dropped at a full receiver queue (counter)
 //	unmask_events_bad_rows_total                   event rows dropped because the database refused their data (counter)
 //	unmask_events_dropped_total                    events dropped because they could not be written in time (counter)
@@ -222,7 +223,10 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "unmask_nginx_config_stale %d\n", gaugeBit(stale && !failsafe))
 	fmt.Fprintln(w, "# HELP unmask_ban_file_worker_readable 0 when nginx's worker cannot read the ban list the daemon writes (nginx then enforces no ban); 1 otherwise, including when there is no list to read")
 	fmt.Fprintln(w, "# TYPE unmask_ban_file_worker_readable gauge")
-	fmt.Fprintf(w, "unmask_ban_file_worker_readable %d\n", gaugeBit(h.banFileNotice() == nil))
+	fmt.Fprintf(w, "unmask_ban_file_worker_readable %d\n", gaugeBit(h.banFileUnreadable() == nil))
+	fmt.Fprintln(w, "# HELP unmask_ban_file_write_failing 1 while the daemon cannot write the ban list (nginx goes on with the one from before, without what was banned or lifted since)")
+	fmt.Fprintln(w, "# TYPE unmask_ban_file_write_failing gauge")
+	fmt.Fprintf(w, "unmask_ban_file_write_failing %d\n", gaugeBit(h.banFileWriteFailing() != ""))
 
 	// What the ingest let go, since the daemon started: lines the access-log
 	// receiver dropped at a full queue (nginx then counts them as sent), event

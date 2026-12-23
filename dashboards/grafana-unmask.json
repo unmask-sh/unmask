@@ -50,7 +50,7 @@
       "id": 101,
       "type": "stat",
       "title": "module fail-safe",
-      "gridPos": {"h": 4, "w": 4, "x": 3, "y": 0},
+      "gridPos": {"h": 4, "w": 3, "x": 3, "y": 0},
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "targets": [
         {"refId": "A", "expr": "max(unmask_native_failsafe_active)", "legendFormat": "fail-safe"}
@@ -69,7 +69,7 @@
       "id": 102,
       "type": "stat",
       "title": "nginx configuration",
-      "gridPos": {"h": 4, "w": 4, "x": 7, "y": 0},
+      "gridPos": {"h": 4, "w": 3, "x": 6, "y": 0},
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "targets": [
         {"refId": "A", "expr": "max(unmask_nginx_config_stale)", "legendFormat": "stale"}
@@ -88,7 +88,7 @@
       "id": 103,
       "type": "stat",
       "title": "ban list readable by nginx",
-      "gridPos": {"h": 4, "w": 4, "x": 11, "y": 0},
+      "gridPos": {"h": 4, "w": 3, "x": 9, "y": 0},
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "targets": [
         {"refId": "A", "expr": "min(unmask_ban_file_worker_readable)", "legendFormat": "readable"}
@@ -102,6 +102,25 @@
         }
       },
       "description": "0 when nginx's worker cannot read the ban list the daemon writes: nginx then enforces no ban.  1 otherwise, including when there is no list yet."
+    },
+    {
+      "id": 108,
+      "type": "stat",
+      "title": "ban list written",
+      "gridPos": {"h": 4, "w": 3, "x": 12, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "targets": [
+        {"refId": "A", "expr": "max(unmask_ban_file_write_failing)", "legendFormat": "failing"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "textMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]},
+          "mappings": [{"type": "value", "options": {"0": {"text": "current", "color": "green", "index": 0}, "1": {"text": "NOT WRITTEN: old bans", "color": "orange", "index": 1}}}]
+        }
+      },
+      "description": "1 while the daemon cannot write the ban list (a full disk, a permission): nginx goes on with the one from before."
     },
     {
       "id": 104,

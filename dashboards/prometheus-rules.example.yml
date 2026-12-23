@@ -70,6 +70,17 @@ groups:
           summary: "nginx cannot read unmask's ban list on {{ $labels.instance }}"
           description: "The daemon writes the ban list, but nginx's worker cannot open it, so bans are not enforced. `unmask doctor` names the permission to fix."
 
+      # The daemon cannot write the ban list: nginx enforces the one from
+      # before.
+      - alert: UnmaskBanListNotWritten
+        expr: max by (instance) (unmask_ban_file_write_failing) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "unmask cannot write its ban list on {{ $labels.instance }}"
+          description: "nginx goes on with the list from before: what was banned since is not stopped, and what was lifted since still is. The daemon's log says why (a full disk, a permission)."
+
       # A schema update is waiting for the operator (an index build that
       # would take long).  Not urgent; the challenge keeps being served.
       - alert: UnmaskSchemaUpdatePending
