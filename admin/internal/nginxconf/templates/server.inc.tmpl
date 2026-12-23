@@ -620,6 +620,15 @@ location ^~ /unmask/ {
     {{ template "unmask_daemon_proxy" . }}
     {{ template "unmask_daemon_failopen" . }}
     error_page 413 = @unmask_big_body;
+{{- if .AuthRequest }}
+    # Not behind the site's single sign-on (auth_request), where it has one at
+    # server level: the subrequest comes through this file as well, with the
+    # variables of the request it is for, and what the challenge and the
+    # fail-open keep in them was gone -- a bare 403 in place of the challenge,
+    # and an error in place of the page while the daemon was down.  The admin's
+    # location above keeps it.
+    auth_request off;
+{{- end }}
 }
 
 # An upload over the 4 MB of the location above, on a request a gate sent

@@ -96,6 +96,14 @@ func WithoutHTTPCache() bool {
 	return strings.Contains(versionText(), "--without-http-cache")
 }
 
+// WithAuthRequest reports whether the nginx on PATH was built with
+// auth_request, a module that has to be asked for.  The packaged ones have it;
+// one without it refuses a configuration that names it, if only to turn it
+// off, and an nginx that could not be asked is taken for such a one.
+func WithAuthRequest() bool {
+	return strings.Contains(versionText(), "--with-http_auth_request_module")
+}
+
 // SelfBuilt reports whether the nginx on PATH is one built from source:
 // its configuration file is not the distributions'.  configured is
 // nginx.conf_path; an operator who points it at Packaged has said the nginx

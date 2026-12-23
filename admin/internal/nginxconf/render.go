@@ -1229,6 +1229,10 @@ type renderData struct {
 	// ProxyCache: the host's nginx has its HTTP cache, which server.inc turns
 	// off in unmask's own locations.  One built without it refuses the line.
 	ProxyCache bool
+
+	// AuthRequest: the host's nginx has auth_request, which server.inc turns
+	// off for the challenge (withAuthRequest).
+	AuthRequest bool
 	// DaemonDownTest: what server.inc's @unmask_daemon_down tells a daemon
 	// that is down by -- DaemonDownByConnect, DaemonDownByBytes or
 	// DaemonDownByStatus, resolved from the host nginx's version
@@ -1429,6 +1433,9 @@ func zoneVarName(zone string) string {
 	sum := sha256.Sum256([]byte(zone))
 	return plain + "_" + hex.EncodeToString(sum[:4])
 }
+
+// withAuthRequest asks the nginx on PATH; a test answers for its own.
+var withAuthRequest = nginxpath.WithAuthRequest
 
 // rateKeyExpr / rateKeySuffix: the nginx counter expression and the map-name
 // suffix for one rate-limit key kind.  Suffix has no "+" (nginx var names).
@@ -2375,6 +2382,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// gap is surfaced as a startup / doctor warning, HasDenyRateZone && !capable).
 	d.ComposeMode = ComposeCapable(s)
 	d.ProxyCache = !nginxpath.WithoutHTTPCache()
+	d.AuthRequest = withAuthRequest()
 	d.DaemonDownTest = DaemonDownTest(s)
 	axisRows := s.RateLimit.DefaultAxisRows()
 	globalKind := s.RateLimit.ResolvedKey()
