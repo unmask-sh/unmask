@@ -663,6 +663,13 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		ownBranding = snap.Branding.Sites[scope]
 		blankChallenge = snap.Challenge.Default
 	}
+	// The host whose own logo and pages the appearance tab shows.  None for
+	// Default, and for a scope that is no address ("*.example.com"): the
+	// site-scoped routes would answer it with a 404.
+	previewSite := ""
+	if scopeIsSite && testSiteHostRE.MatchString(scope) {
+		previewSite = scope
+	}
 	// Sorted union of every host that has appeared anywhere in the config or
 	// the dashboard's site picker.  Feeds both the scope picker (theme +
 	// challenge tabs) and the per-row Site dropdowns on bypass / protected /
@@ -1175,11 +1182,8 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 			// site-scoped route is admin-session gated (testSiteOverride), so
 			// the settings page is authorized for it.
 			url := base + "/branding/logo"
-			if scopeIsSite && testSiteHostRE.MatchString(scope) {
-				// Wildcard / non-hostname scopes (e.g. "*.example.com") are not
-				// addressable on that route; they keep the host-resolved URL
-				// rather than pointing at a guaranteed 404.
-				url = base + "/branding/" + scope + "/logo"
+			if previewSite != "" {
+				url = base + "/branding/" + previewSite + "/logo"
 			}
 			if st, err := os.Stat(p); err == nil {
 				url += "?v=" + strconv.FormatInt(st.ModTime().Unix(), 10)
@@ -1194,16 +1198,15 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		// does, it is fetched by the challenge page from its branding route.
 		// The site-scoped route (/test/site/<site>/) resolves the previewed
 		// site's branding and is admin-session gated (testSiteOverride), same
-		// as the thumbnail above.  Same wildcard guard as the thumbnail:
-		// "*.example.com" is not addressable on that route, keep the plain
-		// one rather than pointing five iframes at a guaranteed 404.
+		// as the thumbnail above.
 		"ChallengePreviewBase": func() string {
 			base := strings.TrimRight(h.cfg().Server.BasePath, "/")
-			if scopeIsSite && testSiteHostRE.MatchString(scope) {
-				return base + "/test/site/" + scope + "/"
+			if previewSite != "" {
+				return base + "/test/site/" + previewSite + "/"
 			}
 			return base + "/challenge/"
 		}(),
+		"PreviewSite": previewSite,
 		// Scope picker state for the theme + challenge tabs.  Scope is the
 		// host name when a per-site override is being edited, empty when the
 		// Default record is being edited.  ScopeHosts is the sorted union of

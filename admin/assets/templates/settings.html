@@ -5816,7 +5816,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
     <div class="field" style="margin:0 0 .75rem">
       <label for="rl-deny-copy-preset">{{ t .Lang "settings.rate_limit.deny_page_preset_label" }}</label>
       <select id="rl-deny-copy-preset" name="deny_copy_preset" data-deny-preset style="width:18rem">
-        <option value=""         {{ if eq $dp "" }}selected{{ end }}>{{ tf .Lang "settings.select.unset_as" "friendly" }}</option>
+        <option value=""         {{ if eq $dp "" }}selected{{ end }}>{{ if .ScopeIsSite }}{{ tf .Lang "settings.select.unset_as" .Branding.Default.ResolvedDenyRateCopyPreset }}{{ else }}{{ tf .Lang "settings.select.unset_as" "friendly" }}{{ end }}</option>
         <option value="friendly" {{ if eq $dp "friendly" }}selected{{ end }}>{{ t .Lang "settings.branding.preset.friendly" }}</option>
         <option value="neutral"  {{ if eq $dp "neutral"  }}selected{{ end }}>{{ t .Lang "settings.branding.preset.neutral" }}</option>
         <option value="minimal"  {{ if eq $dp "minimal"  }}selected{{ end }}>{{ t .Lang "settings.branding.preset.minimal" }}</option>
@@ -5839,7 +5839,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
     <div class="field" style="margin:0 0 .75rem">
       <label for="ban-deny-copy-preset">{{ t .Lang "settings.rate_limit.deny_page_preset_label" }}</label>
       <select id="ban-deny-copy-preset" name="ban_copy_preset" data-deny-preset style="width:18rem">
-        <option value=""         {{ if eq $bp "" }}selected{{ end }}>{{ tf .Lang "settings.select.unset_as" "friendly" }}</option>
+        <option value=""         {{ if eq $bp "" }}selected{{ end }}>{{ if .ScopeIsSite }}{{ tf .Lang "settings.select.unset_as" .Branding.Default.ResolvedDenyBanCopyPreset }}{{ else }}{{ tf .Lang "settings.select.unset_as" "friendly" }}{{ end }}</option>
         <option value="friendly" {{ if eq $bp "friendly" }}selected{{ end }}>{{ t .Lang "settings.branding.preset.friendly" }}</option>
         <option value="neutral"  {{ if eq $bp "neutral"  }}selected{{ end }}>{{ t .Lang "settings.branding.preset.neutral" }}</option>
         <option value="minimal"  {{ if eq $bp "minimal"  }}selected{{ end }}>{{ t .Lang "settings.branding.preset.minimal" }}</option>
@@ -5856,7 +5856,9 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
        + the rate/ban selection cards) from scratch when a color is edited
        (uc-change / custom-toggle) or a tone preset changes.  Full-URL rebuild
        keeps it robust; the deny page applies SAVED colors server-side and these
-       _preview_custom params overlay the as-yet-unsaved edits. */}}
+       _preview_custom params overlay the as-yet-unsaved edits ("none": the
+       colors of the theme were switched off).  site= names the host being
+       edited, whose pages these are and not the admin's own. */}}
   <script{{ nonceAttr . }}>
   // A click on a card's own controls (its colors, its preview links) stays
   // there: the card around them is the label of the theme's radio, and the
@@ -5867,7 +5869,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
   (function(){
     var form = document.getElementById('appearance-form');
     if (!form) return;
-    var BASE = '{{ .BasePath }}/admin/test/rate-deny';
+    var BASE = '{{ .BasePath }}/admin/test/rate-deny', SITE = {{ .PreviewSite }};
     // Each group (rate / ban) carries its OWN colors under its data-deny-prefix
     // (deny_custom_* vs ban_custom_*), so read them scoped to the group.
     function colorQS(grp){
@@ -5875,7 +5877,8 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       var q = '';
       ['light','dark'].forEach(function(th){
         var cb = grp.querySelector('.uc-toggle[data-theme="'+th+'"]');
-        if (!cb || !cb.checked) return;
+        if (!cb) return;
+        if (!cb.checked) { q += '&_preview_custom_'+th+'_bg=none'; return; }
         var bg = grp.querySelector('input[name="'+pfx+'_custom_bg_'+th+'"]');
         var tx = grp.querySelector('input[name="'+pfx+'_custom_text_'+th+'"]');
         if (bg && tx) q += '&_preview_custom_'+th+'_bg='+encodeURIComponent(bg.value)+'&_preview_custom_'+th+'_text='+encodeURIComponent(tx.value);
@@ -5894,7 +5897,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       var kind = (grp.getAttribute('data-deny-kind') === 'ban') ? '&kind=ban' : '';
       var sel = grp.querySelector('select[data-deny-preset]');
       var preset = (sel && sel.value) || 'inherit';
-      var url = BASE + '?theme=' + encodeURIComponent(th) + kind + '&preset=' + encodeURIComponent(preset) + colorQS(grp) + logoQS();
+      var url = BASE + '?theme=' + encodeURIComponent(th) + kind + '&preset=' + encodeURIComponent(preset) + (SITE ? '&site=' + encodeURIComponent(SITE) : '') + colorQS(grp) + logoQS();
       f.src = url;
       var a = card.querySelector('.deny-theme-preview-link');
       if (a) a.href = url;
@@ -6128,24 +6131,19 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
     var pl = currentPreviewLang();
     return pl ? '&_preview_lang=' + encodeURIComponent(pl) : '';
   }
-  // Per-theme color override for the preview: {bg,text} when that theme's
-  // "customize" box is ticked, else null.  Mirrors the server-side resolution so
-  // the iframe / preview link shows exactly what saving would produce.  "auto"
-  // has no inputs (it composes default + dark), so this returns null and the
-  // preview falls back to the saved colors.
-  function customColorsFor(theme){
+  // Per-theme color override for the preview, as the server resolves it once
+  // saved: the two colors when that theme's "customize" box is ticked, none
+  // when it is not.  "auto" has no box (it composes default + dark), so
+  // nothing is said and the preview takes the saved colors.
+  function customColorQS(theme){
     var cb = document.querySelector('#appearance-form .uc-toggle[data-theme="' + theme + '"]');
-    if (!cb || !cb.checked) return null;
+    if (!cb) return '';
+    if (!cb.checked) return '&_preview_custom_bg=none';
     var bg = document.querySelector('#appearance-form input[name="custom_bg_' + theme + '"]');
     var tx = document.querySelector('#appearance-form input[name="custom_text_' + theme + '"]');
-    if (!bg || !tx) return null;
-    return { bg: bg.value, text: tx.value };
-  }
-  function customColorQS(theme){
-    var cc = customColorsFor(theme);
-    if (!cc) return '';
-    return '&_preview_custom_bg=' + encodeURIComponent(cc.bg) +
-           '&_preview_custom_text=' + encodeURIComponent(cc.text);
+    if (!bg || !tx) return '';
+    return '&_preview_custom_bg=' + encodeURIComponent(bg.value) +
+           '&_preview_custom_text=' + encodeURIComponent(tx.value);
   }
   // Live logo preview token (set by the branding panel's logo picker, shared
   // via window.__unmaskPreviewLogo with the deny preview script).  Appended so
@@ -6168,9 +6166,10 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       var theme   = a.dataset.previewTheme  || currentTheme();
       // Path uses kebab-case (force-pow-then-captcha) while the chMode enum
       // value uses snake_case (pow_then_captcha) -- normalize for the URL.
-      var modePath = mode.replace(/_/g, '-');
-      var url = bp + '/admin/test/force-' + modePath +
-        '?_preview_preset=' + encodeURIComponent(preset) +
+      // A host's own pages are on its own route, as on the test page.
+      var page = {{ .PreviewSite }} ? {{ .ChallengePreviewBase }} + '?_preview=1&_force=' + mode
+                                    : bp + '/admin/test/force-' + mode.replace(/_/g, '-') + '?_preview=1';
+      var url = page + '&_preview_preset=' + encodeURIComponent(preset) +
         '&theme=' + encodeURIComponent(theme) +
         '&_preview_site_name=' + encodeURIComponent(currentSiteName()) +
         '&_preview_footer_text=' + encodeURIComponent(currentFooterText()) +
@@ -6226,6 +6225,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
                 '&_preview=1&_preview_preset=' + encodeURIComponent(preset) +
                 '&_preview_site_name=' + encodeURIComponent(sn) +
                 '&_preview_footer_text=' + encodeURIComponent(ft) +
+                '&_preview_logo_height=' + encodeURIComponent(currentLogoHeight()) +
                 '&_preview_show_credit=' + currentShowCredit() +
                 customColorQS(theme) + logoPreviewQS() + previewLangQS();
       f.src = url;

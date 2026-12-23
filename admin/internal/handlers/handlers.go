@@ -1807,9 +1807,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	} else {
 		bg, text := br.CustomColorsFor(theme)
 		if isPreview {
-			if pb, pt := r.URL.Query().Get("_preview_custom_bg"), r.URL.Query().Get("_preview_custom_text"); settings.IsValidHexColor(pb) && settings.IsValidHexColor(pt) {
-				bg, text = pb, pt
-			}
+			bg, text = previewColors(r.URL.Query(), "_preview_custom", bg, text)
 		}
 		if bg != "" {
 			customJSON, _ = json.Marshal(map[string]string{"bg": bg, "text": text})
@@ -2462,13 +2460,18 @@ func (h *Handler) ForcePoWThenCaptcha(w http.ResponseWriter, r *http.Request) {
 //	theme= : preview a light/dark choice (auto|light|dark); absent -> saved.
 //	lang=  : force a language (fed through the same Accept-Language resolution),
 //	         else the browser's Accept-Language picks it.
+//	site=  : the site whose page it is (the request's own host is the admin's).
 //
 // Always 200 (a preview, not an actual block) and records no event so the
 // dashboard funnel is not polluted.
 func (h *Handler) PreviewRateDeny(w http.ResponseWriter, r *http.Request) {
 	cfg := h.cfg()
-	br := cfg.Branding.Resolve(siteFromRequest(r))
 	q := r.URL.Query()
+	site, named := siteFromRequest(r), false
+	if s := strings.TrimSpace(q.Get("site")); testSiteHostRE.MatchString(s) {
+		site, named = normalizeSite(s), true
+	}
+	br := cfg.Branding.Resolve(site)
 	isBan := strings.TrimSpace(q.Get("kind")) == "ban"
 	// Defaults come from the per-kind config -- the ban deny and the rate-limit
 	// deny are designed (theme + tone) separately.  ?theme= / ?preset= override
@@ -2483,11 +2486,19 @@ func (h *Handler) PreviewRateDeny(w http.ResponseWriter, r *http.Request) {
 		theme = t // renderDenyPage clamps an unknown value back to auto
 	}
 	// ?preset=friendly|neutral|minimal previews that tone; ?preset=inherit
-	// previews the branding preset (what "inherit" resolves to); absent -> the
-	// saved per-kind preset resolution.
+	// previews the page with no tone picked: a site's is Default's then, and
+	// Default's the built-in one.  Never the challenge's: the pages do not
+	// share it.  Absent -> the saved per-kind preset resolution.
 	switch p := strings.TrimSpace(q.Get("preset")); {
 	case p == "inherit":
-		preset = br.ResolvedCopyPreset()
+		unset := settings.BrandingValues{}
+		if named {
+			unset = cfg.Branding.Default
+		}
+		preset = unset.ResolvedDenyRateCopyPreset()
+		if isBan {
+			preset = unset.ResolvedDenyBanCopyPreset()
+		}
 	case settings.IsValidBrandingPreset(p):
 		preset = p
 	}
@@ -2511,17 +2522,17 @@ func (h *Handler) PreviewRateDeny(w http.ResponseWriter, r *http.Request) {
 	// support-id footer in the layout; it records no event (not a real block).
 	// Saved deny colors (per kind -- rate-limit and ban deny carry their own),
 	// with the theme-tab-style preview override so the deny-design iframe
-	// reflects unsaved edits.  Each pair applies only when both halves are hex.
+	// reflects unsaved edits.  Each pair applies only when both halves are hex;
+	// "none" is the pair switched off.
 	dc := denyColorsRate(br)
 	if isBan {
 		dc = denyColorsBan(br)
 	}
-	if pb, pt := q.Get("_preview_custom_light_bg"), q.Get("_preview_custom_light_text"); settings.IsValidHexColor(pb) && settings.IsValidHexColor(pt) {
-		dc.LightBg, dc.LightText = pb, pt
+	if named && br.LogoPath != "" {
+		dc.LogoURL = h.basePath() + "/branding/" + site + "/logo"
 	}
-	if pb, pt := q.Get("_preview_custom_dark_bg"), q.Get("_preview_custom_dark_text"); settings.IsValidHexColor(pb) && settings.IsValidHexColor(pt) {
-		dc.DarkBg, dc.DarkText = pb, pt
-	}
+	dc.LightBg, dc.LightText = previewColors(q, "_preview_custom_light", dc.LightBg, dc.LightText)
+	dc.DarkBg, dc.DarkText = previewColors(q, "_preview_custom_dark", dc.DarkBg, dc.DarkText)
 	// Live-preview logo override: a not-yet-saved logo uploaded to the ephemeral
 	// preview store, carried as a token so the deny iframe shows the picked image
 	// immediately.  Token shape-checked before it is interpolated into the URL.
@@ -2537,6 +2548,20 @@ func (h *Handler) PreviewRateDeny(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = w.Write(renderRateDenyC(br, preset, theme, accept, h.basePath(), newRef(), dc))
+}
+
+// previewColors is the pair of colors an appearance preview is drawn with: the
+// two of the query (<name>_bg, <name>_text) where both are colors, none where
+// it says "none", and otherwise the saved pair.
+func previewColors(q url.Values, name, bg, text string) (string, string) {
+	pb, pt := q.Get(name+"_bg"), q.Get(name+"_text")
+	switch {
+	case pb == "none":
+		return "", ""
+	case settings.IsValidHexColor(pb) && settings.IsValidHexColor(pt):
+		return pb, pt
+	}
+	return bg, text
 }
 
 // PublicTestGate: gate for the public side (/unmask/test/*).  Returns 404
