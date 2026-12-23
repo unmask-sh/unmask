@@ -143,17 +143,16 @@ func TestPlaygroundAnswersAHeldNameByAddress(t *testing.T) {
 		return out
 	}
 	for _, c := range []struct {
-		ua, ip, gate, mark string
+		ua, ip, gate, mark, text string
 	}{
-		{ua, inside, "in", "[OK] address-checked name"},
-		{ua, "203.0.113.9", "out", "[COND] address-checked name"},
-		{ua, "", "out", "[COND] address-checked name"},
-		{"Mozilla/5.0 (compatible; UptimeRobot/2.0)", "203.0.113.9", "", "[OK] search / AI bot UA"},
+		{ua, inside, "in", "ok", "crawler_in"},
+		{ua, "203.0.113.9", "out", "cond", "crawler_out"},
+		{ua, "", "out", "cond", "crawler_out"},
+		{"Mozilla/5.0 (compatible; UptimeRobot/2.0)", "203.0.113.9", "", "ok", "crawler"},
 	} {
 		out := ask(c.ua, c.ip)
-		summary, _ := out["summary"].(string)
-		if out["name_gate"] != c.gate || !strings.HasPrefix(summary, c.mark) {
-			t.Errorf("playground(%q from %q): name_gate %v, summary %q; want %q and %q…", c.ua, c.ip, out["name_gate"], summary, c.gate, c.mark)
+		if out["name_gate"] != c.gate || out["mark"] != c.mark || out["summary"] != "["+strings.ToUpper(c.mark)+"] "+i18n.T(i18n.LangJA, "playground.sum."+c.text) {
+			t.Errorf("playground(%q from %q): name_gate %v, mark %v, summary %q; want %q, %q and the text %s", c.ua, c.ip, out["name_gate"], out["mark"], out["summary"], c.gate, c.mark, c.text)
 		}
 	}
 }

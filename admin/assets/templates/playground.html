@@ -129,7 +129,7 @@ $('eval-btn').addEventListener('click', () => {
     var s = d.summary || '';
     var sum = $('summary');
     sum.textContent = s;
-    sum.className = 'summary ' + (s.indexOf('🚫') >= 0 ? 'bot' : s.indexOf('⚠️') >= 0 ? 'suspect' : s.indexOf('✅') >= 0 ? 'ok' : 'info');
+    sum.className = 'summary ' + ({block: 'bot', warn: 'suspect', cond: 'suspect', ok: 'ok'}[d.mark] || 'info');
     var rows = '';
     if (d.ja4_match) {
       rows += '<tr><th>JA4 hit pattern</th><td>' + esc(d.ja4_match.pattern) + '</td></tr>';

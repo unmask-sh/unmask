@@ -68,7 +68,8 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 	in.UA = strings.TrimSpace(in.UA)
 	in.IP = strings.TrimSpace(in.IP)
 
-	cur := h.snapshotSettings().Nginx
+	snap := h.cfg()
+	cur := snap.Nginx
 
 	// 1. Match against the JA4 verdicts (= preset → extra, first match wins).
 	var match *playgroundJA4Match
@@ -78,7 +79,7 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 			disabled[strings.TrimSpace(id)] = true
 		}
 		for _, g := range nginxconf.JA4VerdictGroups {
-			if disabled[g.ID] {
+			if disabled[g.ID] || nginxconf.EnforcementHeld(cur, g.AddedIn) {
 				continue
 			}
 			for _, rule := range g.Rules {
@@ -148,20 +149,12 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 3. bypass-IP check (= simplified.  CIDR comparison runs in nginx's geo
-	//    directive, so here we only do exact match against custom bypass_ips.
-	//    Presets (Googlebot etc. IP ranges) require reading the CIDRs
-	//    expanded on the nginxconf side for an accurate judgement, so omit.
-	bypassIP := false
-	for _, ip := range cur.BypassIPs {
-		if strings.TrimSpace(ip) == in.IP && in.IP != "" {
-			bypassIP = true
-			break
-		}
-	}
+	// 3. The bypass IPs as nginx has them: the operator's rows, ranges
+	// included, and the enabled presets' published ranges.
+	bypassIP := in.IP != "" && h.bypassMatchers(snap, "").ipBypass.Match(in.IP)
 
 	// 4. summary: the final behavior to surface to the user.
-	summary := summarize(match, cat, bypassIP, rangeVerified, gate)
+	mark, text := playgroundAnswer(snap, i18n.Resolve(r), in.UA, match, bypassIP, rangeVerified, gate)
 
 	out := map[string]any{
 		"ok":             1,
@@ -170,7 +163,8 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 		"bypass_ip":      bypassIP,
 		"range_verified": rangeVerified,
 		"name_gate":      gate,
-		"summary":        summary,
+		"mark":           mark,
+		"summary":        "[" + strings.ToUpper(mark) + "] " + text,
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -196,41 +190,86 @@ func matchedRegex(pat, s string) bool {
 	return re.MatchString(s)
 }
 
-// summarize: a one-line "what actually happens" from the user's perspective.
-func summarize(match *playgroundJA4Match, cat string, bypassIP, rangeVerified bool, gate string) string {
+// playgroundAnswer is what a first visit gets -- no pass cookie, and a page
+// that no path, country, network or custom rule names -- and its mark: ok,
+// cond, warn, block or human.  In nginx's order: the bypass IPs, an outright
+// denial, the stop list, a crawler known by its name, the global posture.  The
+// lists are read through the functions the challenge serve asks, so the tab
+// that links here and this page cannot say two things.
+func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua string, match *playgroundJA4Match, bypassIP, rangeVerified bool, gate string) (mark, text string) {
 	if bypassIP {
-		return "[OK] matches bypass IP: skip every check (= neither challenge nor honeypot fires)"
+		return "ok", i18n.T(lang, "playground.sum.bypass_ip")
 	}
-	if match != nil {
-		switch match.Action {
-		case "bot":
-			return "[BLOCK] JA4 verdict=bot: skip PoW → straight to CAPTCHA (= judged as a browser-impersonating bot)"
-		case "suspect":
-			return "[WARN] JA4 verdict=suspect: pass via the normal challenge (PoW + behavioral); observed in the log"
-		case "ok":
-			return "[OK] JA4 verdict=ok: not a challenge target"
+	chainName := func(chain string) string { return i18n.T(lang, "settings.cr.act_"+chain) }
+	life := func(chain string) string {
+		secs := s.Challenge.Default.PowCookieValidSecondsResolved()
+		if nginxconf.ChainEndsInCaptcha(chain) {
+			secs = s.Challenge.Default.CaptchaCookieValidSecondsResolved()
 		}
+		if secs%86400 == 0 {
+			return i18n.Tf(lang, "playground.days", secs/86400)
+		}
+		return i18n.Tf(lang, "playground.hours", (secs+3599)/3600)
 	}
-	switch cat {
-	case "search_ai":
-		if rangeVerified {
-			return "[COND] range-verified crawler UA: passes only from the vendor's official IP ranges (enabled bypass-IP presets); from any other address the UA is treated as a spoof and challenged"
-		}
-		switch gate {
-		case "in":
-			return "[OK] address-checked name, from an address its vendor publishes: passes via the UA-string rescue, as far as any named bot does (the address itself is not bypassed)"
-		case "out":
-			return "[COND] address-checked name: passes via the UA-string rescue only from the addresses its vendor publishes; from any other address the name counts for nothing and the request is judged like any client's"
-		}
-		return "[OK] search / AI bot UA: passes via the UA-string rescue (no published IP range to verify against, or UA rescue explicitly enabled)"
-	case "user_dev":
-		return "[BLOCK] user_dev (curl / library) UA: straight to challenge (= reject non-browser clients)"
-	case "old_ua":
-		return "[BLOCK] old browser (e.g. Chrome below 30): a classic impersonation tell → challenge"
-	case "service":
-		return "[WARN] service (scanner / SEO / monitoring etc.) UA: challenge"
-	case "human":
-		return "[HUMAN] judged as human: passes via the normal PoW.  Once the _bv cookie is set, pass through for 3 days"
+
+	listed, category, chain := lookupUAListed(ua, s.Nginx)
+	stopped := category == "challenge"
+	if listed == "extra" {
+		listed = i18n.T(lang, "playground.own_row")
 	}
-	return ""
+	if stopped && !settings.IsValidRateChallengeMode(chain) {
+		chain = s.UABlacklistChain()
+	}
+	ja4Bot := match != nil && match.Action == nginxconf.JA4ActionBot
+	ja4Chain := ""
+	if ja4Bot {
+		ja4Chain = nginxconf.EffectiveJA4BotChain(match.Verdict, *s)
+	}
+	switch {
+	case stopped && chain == settings.RateChallengeDeny:
+		return "block", i18n.Tf(lang, "playground.sum.ua_deny", listed)
+	case ja4Chain == settings.RateChallengeDeny:
+		return "block", i18n.Tf(lang, "playground.sum.ja4_deny", match.Verdict)
+	case stopped:
+		return "block", i18n.Tf(lang, "playground.sum.ua_stopped", listed, chainName(chain))
+	case category == "search_ai":
+		return "ok", i18n.T(lang, "playground.sum.own_pass")
+	case classify.IsSearchAI(ua):
+		switch {
+		case rangeVerified:
+			return "cond", i18n.T(lang, "playground.sum.crawler_range")
+		case gate == "in":
+			return "ok", i18n.T(lang, "playground.sum.crawler_in")
+		case gate == "out":
+			return "cond", i18n.T(lang, "playground.sum.crawler_out")
+		}
+		return "ok", i18n.T(lang, "playground.sum.crawler")
+	}
+
+	// Nothing names the request: the global posture's two buckets.
+	posture, kind := s.Global.UnknownUAAction, "unknown"
+	mark = "warn"
+	if classify.IsKnownBrowser(ua) {
+		posture, kind, mark = s.Global.KnownBrowserAction, "browser", "human"
+	}
+	if posture == "pass" {
+		return "ok", i18n.T(lang, "playground.sum.posture_pass_"+kind)
+	}
+	if posture == "" {
+		posture = settings.RateChallengePoWOnly // what an unset posture is rendered as
+	}
+	if ja4Bot {
+		return "block", i18n.Tf(lang, "playground.sum.ja4_bot", match.Verdict, chainName(ja4Chain), life(ja4Chain))
+	}
+	if !settings.IsValidRateChallengeMode(posture) {
+		posture = s.RateLimit.Default.ResolvedChallengeMode()
+	}
+	if posture == settings.RateChallengeDeny {
+		return "block", i18n.T(lang, "playground.sum.posture_deny")
+	}
+	text = i18n.Tf(lang, "playground.sum."+kind, chainName(posture), life(posture))
+	if match != nil && match.Action == nginxconf.JA4ActionSuspect {
+		return "warn", i18n.Tf(lang, "playground.sum.ja4_suspect", match.Verdict) + " " + text
+	}
+	return mark, text
 }
