@@ -91,7 +91,9 @@ func parseCustomRange(fromStr, toStr string, loc *time.Location) (int64, int64) 
 	if err1 != nil || err2 != nil {
 		return 0, 0
 	}
-	return from.Unix(), to.Add(24*time.Hour - time.Second).Unix()
+	// The day after, less a second: the day of a clock change has 23 or 25
+	// hours.
+	return from.Unix(), to.AddDate(0, 0, 1).Add(-time.Second).Unix()
 }
 
 var (
