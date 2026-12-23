@@ -225,3 +225,77 @@ func TestRefreshPlannerStatsMariaDBNoop(t *testing.T) {
 		t.Errorf("mariadb RefreshPlannerStats must be a no-op, got %v", err)
 	}
 }
+
+// TestPlannerStatsAreWantedWhenTheyMatter: from a number of events on, and
+// where there are none or those of a table a tenth of that size.  A database
+// analysed before its first event has none: they were there for doctor, and
+// the planner had nothing of them.
+func TestPlannerStatsAreWantedWhenTheyMatter(t *testing.T) {
+	prev := PlannerStatsFrom
+	PlannerStatsFrom = 100
+	t.Cleanup(func() { PlannerStatsFrom = prev })
+	d, err := Open(settings.DB{Driver: "sqlite", SQLitePath: t.TempDir() + "/s.sqlite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+
+	run := func(stmt string, args ...any) {
+		t.Helper()
+		if _, err := d.ExecContext(ctx, stmt, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := func(n int) {
+		t.Helper()
+		run(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?)
+			INSERT INTO unmask_event (site, host, ip_address, phase, date_created)
+			SELECT 's', 'h', X'0A000001', 'serve', CURRENT_TIMESTAMP FROM k`, n)
+	}
+	analyse := func() {
+		t.Helper()
+		if err := d.RefreshPlannerStats(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when string, wanted bool, taken int64) {
+		t.Helper()
+		gotWanted, gotTaken, err := d.PlannerStatsWanted(ctx)
+		if err != nil || gotWanted != wanted || gotTaken != taken {
+			t.Errorf("%s: wanted %v, taken of %d events, err %v; want %v, %d", when, gotWanted, gotTaken, err, wanted, taken)
+		}
+		if has, err := d.HasPlannerStats(ctx); err != nil || has != (taken > 0) {
+			t.Errorf("%s: HasPlannerStats = %v, %v; want %v", when, has, err, taken > 0)
+		}
+	}
+
+	check("before the schema", false, 0)
+	if err := Migrate(d); err != nil {
+		t.Fatal(err)
+	}
+	check("a new database", false, 0)
+	analyse()
+	check("a new database, analysed", false, 0)
+	events(9)
+	analyse()
+	check("9 events, analysed", false, 9)
+	events(90)
+	check("99 events, the statistics of 9", false, 9)
+	events(1)
+	check("100 events, the statistics of 9", true, 9)
+	analyse()
+	check("100 events, analysed", false, 100)
+	run(`DROP TABLE sqlite_stat1`)
+	check("100 events, no statistics", true, 0)
+
+	// One old row that the retention left: the ids are far apart, and there
+	// are two events.
+	run(`DELETE FROM unmask_event WHERE id > 1`)
+	run(`INSERT INTO unmask_event (id, site, host, ip_address, phase, date_created) VALUES (5000000, 's', 'h', X'0A000001', 'serve', CURRENT_TIMESTAMP)`)
+	check("2 events, 5,000,000 ids apart", false, 0)
+
+	if wanted, _, err := (&DB{Driver: DriverMariaDB}).PlannerStatsWanted(ctx); err != nil || wanted {
+		t.Errorf("mariadb: wanted %v, %v; InnoDB maintains its own", wanted, err)
+	}
+}

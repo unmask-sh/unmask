@@ -340,28 +340,7 @@ func cmdDoctor(args []string) error {
 				addOK("DB write", "no unmask system user — see the write check on the admin retention tab")
 			}
 		}
-		// Query-planner statistics.  Without sqlite_stat1 the planner cannot judge
-		// how selective the event tables' date filter is, so the stats and bot-hunt
-		// pages scan whole covering indexes -- they stay correct, but their cost
-		// grows with the total event count instead of the window being viewed.
-		ctx3, cancel3 := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel3()
-		switch ok, err := conn.HasPlannerStats(ctx3); {
-		case err != nil:
-			// A locked/slow DB must WARN, not silently drop the check line —
-			// that is exactly the state where the stats may be degrading.
-			addWarn("DB planner stats", fmt.Sprintf("could not check (%v) — if the stats/hunt pages are slow, run `unmask db-analyze` while traffic is low", err))
-		case conn.Driver != db.DriverSQLite:
-			addOK("DB planner stats", "n/a (InnoDB maintains its own index statistics)")
-		case !ok:
-			addWarn("DB planner stats", "no index statistics (sqlite_stat1) — the stats and bot-hunt pages "+
-				"scan whole indexes and get slower as events accumulate; run `unmask db-analyze` "+
-				"while traffic is low (it holds the write lock while it reads the indexes: a minute or "+
-				"more on a large DB), or compact with `unmask db-vacuum`, which builds them with the "+
-				"daemon's writes held")
-		default:
-			addOK("DB planner stats", "index statistics present")
-		}
+		checkPlannerStats(conn, addOK, addWarn)
 		checkSchema(s, conn, addOK, addWarn, addErr)
 		checkHostIDPinned(s, conn, addOK, addWarn)
 		checkEventsRetention(s, conn, addOK, addWarn)
@@ -840,6 +819,37 @@ func aggregateStatusVerdict(a dashboard.AggregateStatus, now time.Time) (warn bo
 		msg += fmt.Sprintf(" (cursor advanced %s ago)", humanAge(now.Sub(a.UpdatedAt)))
 	}
 	return false, msg
+}
+
+// checkPlannerStats: the statistics SQLite plans its reads by (sqlite_stat1).
+// The advice to build them comes when they matter, and not on the day of the
+// install, where every doctor used to give it: taken of a handful of events
+// they slow the pages down later (db.PlannerStatsWanted).
+func checkPlannerStats(conn *db.DB, addOK, addWarn func(name, msg string)) {
+	const name = "DB planner stats"
+	if conn.Driver != db.DriverSQLite {
+		addOK(name, "n/a (InnoDB maintains its own index statistics)")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	const low = "Run `unmask db-analyze` while traffic is low (it holds the write lock while it reads the indexes: a minute or more on a large DB)"
+	switch wanted, taken, err := conn.PlannerStatsWanted(ctx); {
+	case err != nil:
+		// A locked or slow DB must WARN, not silently drop the check line --
+		// that is exactly the state where the stats may be degrading.
+		addWarn(name, fmt.Sprintf("could not check (%v) — if the stats/hunt pages are slow, run `unmask db-analyze` while traffic is low", err))
+	case wanted && taken == 0:
+		addWarn(name, "no index statistics (sqlite_stat1): a view of one site reads the events of every site, and takes longer the more there are.  "+
+			low+", or compact with `unmask db-vacuum`, which builds them with the daemon's writes held.")
+	case wanted:
+		addWarn(name, fmt.Sprintf("the index statistics (sqlite_stat1) are from when there were %s events, and there are %s or more now: SQLite still plans its reads for a small table, and goes through whole indexes.  %s.",
+			humanCount(taken), humanCount(db.PlannerStatsFrom), low))
+	case taken == 0:
+		addOK(name, fmt.Sprintf("none, and not needed yet: they matter from about %s events on", humanCount(db.PlannerStatsFrom)))
+	default:
+		addOK(name, "index statistics present")
+	}
 }
 
 // checkSchema: what this binary's migrations make of the database.  Up to

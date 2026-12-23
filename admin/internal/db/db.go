@@ -868,6 +868,12 @@ func (d *DB) JSONExtract(col, path string) string {
 // plans (measured: DISTINCT host 0.22s -> 0.002s, verdict distribution 0.72s ->
 // 0.10s on a 1M-row table).
 //
+// Most reads of the pages name their index since (EventDateIndexHint,
+// CardIndexHint).  What the statistics still decide is the way of a view
+// narrowed down to one site: without them it goes by phase and date, over the
+// events of every site (300 sites, 200,000 events: 56 ms where the site's own
+// index takes 1).  PlannerStatsWanted tells when they are to be taken.
+//
 // THIS IS A MAINTENANCE OPERATION, NOT A BACKGROUND TASK.  ANALYZE holds a write
 // transaction for its whole run, and its run is proportional to the size of the
 // indexes: `PRAGMA analysis_limit` only lets it skip runs of DUPLICATE keys, and
@@ -902,18 +908,70 @@ func (d *DB) RefreshPlannerStats(ctx context.Context) error {
 	return err
 }
 
-// HasPlannerStats reports whether the query planner has index statistics.  A
-// SQLite database that has never been ANALYZEd has no sqlite_stat1 table at all,
-// which is the state that makes the stats and bot-hunt pages scan whole covering
-// indexes.  MariaDB always reports true: InnoDB maintains its own.
+// PlannerStatsFrom is the number of events from which the statistics are worth
+// taking.  With fewer, a read that goes the long way is over in less than a
+// tenth of a second.  A variable so a test can lower it.
+var PlannerStatsFrom int64 = 100_000
+
+// plannerStatsTaken is the number of events the statistics were taken of, 0
+// when there are none.  Those of a database with no event yet are none either:
+// ANALYZE writes a row for each partial index then, which says that it is
+// empty, and nothing of the rest.
+func (d *DB) plannerStatsTaken(ctx context.Context) (int64, error) {
+	var n int64
+	// The first number of a row is how many entries the index has.
+	err := d.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(CAST(stat AS INTEGER)), 0) FROM sqlite_stat1 WHERE tbl = 'unmask_event'`).Scan(&n)
+	if IsMissingTable(err) {
+		return 0, nil // nothing has analysed this database
+	}
+	return n, err
+}
+
+// HasPlannerStats reports whether the query planner has statistics of the
+// events.  MariaDB always reports true: InnoDB maintains its own.
 func (d *DB) HasPlannerStats(ctx context.Context) (bool, error) {
 	if d.Driver != DriverSQLite {
 		return true, nil
 	}
-	var n int
-	err := d.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE name='sqlite_stat1'`).Scan(&n)
+	n, err := d.plannerStatsTaken(ctx)
 	return n > 0, err
+}
+
+// PlannerStatsWanted reports whether the statistics are to be taken, or taken
+// again: there are PlannerStatsFrom events or more, and no statistics, or some
+// that were taken of fewer than a tenth of that.  taken is of how many.
+//
+// The planner takes old statistics at their word.  Those of a database that
+// was analysed on the day it was installed, as doctor used to advise, say that
+// there is one site and that reading the whole table is as good as a seek.  The
+// list of the latest CAPTCHA passes went through the whole date index from
+// then on (0.5 ms became 130 at 200,000 events), and the hourly clean-up goes
+// through a whole table for every chunk it deletes, holding the write lock.
+func (d *DB) PlannerStatsWanted(ctx context.Context) (wanted bool, taken int64, err error) {
+	if d.Driver != DriverSQLite {
+		return false, 0, nil
+	}
+	taken, err = d.plannerStatsTaken(ctx)
+	if err != nil || taken >= PlannerStatsFrom/10 {
+		return false, taken, err
+	}
+	few, err := d.FewEvents(ctx)
+	return err == nil && !few, taken, err
+}
+
+// FewEvents reports whether there are fewer than PlannerStatsFrom events.  They
+// are counted, up to that number.  The two ends of the id range are nearer at
+// hand, but one old row that the retention left there makes a small table look
+// large for good.
+func (d *DB) FewEvents(ctx context.Context) (bool, error) {
+	var n int64
+	err := d.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM (SELECT 1 FROM unmask_event LIMIT ?) e`, PlannerStatsFrom).Scan(&n)
+	if IsMissingTable(err) {
+		return true, nil // no schema yet
+	}
+	return n < PlannerStatsFrom, err
 }
 
 // EventDateIndexHint returns the driver's hint that pins an unmask_event query

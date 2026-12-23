@@ -1832,21 +1832,19 @@ func (s *statusRecorder) Flush() {
 
 // plannerStatsAutoLimit: the largest SQLite file we will ANALYZE automatically at
 // migrate time.  ANALYZE reads every index end to end and holds a write lock for
-// the whole run (60-70s on a 3.4GB database); under this size it is effectively
-// instant, which covers a fresh install.  Larger databases print a pointer to
-// `unmask db-analyze` so the operator picks the moment.
+// the whole run (60-70s on a 3.4GB database); under this size that is a few
+// seconds.  Larger databases print a pointer to `unmask db-analyze` so the
+// operator picks the moment.
 const plannerStatsAutoLimit = 256 << 20 // 256 MiB
 
-// seedPlannerStats gives a new database the index statistics the stats and
-// bot-hunt pages need.  Without sqlite_stat1 the planner scans whole covering
-// indexes for their GROUP BY / DISTINCT, so those pages slow down as events
-// accumulate.  Never fatal: a missing ANALYZE only costs speed, and `unmask
-// doctor` flags it.
+// seedPlannerStats builds the index statistics where they are wanted
+// (db.PlannerStatsWanted): not on a new database, whose few events make for
+// statistics that slow the pages down later.  Never fatal: a missing ANALYZE
+// only costs speed, and `unmask doctor` flags it.
 func seedPlannerStats(parent context.Context, conn *db.DB, cfg settings.DB) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
-	ok, err := conn.HasPlannerStats(ctx)
-	if err != nil || ok {
+	if wanted, _, err := conn.PlannerStatsWanted(ctx); err != nil || !wanted {
 		return
 	}
 	// Fail SAFE on an unstatable path: treat it as large.  Auto-running ANALYZE
@@ -1858,7 +1856,7 @@ func seedPlannerStats(parent context.Context, conn *db.DB, cfg settings.DB) {
 		if err == nil {
 			size = fmt.Sprintf("%d MiB", fi.Size()>>20)
 		}
-		fmt.Printf("note: no query-planner statistics (database %s) — run `unmask db-analyze`\n"+
+		fmt.Printf("note: no query-planner statistics of a database this large (%s) — run `unmask db-analyze`\n"+
 			"      while traffic is low (it holds a write lock for up to a minute).\n", size)
 		return
 	}

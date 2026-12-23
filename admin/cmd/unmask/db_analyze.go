@@ -1,18 +1,15 @@
 // db-analyze: refresh the SQLite query planner's index statistics (sqlite_stat1).
 //
-// Without them SQLite cannot estimate how selective `date_created > ?` is, so the
-// stats and bot-hunt pages answer their GROUP BY / DISTINCT over unmask_event by
-// scanning a whole covering index -- a cost that grows with the total number of
-// stored events instead of the window being viewed.  Measured on a
-// multi-million-event node: the verdict-distribution card drops from 2.2s to
-// 0.24s and the host
-// filter list from 0.95s to under a millisecond once the statistics exist.
+// Without them SQLite cannot tell which of two indexes leaves fewer events to
+// read, and a stats page narrowed down to one site goes through the events of
+// every site (db.RefreshPlannerStats).
 //
 // This is a MAINTENANCE command, not something the daemon should do: ANALYZE
 // holds a write transaction for its entire run (60-70s on a 3.4GB database),
 // during which event inserts fail with SQLITE_BUSY.  Run it while traffic is low,
-// or right after an install/upgrade.  The statistics persist, so once is enough
-// until the table grows by an order of magnitude.
+// when `unmask doctor` asks for it: once there are enough events for the
+// statistics to matter.  They persist, and those of a new installation's few
+// events would slow the pages down later (db.PlannerStatsWanted).
 //
 // Usage:
 //
@@ -67,5 +64,9 @@ func cmdDBAnalyze(args []string) error {
 		return fmt.Errorf("analyze: %w", err)
 	}
 	fmt.Printf("db-analyze: statistics refreshed in %v\n", time.Since(t0).Round(time.Millisecond))
+	if few, err := conn.FewEvents(ctx); err == nil && few {
+		fmt.Printf("db-analyze: there are fewer than %s events yet.  Statistics of so few are out of date once\n"+
+			"            there are many more: run this again when `unmask doctor` says so.\n", humanCount(db.PlannerStatsFrom))
+	}
 	return nil
 }

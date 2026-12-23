@@ -365,8 +365,8 @@ func TestVacuumHeldHandover(t *testing.T) {
 // A database with no query planner statistics gets them from the run, after
 // the compaction and while the daemon's writes are still held: on a large
 // database nothing else builds them (`unmask migrate` only does on a small
-// one), and without them the stats and hunt pages read whole indexes.  The
-// compaction's own time stays the rate the next estimate is made from.
+// one), and without them a view of one site reads the events of every site.
+// The compaction's own time stays the rate the next estimate is made from.
 func TestRunVacuumBuildsMissingStats(t *testing.T) {
 	d := fragmentedDB(t, 6000)
 	ctx := context.Background()

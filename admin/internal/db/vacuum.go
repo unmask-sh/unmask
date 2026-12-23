@@ -695,7 +695,7 @@ func RunVacuum(ctx context.Context, conn *DB, opt VacuumOptions) (VacuumResult, 
 // On a large database these statistics are not built otherwise -- `unmask
 // migrate` builds them only on a small one, and `unmask db-analyze`, which
 // holds the write lock with the daemon writing, is left to the operator --
-// and without them the stats and hunt pages read whole indexes (see
+// and without them a view of one site reads the events of every site (see
 // RefreshPlannerStats).
 //
 // A failure, or an interrupt, leaves the compaction done: it is committed by

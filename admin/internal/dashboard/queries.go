@@ -2760,8 +2760,7 @@ func CaptchaPassRecent(ctx context.Context, d *db.DB, site string, hosts []strin
         SELECT date_created, ip_address, COALESCE(ja4_verdict, ''), COALESCE(ja4, ''), COALESCE(user_agent, ''),
                COALESCE(%s, ''), COALESCE(%s, ''), phase, COALESCE(%s, ''), COALESCE(%s, ''),
                COALESCE(site, ''), COALESCE(scheme, ''), COALESCE(port, 0)
-        FROM unmask_event
-        WHERE %s`,
+        FROM %s`,
 		pathExpr, refExpr, frExpr, ruleExpr, captchaPassRecentRows(d, tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts)))
 	rows, err := d.QueryContext(ctx, stmt, limit)
 	if err != nil {
@@ -2793,18 +2792,22 @@ func CaptchaPassRecent(ctx context.Context, d *db.DB, site string, hosts []strin
 	return out, rows.Err()
 }
 
-// captchaPassRecentRows is CaptchaPassRecent's row condition, ending in the
-// LIMIT its one argument fills.  On SQLite the newest ids come from the CAPTCHA
-// pass card index and only those rows are read; reading every pass of the
-// window to sort them read the table row by row.  MariaDB does not take a
-// LIMIT inside IN (...), and reads them the way it always did.
+// captchaPassRecentRows is where CaptchaPassRecent's rows come from: what
+// follows its FROM, with the LIMIT its one argument fills.  On SQLite the
+// newest ids come from the CAPTCHA pass card index and only those rows are
+// read; reading every pass of the window to sort them read the table row by
+// row.  SQLite takes the two sides of a CROSS JOIN in the order they are
+// written.  As id IN (...) the order was the planner's to choose, and with
+// statistics from the first day of an install it read the date index from end
+// to end, looking for the ids.  MariaDB reads them the way it always did.
 func captchaPassRecentRows(d *db.DB, window, sc string) string {
 	if d.Driver != db.DriverSQLite {
-		return fmt.Sprintf("%s%s AND phase IN %s\n        ORDER BY date_created DESC LIMIT ?", window, sc, captchaPassPhases)
+		return fmt.Sprintf("unmask_event\n        WHERE %s%s AND phase IN %s\n        ORDER BY date_created DESC LIMIT ?", window, sc, captchaPassPhases)
 	}
-	return fmt.Sprintf(`id IN (SELECT id FROM unmask_event%s
-                     WHERE %s%s AND phase IN %s%s
-                     ORDER BY date_created DESC LIMIT ?)
+	return fmt.Sprintf(`(SELECT id AS pass_id FROM unmask_event%s
+              WHERE %s%s AND phase IN %s%s
+              ORDER BY date_created DESC LIMIT ?)
+        CROSS JOIN unmask_event ON id = pass_id
         ORDER BY date_created DESC`, d.CardIndexHint(db.IdxEventCaptchaPass), window, sc, captchaPassPhases, d.CardPayloadTerm())
 }
 
