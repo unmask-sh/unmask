@@ -50,7 +50,7 @@ func lookupJA4Verdict(ja4 string, n settings.Nginx) (verdict, action, source str
 			continue
 		}
 		for _, rule := range g.Rules {
-			if matchedRegex(rule.Pattern, ja4) {
+			if matchedJA4(rule.Pattern, ja4) {
 				return rule.Verdict, rule.Action, "preset:" + g.ID
 			}
 		}
@@ -59,7 +59,7 @@ func lookupJA4Verdict(ja4 string, n settings.Nginx) (verdict, action, source str
 		if i < len(n.JA4Verdicts.ExtraDisabled) && n.JA4Verdicts.ExtraDisabled[i] {
 			continue
 		}
-		if matchedRegex(p.Pattern, ja4) {
+		if matchedJA4(p.Pattern, ja4) {
 			return p.Verdict, p.Action, "extra"
 		}
 	}

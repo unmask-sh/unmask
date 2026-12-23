@@ -83,7 +83,7 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			for _, rule := range g.Rules {
-				if matchedRegex(rule.Pattern, in.JA4) {
+				if matchedJA4(rule.Pattern, in.JA4) {
 					match = &playgroundJA4Match{
 						Pattern: rule.Pattern,
 						Verdict: rule.Verdict,
@@ -102,7 +102,7 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 				if i < len(cur.JA4Verdicts.ExtraDisabled) && cur.JA4Verdicts.ExtraDisabled[i] {
 					continue
 				}
-				if !matchedRegex(p.Pattern, in.JA4) {
+				if !matchedJA4(p.Pattern, in.JA4) {
 					continue
 				}
 				match = &playgroundJA4Match{
@@ -169,10 +169,19 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// matchedRegex: nginx regex carries a "~*" prefix.  For Go's regex, strip
-// "~*", compile the pure pattern case-insensitive, and match.  On a bad
-// pattern, return false (= log only).
-func matchedRegex(pat, s string) bool {
+// matchedRegex: whether a row of the User-Agent lists matches s, as matchedJA4
+// does it.  nginx gets such a row without the spaces around it (trimPattern in
+// nginxconf).
+func matchedRegex(pat, s string) bool { return matchedJA4(strings.Trim(pat, " \t\r"), s) }
+
+// matchedJA4: whether a row of the fingerprints matches s, as it is written.
+// nginx regex carries a "~*" prefix.  For Go's regex, strip "~*", compile the
+// pure pattern case-insensitive, and match.  On a bad pattern, return false (=
+// log only).
+func matchedJA4(pat, s string) bool {
+	if pat == "" { // nginx is given no such row; as an expression it matches everything
+		return false
+	}
 	// A literal pattern means itself; resolve it to the expression that says
 	// so.  Single point on the Go side -- lookupUAListed, lookupJA4Verdict and
 	// the playground all arrive here -- so the admin and the rendered nginx
@@ -195,7 +204,8 @@ func matchedRegex(pat, s string) bool {
 // cond, warn, block or human.  In nginx's order: the bypass IPs, an outright
 // denial, the stop list, a crawler known by its name, the global posture.  An
 // old browser, and a name that its TLS fingerprint contradicts, get the page of
-// a tier of their own in place of the stop list's or the posture's (serveChain).
+// a tier of their own in place of the stop list's or the posture's, and a bot's
+// fingerprint its verdict's in place of the stop list's (serveChain).
 // The lists are read through the functions the challenge serve asks, so the tab
 // that links here and this page cannot say two things.
 func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, match *playgroundJA4Match, bypassIP, rangeVerified bool, gate string) (mark, text string) {
@@ -248,8 +258,13 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 	case stopped && tierChain == settings.RateChallengeDeny:
 		return "block", i18n.T(lang, "playground.sum.stale_deny")
 	case stopped:
-		if tier != "" {
+		switch {
+		case tier != "":
 			chain = tierChain
+		case ja4Bot && ends(chain) && !ends(ja4Chain):
+			chain = settings.RateChallengePoWThenCaptcha
+		case ja4Bot:
+			chain = ja4Chain
 		}
 		return "block", i18n.Tf(lang, "playground.sum.ua_stopped", listed, chainName(chain))
 	case category == "search_ai":

@@ -87,6 +87,19 @@ func TestTheOperatorsOwnRowDecidesForANameOnBothLists(t *testing.T) {
 	}
 	n.ChallengeTargets.DefaultAction = settings.RateChallengeCaptchaOnly
 
+	// In a config.yml written by hand: nginx is given no such row.
+	n.SearchBots.Extra, n.ChallengeTargets.Extra = []string{"partner-sync", "", " "}, []string{"", "\t"}
+	if listed, cat, _ := lookupUAListed("python-requests/2.31.0", *n); listed == "extra" || cat != "challenge" {
+		t.Errorf("an empty pass row passes everything: %q/%q for the library", listed, cat)
+	}
+	if listed, cat, _ := lookupUAListed("Mozilla/5.0 (X11; Linux x86_64) Firefox/152.0", *n); cat != "" {
+		t.Errorf("an empty stop row stops everything: %q/%q for a browser", listed, cat)
+	}
+	if listed, cat, _ := lookupUAListed("partner-sync/1.2", *n); listed != "extra" || cat != "search_ai" {
+		t.Errorf("an empty stop row beside the pass row: %q/%q", listed, cat)
+	}
+	n.SearchBots.Extra, n.ChallengeTargets.Extra = []string{"partner-sync"}, nil
+
 	const yandex = "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
 	if got := crawlerBadgeNote(yandex, "search-engine", *n); got != botNoteListed {
 		t.Fatalf("YandexBot, passed on its name: note %q, want %q", got, botNoteListed)

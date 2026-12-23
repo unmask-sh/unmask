@@ -22,8 +22,8 @@ func TestPlaygroundReadsTheTabs(t *testing.T) {
 	s, err := settings.LoadFromYAML(`nginx:
   bypass_ips: [198.51.100.0/24]
   search_bots: {extra: ['contains:MyMonitor'], upstream_group_mode: {seo: black}}
-  challenge_targets: {extra: ['contains:BadTool', 'contains:WorseTool'], extra_action: ['', deny]}
-  ja4_verdicts: {default_action: captcha_only, extra: [{pattern: t13d9999h2_, verdict: mine, action: bot}, {pattern: t13d8888h2_, verdict: watched, action: suspect}]}
+  challenge_targets: {extra: ['contains:BadTool', 'contains:WorseTool', 'contains:HeldTool'], extra_action: ['', deny, captcha_only]}
+  ja4_verdicts: {default_action: captcha_only, extra: [{pattern: t13d9999h2_, verdict: mine, action: bot}, {pattern: t13d8888h2_, verdict: watched, action: suspect}, {pattern: 't13d7777h2_ ', verdict: spaced, action: bot}]}
 challenge: {default: {pow_cookie_valid_seconds: 432000, captcha_cookie_valid_seconds: 28800}}
 global: {stale_browser_challenge: true, stale_browser_action: captcha_only}
 `)
@@ -38,6 +38,7 @@ global: {stale_browser_challenge: true, stale_browser_action: captcha_only}
 		{"a row of the tab's own pass list", "MyMonitor/1.0", "", "", "ok", "自分で足した行"},
 		{"a row of the tab's own stop list", "BadTool/2.0", "", "", "block", "自分で足した行) に当たるので"},
 		{"one whose action is deny", "WorseTool/2.0", "", "", "block", "403"},
+		{"a row of the stop list with a bot's fingerprint", "BadTool/2.0", "", "t13d9999h2_0", "block", "自分で足した行) に当たるので、確認画面 (CAPTCHA)"},
 		{"a crawler of a stopped group", "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)", "", "", "block", "(seo)"},
 		{"a crawler that passes on its name", "Mozilla/5.0 (compatible; UptimeRobot/2.0)", "", "", "ok", "名乗りで通ります"},
 		{"the same with a bot's fingerprint", "Mozilla/5.0 (compatible; UptimeRobot/2.0)", "", "t13d9999h2_0", "ok", "名乗りで通ります"},
@@ -45,6 +46,7 @@ global: {stale_browser_challenge: true, stale_browser_action: captcha_only}
 		{"a browser", chrome, "203.0.113.9", "", "human", "(PoW) を出し、通れば 5 日間"},
 		{"a browser with a bot's fingerprint", chrome, "", "t13d9999h2_0", "block", "CAPTCHA です。通れば 8 時間"},
 		{"a browser with a suspect one", chrome, "", "t13d8888h2_0", "warn", "ログに残すだけ"},
+		{"one that a row written by hand with a space after it would name", chrome, "", "t13d7777h2_0", "human", "(PoW) を出し"},
 		{"no name at all", "", "", "", "warn", "ブラウザ以外"},
 		{"a browser far behind its release", old, "", "", "block", "かなり古い版のブラウザ"},
 		{"...on the stop list", old + " BadTool/2.0", "", "", "block", "自分で足した行) に当たるので、確認画面 (CAPTCHA)"},
@@ -57,7 +59,14 @@ global: {stale_browser_challenge: true, stale_browser_action: captcha_only}
 		{"...with a bot's fingerprint, which asks for one too", old, "", "t13d9999h2_0", "block", "確認画面は PoW → CAPTCHA です。通れば 8 時間"},
 		{"with old browsers refused", old, "", "", "block", "403"},
 		{"...on the stop list", old + " BadTool/2.0", "", onChrome, "block", "かなり古い版のブラウザ"},
+		{"with a proof of work for bots' fingerprints", chrome, "", "t13d9999h2_0", "block", "PoW です。通れば 5 日間"},
+		{"...on a row that asks for a CAPTCHA", "HeldTool/2.0", "", "t13d9999h2_0", "block", "確認画面 (PoW → CAPTCHA)"},
 	} {
+		if c.what == "with a proof of work for bots' fingerprints" {
+			now := *h.cfg()
+			now.Nginx.JA4Verdicts.DefaultAction = settings.RateChallengePoWOnly
+			h.SetSettings(now)
+		}
 		if action := map[string]string{"with a proof of work for old browsers": settings.RateChallengePoWOnly, "with old browsers refused": settings.RateChallengeDeny}[c.what]; action != "" {
 			now := *h.cfg()
 			now.Global.StaleBrowserAction = action
