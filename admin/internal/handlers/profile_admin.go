@@ -166,6 +166,10 @@ func (h *Handler) AdminProfileSave(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := h.UserRepo.SetProfile(r.Context(), me.ID, email, alertOptOut); err != nil {
+			if errors.Is(err, user.ErrEmailTaken) {
+				redir("profile.err.email_taken")
+				return
+			}
 			log.Printf("profile: set profile for user %d: %v", me.ID, err)
 			http.Error(w, "the profile could not be saved", http.StatusInternalServerError)
 			return

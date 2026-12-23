@@ -217,3 +217,22 @@ func TestAdminsEarlierPageKeepsTheSuperadminsAddress(t *testing.T) {
 		t.Errorf("the metrics list after the admin's save: %q", got.MetricsAllowFrom)
 	}
 }
+
+// An address another account has is a field to correct, as the users page says
+// of it: the profile answered "the profile could not be saved" with a 500.
+func TestProfileEmailOfAnotherAccountIsSaidToBeTaken(t *testing.T) {
+	h, _ := newInviteTestHandler(t)
+	lockTestUser(t, h, "first")
+	me := lockTestUser(t, h, "second")
+	form := url.Values{"op": {"profile"}, "email": {"first@example.com"}, "email_current_password": {"test-password-second"}}
+	req := httptest.NewRequest(http.MethodPost, "/unmask/admin/profile/save", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr := httptest.NewRecorder()
+	h.AdminProfileSave(rr, asUser(req, me.ID, me.Role))
+	if loc := rr.Header().Get("Location"); rr.Code != http.StatusFound || loc == "" || strings.Contains(loc, "saved=1") {
+		t.Errorf("answered %d %q, want the profile page with what is wrong", rr.Code, loc)
+	}
+	if u, err := h.UserRepo.GetByID(context.Background(), me.ID); err != nil || u.Email.String != "second@example.com" {
+		t.Errorf("the address is %q now (%v)", u.Email.String, err)
+	}
+}
