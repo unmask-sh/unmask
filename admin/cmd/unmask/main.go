@@ -559,9 +559,7 @@ func cmdServe(args []string) error {
 		// resolver (below, once the Handler exists) replaces this one so
 		// settings changes still apply without a restart.
 		bootSettings := s
-		banMgr.SetActionResolver(func(source string) string {
-			return bootSettings.Nginx.Bans.ResolveAction(source, bootSettings.Nginx.Honeypot.DefaultAction)
-		})
+		banMgr.SetActionResolver(bootSettings.BanAction)
 		banMgr.Start()
 		defer banMgr.Close()
 		// The bans (and lifts) the last stop carried over from a hold: in the
@@ -833,8 +831,7 @@ func cmdServe(args []string) error {
 	// after any AdminSettingsSave).
 	if banMgr != nil {
 		banMgr.SetActionResolver(func(source string) string {
-			cur := h.SnapshotSettings()
-			return cur.Nginx.Bans.ResolveAction(source, cur.Nginx.Honeypot.DefaultAction)
+			return h.SnapshotSettings().BanAction(source)
 		})
 		// Bypass allowlist for the honeypot auto-ban + manual BAN guard.  A
 		// closure over live settings so toggling a preset / adding a bypass IP

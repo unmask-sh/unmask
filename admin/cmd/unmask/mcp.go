@@ -435,9 +435,7 @@ func (s *mcpServer) banViews(bans []db.Ban) []mcpBan {
 	now := time.Now().Unix()
 	out := make([]mcpBan, 0, len(bans))
 	for _, b := range bans {
-		b.Action = ban.ActionOf(b.Action, b.Source, func(source string) string {
-			return s.settings.Nginx.Bans.ResolveAction(source, s.settings.Nginx.Honeypot.DefaultAction)
-		})
+		b.Action = ban.ActionOf(b.Action, b.Source, s.settings.BanAction)
 		out = append(out, mcpBan{b, b.ExpiresAt == 0 || b.ExpiresAt > now})
 	}
 	return out

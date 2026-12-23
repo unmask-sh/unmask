@@ -92,12 +92,11 @@ func (h *Handler) AdminBansIndex(w http.ResponseWriter, r *http.Request) {
 		return cc
 	}
 	banRows := make([]banRow, 0, len(entries))
-	bansCfg := h.cfg().Nginx.Bans
-	honeyDefault := h.cfg().Nginx.Honeypot.DefaultAction
+	banAction := h.cfg().BanAction
 	for _, e := range entries {
 		resolved := strings.TrimSpace(e.Action)
 		if resolved == "" {
-			resolved = bansCfg.ResolveAction(e.Source, honeyDefault)
+			resolved = banAction(e.Source)
 		}
 		row := banRow{Entry: e, CountryCode: lookupCC(e.IP), ResolvedAction: resolved, CDN: cdnOf(e)}
 		if row.CDN != "" {

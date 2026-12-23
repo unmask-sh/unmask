@@ -1499,9 +1499,9 @@ type BansConfig struct {
 	// (DenyBan*) so it follows the per-site appearance record like the logo.
 }
 
-// ResolveAction returns the effective action for a given ban source.
-// "honeypot" defers to honeypotDefault (= HoneypotConfig.DefaultAction)
-// so the operator's pick on the honeypot tab keeps working.
+// ResolveAction returns the effective action for a given ban source; callers
+// with the whole settings ask Settings.BanAction.  "honeypot" defers to
+// honeypotDefault, the honeypot tab's own chain.
 // manual falls back to the same chain (pow_then_captcha); unknown sources
 // hard-deny.
 func (b BansConfig) ResolveAction(source, honeypotDefault string) string {
@@ -3859,6 +3859,13 @@ func (s Settings) HoneypotDefaultChain() string {
 		return act
 	}
 	return s.RateLimit.Default.ResolvedChallengeMode()
+}
+
+// BanAction is what a ban that names no action of its own does, by the source
+// that placed it.  A trap's is the chain the honeypot tab names for its unset
+// default: the ban fell back to pow_then_captcha whatever that said.
+func (s Settings) BanAction(source string) string {
+	return s.Nginx.Bans.ResolveAction(source, s.HoneypotDefaultChain())
 }
 
 func (s Settings) VersionCheckURLResolved() string {

@@ -620,10 +620,7 @@ func (d Deps) banViews(bans []db.Ban, now time.Time) []map[string]any {
 	loc := d.loc()
 	var bySource func(source string) string
 	if d.Settings != nil {
-		s := d.Settings()
-		bySource = func(source string) string {
-			return s.Nginx.Bans.ResolveAction(source, s.Nginx.Honeypot.DefaultAction)
-		}
+		bySource = d.Settings().BanAction
 	}
 	out := make([]map[string]any, 0, len(bans))
 	for _, b := range bans {
