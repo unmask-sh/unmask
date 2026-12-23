@@ -87,7 +87,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     });
     const other = await shown();
     ok(other.pattern !== s.pattern && other.hit === s.hit && !other.err && !other.held, 'in the other case the pattern counts ' + JSON.stringify(other) + ', not ' + JSON.stringify(s));
-    await page.evaluate(() => document.getElementById('ua-dialog').close('cancel'));
+    // The close event comes with the browser's next frame.  Opened again
+    // before that, the dialog takes it for its own and forgets its row.
+    await page.evaluate(() => new Promise(done => {
+      const d = document.getElementById('ua-dialog');
+      d.addEventListener('close', done, { once: true });
+      d.close('cancel');
+    }));
   }
   const browserUA = await openUA(false);
   ok(!!browserUA, "no browser's UA in the ranking; the seed changed");
@@ -103,7 +109,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     ok((await shown()).open && !asked.length, 'Enter sent or closed a dialog that holds its button');
     await page.click('input[name="ua-dialog-mode"][value="exact"]');
     await page.focus('#ua-dialog-title');
-    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 10000 }), page.keyboard.press('Enter')]).catch(e => ok(false, 'Enter in a field of the dialog added no rule: ' + e.message));
+    s = await shown();
+    await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 10000 }), page.keyboard.press('Enter')]).catch(e => ok(false, 'Enter in a field of the dialog added no rule: ' + e.message + '; before it ' + JSON.stringify(s)));
     ok(asked.length === 1 && asked[0].op === 'ua_blacklist' && asked[0].pattern === 'exact:' + browserUA.ua, 'the rule added with Enter: ' + JSON.stringify(asked));
   }
 
