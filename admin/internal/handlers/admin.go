@@ -2636,17 +2636,16 @@ func (h *Handler) AdminEventsStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no") // prevent nginx proxy buffering (separate-layer safety net)
-	// Determine the anchor id: query > 0 / 'now' = current MAX.
-	var sinceID int64
+	// Where the tail starts: after the row ?since names, else at the newest
+	// one there is.
+	sinceID := int64(tailFromNow)
 	if v := r.URL.Query().Get("since"); v != "" && v != "now" {
-		fmt.Sscanf(v, "%d", &sinceID)
+		sinceID = 0
+		_, _ = fmt.Sscanf(v, "%d", &sinceID)
 	} else {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		mx, err := events.MaxID(ctx, h.DB)
+		_, sinceID, _ = tailPoll(ctx, h.DB, sinceID, site, phase, hosts)
 		cancel()
-		if err == nil {
-			sinceID = mx
-		}
 	}
 
 	// Keep-alive comment ping (heartbeat).  Sent at 5 s for two reasons:
@@ -2727,6 +2726,12 @@ func (h *Handler) AdminEventsStream(w http.ResponseWriter, r *http.Request) {
 // tailPollRows: the most rows one poll of the live tail sends.
 const tailPollRows = 100
 
+// tailFromNow is the anchor of a tail that begins with what comes next.  It
+// stands until a poll has read where that is: taken for 0 when the page opened
+// on a database that did not answer, the tail played the log from its oldest
+// row, a hundred rows at a time, as what was happening now.
+const tailFromNow = -1
+
 // tailPoll is one poll of the live tail: the rows after sinceID that match
 // the filters, and the anchor for the next poll.
 //
@@ -2741,6 +2746,9 @@ func tailPoll(ctx context.Context, d *db.DB, sinceID int64, site, phase string, 
 	top, err := events.MaxID(ctx, d)
 	if err != nil {
 		return nil, sinceID, err
+	}
+	if sinceID == tailFromNow {
+		return nil, top, nil
 	}
 	if top <= sinceID {
 		return nil, sinceID, nil
