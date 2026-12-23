@@ -52,7 +52,7 @@ func TestSaveBusyOnEveryPostingPage(t *testing.T) {
 			t.Errorf("%s posts a form but has neither header_tools nor init_busy: its buttons would not say they were pressed", name)
 		}
 	}
-	if pages < 10 || own < 5 {
+	if pages < 10 || own < 4 {
 		t.Fatalf("%d posting pages, %d with their own include; the scan is looking at the wrong thing", pages, own)
 	}
 }

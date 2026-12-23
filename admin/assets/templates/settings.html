@@ -5201,29 +5201,6 @@ function secToHuman(s){
   var sugBox = document.getElementById('asn-suggest');
   if (!asnList) return;
 
-  // ?add_asn=<n> — arriving from the hunt page's ASN ranking, which sends the
-  // operator here with a network already in mind.  Open a fresh rule row and
-  // put the AS number in it, so the trip from "this network is the problem" to
-  // "a rule exists for it" is one click plus picking an action.  Nothing is
-  // saved automatically: an ASN rule is wide enough that it has to stay an
-  // explicit, reviewable decision.
-  (function(){
-    var m = /[?&]add_asn=(\d+)/.exec(location.search);
-    if (!m) return;
-    var addBtn = document.querySelector('.rule-add-bottom[data-target-list="asn_number"]');
-    if (!addBtn) return;
-    addBtn.click();
-    var rows = asnList.querySelectorAll('.rule-row');
-    var row = rows[rows.length - 1];
-    if (!row) return;
-    var input = row.querySelector('input[name="asn_number"]');
-    if (!input) return;
-    input.value = 'AS' + m[1];
-    input.dispatchEvent(new Event('input', {bubbles: true}));
-    row.scrollIntoView({block: 'center'});
-    input.focus();
-  })();
-
   if (!sugBox) return;
   var SUGGEST_URL = {{ .BasePath }} + '/admin/settings/asn/suggest';
   var SUG_NONE = '{{ t .Lang "settings.asn.suggest_none" }}';
@@ -8156,27 +8133,6 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
   <button type="submit" class="btn">{{ t .Lang "settings.save" }}</button>
 </form>
 <script{{ nonceAttr . }}>
-// Toggle Submit checkbox availability live as the terms checkbox is flipped,
-// so checking terms + Submit in the same form submission works (= no save round-trip).
-// Server-side SubmitActive() still gates on TermsAcceptedAt > 0, so this is purely UX.
-(function(){
-  var terms = document.getElementById('sf-terms');
-  var submit = document.getElementById('sf-submit-enabled');
-  var warn = document.getElementById('sf-submit-warn');
-  if (!terms || !submit) return;
-  function sync(){
-    if (terms.checked) {
-      submit.disabled = false;
-      if (warn) warn.style.display = 'none';
-    } else {
-      submit.disabled = true;
-      submit.checked = false;
-      if (warn) warn.style.display = '';
-    }
-  }
-  terms.addEventListener('change', sync);
-})();
-
 // My hub-data panel (= GDPR Art 15 + Art 17 surface): submissions / comments / votes
 // owned by this install's token, each with an inline delete button.
 (function(){

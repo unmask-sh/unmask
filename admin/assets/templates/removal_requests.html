@@ -48,6 +48,7 @@ th{background:#f8fafc;font-weight:600;color:#475569;font-size:.78rem;text-transf
 .status-done{background:#dcfce7;color:#166534}
 .status-rejected{background:#e2e8f0;color:#475569}
 </style>
+{{ template "popover_pin_assets" . }}
 </head>
 <body>
 
@@ -58,11 +59,7 @@ th{background:#f8fafc;font-weight:600;color:#475569;font-size:.78rem;text-transf
   </a>
   {{ template "main_nav" . }}
   <div class="spacer"></div>
-  {{/* This page has no header_tools (its forms carry their own CSRF
-       field); the schema update notice, which every other page gets from
-       there, is included on its own -- and the compaction notice with it. */}}
-  {{ template "schema_update_notice" . }}
-  {{ template "vacuum_notice" . }}
+  {{ template "header_tools" . }}
 </header>
 
 <main class="unmask-main">
@@ -119,12 +116,16 @@ th{background:#f8fafc;font-weight:600;color:#475569;font-size:.78rem;text-transf
         {{/* Handling a request takes the admin role (the POST refuses a
              viewer), so a viewer sees the state and no buttons. */}}
         {{ if and (eq .Status "pending") $.CanWrite }}
-        <form method="post" action="{{ $.BasePath }}/admin/community-bans/removals/{{ .ID }}">
+        {{/* Both answers go to the hub, and an answered request has no
+             buttons any more: they ask first, by the request's name. */}}
+        <form method="post" action="{{ $.BasePath }}/admin/community-bans/removals/{{ .ID }}"
+              data-confirm="{{ tf $.Lang "removal_requests.confirm.done" .Target }}" data-confirm-ok="{{ t $.Lang "removal_requests.btn.done" }}">
   <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}">
           <input type="hidden" name="status" value="done">
           <button type="submit" class="done">{{ t $.Lang "removal_requests.btn.done" }}</button>
         </form>
-        <form method="post" action="{{ $.BasePath }}/admin/community-bans/removals/{{ .ID }}">
+        <form method="post" action="{{ $.BasePath }}/admin/community-bans/removals/{{ .ID }}"
+              data-confirm="{{ tf $.Lang "removal_requests.confirm.reject" .Target }}" data-confirm-ok="{{ t $.Lang "removal_requests.btn.reject" }}" data-confirm-danger="1">
   <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}">
           <input type="hidden" name="status" value="rejected">
           <button type="submit" class="reject">{{ t $.Lang "removal_requests.btn.reject" }}</button>
@@ -140,6 +141,5 @@ th{background:#f8fafc;font-weight:600;color:#475569;font-size:.78rem;text-transf
 {{ end }}
 
 </main>
-{{ template "init_busy" . }}
 </body>
 </html>
