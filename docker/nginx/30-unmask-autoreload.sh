@@ -6,7 +6,11 @@
 # nginx, but a container cannot be signalled from another container.  So
 # this watches the rendered files and reloads nginx itself when their
 # content changes -- after `nginx -t`, so a broken render is logged and
-# skipped while the running config stays up.
+# skipped while the running config stays up.  A change that did not go in is
+# tried again every RETRY seconds, with no further word until the reason is
+# another: what refused it may be gone by then (an upstream named by its
+# container, which nginx looks up as it reads the file, while that container
+# is made anew).
 #
 # Executed (not sourced) by the stock entrypoint before nginx starts; it
 # forks the watcher into the background and returns immediately.  Polling
@@ -18,6 +22,7 @@ case "${UNMASK_AUTORELOAD:-1}" in 0|false|no|off) exit 0 ;; esac
 
 WATCH="/etc/unmask/http.inc /etc/unmask/upstream.conf /etc/unmask/server.inc /etc/unmask/protect.inc /etc/unmask/forward-auth-lbtrust.conf /etc/unmask/community-bans-ip.map /etc/unmask/community-bans-ja4.map /etc/unmask/community-bans-ipja4.map /etc/unmask/gateway-server.inc /etc/unmask/gateway-tls.inc /etc/unmask/gateway-acme.inc /etc/unmask/gateway-vhosts.inc /etc/unmask/gateway-location.inc /etc/unmask/gateway-proxies.inc"
 INTERVAL="${UNMASK_AUTORELOAD_INTERVAL:-3}"
+RETRY="${UNMASK_AUTORELOAD_RETRY:-30}"
 
 sig() {
     # Content signature over the files that exist; a missing file simply
@@ -32,14 +37,17 @@ sig() {
 
 (
     last=$(sig)
+    due=0 # the time of the next try of a change that did not go in; 0: none
+    said=""
     # Let nginx come up before the first comparison could ever fire.
     sleep 5
     echo "unmask-autoreload: watching the rendered includes in /etc/unmask (every ${INTERVAL}s; UNMASK_AUTORELOAD=0 disables)"
     while :; do
         sleep "$INTERVAL"
         cur=$(sig)
-        [ "$cur" = "$last" ] && continue
-        last=$cur
+        if [ "$cur" = "$last" ]; then
+            [ "$due" -gt 0 ] && [ "$(date +%s)" -ge "$due" ] || continue
+        fi
         # A render writes several files over a moment (a hub sync in the
         # same run can stretch that to seconds): wait until the signature
         # holds still for a poll before acting, so no decision (template,
@@ -67,15 +75,16 @@ sig() {
                 /docker-entrypoint.d/20-envsubst-on-templates.sh >/dev/null 2>&1 && echo "unmask-autoreload: gateway now listens on $UNMASK_GATEWAY_LISTEN"
             fi
         fi
-        if nginx -t >/dev/null 2>&1; then
-            if nginx -s reload 2>/dev/null; then
-                echo "unmask-autoreload: includes changed, nginx reloaded"
-            else
-                echo "unmask-autoreload: includes changed but the reload signal failed (is nginx up yet?)" >&2
-            fi
-        else
-            echo "unmask-autoreload: includes changed but nginx -t fails; keeping the running config:" >&2
-            nginx -t 2>&1 | tail -3 >&2
+        if why=$(nginx -t 2>&1) && why="the reload signal failed (is nginx up yet?)" && nginx -s reload 2>/dev/null; then
+            echo "unmask-autoreload: includes changed, nginx reloaded"
+            due=0 said=""
+            continue
         fi
+        due=$(($(date +%s) + RETRY))
+        # nginx puts the time and its pid before each line of its own.
+        why=$(printf '%s\n' "$why" | tail -3 | sed 's/^[0-9/]* [0-9:]* \(\[[a-z]*\]\) [0-9#]*: /\1 /')
+        [ "$why" = "$said" ] && continue
+        said=$why
+        printf 'unmask-autoreload: includes changed and not loaded; the running config stays, next try in %ss:\n%s\n' "$RETRY" "$why" >&2
     done
 ) &
