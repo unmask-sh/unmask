@@ -133,14 +133,7 @@ func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
 	if h.Notifier != nil {
 		h.Notifier.NativeFailsafe(notifier.FailsafeReport{Active: active, Protection: protection, Reason: reason, Since: since, Host: h.HostID})
 	}
-	if h.Notices == nil {
-		return
-	}
-	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := h.Notices.Put(wctx, e); err != nil {
-		log.Printf("notice %s: %v", notice.KindFailsafe, err)
-	}
+	h.Notices.Write(e)
 }
 
 // lastFailsafeNotice is what the list last said of this node's module

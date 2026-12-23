@@ -114,9 +114,20 @@ func (s *Store) Add(event string, fields map[string]any) {
 	if s == nil || s.DB == nil {
 		return
 	}
-	e := fromEvent(event, fields)
-	if e.Kind == "" {
+	if e := fromEvent(event, fields); e.Kind != "" {
+		s.Write(e)
+	}
+}
+
+// Write puts e on the list, now or -- while the database's writes are held, or
+// it is too busy to answer -- as soon as it can be: a row that is written once,
+// for something that is not said again.
+func (s *Store) Write(e Entry) {
+	if s == nil || s.DB == nil {
 		return
+	}
+	if e.CreatedAt == 0 {
+		e.CreatedAt = time.Now().Unix() // of the event, not of the write
 	}
 	if s.DB.WritesHeld() {
 		s.keep(e)
@@ -125,7 +136,7 @@ func (s *Store) Add(event string, fields map[string]any) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.Put(ctx, e); err != nil {
-		log.Printf("notice %s: %v (kept for a retry)", event, err)
+		log.Printf("notice %s: %v (kept for a retry)", e.Kind, err)
 		s.keep(e)
 	}
 }
