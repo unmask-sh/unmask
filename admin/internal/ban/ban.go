@@ -706,6 +706,7 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 	if m.duration > 0 {
 		expires = now + int64(m.duration.Seconds())
 	}
+	var asked autoBan // as it was asked for: what an escalation puts on the rest
 	if bannedBy == "" {
 		// Settled against the bans already there: a wider row that bans the
 		// client already takes the place of a row of its own (covered); an
@@ -713,6 +714,7 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 		// keeps its later end and its stricter action (settleAuto).
 		b := autoBan{ip: ip, ja4: ja4, scope: DeriveScope(ip, ja4), source: source, reason: reason,
 			action: action, bannedAt: now, expiresAt: expires}
+		asked = b
 		if m.covered(ctx, &b, now) || !m.settleAuto(&b, now) {
 			return
 		}
@@ -771,9 +773,9 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 	}
 	if bannedBy == "" {
 		if ja4 != "" {
-			m.escalateIP(ctx, ip, source, action, now, expires)
+			m.escalateIP(ctx, asked)
 		}
-		m.escalate64(ctx, ip, source, action, now, expires)
+		m.escalate64(ctx, asked)
 	}
 }
 
@@ -851,6 +853,7 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		expires = now + expiresSec
 	}
 	b := autoBan{ip: ip, ja4: ja4, scope: scope, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
+	asked := b // what an escalation puts on the rest
 	if m.covered(ctx, &b, now) || !m.settleAuto(&b, now) {
 		return
 	}
@@ -876,9 +879,9 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		m.OnCreated(ip, ja4, source, reason, "")
 	}
 	if scope == ScopeIPJA4 && ja4 != "" {
-		m.escalateIP(ctx, ip, source, action, now, expires)
+		m.escalateIP(ctx, asked)
 	}
-	m.escalate64(ctx, ip, source, action, now, expires)
+	m.escalate64(ctx, asked)
 }
 
 // AddManual: manual BAN from the admin / CLI.  expiresSec=0 -> permanent.
@@ -1441,18 +1444,24 @@ func (m *Manager) writeHeld() {
 	// it waits for the next pass, in force as it is: a ban written now would
 	// take over a lifted row, and go with it then.
 	deleted := 0
+	var err error
 	for chunk := range slices.Chunk(lifted, 500) {
 		m.placeMu.Lock()
-		err := m.deleteLifted(context.Background(), chunk)
+		err = m.deleteLifted(context.Background(), chunk)
 		m.placeMu.Unlock()
 		if err != nil {
 			log.Printf("ban delete (lifted during the schema update; what was kept waits with it): %v", err)
-			if deleted > 0 {
-				m.reloadMirror() // the chunks before it are deleted, and lifted no more
-			}
-			return
+			break
 		}
 		deleted += len(chunk)
+	}
+	// What is deleted is on the lifted list no more, and out of the mirror now:
+	// the kept bans can take a while to write, and the checks go by it meanwhile.
+	if deleted > 0 {
+		m.reloadMirror()
+	}
+	if err != nil {
+		return
 	}
 	// written: the kept bans whose row is in the table now.  One whose
 	// write fails -- the database busy with the backlog that follows a hold,
@@ -1499,7 +1508,7 @@ func (m *Manager) writeHeld() {
 	}
 	// The mirror reads the rows back before the kept bans leave the list:
 	// a check in between must find each ban in one or the other.
-	if n > 0 || deleted > 0 {
+	if n > 0 {
 		m.reloadMirror()
 	}
 	// Off the list only now that the rows are written: until then the file
@@ -2470,13 +2479,16 @@ func (m *Manager) Flushed() bool {
 // a fresh pass budget and a fresh ban each time, so the bans never caught
 // up with it.  Three distinct fingerprints banned from one address inside a
 // day is not a household behind a NAT; from then on the address is banned
-// whatever it presents, for as long as the ban that tipped it.
+// whatever it presents, with the action and for the time that were asked for
+// the client that tipped it -- not those its own row got from another ban on
+// it (mergeOnto, covered), which are no reason to refuse the others.
 const (
 	ipEscalateMinJA4 = 3
 	ipEscalateWindow = 24 * time.Hour
 )
 
-func (m *Manager) escalateIP(ctx context.Context, ip, source, action string, now, expires int64) {
+func (m *Manager) escalateIP(ctx context.Context, asked autoBan) {
+	ip, now := asked.ip, asked.bannedAt
 	if ip == "" || m.DB == nil || m.DB.Gorm == nil {
 		return
 	}
@@ -2497,35 +2509,12 @@ func (m *Manager) escalateIP(ctx context.Context, ip, source, action string, now
 		m.refuseProxySide(ip, "the address-wide ban")
 		return
 	}
-	// Counted from the mirror: the automatic (address, JA4) bans on the
-	// address inside the window, and whether an address-wide ban is there
-	// that runs as long as this one would.
-	since := now - int64(ipEscalateWindow/time.Second)
-	have := false
-	ja4s := map[string]bool{}
-	m.mirrorMu.RLock()
-	if m.mirror != nil {
-		for i := range m.mirror.byIP[ip] {
-			e := &m.mirror.byIP[ip][i]
-			if !e.live(now) {
-				continue
-			}
-			switch e.scope {
-			case ScopeIPOnly:
-				have = have || !e.shorter(expires, now)
-			case ScopeIPJA4:
-				if e.ja4 != "" && e.bannedBy == "" && e.bannedAt >= since {
-					ja4s[e.ja4] = true
-				}
-			}
-		}
-	}
-	m.mirrorMu.RUnlock()
-	if have || len(ja4s) < ipEscalateMinJA4 {
+	b := autoBan{ip: ip, scope: ScopeIPOnly, source: asked.source, action: asked.action, bannedAt: now, expiresAt: asked.expiresAt}
+	n := m.clientsOn(ip, now)
+	if n < ipEscalateMinJA4 || m.stays(&b, now) {
 		return
 	}
-	reason := fmt.Sprintf("escalated: %d fingerprints from this address were banned within a day", len(ja4s))
-	b := autoBan{ip: ip, scope: ScopeIPOnly, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
+	b.reason = fmt.Sprintf("escalated: %d fingerprints from this address were banned within a day", n)
 	if !m.settleAuto(&b, now) {
 		return
 	}

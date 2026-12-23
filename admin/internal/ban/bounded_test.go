@@ -298,7 +298,9 @@ func TestPrefixOrderAndThe64AcrossChanges(t *testing.T) {
 func TestATrapUnderAShortBanRunsItsLength(t *testing.T) {
 	const day = 24 * time.Hour
 	fp, other := fingerprintN(0), fingerprintN(99)
-	for name, hold := range map[string]bool{"as the database takes writes": false, "through a hold": true} {
+	for name, holds := range map[string][2]bool{ // of the rule's ban, and of the trap's
+		"as the database takes writes": {}, "the trap's through a hold": {false, true}, "both through a hold": {true, true},
+	} {
 		for ip, rule := range map[string]string{"203.0.113.60": "203.0.113.60", "2001:db8:1:2::5": "2001:db8:1:2::/64"} {
 			t.Run(name+" "+ip, func(t *testing.T) {
 				d, _, _ := openMirrorTest(t)
@@ -306,8 +308,9 @@ func TestATrapUnderAShortBanRunsItsLength(t *testing.T) {
 				var announced []string
 				mgr.OnCreated = func(ip, ja4, source, _, _ string) { announced = append(announced, source+" "+ip+" "+ja4) }
 				ctx := context.Background()
+				d.HoldWrites(holds[0])
 				mgr.AddAutoNet(ctx, ip, "", ScopeIPOnly, "probe_4xx", "10 pages not found", "deny", 600)
-				d.HoldWrites(hold)
+				d.HoldWrites(holds[1])
 				for i := 0; i < 20; i++ {
 					mgr.AddWithSourceAction(ctx, ip, fp, SourceHoneypot, fmt.Sprintf("trap %d", i), "", "pow_then_captcha")
 				}
@@ -346,7 +349,10 @@ func TestATrapUnderAShortBanRunsItsLength(t *testing.T) {
 
 // The rows a trap adds under a shorter ban stay few: the third fingerprint of an
 // address, and the third address of a /64, widen the ban as they do without one,
-// for the trap's day, and the wider row covers the rest.
+// for the trap's day, and the wider row covers the rest.  A ban that asks more
+// than the trap's stays as it was placed: neither its 403 nor the day is for
+// everybody on the address.  It covers the rest itself, and the first trap after
+// it widens the ban.
 func TestTrapsUnderAShortBanWidenAsEver(t *testing.T) {
 	const day = 24 * time.Hour
 	fp := func(int) string { return fingerprintN(0) }
@@ -358,19 +364,231 @@ func TestTrapsUnderAShortBanWidenAsEver(t *testing.T) {
 		{"fingerprints of an address", "203.0.113.60", at("203.0.113.60"), fingerprintN},
 		{"addresses of a /64", "2001:db8:1:2::/64", func(i int) string { return fmt.Sprintf("2001:db8:1:2::%x", i+1) }, fp},
 	} {
-		d, _, _ := openMirrorTest(t)
-		mgr := New(d, t.TempDir()+"/ban.list", day)
-		ctx := context.Background()
-		mgr.AddAutoNet(ctx, c.ip(0), "", ScopeIPOnly, "probe_4xx", "10 pages not found", "captcha_only", 600)
-		for i := 0; i < 20; i++ {
-			mgr.AddWithSourceAction(ctx, c.ip(i), c.ja4(i), SourceHoneypot, "trap", "", "captcha_only")
-			r := readBanRow(t, mgr, c.rule, "", ScopeIPOnly)
-			if wide := r.expiresAt > time.Now().Unix()+600; wide != (i >= 2) {
-				t.Errorf("%s: after %d the ban on %s is %+v", c.what, i+1, c.rule, r)
+		for _, rule := range []struct {
+			action  string
+			seconds int64
+			widens  bool
+		}{
+			{"captcha_only", 600, true},
+			{"pow_only", 600, true},
+			// By less than what a repeated trip moves an end by.
+			{"captcha_only", int64(day/time.Second) - 900, true},
+			{"deny", 600, false},
+		} {
+			d, _, _ := openMirrorTest(t)
+			mgr := New(d, t.TempDir()+"/ban.list", day)
+			ctx := context.Background()
+			what := fmt.Sprintf("%s under %s for %d seconds", c.what, rule.action, rule.seconds)
+			trap := func(i int) {
+				mgr.AddWithSourceAction(ctx, c.ip(i), c.ja4(i), SourceHoneypot, "trap", "", "captcha_only")
+			}
+			trapsOwn := func(r banRow) bool {
+				return r.source == SourceHoneypot && r.action == "captcha_only" && r.expiresAt > time.Now().Unix()+int64(day/time.Second)-60
+			}
+			mgr.AddAutoNet(ctx, c.ip(0), "", ScopeIPOnly, "probe_4xx", "10 pages not found", rule.action, rule.seconds)
+			before := readBanRow(t, mgr, c.rule, "", ScopeIPOnly)
+			for i := 0; i < 20; i++ {
+				trap(i)
+				r := readBanRow(t, mgr, c.rule, "", ScopeIPOnly)
+				if rule.widens && i >= 2 {
+					if !trapsOwn(r) {
+						t.Errorf("%s: after %d the ban on %s is %+v, want the trap's", what, i+1, c.rule, r)
+					}
+				} else if r != before {
+					t.Errorf("%s: after %d the ban on %s is %+v, want it as it was placed", what, i+1, c.rule, r)
+				}
+				if action, _, banned := mgr.IsBannedActionSource(ctx, c.ip(i), c.ja4(i)); !banned || (!rule.widens && action != "deny") {
+					t.Errorf("%s: the client of trip %d gets %q", what, i+1, action)
+				}
+			}
+			if all, _ := liveRows(t, mgr); all != 4 {
+				t.Errorf("%s: %d rows, want the wide one and three", what, all)
+			}
+			if rule.widens {
+				continue
+			}
+			if _, err := d.Exec(`UPDATE unmask_ban SET banned_at = banned_at - 601, expires_at = expires_at - 601`); err != nil {
+				t.Fatal(err)
+			}
+			mgr.reloadMirror()
+			if _, _, banned := mgr.IsBannedActionSource(ctx, c.ip(20), c.ja4(20)); banned {
+				t.Errorf("%s: a client that no trap saw is banned after the rule's time", what)
+			}
+			trap(21)
+			if r := readBanRow(t, mgr, c.rule, "", ScopeIPOnly); !trapsOwn(r) {
+				t.Errorf("%s: the first trap after it left %+v on %s, want the trap's", what, r, c.rule)
 			}
 		}
-		if all, _ := liveRows(t, mgr); all != 4 {
-			t.Errorf("%s: %d rows, want the wide one and three", c.what, all)
+	}
+}
+
+// Under a stricter, shorter ban on its /64 an address gets three rows, and its own
+// ban once that is over: with the trap's action, not the rule's.
+func TestAnAddressWidensAfterAStricterBanOnIts64(t *testing.T) {
+	d, _, _ := openMirrorTest(t)
+	mgr := New(d, t.TempDir()+"/ban.list", 24*time.Hour)
+	ctx := context.Background()
+	const ip = "2001:db8:1:2::5"
+	trap := func(i int) {
+		mgr.AddWithSourceAction(ctx, ip, fingerprintN(i), SourceHoneypot, "trap", "", "captcha_only")
+	}
+	mgr.AddAutoNet(ctx, ip, "", ScopeIPOnly, "probe_4xx", "10 pages not found", "deny", 600)
+	for i := 0; i < 20; i++ {
+		trap(i)
+	}
+	if action, source, _ := mgr.IsBannedActionSource(ctx, ip, fingerprintN(99)); action != "deny" || source != "probe_4xx" {
+		t.Errorf("a new fingerprint of the address gets %q by %q, want the /64's 403", action, source)
+	}
+	if all, _ := liveRows(t, mgr); all != 4 {
+		t.Errorf("%d rows, want the /64's and three fingerprints'", all)
+	}
+	if _, err := d.Exec(`UPDATE unmask_ban SET banned_at = banned_at - 601, expires_at = expires_at - 601`); err != nil {
+		t.Fatal(err)
+	}
+	mgr.reloadMirror()
+	trap(20)
+	if action, source, _ := mgr.IsBannedActionSource(ctx, ip, fingerprintN(99)); action != "captcha_only" || source != SourceHoneypot {
+		t.Errorf("after it a new fingerprint of the address gets %q by %q, want the trap's CAPTCHA", action, source)
+	}
+}
+
+// The rule's own bans on the clients of an address end with the one they made of
+// them, and are not among those a trap's ban waits behind.
+func TestATrapUnderARulesWidenedBanRunsItsLength(t *testing.T) {
+	d, _, _ := openMirrorTest(t)
+	mgr := New(d, t.TempDir()+"/ban.list", 24*time.Hour)
+	ctx := context.Background()
+	const ip = "203.0.113.60"
+	for i := 0; i < 3; i++ {
+		mgr.AddAutoNet(ctx, ip, fingerprintN(i), ScopeIPJA4, "probe_4xx", "10 pages not found", "deny", 600)
+	}
+	if r := readBanRow(t, mgr, ip, "", ScopeIPOnly); r.source != "probe_4xx" || r.action != "deny" {
+		t.Fatalf("the ban on the address is %+v", r)
+	}
+	mgr.AddWithSourceAction(ctx, ip, fingerprintN(3), SourceHoneypot, "trap", "", "captcha_only")
+	if r := readBanRow(t, mgr, ip, fingerprintN(3), ScopeIPJA4); r.source != SourceHoneypot || r.expiresAt < time.Now().Unix()+86400-60 {
+		t.Errorf("the trap's ban is %+v, want a day", r)
+	}
+}
+
+// However long the stricter ban runs, the clients under it get a few rows a day:
+// the count asked who had been banned within the day before its end, and with two
+// days left that was nobody.
+func TestALongStricterBanKeepsTheRowsFew(t *testing.T) {
+	d, _, _ := openMirrorTest(t)
+	mgr := New(d, t.TempDir()+"/ban.list", 7*24*time.Hour)
+	ctx := context.Background()
+	for _, c := range []struct {
+		on     string
+		client func(i int) (ip, ja4 string)
+	}{
+		{"203.0.113.60", func(i int) (string, string) { return "203.0.113.60", fingerprintN(i) }},
+		{"2001:db8:1:2::1", func(i int) (string, string) { return fmt.Sprintf("2001:db8:1:2::%x", i+1), fingerprintN(0) }},
+	} {
+		before, _ := liveRows(t, mgr)
+		mgr.AddAutoNet(ctx, c.on, "", ScopeIPOnly, "probe_4xx", "10 pages not found", "deny", 2*86400)
+		for i := 0; i < 20; i++ {
+			ip, ja4 := c.client(i)
+			mgr.AddWithSourceAction(ctx, ip, ja4, SourceHoneypot, "trap", "", "captcha_only")
+		}
+		if all, _ := liveRows(t, mgr); all-before != 4 {
+			t.Errorf("%s: %d rows, want the rule's and three clients'", c.on, all-before)
 		}
 	}
+}
+
+// Of the wider bans on a client the nearest counts, as it does for the checks:
+// one on the /64 that waits for the end of a hold is not what a client of an
+// address with a longer ban of its own gets, and is none of the client's.
+func TestTheNearestBanCovers(t *testing.T) {
+	d, _, _ := openMirrorTest(t)
+	mgr := New(d, t.TempDir()+"/ban.list", 24*time.Hour)
+	ctx := context.Background()
+	trap := func(ip string, i int) {
+		mgr.AddWithSourceAction(ctx, ip, fingerprintN(i), SourceHoneypot, "trap", "", "captcha_only")
+	}
+	for i := 0; i < 3; i++ {
+		trap("2001:db8:1:2::5", i)
+	}
+	d.HoldWrites(true)
+	mgr.AddAutoNet(ctx, "2001:db8:1:2::6", "", ScopeIPOnly, "probe_4xx", "10 pages not found", "pow_only", 600)
+	trap("2001:db8:1:2::5", 4)
+	if action, _, _ := mgr.IsBannedActionSource(ctx, "2001:db8:1:2::9", fingerprintN(9)); action != "pow_only" {
+		t.Errorf("another address of the /64 gets %q, want the rule's pow_only", action)
+	}
+	if action, _, _ := mgr.IsBannedActionSource(ctx, "2001:db8:1:2::5", fingerprintN(9)); action != "captcha_only" {
+		t.Errorf("the address gets %q, want its own ban's", action)
+	}
+	d.HoldWrites(false)
+}
+
+// A ban kept through a hold is announced when it is written, also where another
+// client made it stricter meanwhile.
+func TestAKeptBanMadeStricterIsAnnounced(t *testing.T) {
+	d, _, _ := openMirrorTest(t)
+	mgr := New(d, t.TempDir()+"/ban.list", 24*time.Hour)
+	ctx := context.Background()
+	var said []string
+	mgr.OnCreated = func(ip, ja4, source, _, _ string) { said = append(said, ip+" "+ja4+" "+source) }
+	d.HoldWrites(true)
+	mgr.AddAutoNet(ctx, "203.0.113.60", "", ScopeIPOnly, "probe_4xx", "10 pages not found", "pow_only", 86400)
+	mgr.AddWithSourceAction(ctx, "203.0.113.60", fingerprintN(0), SourceHoneypot, "trap", "", "deny")
+	d.HoldWrites(false)
+	mgr.writeHeld()
+	if want := []string{"203.0.113.60  " + SourceHoneypot}; !slices.Equal(said, want) {
+		t.Errorf("announced: %q, want %q", said, want)
+	}
+}
+
+// Both spellings of an address are one client: a trap's CAPTCHA on the one is no
+// way out of a 403 on the other.
+func TestAMilderBanOnTheOtherSpelling(t *testing.T) {
+	d, _, _ := openMirrorTest(t)
+	mgr := New(d, t.TempDir()+"/ban.list", 24*time.Hour)
+	ctx := context.Background()
+	mgr.AddAuto(ctx, "::ffff:203.0.113.60", fingerprintN(0), ScopeIPJA4, "probe_4xx", "10 pages not found", "deny", 600)
+	mgr.AddWithSourceAction(ctx, "203.0.113.60", fingerprintN(0), SourceHoneypot, "trap", "", "captcha_only")
+	for _, ip := range []string{"203.0.113.60", "::ffff:203.0.113.60"} {
+		if action, _, _ := mgr.IsBannedActionSource(ctx, ip, fingerprintN(0)); action != "deny" {
+			t.Errorf("%s gets %q, want the 403", ip, action)
+		}
+	}
+	// An operator's ban is in force before both as it is, and says nothing of what
+	// the trap's asks for once it is over.
+	if err := mgr.AddManualWithScope(ctx, "::ffff:203.0.113.61", fingerprintN(0), ScopeIPJA4, "", "op", "deny", 3600); err != nil {
+		t.Fatal(err)
+	}
+	mgr.AddWithSourceAction(ctx, "203.0.113.61", fingerprintN(0), SourceHoneypot, "trap", "", "captcha_only")
+	if r := readBanRow(t, mgr, "203.0.113.61", fingerprintN(0), ScopeIPJA4); r.action != "captcha_only" {
+		t.Errorf("the trap's ban beside an operator's on the other spelling asks for %q, want its CAPTCHA", r.action)
+	}
+	if action, _, _ := mgr.IsBannedActionSource(ctx, "203.0.113.61", fingerprintN(0)); action != "deny" {
+		t.Errorf("the client gets %q while the operator's ban runs, want the 403", action)
+	}
+}
+
+// A ban kept through a hold stands for the row it is to refresh.  A rule's 403 on
+// an address, refreshed during a hold with an hour and a half to go, was a day's
+// again for the next trap, because its row had been placed for a day.
+func TestAKeptBanStandsForItsRow(t *testing.T) {
+	d, _, _ := openMirrorTest(t)
+	mgr := New(d, t.TempDir()+"/ban.list", 24*time.Hour)
+	ctx := context.Background()
+	const ip = "203.0.113.60"
+	mgr.AddAuto(ctx, ip, "", ScopeIPOnly, SourceRateLimitAbuse, "budget", "deny", 86400)
+	if _, err := d.Exec(`UPDATE unmask_ban SET banned_at = banned_at - 85000, expires_at = expires_at - 85000`); err != nil {
+		t.Fatal(err)
+	}
+	mgr.reloadMirror()
+	d.HoldWrites(true)
+	mgr.AddAutoNet(ctx, ip, fingerprintN(0), ScopeIPJA4, "probe_4xx", "10 pages not found", "deny", 5400)
+	mgr.AddWithSourceAction(ctx, ip, fingerprintN(1), SourceHoneypot, "trap", "", "captcha_only")
+	now := time.Now().Unix()
+	if b, ok := mgr.onKey(ip, "", ScopeIPOnly, now); !ok || b.e.expiresAt > now+5400 {
+		t.Errorf("the ban on the address: %t, for %d more seconds, want the rule's 5400", ok, b.e.expiresAt-now)
+	}
+	if b, ok := mgr.onKey(ip, fingerprintN(1), ScopeIPJA4, now); !ok || b.e.expiresAt < now+86400-60 {
+		t.Errorf("the trap's ban on its client: %t, for %d more seconds, want a day", ok, b.e.expiresAt-now)
+	}
+	d.HoldWrites(false)
 }

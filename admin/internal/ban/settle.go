@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -90,6 +91,41 @@ func (e *mirrorEntry) shorter(end, now int64) bool {
 	return e.automatic() && e.expiresAt != 0 && (end == 0 || e.expiresAt-e.bannedAt < end-now)
 }
 
+// givesWay reports whether the ban e, on an address or a /64, makes room for an
+// escalation's b: an automatic one that was placed for less time and asks no
+// more.  One that asks more stays until it ends.  The two on one key are one row,
+// with the stricter action and the later end (mergeOnto): a rule's 403 of ten
+// minutes became a 403 of a trap's day for everybody on the address.
+func (m *Manager) givesWay(e *mirrorEntry, b *autoBan, now int64) bool {
+	return e.shorter(b.expiresAt, now) && m.atLeastAsStrict(b.action, b.source, e.action, e.source)
+}
+
+// clientsOn is mirror.clientsOn for the escalations, which run as writes are free.
+func (m *Manager) clientsOn(key string, now int64) int {
+	m.mirrorMu.RLock()
+	defer m.mirrorMu.RUnlock()
+	if m.mirror == nil {
+		return 0
+	}
+	return m.mirror.clientsOn(key, now, now, nil)
+}
+
+// stays reports whether a ban keeps an escalation's b off its key, an address or
+// a /64: the one the checks read there, of the key's own, that on the other
+// spelling of the address and that on the /64 it is in, does not give way; or one
+// has still to be written on the key.
+func (m *Manager) stays(b *autoBan, now int64) bool {
+	if m.behindKept(b.ip, "", ScopeIPOnly) {
+		return true
+	}
+	for _, key := range []string{b.ip, altSpelling(b.ip), Net64(b.ip)} {
+		if cur, ok := m.onKey(key, "", ScopeIPOnly, now); ok && key != "" {
+			return !m.givesWay(&cur.e, b, now)
+		}
+	}
+	return false
+}
+
 // standingBan is the live ban on a key, from the kept bans or the mirror.
 type standingBan struct {
 	e          mirrorEntry
@@ -157,8 +193,9 @@ func (m *Manager) onKey(ip, ja4, scope string, now int64) (cur standingBan, foun
 //   - An operator's: nothing.  Their ban stays as they placed it, and the
 //     client stays banned by it.  Counted (OperatorBansKept).
 //   - An automatic one: nothing is written -- counted as a repeated trip
-//     (RepeatedTrips) -- unless b is strictly stricter or moves the end
-//     by a refresh interval or more (mergeOnto).  Otherwise the later of
+//     (RepeatedTrips) -- unless b is strictly stricter, was asked for a
+//     longer time than the one there, or moves the end by a refresh
+//     interval or more (mergeOnto).  Otherwise the later of
 //     the two ends and the stricter of the two actions (actionRank); the
 //     source and the reason go with the action -- b's when its action is
 //     the one kept, b's too when the two are equally strict (the newer ban
@@ -195,14 +232,17 @@ func (m *Manager) settleAuto(b *autoBan, now int64) bool {
 // than cur and does not move cur's end by a refresh interval or more (cur
 // never ends, or ends within an interval of b): the bound recentlyPlaced
 // puts on a repeated trip -- at most one write a refresh interval per key,
-// and a few more as the action gets stricter.  A client under a stricter or
+// and a few more as the action gets stricter or the time longer (the row is
+// of b's length then, and the next ban like b no longer).  A client under a
+// stricter or
 // another source's ban that kept tripping a trap otherwise moved the end a
 // second at a time, a write of the row and the file a second, and read the
 // standing reason from the table at every trip.  A change of the source or
 // the reason alone is never worth a write.
 func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
 	end := laterEnd(cur.e.expiresAt, b.expiresAt)
-	moves := cur.e.expiresAt != 0 && (end == 0 || end-cur.e.expiresAt >= int64(m.refreshInterval()/time.Second))
+	moves := cur.e.shorter(b.expiresAt, b.bannedAt) ||
+		cur.e.expiresAt != 0 && (end == 0 || end-cur.e.expiresAt >= int64(m.refreshInterval()/time.Second))
 	stricter := !m.atLeastAsStrict(cur.e.action, cur.e.source, b.action, b.source)
 	if !stricter && !moves {
 		return false
@@ -245,42 +285,103 @@ func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
 // trap's day was dropped, and the client was free when they were over.  b gets
 // its row then, on the client it is for and on nobody else of the address, and
 // asks no less than the wider ban, whose place it takes in the checks for as
-// long as both run.  The escalations keep these rows few: a shorter ban does
-// not hold them up either.
+// long as both run.
+//
+// The escalations keep these rows few: a shorter ban that asks no more gives way
+// to theirs.  One that asks more does not (givesWay).  It covers whoever comes
+// after as many clients as an escalation wants, of those whose bans outlast it
+// (enough): they are refused with the rest, and once it has run out the next trap
+// can widen the ban.
 func (m *Manager) covered(ctx context.Context, b *autoBan, now int64) bool {
 	if !m.ensureMirror() {
 		return false
 	}
-	kept, lifted := m.keptOperators(now), m.skipLifted()
+	held, on := m.heldNow(b.ip, b.ja4, now)
+	kept, lifted := m.operatorsOf(held), m.skipLifted()
 	out := m.notInFile(kept, now)
 	skip := func(row *mirrorEntry) bool { return lifted(row) || kept.replaces(row) || out(row) }
-	asks := b.action // of the shorter ones and b, the strictest
+	milder := func(e *mirrorEntry) bool { return !m.atLeastAsStrict(e.action, e.source, b.action, b.source) }
+	stricter := func(e *mirrorEntry, action string) bool {
+		return !m.atLeastAsStrict(action, b.source, e.action, e.source)
+	}
 	m.mirrorMu.RLock()
-	cov, ok := m.mirror.cover(b.ip, b.ja4, b.scope, now, func(row *mirrorEntry) bool {
-		if skip(row) {
-			return true
+	// The wider bans b's client is under, in the order the checks read them: those
+	// kept through a hold, each in place of the row it is to refresh, and the rows.
+	var wide []mirrorEntry
+	for i := range on {
+		if e := on[i].entry(); e.automatic() && e.scope == ScopeIPOnly && !e.sameBan(b.ip, b.ja4, b.scope) && !out(&e) {
+			wide = append(wide, e)
 		}
-		if !row.shorter(b.expiresAt, now) {
-			return false
-		}
-		if !m.atLeastAsStrict(asks, b.source, row.action, row.source) {
-			asks = m.EffectiveAction(row.action, row.source)
+	}
+	waiting := wide
+	m.mirror.cover(b.ip, b.ja4, b.scope, now, func(row *mirrorEntry) bool {
+		refreshed := func(e mirrorEntry) bool { return e.sameBan(row.ip, row.ja4, row.scope) }
+		if !skip(row) && !(row.automatic() && slices.ContainsFunc(waiting, refreshed)) {
+			wide = append(wide, *row)
 		}
 		return true
 	})
-	if !ok && b.scope == ScopeIPJA4 && b.ja4 != "" {
-		cov, ok = m.mirror.first(m.mirror.ja4[b.ja4], now, skip)
-		ok = ok && m.atLeastAsStrict(cov.action, cov.source, b.action, b.source)
+	slices.SortStableFunc(wide, func(x, y mirrorEntry) int {
+		at := func(e *mirrorEntry) int { // the other spelling of an address after b's own
+			if e.ip == b.ip {
+				return 0
+			}
+			return e.place(noRowsFingerprint)
+		}
+		return at(&x) - at(&y)
+	})
+	var cov mirrorEntry
+	var front *mirrorEntry // the first of the shorter ones that asks less than b
+	asks, ok, full := b.action, false, false
+	for i := range wide {
+		row := &wide[i]
+		if !row.shorter(b.expiresAt, now) {
+			cov, ok = *row, true
+			break
+		}
+		// b gets a row beside the shorter one.
+		if front == nil && !full && milder(row) {
+			front = row
+		}
+		if stricter(row, b.action) {
+			full = full || m.mirror.enough(b.ip, row, now, held)
+			if stricter(row, asks) {
+				asks = m.EffectiveAction(row.action, row.source)
+			}
+		}
+	}
+	// What the checks read before the covering ban is in force in place of it, and
+	// has to ask as much as b.  A shorter wider one takes b on, for the clients it
+	// is on; where a ban on the fingerprint or one of the client's own asks less, b
+	// goes on the client.
+	if front != nil && (ok && cov.automatic() || !ok && full) {
+		cov, ok = *front, true
+	}
+	if b.scope == ScopeIPJA4 && b.ja4 != "" {
+		if e, is := m.mirror.first(m.mirror.ja4[b.ja4], now, skip); is && milder(&e) {
+			full, ok = false, ok && !cov.automatic()
+		} else if is && !ok {
+			cov, ok = e, true
+		}
 	}
 	m.mirrorMu.RUnlock()
-	if !ok {
+	for _, ip := range []string{b.ip, altSpelling(b.ip)} {
+		if own, has := m.onKey(ip, b.ja4, b.scope, now); has && ip != "" {
+			full = false
+			ok = ok && (!cov.automatic() || !milder(&own.e))
+			if ip != b.ip && own.e.automatic() && stricter(&own.e, asks) { // b's row is read before it
+				asks = m.EffectiveAction(own.e.action, own.e.source)
+			}
+		}
+	}
+	if !ok && !full {
 		b.action = asks
 		return false
 	}
 	m.mu.Lock()
 	m.repeatTrips++
 	m.mu.Unlock()
-	if !cov.automatic() {
+	if !ok || !cov.automatic() {
 		return true
 	}
 	r := autoBan{ip: cov.ip, ja4: cov.ja4, scope: cov.scope, source: b.source, reason: b.reason,
@@ -292,7 +393,7 @@ func (m *Manager) covered(ctx context.Context, b *autoBan, now int64) bool {
 		return true
 	}
 	later := heldBan{ip: r.ip, ja4: r.ja4, source: r.source, reason: r.reason, action: r.action, scope: r.scope,
-		bannedAt: now, expiresAt: r.expiresAt, announced: true}
+		bannedAt: now, expiresAt: r.expiresAt, announced: !cur.haveReason} // a kept one says whether it was (hold)
 	if m.DB.WritesHeld() || m.behindKept(r.ip, r.ja4, r.scope) {
 		m.keep(later)
 		return true

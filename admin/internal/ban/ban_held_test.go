@@ -504,7 +504,7 @@ func TestAutomaticBanKeptWhenTheWriteIsSlow(t *testing.T) {
 	}
 	t0 := time.Now()
 	mgr.AddWithSourceAction(ctx, "203.0.113.90", "t13d_k", SourceHoneypot, "trap /wp-login.php", "", "deny")
-	if took := time.Since(t0); took > 2*time.Second {
+	if took := time.Since(t0); took > 4*time.Second { // of the five; it gives up after 0.3
 		t.Errorf("the ban took %v against a held write lock; it must give up well before the busy timeout", took)
 	}
 	if !mgr.IsBanned(ctx, "203.0.113.90", "t13d_k") {

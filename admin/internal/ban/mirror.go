@@ -811,12 +811,64 @@ func (m *Manager) RepeatedTrips() uint64 {
 // fresh address, a fresh pass budget and a fresh ban each time, so the bans
 // never catch up with it.  Three distinct addresses of one /64 banned
 // inside a day is one client, not a neighbourhood; from then on the /64 is
-// banned whatever address it presents, with the action and for as long as
-// the ban that tipped it.  One row per /64: one in force for as long is left.
+// banned whatever address it presents, with the action and for the time asked
+// for the address that tipped it.  One row per /64: one in force is left,
+// unless it gives way (givesWay).
 const (
 	prefix64EscalateMin    = 3
 	prefix64EscalateWindow = 24 * time.Hour
 )
+
+// clientsOn is how many clients of key -- the fingerprints of an address, in
+// either spelling of it, or the addresses of a /64 -- have an automatic ban that
+// was placed within the last day and is in force at the time at: now, for an
+// escalation.  kept are the bans that wait for the end of a hold.
+func (mr *mirror) clientsOn(key string, now, at int64, kept []mirrorEntry) int {
+	seen := map[string]bool{}
+	counts := func(e *mirrorEntry, window time.Duration) bool {
+		return e.automatic() && e.bannedAt >= now-int64(window/time.Second) && e.live(at)
+	}
+	if p, ok := parsePrefixKey(key); ok {
+		take := func(list []mirrorEntry) {
+			for i := range list {
+				if e := &list[i]; counts(e, prefix64EscalateWindow) {
+					if q, ok := slash64(e.ip); ok && q == p {
+						seen[e.ip] = true
+					}
+				}
+			}
+		}
+		for addr := range mr.by64[p] {
+			take(mr.byIP[addr])
+		}
+		take(kept)
+		return len(seen)
+	}
+	alt := altSpelling(key)
+	take := func(list []mirrorEntry) {
+		for i := range list {
+			if e := &list[i]; e.scope == ScopeIPJA4 && (e.ip == key || e.ip == alt) && counts(e, ipEscalateWindow) {
+				seen[e.ja4] = true
+			}
+		}
+	}
+	take(mr.byIP[key])
+	take(mr.byIP[alt])
+	take(kept)
+	return len(seen)
+}
+
+// enough reports whether the clients whose bans outlast the ban row, on the
+// address ip or on the /64 it is in, are as many as an escalation wants: of that
+// address, or of the /64 where row is on it.  One whose own ban ends with row's,
+// as those of the rule that placed row do, is not among them.
+func (mr *mirror) enough(ip string, row *mirrorEntry, now int64, kept []mirrorEntry) bool {
+	if mr.clientsOn(ip, now, row.expiresAt, kept) >= ipEscalateMinJA4 {
+		return true
+	}
+	_, prefix := parsePrefixKey(row.ip)
+	return prefix && mr.clientsOn(row.ip, now, row.expiresAt, kept) >= prefix64EscalateMin
+}
 
 // skip64Log says once a minute that a /64 was not banned for overlapping
 // the allowlist.
@@ -832,39 +884,14 @@ func (m *Manager) skip64Log(key string) {
 	}
 }
 
-func (m *Manager) escalate64(ctx context.Context, ip, source, action string, now, expires int64) {
-	a, err := netip.ParseAddr(ip)
-	if err != nil || !a.Is6() || a.Is4In6() || a.Zone() != "" {
+func (m *Manager) escalate64(ctx context.Context, asked autoBan) {
+	key, now := Net64(asked.ip), asked.bannedAt
+	if key == "" {
 		return
 	}
-	p := netip.PrefixFrom(a, 64).Masked()
-	key := p.String()
-	since := now - int64(prefix64EscalateWindow/time.Second)
-	m.mirrorMu.RLock()
-	mr := m.mirror
-	have := false
-	addrs := map[string]bool{}
-	if mr != nil {
-		for i := range mr.prefix {
-			if e := &mr.prefix[i].e; mr.prefix[i].prefix == p && e.live(now) && !e.shorter(expires, now) {
-				have = true
-				break
-			}
-		}
-		if !have {
-			for addr := range mr.by64[p] {
-				list := mr.byIP[addr]
-				for i := range list {
-					if e := &list[i]; e.automatic() && e.bannedAt >= since && e.live(now) {
-						addrs[addr] = true
-						break
-					}
-				}
-			}
-		}
-	}
-	m.mirrorMu.RUnlock()
-	if have || len(addrs) < prefix64EscalateMin {
+	b := autoBan{ip: key, scope: ScopeIPOnly, source: asked.source, action: asked.action, bannedAt: now, expiresAt: asked.expiresAt}
+	n := m.clientsOn(key, now)
+	if n < prefix64EscalateMin || m.stays(&b, now) {
 		return
 	}
 	// The module reads the ban list before the bypass: a /64 that shares
@@ -878,8 +905,7 @@ func (m *Manager) escalate64(ctx context.Context, ip, source, action string, now
 		m.refuseProxySide(key, "the /64-wide ban")
 		return
 	}
-	reason := fmt.Sprintf("escalated: %d addresses in the same /64 were banned within a day", len(addrs))
-	b := autoBan{ip: key, scope: ScopeIPOnly, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
+	b.reason = fmt.Sprintf("escalated: %d addresses in the same /64 were banned within a day", n)
 	if !m.settleAuto(&b, now) {
 		return
 	}
