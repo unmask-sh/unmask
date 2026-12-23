@@ -749,6 +749,10 @@ location @unmask_daemon_down {
     # does not recurse, so that second 502 would surface raw.  Both cases
     # take the 503 + Retry-After below instead.
     if ($unmask_orig_path ~ "^/(?!unmask(/|$))") {
+        # For the access log (http.inc, $unmask_gated): let through.  A gate in
+        # a location runs again on the replay and says so itself; one at server
+        # level does not, and its line went on counting as a challenge given.
+        set $unmask_gated "1:1";
         set $args $unmask_orig_args;
         rewrite ^ $unmask_orig_path last;
     }
