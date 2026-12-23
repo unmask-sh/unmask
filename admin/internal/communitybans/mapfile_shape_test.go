@@ -66,8 +66,9 @@ func TestWriteMapFilesDropsEntriesThatAreNotKeys(t *testing.T) {
 			}
 		}
 	}
-	// Each file has exactly its one kept entry plus the header line.
-	for name, n := range map[string]int{MapFileIPJA4: 1, MapFileJA4: 1, MapFileIP: 2} {
+	// Each file has exactly its kept entries plus the header line: one line
+	// each, two for an IPv4 address (v4Mapped).
+	for name, n := range map[string]int{MapFileIPJA4: 2, MapFileJA4: 1, MapFileIP: 3} {
 		b, _ := os.ReadFile(filepath.Join(dir, name))
 		if got := strings.Count(string(b), " 1;"); got != n {
 			t.Errorf("%s: %d entries, want %d:\n%s", name, got, n, b)

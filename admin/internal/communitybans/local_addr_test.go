@@ -92,8 +92,8 @@ func TestGuardNeverAppliesAnAddressNoVisitorComesFrom(t *testing.T) {
 			keys++
 		}
 	}
-	if keys != 2 || !strings.Contains(string(ipMap), `"203.0.113.9" 1;`) || !strings.Contains(string(ipja4Map), `"2001:db8::42:`+botJA4+`" 1;`) {
-		t.Errorf("the map files hold %d keys, want the two public entries:\n%s%s", keys, ipMap, ipja4Map)
+	if keys != 3 || !strings.Contains(string(ipMap), `"203.0.113.9" 1;`) || !strings.Contains(string(ipMap), `"::ffff:203.0.113.9" 1;`) || !strings.Contains(string(ipja4Map), `"2001:db8::42:`+botJA4+`" 1;`) {
+		t.Errorf("the map files hold %d keys, want the two public entries, the IPv4 one in both spellings:\n%s%s", keys, ipMap, ipja4Map)
 	}
 }
 

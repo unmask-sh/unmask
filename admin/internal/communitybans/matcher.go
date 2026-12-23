@@ -75,19 +75,32 @@ func LoadMatcher(dir string) (*Matcher, error) {
 	return m, nil
 }
 
-// loadMapKeys parses `"<key>" 1;` lines into set.  Anything else on the line
-// (blank, comment, malformed) is skipped: the file is machine-written, and a
-// partial read must never be louder than the enforcement it describes.
+// loadMapKeys reads the entries of a map file into set: its keys, without the
+// second line an IPv4 address has there (mappedKey).
 func loadMapKeys(path string, set map[string]struct{}) error {
+	keys, err := readMapKeys(path)
+	for _, k := range keys {
+		if !strings.HasPrefix(k, v4Mapped) {
+			set[k] = struct{}{}
+		}
+	}
+	return err
+}
+
+// readMapKeys parses `"<key>" 1;` lines.  Anything else on the line (blank,
+// comment, malformed) is skipped: the file is machine-written, and a partial
+// read must never be louder than the enforcement it describes.
+func readMapKeys(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	defer f.Close()
 
+	var keys []string
 	sc := bufio.NewScanner(f)
 	// Feed keys are short (an ipja4 key tops out near 80 bytes), but a
 	// corrupted file must not blow the default 64KiB token limit into a
@@ -111,9 +124,9 @@ func loadMapKeys(path string, set map[string]struct{}) error {
 		if err != nil || key == "" {
 			continue
 		}
-		set[key] = struct{}{}
+		keys = append(keys, key)
 	}
-	return sc.Err()
+	return keys, sc.Err()
 }
 
 // Hit reports whether the client is on the feed, and under which match kind.
@@ -123,8 +136,8 @@ func (m *Matcher) Hit(ip, ja4 string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	// As the conf asks its maps ($unmask_cb_addr): an IPv4 visitor on a
-	// socket of both families comes as ::ffff:198.51.100.7.
+	// An IPv4 visitor on a socket of both families comes as
+	// ::ffff:198.51.100.7, which the conf's maps have a line for (mappedKey).
 	if a, err := netip.ParseAddr(ip); err == nil && a.Is4In6() {
 		ip = a.Unmap().String()
 	}

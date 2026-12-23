@@ -43,7 +43,7 @@ func mapKeyIP(v string) string {
 	if err != nil || a.Zone() != "" || !publicAddr(a.String()) {
 		return ""
 	}
-	return a.String()
+	return a.Unmap().String()
 }
 
 // mapKeyJA4 returns the JA4 when it has the shape the map may carry, else "".
@@ -82,6 +82,9 @@ func ensureMapPlaceholders(dir string) {
 //	community-bans-ipja4.map  ← match=ip_ja4  : `"<ip>:<ja4>" 1;`
 //	community-bans-ja4.map    ← match=ja4_only: `"<ja4>"      1;`
 //	community-bans-ip.map     ← match=ip_only : `"<ip>"       1;`
+//
+// An IPv4 address gets a second line, as a socket of both families has it
+// (mappedKey).
 //
 // nginx includes them via map ${key} ${var} { default 0; include ...; } to
 // drive the hit check, and the daemon's Matcher loads the same files.
@@ -138,13 +141,19 @@ func WriteMapFilesLimited(doc FeedDocument, dir string, keyMax int) error {
 		if k == "" || !fits(k) {
 			continue
 		}
-		switch file {
-		case MapFileIPJA4:
-			ipja4 = append(ipja4, fmt.Sprintf("%q 1;", k))
-		case MapFileJA4:
-			ja4 = append(ja4, fmt.Sprintf("%q 1;", k))
-		case MapFileIP:
-			ip = append(ip, fmt.Sprintf("%q 1;", k))
+		keys := []string{k}
+		if m := mappedKey(file, k); m != "" && (keyMax <= 0 || len(m) <= keyMax) {
+			keys = append(keys, m)
+		}
+		for _, k := range keys {
+			switch line := fmt.Sprintf("%q 1;", k); file {
+			case MapFileIPJA4:
+				ipja4 = append(ipja4, line)
+			case MapFileJA4:
+				ja4 = append(ja4, line)
+			case MapFileIP:
+				ip = append(ip, line)
+			}
 		}
 	}
 	if dropped > 0 {
@@ -169,6 +178,21 @@ func WriteMapFilesLimited(doc FeedDocument, dir string, keyMax int) error {
 	return nil
 }
 
+// v4Mapped starts an IPv4 address on a socket that takes both families
+// ("listen [::]:443 ipv6only=off").
+const v4Mapped = "::ffff:"
+
+// mappedKey is the key a map file has beside k for the same visitors on such a
+// socket; "" for a key without an IPv4 address.  Written out rather than taken
+// off in nginx: that needs a pattern, and one that matches takes $1 from the
+// site.
+func mappedKey(file, k string) string {
+	if addr, _, _ := strings.Cut(k, ":"); file == MapFileJA4 || !strings.Contains(addr, ".") {
+		return ""
+	}
+	return v4Mapped + k
+}
+
 // mapFileKey: the map file an entry of this match kind belongs in and its
 // key there -- "<ip>:<ja4>", "<ja4>" or "<ip>", each part in the shape the
 // file may carry (mapKeyIP, mapKeyJA4).  file is "" for a match kind there
@@ -191,27 +215,26 @@ func mapFileKey(e FeedEntry) (file, key string) {
 	return "", ""
 }
 
-// removeMapKeys rewrites the map file at path without the keys in drop, and
-// reports how many of them it held.  A file that holds none is left as it
-// is, and so is one that is not there.
+// removeMapKeys rewrites the map file at path without the entries whose keys
+// are in drop, both lines of each, and reports how many of them it held.  A
+// file that holds none is left as it is, and so is one that is not there.
 func removeMapKeys(path string, drop map[string]bool) (int, error) {
-	keys := map[string]struct{}{}
-	if err := loadMapKeys(path, keys); err != nil {
+	keys, err := readMapKeys(path)
+	if err != nil {
 		return 0, err
 	}
 	removed := 0
-	for k := range drop {
-		if _, ok := keys[k]; ok {
-			delete(keys, k)
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		entry := strings.TrimPrefix(k, v4Mapped)
+		if !drop[entry] {
+			lines = append(lines, fmt.Sprintf("%q 1;", k))
+		} else if entry == k {
 			removed++
 		}
 	}
 	if removed == 0 {
 		return 0, nil
-	}
-	lines := make([]string, 0, len(keys))
-	for k := range keys {
-		lines = append(lines, fmt.Sprintf("%q 1;", k))
 	}
 	sort.Strings(lines)
 	return removed, atomicWriteLines(path, lines)

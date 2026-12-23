@@ -119,6 +119,10 @@ func TestSharedBansExpireWhileTheHubIsDown(t *testing.T) {
 	if got := keys(MapFileIPJA4); got != "203.0.113.10:"+botJA4b {
 		t.Errorf("two hours without the hub: the (address, fingerprint) map holds %q", got)
 	}
+	// Both lines of the one, and neither of the other (v4Mapped).
+	if b, err := os.ReadFile(filepath.Join(dir, MapFileIP)); err != nil || !strings.HasSuffix(string(b), "EDIT.\n\"203.0.113.11\" 1;\n\"::ffff:203.0.113.11\" 1;\n") {
+		t.Errorf("two hours without the hub: the address map (%v):\n%s", err, b)
+	}
 	if hit(c, "203.0.113.9", "") || !hit(c, "203.0.113.11", "") || !hit(c, "203.0.113.10", botJA4b) {
 		t.Error("two hours without the hub: the daemon's own matcher does not follow the files")
 	}

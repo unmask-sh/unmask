@@ -3,6 +3,7 @@ package communitybans
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +58,21 @@ func TestMatcherMirrorsTheMapFiles(t *testing.T) {
 				t.Errorf("Hit(%q,%q) = (%q,%v), want (%q,%v)", c.ip, c.ja4, kind, ok, c.wantKind, c.wantHit)
 			}
 		})
+	}
+
+	// An IPv4 entry is a second line in the file, as nginx has the address on
+	// a socket of both families, and one entry here.
+	if m.Len() != 4 {
+		t.Errorf("%d entries, want the 4 that are enforced", m.Len())
+	}
+	for file, want := range map[string]string{
+		MapFileIPJA4: "\"203.0.113.9:t13d1516h2_8daaf6152771_b0da82dd1658\" 1;\n\"::ffff:203.0.113.9:t13d1516h2_8daaf6152771_b0da82dd1658\" 1;\n",
+		MapFileJA4:   "\"t13d0000h1_aaaaaaaaaaaa_bbbbbbbbbbbb\" 1;\n",
+		MapFileIP:    "\"198.51.100.7\" 1;\n\"2001:db8::42\" 1;\n\"::ffff:198.51.100.7\" 1;\n",
+	} {
+		if b, err := os.ReadFile(filepath.Join(dir, file)); err != nil || !strings.HasSuffix(string(b), want) {
+			t.Errorf("%s (%v):\n%s\nwant it to end in\n%s", file, err, b, want)
+		}
 	}
 
 	// Most specific wins: a client covered by both an ip_ja4 pair and a bare
