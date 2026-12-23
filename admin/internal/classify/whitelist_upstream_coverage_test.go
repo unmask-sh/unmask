@@ -48,3 +48,14 @@ func TestWhitelistPresetUpstreamCoverage(t *testing.T) {
 		}
 	}
 }
+
+// Every challenge page looks its visitor's User-Agent up in the crawler list;
+// the list is decoded for the first and handed to the rest.
+func TestUpstreamRescueListIsDecodedOnce(t *testing.T) {
+	if len(UpstreamRescueList()) == 0 {
+		t.Fatal("the crawler list is empty")
+	}
+	if n := testing.AllocsPerRun(10, func() { UpstreamRescueList() }); n > 0 {
+		t.Errorf("handing the list out makes %.0f allocations, want none", n)
+	}
+}

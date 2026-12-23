@@ -679,9 +679,22 @@ type UpstreamRescueEntry struct {
 // crawler-user-agents.json.  Grouped by primary rescue category for UI display.
 // Loads the same data source as classify (= embedded JSON, or the file pointed
 // to by UNMASK_CRAWLER_UA_JSON if set).
+//
+// Decoded once, as the list it is made from is read once: every challenge page
+// looks its visitor's User-Agent up in it, and decoding the quarter of a
+// megabyte again for each took longer than the rest of the page.  All callers
+// share the one map, so it is for reading only.
 func UpstreamRescueList() map[string][]UpstreamRescueEntry {
-	return parseUpstreamRescue(crawlerListJSON())
+	upstreamRescueOnce.Do(func() {
+		upstreamRescue = parseUpstreamRescue(crawlerListJSON())
+	})
+	return upstreamRescue
 }
+
+var (
+	upstreamRescueOnce sync.Once
+	upstreamRescue     map[string][]UpstreamRescueEntry
+)
 
 func parseUpstreamRescue(jsonRaw []byte) map[string][]UpstreamRescueEntry {
 	out := map[string][]UpstreamRescueEntry{}
