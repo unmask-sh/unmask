@@ -44,6 +44,8 @@ func TestMatcherMirrorsTheMapFiles(t *testing.T) {
 		{"ja4 alone, any ip", "192.0.2.250", "t13d0000h1_aaaaaaaaaaaa_bbbbbbbbbbbb", HitKindJA4, true},
 		{"ip alone, no ja4", "198.51.100.7", "", HitKindIP, true},
 		{"ipv6 ip alone", "2001:db8::42", "", HitKindIP, true},
+		{"ipv4 on a socket of both families", "::ffff:198.51.100.7", "", HitKindIP, true},
+		{"the pair there", "::ffff:203.0.113.9", "t13d1516h2_8daaf6152771_b0da82dd1658", HitKindIPJA4, true},
 		{"clean client", "192.0.2.99", "t13d0000h1_cccccccccccc_dddddddddddd", "", false},
 		{"non-promoted entry never enforces", "192.0.2.1", "", "", false},
 		{"expired entry never enforces", "192.0.2.2", "", "", false},

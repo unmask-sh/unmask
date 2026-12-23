@@ -2,6 +2,7 @@ package communitybans
 
 import (
 	"bufio"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -121,6 +122,11 @@ func loadMapKeys(path string, set map[string]struct{}) error {
 func (m *Matcher) Hit(ip, ja4 string) (string, bool) {
 	if m == nil {
 		return "", false
+	}
+	// As the conf asks its maps ($unmask_cb_addr): an IPv4 visitor on a
+	// socket of both families comes as ::ffff:198.51.100.7.
+	if a, err := netip.ParseAddr(ip); err == nil && a.Is4In6() {
+		ip = a.Unmap().String()
 	}
 	if ip != "" && ja4 != "" {
 		if _, ok := m.ipja4[ip+":"+ja4]; ok {

@@ -1398,7 +1398,14 @@ map $uri $unmask_deny_now {
 #   ip_only: matches "all traffic from the specific IP" (all JA4 from a bad host)
 # Each map is generated empty by unmask when missing, so include always succeeds.
 
-map "$remote_addr:$effective_ja4" $community_bans_hit_ipja4 {
+# On a socket that takes both families ("listen [::]:443 ipv6only=off"), an
+# IPv4 visitor is ::ffff:198.51.100.7 in $remote_addr.  The feed has the
+# address, and these maps compare text.
+map $remote_addr $unmask_cb_addr {
+    default $remote_addr;
+    "~*^::ffff:(?<cb_v4_v>[0-9.]+)$" $cb_v4_v;
+}
+map "$unmask_cb_addr:$effective_ja4" $community_bans_hit_ipja4 {
     default 0;
     include {{ .CommunityBansMapDir }}/community-bans-ipja4.map;
 }
@@ -1406,7 +1413,7 @@ map $effective_ja4 $community_bans_hit_ja4 {
     default 0;
     include {{ .CommunityBansMapDir }}/community-bans-ja4.map;
 }
-map $remote_addr $community_bans_hit_ip {
+map $unmask_cb_addr $community_bans_hit_ip {
     default 0;
     include {{ .CommunityBansMapDir }}/community-bans-ip.map;
 }

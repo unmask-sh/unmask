@@ -35,7 +35,10 @@ func startSite(t *testing.T, yaml, httpLines, serverLines string) func(from, tar
 		_, _ = io.WriteString(w, "DAEMON")
 	}))
 	t.Cleanup(daemon.Close)
-	s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"" + siteSecret + "\"\nnginx_log:\n  enabled: false\ncommunity_bans:\n  subscribe_mode: \"off\"\n" + strings.ReplaceAll(yaml, "DIR", dir))
+	if !strings.Contains(yaml, "community_bans:") {
+		yaml = "community_bans:\n  subscribe_mode: \"off\"\n" + yaml
+	}
+	s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"" + siteSecret + "\"\nnginx_log:\n  enabled: false\n" + strings.ReplaceAll(yaml, "DIR", dir))
 	if err != nil {
 		t.Fatalf("config.yml: %v", err)
 	}
