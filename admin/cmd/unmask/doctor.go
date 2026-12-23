@@ -1475,6 +1475,8 @@ func checkNginxProtectScope(conf nginxConfig, s settings.Settings, addOK, addWar
 	warnLinesAhead(conf.text, addWarn)
 	// And the regex locations whose $1..$9 unmask's maps reset.
 	warnNumberedCaptures(conf.text, addWarn)
+	// And servers whose sign-on is one of two ways in.
+	warnSignOnOrAddress(conf.text, addWarn)
 }
 
 // nginxErrLine returns the first emerg/error line of `nginx -t` output, falling

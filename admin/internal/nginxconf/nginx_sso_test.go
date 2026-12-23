@@ -24,9 +24,15 @@ func TestNginxServesTheChallengeOnASiteWithSingleSignOn(t *testing.T) {
 	withAuthRequest = func() bool { return true }
 	t.Cleanup(func() { withAuthRequest = was })
 	const sso = "        auth_request /sso;\n        location = /sso { internal; return 204; }\n"
+	// The sign-on, or an address the visitor does not have: written at server
+	// level, the address list is all that is left in unmask's own locations
+	// (below); doctor has the operator write it in the site's.
+	const either = " satisfy any; allow 192.0.2.0/24; deny all; auth_request /sso;"
 	for name, lines := range map[string]string{
 		"protect.inc at server level": sso + "        include DIR/protect.inc;\n        location / { try_files /none @site; }\n",
 		"protect.inc in the location": sso + "        location / { include DIR/protect.inc; try_files /none @site; }\n",
+		"the sign-on or an address, in the location": "        location = /sso { internal; return 204; }\n        include DIR/protect.inc;\n" +
+			"        location / {" + either + " try_files /none @site; }\n",
 	} {
 		ask := startSite(t, "", "", lines+"        location @site { return 200 SITE; }\n")
 		if status, body := ask(siteVisitor, "/page"); status != "403" || body != "DAEMON" {
@@ -35,6 +41,10 @@ func TestNginxServesTheChallengeOnASiteWithSingleSignOn(t *testing.T) {
 		if status, body := ask(siteVisitor, "/page", sitePass(t)); status != "200" || body != "SITE" {
 			t.Errorf("%s, with a pass: %s %.80q, want the site", name, status, body)
 		}
+	}
+	ask := startSite(t, "", "", "       "+either+"\n        location = /sso { internal; return 204; }\n        include DIR/protect.inc;\n        location / { try_files /none @site; }\n        location @site { return 200 SITE; }\n")
+	if status, body := ask(siteVisitor, "/page"); status != "403" || strings.Contains(body, "DAEMON") {
+		t.Errorf("the sign-on or an address, at server level: %s %.80q; the challenge is served, and doctor (warnSignOnOrAddress) says it is not", status, body)
 	}
 }
 
