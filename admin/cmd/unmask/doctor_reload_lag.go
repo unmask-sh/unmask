@@ -12,8 +12,9 @@ package main
 //
 // The reload moment is recoverable from /proc: a reload re-forks every worker
 // (the master survives, so the master's start time says nothing), which makes
-// the newest worker's start time the last time nginx actually read its
-// config.  A config change after that means the running nginx predates it.
+// the start of the oldest worker that takes requests the last time nginx
+// actually read its config.  A config change after that means the running
+// nginx predates it.
 // Same trap family as the stale-libs check, opposite direction: that one
 // catches files replaced UNDER a running nginx, this one catches nginx never
 // picking the new files up.
@@ -67,31 +68,32 @@ func procBootTime() int64 {
 	return 0
 }
 
-// procStartTime: when pid started, as epoch seconds.  Field 22 of
+// procStart: when pid started, as epoch seconds, and its parent.  Field 22 of
 // /proc/<pid>/stat counts clock ticks since boot; USER_HZ is 100 on every
 // Linux ABI (the constant the proc(5) fields are defined against, independent
 // of the kernel's actual HZ).
-func procStartTime(pid int, btime int64) time.Time {
+func procStart(pid int, btime int64) (time.Time, int) {
 	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
 	if err != nil {
-		return time.Time{}
+		return time.Time{}, 0
 	}
 	// comm (field 2) may contain spaces; fields count from after its ')'.
 	s := string(b)
 	i := strings.LastIndexByte(s, ')')
 	if i < 0 {
-		return time.Time{}
+		return time.Time{}, 0
 	}
 	f := strings.Fields(s[i+1:])
-	// f[0] is field 3 (state); starttime is field 22 -> f[19].
+	// f[0] is field 3 (state), f[1] the parent; starttime is field 22 -> f[19].
 	if len(f) < 20 {
-		return time.Time{}
+		return time.Time{}, 0
 	}
+	parent, _ := strconv.Atoi(f[1])
 	ticks, err := strconv.ParseInt(f[19], 10, 64)
 	if err != nil || btime == 0 {
-		return time.Time{}
+		return time.Time{}, parent
 	}
-	return time.Unix(btime+ticks/100, 0)
+	return time.Unix(btime+ticks/100, 0), parent
 }
 
 // procInChildPIDNS: pid runs in a PID namespace below this process's own --
@@ -113,11 +115,23 @@ func procInChildPIDNS(pid int) bool {
 	return false
 }
 
-// nginxLastReload: when the running nginx last read its config = the newest
-// worker's start.  ok=false when no worker can be inspected -- not running,
-// or /proc unreadable -- and callers must stay silent then, not report fresh.
+// drainingWorker is what nginx adds to the title of a worker that a reload has
+// replaced and that finishes the requests it has.
+const drainingWorker = "nginx: worker process is shutting down"
+
+// nginxLastReload: when the running nginx last read its config = the start of
+// the oldest worker its master started for it.  ok=false when no worker can be
+// inspected -- not running, or /proc unreadable -- and callers must stay
+// silent then, not report fresh.
 //
-// Which processes are this nginx's workers took two corrections: either kind
+// The oldest and not the newest: a worker that died (a signal, the kernel's
+// OOM killer) is started again by the master from the configuration in the
+// master's memory.  That is no reload, and its start came after a render that
+// still waited.  The one started again loses to its siblings.  With one
+// worker, or with every worker started again, the log has to tell
+// (checkNginxReloadLag).
+//
+// Which processes are this nginx's workers took three corrections: either kind
 // of process, started after a render, read as the reload, and the check
 // called an nginx current that still ran the configuration from before.
 //
@@ -131,41 +145,61 @@ func procInChildPIDNS(pid int) bool {
 //     below -- nginx in a container and unmask beside it on the host, or a
 //     unit that gives nginx its own -- they are all there is to go by, and
 //     count as they did.
+//   - Of two masters side by side each has workers of its own, and which of
+//     the two reads this configuration is not known: the one that read its
+//     configuration last counts, as it did.
 func nginxLastReload() (time.Time, bool) {
 	ents, err := os.ReadDir(procRoot)
 	if err != nil {
 		return time.Time{}, false
 	}
 	btime := procBootTime()
-	var newest, newestOwn time.Time
-	found, foundOwn := false, false
+	type nginx struct {
+		loaded   time.Time // the oldest worker that takes requests
+		draining time.Time // the newest that does not, where none does
+		own      bool
+	}
+	masters := map[int]*nginx{}
+	foundOwn := false
 	for _, e := range ents {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil {
 			continue
 		}
-		if !strings.HasPrefix(procCmdline(pid), "nginx: worker process") {
+		title := procCmdline(pid)
+		if !strings.HasPrefix(title, "nginx: worker process") {
 			continue
 		}
-		st := procStartTime(pid, btime)
+		st, parent := procStart(pid, btime)
 		if st.IsZero() {
 			continue
 		}
-		found = true
-		if st.After(newest) {
-			newest = st
+		m := masters[parent]
+		if m == nil {
+			m = &nginx{own: !procInChildPIDNS(pid)}
+			masters[parent] = m
+			foundOwn = foundOwn || m.own
 		}
-		if !procInChildPIDNS(pid) {
-			foundOwn = true
-			if st.After(newestOwn) {
-				newestOwn = st
+		switch {
+		case strings.HasPrefix(title, drainingWorker):
+			if st.After(m.draining) {
+				m.draining = st
 			}
+		case m.loaded.IsZero() || st.Before(m.loaded):
+			m.loaded = st
 		}
 	}
-	if foundOwn {
-		return newestOwn, true
+	var newest time.Time
+	for _, m := range masters {
+		at := m.loaded
+		if at.IsZero() {
+			at = m.draining
+		}
+		if m.own == foundOwn && at.After(newest) {
+			newest = at
+		}
 	}
-	return newest, found
+	return newest, !newest.IsZero()
 }
 
 // reloadLagStaleTitle is the title of checkNginxReloadLag's verdict that nginx
@@ -278,6 +312,14 @@ func checkNginxReloadLag(s settings.Settings, addOK, addSkip, addWarn func(t, m 
 				"(saving in the admin UI renders and deliberately does not reload). "+
 				"Apply with: `sudo nginx -t && sudo nginx -s reload`.",
 			rendered.Format("2006-01-02 15:04:05"), loaded.Format("2006-01-02 15:04:05")))
+		return
+	}
+	// A worker that died is started again on the configuration the master has
+	// in memory, and one that has no sibling is all nginxLastReload can go by.
+	// A request nginx took since, and still under another configuration, says
+	// that its start was no reload.
+	if st, ok := renderStateFromLog(dir); ok && st.Pending && st.LastStale.After(loaded.Add(renderwatch.Grace)) {
+		reloadLagFromLog(dir, addOK, addWarn)
 		return
 	}
 	addOK("nginx reload freshness", "running config is newer than the last render"+sharedBansWaitNote(s))

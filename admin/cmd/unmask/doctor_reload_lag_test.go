@@ -44,6 +44,29 @@ func fakeProcWorkers(t *testing.T, btime int64, workerStarts []time.Time) {
 	t.Cleanup(func() { procRoot = old })
 }
 
+// workerTitle gives the fake worker at index i another title; workerParent
+// gives it another master (fakeProcWorkers makes them all children of pid 1).
+func workerTitle(t *testing.T, i int, title string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(procRoot, fmt.Sprint(1000+i), "cmdline"), []byte(title+"\x00\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func workerParent(t *testing.T, i, ppid int) {
+	t.Helper()
+	p := filepath.Join(procRoot, fmt.Sprint(1000+i), "stat")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), ") S 1 ", fmt.Sprintf(") S %d ", ppid), 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const draining = "nginx: worker process is shutting down"
+
 // The field report that motivated this check: http.inc rendered at 12:24:56,
 // workers started 11:17:21, and every doctor line was green for the twelve
 // minutes the saved settings were not live.
@@ -99,8 +122,9 @@ func TestCheckNginxReloadLag(t *testing.T) {
 
 	t.Run("draining old worker beside fresh ones stays OK", func(t *testing.T) {
 		// Mid-reload nginx runs old (draining) and new workers side by side;
-		// the NEWEST worker is the one that read the current config.
+		// the new ones are what read the current config.
 		fakeProcWorkers(t, btime, []time.Time{loaded.Add(-2 * time.Hour), loaded})
+		workerTitle(t, 0, draining)
 		_, warn := run(renderDir(loaded.Add(-10 * time.Minute)))
 		if len(warn) != 0 {
 			t.Fatalf("old draining worker must not trigger the warning: %v", warn)
@@ -439,8 +463,9 @@ func TestNginxLastReloadCountsThisNginxOnly(t *testing.T) {
 			t.Fatal("the reload is still to be named")
 		}
 	})
-	t.Run("several of the host's own: the newest of them", func(t *testing.T) {
+	t.Run("several of the host's own: the ones that take requests", func(t *testing.T) {
 		fakeProcWorkers(t, btime, []time.Time{own.Add(-time.Hour), own, other})
+		workerTitle(t, 0, draining)
 		workerNSpid(t, 0, "1000")
 		workerNSpid(t, 1, "1001")
 		workerNSpid(t, 2, "1002\t31\t4")
@@ -450,6 +475,8 @@ func TestNginxLastReloadCountsThisNginxOnly(t *testing.T) {
 	})
 	t.Run("every worker in a namespace below: they are all there is", func(t *testing.T) {
 		fakeProcWorkers(t, btime, []time.Time{own, other})
+		workerParent(t, 0, 900)
+		workerParent(t, 1, 901)
 		workerNSpid(t, 0, "1000\t5")
 		workerNSpid(t, 1, "1001\t7")
 		if got, ok := nginxLastReload(); !ok || !got.Equal(other) {
@@ -479,20 +506,80 @@ func TestNginxLastReloadCountsThisNginxOnly(t *testing.T) {
 	})
 	t.Run("a worker that is shutting down is a worker", func(t *testing.T) {
 		fakeProcWorkers(t, btime, []time.Time{own})
-		p := filepath.Join(procRoot, "1000", "cmdline")
-		if err := os.WriteFile(p, []byte("nginx: worker process is shutting down\x00\x00\x00"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		workerTitle(t, 0, draining)
 		if got, ok := nginxLastReload(); !ok || !got.Equal(own) {
 			t.Fatalf("nginxLastReload = %v, %v; want %v", got, ok, own)
 		}
 	})
 	t.Run("a kernel that does not say: every worker counts, as before", func(t *testing.T) {
 		fakeProcWorkers(t, btime, []time.Time{own, other})
+		workerParent(t, 1, 901)
 		workerNSpid(t, 0, "")
 		// the second has no status file at all
 		if got, ok := nginxLastReload(); !ok || !got.Equal(other) {
 			t.Fatalf("nginxLastReload = %v, %v; want the newest of all (%v)", got, ok, other)
 		}
 	})
+}
+
+// A worker that died is started again by the master from the configuration in
+// its memory.  Its start came after a render that still waited, and doctor
+// called the running configuration current.
+func TestAWorkerStartedAgainIsNoReload(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(conf, []byte("http {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := settings.Settings{}
+	s.Nginx.OutputDir, s.Nginx.ConfPath = dir, conf
+	if err := nginxconf.Render(s, dir, "test"); err != nil {
+		t.Fatal(err)
+	}
+	_, written := nginxconf.RenderIDOnDisk(dir)
+	written = written.Truncate(time.Second)
+	before, after := written.Add(-2*time.Hour), written.Add(30*time.Minute)
+	btime := before.Add(-time.Hour).Unix()
+	verdict := func() (ok, warn int) {
+		checkNginxReloadLag(s, func(_, _ string) { ok++ }, func(_, m string) { t.Errorf("skipped: %s", m) }, func(_, _ string) { warn++ })
+		return
+	}
+
+	fakeProcWorkers(t, btime, []time.Time{before, after, before})
+	if ok, warn := verdict(); ok != 0 || warn != 1 {
+		t.Errorf("one of three workers started again since the render: %d ok, %d warnings, want the warning", ok, warn)
+	}
+	if waiting, known := renderWaitsForReload(s); !waiting || !known {
+		t.Errorf("renderWaitsForReload = waiting %v, known %v; want waiting", waiting, known)
+	}
+
+	// A second nginx on the host, never reloaded, says nothing of this one.
+	fakeProcWorkers(t, btime, []time.Time{before, after, after})
+	workerParent(t, 0, 900)
+	if ok, warn := verdict(); ok != 1 || warn != 0 {
+		t.Errorf("another master's old workers beside a reload: %d ok, %d warnings, want ok", ok, warn)
+	}
+
+	// The only worker, started again: its start is all /proc has, and the
+	// lines nginx logs since tell.
+	fakeProcWorkers(t, btime, []time.Time{after})
+	if ok, warn := verdict(); ok != 1 || warn != 0 {
+		t.Errorf("no line to go by: %d ok, %d warnings, want ok", ok, warn)
+	}
+	w := renderwatch.New(func() string { return dir })
+	for _, c := range []struct {
+		at       time.Time
+		ok, warn int
+	}{
+		{after.Add(-10 * time.Minute), 1, 0}, // a worker of before the reload took it
+		{after.Add(10 * time.Minute), 0, 1},
+	} {
+		w.Saw("000000000000", c.at)
+		if err := w.Save(); err != nil {
+			t.Fatal(err)
+		}
+		if ok, warn := verdict(); ok != c.ok || warn != c.warn {
+			t.Errorf("a request under another configuration %v after the start: %d ok, %d warnings, want %d and %d", c.at.Sub(after), ok, warn, c.ok, c.warn)
+		}
+	}
 }
