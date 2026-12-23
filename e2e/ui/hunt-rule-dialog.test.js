@@ -2,9 +2,9 @@
 //
 //  - A UA rule: the field, the choice under it and the reading say the same as
 //    the dialog opens; "matches in this ranking" counts what the rule will
-//    match (a browser's UA, full of parentheses, counted none); a reading the
-//    UA does not match is said and holds the button; and Enter in a field adds
-//    the rule, where it called it off.
+//    match, whatever the case (a browser's UA, full of parentheses, counted
+//    none); a reading the UA does not match is said and holds the button; and
+//    Enter in a field adds the rule, where it called it off.
 //  - A ban whose row was drawn again while its dialog was open is sent.
 //  - The session's times are in the zone of the date column beside it, and
 //    "copy URL" copies on an address without https as well.
@@ -79,6 +79,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   if (named) {
     const s = await shown();
     ok(s.pattern === named.token && s.choice === 'token' && s.mode === 'contains' && s.hit >= 1 && !s.err, 'the dialog of ' + JSON.stringify(named) + ' opens as ' + JSON.stringify(s));
+    // nginx does not mind case, and neither does the count.
+    await page.evaluate(() => {
+      const f = document.getElementById('ua-dialog-pattern');
+      f.value = f.value === f.value.toUpperCase() ? f.value.toLowerCase() : f.value.toUpperCase();
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const other = await shown();
+    ok(other.pattern !== s.pattern && other.hit === s.hit && !other.err && !other.held, 'in the other case the pattern counts ' + JSON.stringify(other) + ', not ' + JSON.stringify(s));
     await page.evaluate(() => document.getElementById('ua-dialog').close('cancel'));
   }
   const browserUA = await openUA(false);

@@ -1302,9 +1302,10 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
     if (m) { m.checked = true; }
     validate();
   }
-  // The same reading the server applies: a literal is escaped, an exact one is
-  // anchored.  Kept here so the dialog can say up front whether the rule will
-  // match, instead of the operator finding out from the traffic.
+  // The same reading nginx gets: a literal is escaped, an exact one is
+  // anchored, and case does not matter.  Kept here so the dialog can say up
+  // front whether the rule will match, instead of the operator finding out
+  // from the traffic.
   function asRegex(text, mode){
     if (mode === 'regex') return text;
     var q = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1318,7 +1319,7 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
     else if (/["\\\x00\r\n]/.test(p)) msg = {{ t .Lang "hunt.rule.err_chars" }};
     else {
       try {
-        re = new RegExp(asRegex(p, curMode()));
+        re = new RegExp(asRegex(p, curMode()), 'i');
         // The check that catches a pattern which is valid but wrong.  The
         // rules above reject what nginx would refuse to load; this one rejects
         // what nginx loads happily and then never fires.
