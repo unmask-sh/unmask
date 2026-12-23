@@ -146,14 +146,14 @@ table.audit td.detail{font-family:ui-monospace,Menlo,monospace;color:#64748b;fon
         <td class="username">{{ .Username }}{{ if and (not .UserIDValid) (not .System) }}<span class="muted"> (anon)</span>{{ end }}</td>
         <td class="audit-ip">{{ if .IP }}{{ .IP }}{{ else }}<span class="muted" title="{{ t $.Lang "audit.ip_absent" }}">-</span>{{ end }}</td>
         <td class="action"><span class="action-pill act-{{ .Action }}">{{ .Action }}</span></td>
-        <td class="target">{{ if .Target }}{{ .Target }}{{ else }}<span class="muted">-</span>{{ end }}</td>
+        <td class="target">{{ if .Target }}{{ .Target }}{{ else }}<span class="muted">-</span>{{ end }}{{ if .Node }}<div class="muted audit-node">{{ tf $.Lang "audit.node" .Node }}</div>{{ end }}</td>
         <td class="detail">
           {{ if or (eq .Action "settings_save") (eq .Action "settings_snapshot") }}
             {{ if .Diff }}
               <button type="button" class="diff-toggle" data-target="diff-{{ .ID }}">{{ t $.Lang "audit.show_diff" }}</button>
               {{ if .HasBefore }}
                 <form method="post" action="{{ $.BasePath }}/admin/audit/restore?id={{ .ID }}" class="restore-form"
-                      data-confirm="{{ t $.Lang "audit.restore_confirm" }}"
+                      data-confirm="{{ if .Node }}{{ tf $.Lang "audit.restore_confirm_node" .Node }} {{ end }}{{ t $.Lang "audit.restore_confirm" }}"
                       data-confirm-title="{{ tf $.Lang "audit.restore_confirm_title" .At }}"
                       data-confirm-ok="{{ t $.Lang "audit.restore_ok" }}">
   <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}">

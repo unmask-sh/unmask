@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -32,6 +33,7 @@ const auditPageSize = 100
 // AuditSettingsDetail is the JSON payload stored on settings_save audit rows.
 type AuditSettingsDetail struct {
 	Section string `json:"section"`
+	Host    string `json:"host,omitempty"`   // the node whose settings these are (server.host_id)
 	Before  string `json:"before,omitempty"` // full yaml snapshot pre-save, secrets redacted (auditSnapshotYAML)
 	After   string `json:"after,omitempty"`  // full yaml snapshot post-save, likewise
 	Diff    string `json:"diff,omitempty"`   // unified-diff-ish text (changed lines only)
@@ -50,6 +52,18 @@ func auditSnapshotYAML(s settings.Settings) (string, error) {
 	return settings.MarshalYAML(s.WithSecretsRedacted())
 }
 
+// otherNode names the node whose settings an audit row holds where it is not
+// this one, "" where it is.  Nodes on one MariaDB write into one log, and each
+// has a config.yml of its own.  A SQLite database is one node's, whatever that
+// was called when the row was written (a container made again); a row from
+// before the name was kept names nobody.
+func (h *Handler) otherNode(d AuditSettingsDetail) string {
+	if h.DB == nil || h.DB.Driver != db.DriverMariaDB || d.Host == h.HostID {
+		return ""
+	}
+	return d.Host
+}
+
 // auditEnriched: row + parsed detail (= the template renders Diff inline and
 // shows the Restore button only when Before is present).
 type auditEnriched struct {
@@ -65,6 +79,7 @@ type auditEnriched struct {
 	IP        string // where the action came from; empty for pre-0024 rows and CLI callers
 	At        string
 	Section   string // settings_save only
+	Node      string // settings_save only: the node it is of, unless it is this one's (otherNode)
 	Diff      string
 	HasBefore bool
 	Detail    string // every other row's (auditDetailText)
@@ -189,6 +204,7 @@ func (h *Handler) AdminAuditIndex(w http.ResponseWriter, r *http.Request) {
 			var d AuditSettingsDetail
 			if err := json.Unmarshal([]byte(e.Detail.String), &d); err == nil {
 				row.Section = d.Section
+				row.Node = h.otherNode(d)
 				row.Diff = d.Diff
 				row.HasBefore = d.Before != ""
 			}
@@ -292,6 +308,7 @@ func (h *Handler) AdminSettingsSnapshot(w http.ResponseWriter, r *http.Request) 
 	}
 	det := AuditSettingsDetail{
 		Section: "_snapshot:" + name,
+		Host:    h.HostID,
 		Before:  curYAML, // `before` is what restore will re-apply
 		After:   curYAML, // same value: no mutation occurred
 		Diff:    "(snapshot — no diff)",
@@ -412,6 +429,11 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// the snapshot is not what gets overwritten, and no secret of it is lost.
 	// A secret the live settings do not have either -- a site's CAPTCHA key,
 	// the site's record deleted since -- comes back empty, and is named.
+	//
+	// Of another node's settings, that node's own part stays there: its name,
+	// what it listens on, the way it reaches the database.  With them this
+	// node came up under the other's name, or on an address it does not have.
+	other := h.otherNode(d)
 	var curBefore, certGone string
 	var notRefilled []string
 	var needsReload, needsRestart bool
@@ -421,6 +443,9 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		was, wasErr := nginxconf.RenderSignature(*live, "", h.Version)
 		server, database, certs := live.Server, live.DB, live.Gateway.Certificates
 		*live = restored.WithSecretsFrom(*live)
+		if other != "" {
+			live.Server, live.DB = server, database
+		}
 		notRefilled = live.SecretsNotRefilled(restored)
 		// A pasted certificate lies in files of its own, which went with its
 		// row.  nginx refuses a configuration that names them, and does not
@@ -449,6 +474,7 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	curAfter, _ := auditSnapshotYAML(restored)
 	det := AuditSettingsDetail{
 		Section: "_restore",
+		Host:    h.HostID,
 		Before:  curBefore,
 		After:   curAfter,
 		Diff:    UnifiedDiff(curBefore, curAfter),
@@ -630,6 +656,7 @@ func auditWriteSettingsSave(ctx context.Context, h *Handler, userID int64,
 	}
 	det := AuditSettingsDetail{
 		Section: section,
+		Host:    h.HostID,
 		Before:  beforeYAML,
 		After:   afterYAML,
 		Diff:    UnifiedDiff(beforeYAML, afterYAML),
