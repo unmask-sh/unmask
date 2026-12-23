@@ -144,8 +144,9 @@ type Reader struct {
 	// ruleHit counts the custom rule a line names (cr=); nil until set.
 	ruleHit func(id string)
 	// renderSeen hears the render id every line carries (rv=, "" when the
-	// line has none); nil until set.  Set before Receive, read unlocked.
-	renderSeen func(id string)
+	// line has none) and when the request began; nil until set.  Set before
+	// Receive, read unlocked.
+	renderSeen func(id string, began time.Time)
 	// beforeFlush runs at the start of every flush; nil but in a test
 	// (the flush loop's recovery is tested through it).
 	beforeFlush func()
@@ -493,8 +494,10 @@ func (r *Reader) SetRuleHit(f func(id string)) {
 }
 
 // SetRenderSeen installs the render watch: f is called with every line's
-// render id (rv=; "" for a line without one).  Call before Receive.
-func (r *Reader) SetRenderSeen(f func(id string)) {
+// render id (rv=; "" for a line without one) and the time its request began,
+// which is when nginx had that configuration for new requests.  Call before
+// Receive.
+func (r *Reader) SetRenderSeen(f func(id string, began time.Time)) {
 	if r == nil {
 		return
 	}
@@ -979,7 +982,10 @@ var lineRE = regexp.MustCompile(
 		// bp and scheme are optional: the binary is deployed before the config
 		// that emits them, so both shapes have to parse for the length of that
 		// window.
-		`(?: bp=([01]))?(?: scheme=(\S*))?(?: cr=(\S*))?(?: ob=([01]))?(?: rv=([0-9a-f]{12}))?(?: pv=([01]))?(?: sb=([01]))?` +
+		`(?: bp=([01]))?(?: scheme=(\S*))?(?: cr=(\S*))?(?: ob=([01]))?(?: rv=([0-9a-f]{12}))?(?: rt=([0-9]+\.[0-9]+))?(?: pv=([01]))?(?: sb=([01]))?` +
+		// rt: how long the request took ($request_time, seconds).  Absent from
+		// configurations rendered before the field.
+		//
 		// sfs / sfd / rh: what the configuration logs of Sec-Fetch-Site,
 		// Sec-Fetch-Dest and the Referer's host, each passed through a map
 		// that admits only the known tokens (a client-written value cannot
@@ -1051,6 +1057,9 @@ type parsed struct {
 	// (renderwatch).  "" on a line from a configuration written before
 	// render ids.
 	rv string
+	// rt: how long the request took, in seconds ($request_time); 0 on a line
+	// from a configuration that predates the field.
+	rt float64
 	// sb: the configuration passed this request on a crawler's name alone
 	// (http.inc $is_search_bot: a UA on the list, no vendor range to check it
 	// against, on a GET / HEAD).  With fc=0, no cookie and no bypass it is a
@@ -1221,24 +1230,25 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		cr:       strings.TrimSuffix(m[11], "-"),
 		observe:  m[12] == "1",
 		rv:       m[13],
-		pv:       m[14] == "1",
-		sb:       m[15] == "1",
-		sfs:      m[16],
-		sfd:      m[17],
-		rh:       m[18],
-		bv:       m[19],
-		bvid:     m[20],
-		mo:       m[21],
-		mc:       m[22],
-		why:      m[23],
-		lp:       m[24],
-		st:       status3(m[25]),
-		bx:       m[26] == "1",
-		og:       m[27] == "1",
-		rq:       m[28],
-		ai:       m[29],
-		ua:       wholeOr(uaWhole, m[30]),
-		uaClass:  classUA(m[30]),
+		rt:       seconds(m[14]),
+		pv:       m[15] == "1",
+		sb:       m[16] == "1",
+		sfs:      m[17],
+		sfd:      m[18],
+		rh:       m[19],
+		bv:       m[20],
+		bvid:     m[21],
+		mo:       m[22],
+		mc:       m[23],
+		why:      m[24],
+		lp:       m[25],
+		st:       status3(m[26]),
+		bx:       m[27] == "1",
+		og:       m[28] == "1",
+		rq:       m[29],
+		ai:       m[30],
+		ua:       wholeOr(uaWhole, m[31]),
+		uaClass:  classUA(m[31]),
 	}
 	if long {
 		p.ownFields()
@@ -1281,6 +1291,18 @@ func keepOwn(old, s string) string {
 		return old
 	}
 	return strings.Clone(s)
+}
+
+// seconds reads the digits lineRE admits as a request's time; 0 for none.
+func seconds(s string) float64 {
+	v, _ := strconv.ParseFloat(s, 64)
+	return v
+}
+
+// began is when nginx took the request: a line is written when the request
+// is over.  On a line without rt= it is when the line was written.
+func (p *parsed) began() time.Time {
+	return time.UnixMilli(int64((p.msec-p.rt)*1000 + 0.5))
 }
 
 // status3 reads the three digits lineRE admits as a status; 0 for none.
@@ -1457,7 +1479,7 @@ func (r *Reader) onLine(line string) {
 	}
 	r.liveHit(p, filed)
 	if r.renderSeen != nil {
-		r.renderSeen(p.rv)
+		r.renderSeen(p.rv, p.began())
 	}
 	if r.moduleSeen != nil {
 		r.moduleSeen(p.mo, p.mc)

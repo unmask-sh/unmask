@@ -101,6 +101,9 @@ func TestNoHeaderEntersTheLogLineUnbounded(t *testing.T) {
 		}
 		format, _, _ = strings.Cut(format, "\n")
 		for _, m := range regexp.MustCompile(`(\w+)=\$((?:http|cookie|arg|sent_http)_\w+|request\w*|args|uri|host)\b`).FindAllStringSubmatch(format, -1) {
+			if m[2] == "request_time" {
+				continue // nginx's own clock
+			}
 			t.Errorf("monitor mode %v: %s= carries $%s as the client sent it, at whatever length", monitor, m[1], m[2])
 		}
 		if !strings.HasSuffix(format, " ua=$unmask_ua_log';") {

@@ -220,7 +220,8 @@ func TestInertHTTPIncHoldsNoMap(t *testing.T) {
 			}
 
 			// The log formats are the same words, and read no variable that is
-			// not defined here.
+			// not defined here.  But for the render's id, which no inert file
+			// has, and the time beside it that says when a line's id counts.
 			formats := func(src string) map[string]string {
 				out := map[string]string{}
 				for _, n := range ParseConf(src) {
@@ -230,7 +231,7 @@ func TestInertHTTPIncHoldsNoMap(t *testing.T) {
 				}
 				return out
 			}
-			rv := regexp.MustCompile(` rv=[0-9a-f]+`)
+			rv := regexp.MustCompile(` rv=[0-9a-f]+ rt=\$request_time`)
 			want, got := formats(degraded["http.inc"]), formats(inert["http.inc"])
 			if len(want) != 2 || len(got) != len(want) {
 				t.Fatalf("log formats: %d in the inert http.inc, %d in the degraded one, want 2", len(got), len(want))

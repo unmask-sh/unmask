@@ -858,7 +858,7 @@ func cmdServe(args []string) error {
 		if nlog != nil {
 			nlog.SetLive(liveCounter)
 			nlog.SetRuleHit(func(id string) { ruleHits.Hit(id, time.Now()) })
-			nlog.SetRenderSeen(func(id string) { renderWatch.Saw(id, time.Now()) })
+			nlog.SetRenderSeen(renderWatch.Saw)
 			nlog.SetModuleSeen(func(id, caps string) { renderWatch.SawModule(id, caps, time.Now()) })
 			workers.Go("render-watch-save", func(ctx context.Context) { saveRenderWatch(ctx, renderWatch) })
 			// With the site list in "defined" mode, a Host off the list

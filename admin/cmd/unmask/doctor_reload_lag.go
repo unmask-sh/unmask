@@ -268,7 +268,7 @@ func checkNginxReloadLag(s settings.Settings, addOK, addSkip, addWarn func(t, m 
 		// id in nginx's own log lines can.
 		if st, ok := renderStateFromLog(dir); ok && st.Fresh() {
 			addOK("nginx reload freshness", fmt.Sprintf(
-				"nginx's access log names the current render %s (last line %s)%s",
+				"nginx's access log names the current render %s (last request %s)%s",
 				st.Current, st.LastCurrent.Local().Format("2006-01-02 15:04:05"), sharedBansWaitNote(s)))
 			return
 		}
@@ -312,7 +312,7 @@ func reloadLagFromLog(dir string, addOK, addWarn func(t, m string)) bool {
 			running = st.Running
 		}
 		addWarn(reloadLagStaleTitle, fmt.Sprintf(
-			"the rendered config last CHANGED %s (render %s); nginx's access log still names %s (last line %s). "+
+			"the rendered config last CHANGED %s (render %s); nginx's access log still names %s (last request %s). "+
 				"Those changes are written but NOT live "+
 				"(saving in the admin UI renders and deliberately does not reload). "+
 				"Apply with: `sudo nginx -t && sudo nginx -s reload`.",
@@ -320,7 +320,7 @@ func reloadLagFromLog(dir string, addOK, addWarn func(t, m string)) bool {
 		return true
 	case st.Fresh():
 		addOK("nginx reload freshness", fmt.Sprintf(
-			"nginx's access log names the current render %s (last line %s)",
+			"nginx's access log names the current render %s (last request %s)",
 			st.Current, st.LastCurrent.Local().Format("2006-01-02 15:04:05")))
 		return true
 	}

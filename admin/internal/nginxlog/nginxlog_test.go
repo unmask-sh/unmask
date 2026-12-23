@@ -2,8 +2,10 @@ package nginxlog
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/hll"
@@ -399,12 +401,22 @@ func TestParseRenderID(t *testing.T) {
 		t.Errorf("older line: ok=%v %+v", ok, p)
 	}
 
+	// The watch hears the id, and when the request began: its line comes at
+	// the end, for a connection that is held an hour after everybody else's.
 	var heard []string
-	r.SetRenderSeen(func(id string) { heard = append(heard, id) })
+	r.SetRenderSeen(func(id string, began time.Time) {
+		heard = append(heard, id+" "+began.UTC().Format("15:04:05.000"))
+	})
 	r.onLine(`1751400000.4 site=shop.example.com kind= fc=0 hp=0 ip=9.9.9.9 ja4=- hpuri=- bp=0 scheme=https cr=- rv=0123456789ab ua=curl/8`)
 	r.onLine(`1751400000.5 site=shop.example.com kind= fc=0 hp=0 ip=9.9.9.9 ja4=- hpuri=- bp=0 scheme=https cr=- ua=curl/8`)
-	if len(heard) != 2 || heard[0] != "0123456789ab" || heard[1] != "" {
-		t.Errorf("render watch heard %q, want [0123456789ab \"\"]", heard)
+	r.onLine(`1751400000.600 site=shop.example.com kind= fc=0 hp=0 ip=9.9.9.9 ja4=- hpuri=- bp=0 scheme=https cr=- rv=0123456789ab rt=3600.250 pv=1 sb=0 ua=curl/8`)
+	want := []string{"0123456789ab 20:00:00.400", " 20:00:00.500", "0123456789ab 19:00:00.350"}
+	if !slices.Equal(heard, want) {
+		t.Errorf("render watch heard %q, want %q", heard, want)
+	}
+	if p, ok := r.parse(`1751400000.7 site=shop.example.com kind= fc=0 hp=0 ip=9.9.9.9 ja4=- hpuri=- bp=0 scheme=https cr=- rv=0123456789ab rt=0.012 pv=1 sb=0 sfs= sfd= rh= bv= mo= mc= why=ip lp=/a st=404 bx=1 og=1 rq=doc ai=chatgpt ua=curl/8`); !ok ||
+		p.rt != 0.012 || !p.pv || p.why != "ip" || p.st != 404 || !p.bx || !p.og || p.rq != "doc" || p.ai != "chatgpt" || p.ua != "curl/8" {
+		t.Errorf("the fields after rt=: ok=%v %+v", ok, p)
 	}
 }
 

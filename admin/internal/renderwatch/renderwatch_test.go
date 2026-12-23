@@ -108,6 +108,48 @@ func TestWatchOverARender(t *testing.T) {
 	}
 }
 
+// TestTakingAChangeBackIsNotReadFromAnOldConnection: a change is saved and
+// nginx reloaded, and then the change is taken back, so the id on disk is the
+// first one again.  A worker from before the reload still holds a WebSocket
+// then, and logs the first id when it closes; that is no nginx that has
+// loaded what is on disk, and the notice and the reload marker stay.
+func TestTakingAChangeBackIsNotReadFromAnOldConnection(t *testing.T) {
+	dir := t.TempDir()
+	renderTo(t, dir, false)
+	first, _ := nginxconf.RenderIDOnDisk(dir)
+	w := New(func() string { return dir })
+	began := time.Now().Add(-time.Hour)
+	w.Saw(first, began)
+
+	time.Sleep(20 * time.Millisecond)
+	renderTo(t, dir, true)
+	second, _ := nginxconf.RenderIDOnDisk(dir)
+	w.Saw(second, time.Now()) // the reload
+
+	time.Sleep(20 * time.Millisecond)
+	renderTo(t, dir, false)
+	back, written := nginxconf.RenderIDOnDisk(dir)
+	if back != first || second == first {
+		t.Fatalf("ids %s, %s, %s: want the first one back", first, second, back)
+	}
+	w.statAt = time.Time{}
+	w.Saw(second, written.Add(2*time.Minute)) // nginx goes on with the change
+	w.Saw(first, began.Add(time.Second))      // the WebSocket closes: its line is new, its request is not
+	st := w.Settle()
+	if !st.Pending || st.Running != second {
+		t.Errorf("nginx runs the change that was taken back: want pending (running %s), got %+v", second, st)
+	}
+	if _, waiting := nginxconf.ReloadNeeded(dir); !waiting {
+		t.Error("the marker of the reload that is still needed is gone")
+	}
+
+	// The reload that was asked for.
+	w.Saw(first, written.Add(3*time.Minute))
+	if st := w.Settle(); st.Pending || !st.Fresh() {
+		t.Errorf("after the reload: want fresh, got %+v", st)
+	}
+}
+
 // TestSaveLoad: what the daemon saw survives in the state file, for
 // `unmask doctor` and for the daemon's next start.
 func TestSaveLoad(t *testing.T) {

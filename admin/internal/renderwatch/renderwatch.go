@@ -13,6 +13,13 @@
 // naming another id after that file was written is nginx still running the
 // older configuration.
 //
+// "After" is by when the request began, not by when its line came: a worker
+// from before a reload goes on until its connections are done, hours for a
+// WebSocket, and logs its old id then.  Whoever saves a change, reloads, and
+// takes the change back has the old id on disk again, and such a line would
+// have said that nginx has loaded it.  No worker begins a request once nginx
+// has been told to reload.
+//
 // The module nginx loaded is read the same way.  A package that places a
 // new ngx_http_unmask_module.so leaves the running nginx on the old one --
 // a reload does not load a module again, only a restart does -- and the
@@ -92,12 +99,12 @@ func hasCap(caps, word string) bool {
 	return false
 }
 
-// Watch keeps, per render id, when an access-log line last carried it.
+// Watch keeps, per render id, when the last request logged under it began.
 type Watch struct {
 	dir func() string // the render output dir; read on every State
 
 	mu    sync.Mutex
-	seen  map[string]time.Time // id on a line ("" = no rv= field) -> last line
+	seen  map[string]time.Time // id on a line ("" = no rv= field) -> when the last such request began
 	dirty bool
 
 	// The configuration on disk, read again when http.inc changes.
@@ -295,9 +302,9 @@ func (w *Watch) ModuleSince(since time.Time) (ModuleAfter, time.Time) {
 	return ModuleSince(w.modSeen, since)
 }
 
-// Saw records the render id one access-log line carried.  "" is a line with
-// no rv= field: a configuration written before render ids, which is older
-// than any configuration that has one.
+// Saw records the render id one access-log line carried, and when the request
+// it is about began.  "" is a line with no rv= field: a configuration written
+// before render ids, which is older than any configuration that has one.
 func (w *Watch) Saw(id string, at time.Time) {
 	if w == nil {
 		return
@@ -452,16 +459,16 @@ type State struct {
 	Current string
 	// Written: when that configuration was written (http.inc's mtime).
 	Written time.Time
-	// Pending: nginx logged another configuration's id after Written plus
-	// Grace and has not logged Current since Written.
+	// Pending: nginx took a request under another configuration after
+	// Written plus Grace, and none under Current since Written.
 	Pending bool
-	// Running: the id the latest of those lines carried ("" = a
-	// configuration from before render ids).  Pending only.
+	// Running: the id the latest of those carried ("" = a configuration
+	// from before render ids).  Pending only.
 	Running string
-	// LastStale: when nginx last logged a line from the older
+	// LastStale: when nginx last took a request under the older
 	// configuration.  Pending only.
 	LastStale time.Time
-	// LastCurrent: when nginx last logged Current; zero when never.
+	// LastCurrent: when nginx last took one under Current; zero when never.
 	LastCurrent time.Time
 
 	// The module, by the same rule.  ModuleCurrent: the id of the module
@@ -477,7 +484,8 @@ type State struct {
 	ModuleRunning string
 }
 
-// Fresh: nginx has logged the configuration on disk since it was written.
+// Fresh: nginx has taken a request under the configuration on disk since it
+// was written.
 func (s State) Fresh() bool {
 	return s.Current != "" && !s.LastCurrent.IsZero() && !s.LastCurrent.Before(s.Written)
 }
@@ -485,11 +493,11 @@ func (s State) Fresh() bool {
 // Evaluate is the comparison rule on its own, so `unmask doctor` applies the
 // same one to the state file the daemon keeps.
 //
-// After a reload, nginx's old workers finish the connections they hold and
-// keep logging the older id for a while; any line with the current id since
-// the file was written settles it.  Before the reload there is no such line,
-// and a line from the older configuration -- after the grace -- says nginx is
-// behind.  No lines at all says nothing: no traffic is not a stale nginx.
+// seen is when the last request logged under each id began.  Any request
+// begun under the current id since the file was written settles it: nginx has
+// loaded it.  Before the reload there is none, and one begun under another id
+// -- after the grace -- says nginx is behind.  No lines at all says nothing:
+// no traffic is not a stale nginx.
 func Evaluate(current string, written time.Time, seen map[string]time.Time) State {
 	st := State{Current: current, Written: written}
 	if current == "" {
