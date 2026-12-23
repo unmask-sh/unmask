@@ -5,20 +5,21 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// Two defined sites that fold to one nginx variable segment would render
-// two map blocks for one variable and nginx would refuse the configuration;
-// the form refuses the save instead, names both hosts, and leaves the stored
-// list as it was.
-func TestSitesSaveRefusesVariableNameClash(t *testing.T) {
+// Two sites whose names differ in a dot and a hyphen come out the same in the
+// name of an nginx variable.  The list refused the second one for it; the
+// render tells them apart now (hostVarNames), so both are taken.
+func TestSitesOfOneShapeAreBothSaved(t *testing.T) {
 	h := newTestHandler(t)
 	s := h.snapshotSettings()
 	s.Server.BasePath = "/unmask"
+	s.Nginx.OutputDir = t.TempDir()
 	s.Sites.Mode = settings.SiteModeDefined
 	s.Sites.Defined = []string{"shop.example.com"}
 	cfgPath := filepath.Join(t.TempDir(), "config.yml")
@@ -36,21 +37,18 @@ func TestSitesSaveRefusesVariableNameClash(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rr := httptest.NewRecorder()
 	h.AdminSettingsSave(rr, req)
-	// The error travels in the flash cookie, not the redirect URL.
-	msg := ""
+	// An error travels in the flash cookie, not the redirect URL.
 	for _, c := range rr.Result().Cookies() {
-		if c.Name == flashCookiePrefix+"err" {
-			msg, _ = url.QueryUnescape(c.Value)
+		if c.Name == flashCookiePrefix+"err" && c.Value != "" {
+			msg, _ := url.QueryUnescape(c.Value)
+			t.Errorf("the save says %q", msg)
 		}
-	}
-	if !strings.Contains(msg, "shop.example.com") || !strings.Contains(msg, "shop-example.com") || !strings.Contains(msg, "shop_example_com") {
-		t.Fatalf("the clash must be refused naming both hosts and the segment, got err=%q location=%q", msg, rr.Header().Get("Location"))
 	}
 	saved, err := settings.Load(cfgPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved.Sites.Defined) != 1 || saved.Sites.Defined[0] != "shop.example.com" {
-		t.Errorf("a refused save must leave the list alone, got %v", saved.Sites.Defined)
+	if got := saved.Sites.Defined; !slices.Contains(got, "shop.example.com") || !slices.Contains(got, "shop-example.com") || len(got) != 2 {
+		t.Errorf("the list holds %v, want both", got)
 	}
 }

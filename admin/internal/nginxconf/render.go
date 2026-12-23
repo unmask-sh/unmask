@@ -1434,6 +1434,41 @@ func zoneVarName(zone string) string {
 	return plain + "_" + hex.EncodeToString(sum[:4])
 }
 
+// zoneNames is the name each of zones is rendered under, "" for one that is
+// not.  A zone with a site has the site's fragment in front of its own name
+// (hostToNginxVarSegment).  Of "api" on "a-b.example" and "api" on
+// "a.b.example", which come out the same, the later one gets a number.  Any
+// other keeps its name, which a vhost may have in a limit_req of its own.
+func zoneNames(zones []settings.RateZone, defaultName string) []string {
+	names, taken := make([]string, len(zones)), map[string]bool{defaultName: true}
+	seen, second := map[[2]string]bool{}, []int{}
+	for i, z := range zones {
+		zone := [2]string{strings.TrimSpace(z.Site), strings.TrimSpace(z.Name)}
+		if z.Disabled || zone[1] == "" || seen[zone] {
+			continue
+		}
+		seen[zone] = true
+		name := zone[1]
+		if zone[0] != "" {
+			name = hostToNginxVarSegment(zone[0]) + "__" + name
+		}
+		if !taken[name] {
+			names[i], taken[name] = name, true
+		} else if zone[0] != "" {
+			second = append(second, i)
+		}
+	}
+	for _, i := range second {
+		site, name := hostToNginxVarSegment(strings.TrimSpace(zones[i].Site)), strings.TrimSpace(zones[i].Name)
+		for n := 2; names[i] == ""; n++ {
+			if numbered := fmt.Sprintf("%s_%d__%s", site, n, name); !taken[numbered] {
+				names[i], taken[numbered] = numbered, true
+			}
+		}
+	}
+	return names
+}
+
 // withAuthRequest asks the nginx on PATH; a test answers for its own.
 var withAuthRequest = nginxpath.WithAuthRequest
 
@@ -2430,21 +2465,11 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// keeps its plain name so the canonical protect.inc snippet stays valid
 	// without any vhost-side override.
 	zoneNamesSeen := map[string]bool{defaultName: true}
-	for _, z := range s.RateLimit.Zones {
-		if z.Disabled {
-			continue // switched off in the UI -> not rendered at all
-		}
-		name := strings.TrimSpace(z.Name)
-		if name == "" {
-			continue
-		}
-		site := strings.TrimSpace(z.Site)
-		rendered := name
-		if site != "" {
-			rendered = hostToNginxVarSegment(site) + "__" + name
-		}
-		if zoneNamesSeen[rendered] {
-			continue
+	names := zoneNames(s.RateLimit.Zones, defaultName)
+	for i, z := range s.RateLimit.Zones {
+		rendered := names[i]
+		if rendered == "" {
+			continue // switched off in the UI, no name, or a row twice
 		}
 		zoneNamesSeen[rendered] = true
 		rpm := z.RequestsPerMin

@@ -43,10 +43,11 @@ func splitHoneypotPathsForRender(rules []HoneypotPathRule) (globals []string, pe
 		byHost[r.Site] = append(byHost[r.Site], r.Pattern)
 	}
 	sort.Strings(hostOrder)
+	names := hostVarNames(hostOrder)
 	for _, host := range hostOrder {
 		perHost = append(perHost, HoneypotHostMaps{
 			Host:     host,
-			VarName:  hostToNginxVarSegment(host),
+			VarName:  names[host],
 			Patterns: byHost[host],
 		})
 	}

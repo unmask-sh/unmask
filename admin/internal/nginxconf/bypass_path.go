@@ -28,6 +28,8 @@
 package nginxconf
 
 import (
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -265,39 +267,42 @@ func splitBypassPathsForRender(rules []BypassPathRule) (globals []string, perHos
 		byHost[r.Site] = append(byHost[r.Site], r.Pattern)
 	}
 	sort.Strings(hostOrder)
+	names := hostVarNames(hostOrder)
 	for _, host := range hostOrder {
 		perHost = append(perHost, BypassPathHostMaps{
 			Host:     host,
-			VarName:  hostToNginxVarSegment(host),
+			VarName:  names[host],
 			Patterns: byHost[host],
 		})
 	}
 	return
 }
 
+// hostVarNames gives each host the fragment its maps are named with:
+// hostToNginxVarSegment's, and a number behind it where another host has
+// that one.  "a-b.example" and "a.b.example" fold to the same, and of two maps
+// that define one variable nginx takes the second for both, without a word:
+// one site ran on the rows of the other.
+func hostVarNames(hosts []string) map[string]string {
+	sorted := slices.Compact(slices.Sorted(slices.Values(hosts)))
+	names, taken := make(map[string]string, len(sorted)), make(map[string]bool, len(sorted))
+	for _, h := range sorted {
+		name := hostToNginxVarSegment(h)
+		// nginx reads a variable's name without regard to case.
+		for n := 2; taken[strings.ToLower(name)]; n++ {
+			name = fmt.Sprintf("%s_%d", hostToNginxVarSegment(h), n)
+		}
+		names[h], taken[strings.ToLower(name)] = name, true
+	}
+	return names
+}
+
 // hostToNginxVarSegment converts a hostname into a fragment safe for use
 // inside an nginx variable name.  nginx accepts `[A-Za-z0-9_]` for variable
 // names, so dots and hyphens are replaced with `_` (= "shop.example" ->
-// "shop_example", "blog-edge.example" -> "blog_edge_example").  Mixed-case
-// is preserved because nginx variables are case-sensitive.  Empty input
-// maps to "default" so the rendered identifier is always non-empty.
-// SiteVarNameClash reports two distinct hosts that would render to the same
-// nginx variable segment (hostToNginxVarSegment folds '.', '-' and ':' into
-// '_', so "a-b.example" and "a.b.example" collide).  Two such sites produce
-// two `map` blocks defining one variable, and nginx refuses the whole config
-// -- so the settings form refuses the second site instead.
-func SiteVarNameClash(hosts []string) (a, b, segment string, clash bool) {
-	seen := map[string]string{}
-	for _, h := range hosts {
-		seg := hostToNginxVarSegment(h)
-		if prev, ok := seen[seg]; ok && prev != h {
-			return prev, h, seg, true
-		}
-		seen[seg] = h
-	}
-	return "", "", "", false
-}
-
+// "shop_example", "blog-edge.example" -> "blog_edge_example"): two hosts may
+// come out the same, which is hostVarNames' to tell apart.  Empty input maps
+// to "default" so the rendered identifier is always non-empty.
 func hostToNginxVarSegment(host string) string {
 	if host == "" {
 		return "default"

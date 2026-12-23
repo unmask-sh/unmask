@@ -42,10 +42,11 @@ func splitProtectedPathsForRender(rules []ProtectedPathRule) (globals []Protecte
 		byHost[r.Site] = append(byHost[r.Site], r)
 	}
 	sort.Strings(hostOrder)
+	names := hostVarNames(hostOrder)
 	for _, host := range hostOrder {
 		perHost = append(perHost, ProtectedPathHostMaps{
 			Host:    host,
-			VarName: hostToNginxVarSegment(host),
+			VarName: names[host],
 			Rules:   byHost[host],
 		})
 	}

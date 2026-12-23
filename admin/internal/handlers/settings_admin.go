@@ -2054,13 +2054,6 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				return errSettingsAnswered
 			}
 			applySitesForm(&cur.Sites, r)
-			// Two hosts that fold to one nginx variable name would render two
-			// map blocks for one variable and nginx would refuse the whole
-			// config; refuse the form instead, naming both.
-			if a, b, seg, clash := nginxconf.SiteVarNameClash(cur.Sites.Defined); clash {
-				refuse(nil, fmt.Errorf("sites %s and %s would share the nginx variable name %s -- rename one of them", a, b, seg))
-				return errSettingsAnswered
-			}
 			// host id: "hostname" mode clears it so the OS hostname fallback
 			// applies; "custom" stores the charset-guarded value.  Takes effect on
 			// the next admin restart (h.HostID is resolved at startup).

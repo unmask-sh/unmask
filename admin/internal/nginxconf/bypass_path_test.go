@@ -7,9 +7,13 @@
 package nginxconf
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // TestPresetPatternsArePathAnchored ensures every shipped preset stores its
@@ -202,17 +206,44 @@ func TestRenderedMapRegexNaturalForm(t *testing.T) {
 	}
 }
 
-// Two hosts that differ only in a character the variable segment folds
-// away are a clash; the same host twice, or hosts that stay distinct, are
-// not.
-func TestSiteVarNameClash(t *testing.T) {
-	if a, b, seg, clash := SiteVarNameClash([]string{"shop.example.com", "shop-example.com"}); !clash || a != "shop.example.com" || b != "shop-example.com" || seg != "shop_example_com" {
-		t.Errorf("expected a clash on shop_example_com, got %q %q %q %v", a, b, seg, clash)
+// Hosts that fold to one fragment are told apart by a number, and every other
+// host keeps the name it has: the file does not change for an install that has
+// no such pair.
+func TestHostVarNames(t *testing.T) {
+	got := hostVarNames([]string{"shop.example.com", "a.b.example", "a-b.example", "a.b.example.2", "A.b.example", "a.b.example"})
+	want := map[string]string{
+		"shop.example.com": "shop_example_com",
+		"A.b.example":      "A_b_example",
+		"a-b.example":      "a_b_example_2",
+		"a.b.example":      "a_b_example_3",
+		"a.b.example.2":    "a_b_example_2_2",
 	}
-	if _, _, _, clash := SiteVarNameClash([]string{"shop.example.com", "shop.example.com", "blog.example.com"}); clash {
-		t.Error("a repeated host or distinct hosts must not clash")
+	if !maps.Equal(got, want) {
+		t.Errorf("hostVarNames = %v, want %v", got, want)
 	}
-	if _, _, _, clash := SiteVarNameClash(nil); clash {
-		t.Error("no hosts, no clash")
+	if got := hostVarNames(nil); len(got) != 0 {
+		t.Errorf("no hosts: %v", got)
+	}
+}
+
+// A vhost may name a site's zone in a limit_req of its own: a zone keeps its
+// name whatever other sites are called, and of two with the whole name in
+// common the later one gets a number that is nobody's.
+func TestZoneNames(t *testing.T) {
+	got := zoneNames([]settings.RateZone{
+		{Name: "api", Site: "a-b.example"},
+		{Name: "login", Site: "a.b.example"},
+		{Name: "api", Site: "a.b.example"},
+		{Name: " api ", Site: "a.b.example"}, // the row twice
+		{Name: "api", Site: "a-b-example-2"},
+		{Name: "api", Site: "off.example", Disabled: true},
+		{Name: "api"},
+		{Name: "api"},
+		{Name: "default_zone"},
+		{Name: ""},
+	}, "default_zone")
+	want := []string{"a_b_example__api", "a_b_example__login", "a_b_example_3__api", "", "a_b_example_2__api", "", "api", "", "", ""}
+	if !slices.Equal(got, want) {
+		t.Errorf("zoneNames = %q, want %q", got, want)
 	}
 }
