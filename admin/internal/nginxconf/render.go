@@ -1349,7 +1349,8 @@ type renderData struct {
 	EmitVariablesHash bool
 
 	// WebBotAuthEnabled mirrors settings.Nginx.WebBotAuthActive() (= the advanced
-	// master switch AND WebBotAuth.Enabled).  The signed-agent
+	// master switch AND WebBotAuth.Enabled), on an nginx that can read the
+	// detour (DetoursReadable).  The signed-agent
 	// branch in server.inc (= the RFC 9421 / Web Bot Auth detect + auth_request
 	// + try_files machinery) is rendered ONLY when this is true.  With WBA
 	// disabled (the default) the whole branch is omitted, so a request that
@@ -1360,7 +1361,8 @@ type renderData struct {
 	WebBotAuthEnabled bool
 
 	// PrivacyPassEnabled mirrors settings.Nginx.PrivacyPassActive() (= the
-	// advanced master switch AND PrivacyPass.Enabled).  The PAT
+	// advanced master switch AND PrivacyPass.Enabled), under the same
+	// condition.  The PAT
 	// detour/verify machinery in server.inc + the gate maps in http.inc are
 	// rendered ONLY when this is true.  With it disabled the whole branch is
 	// omitted, so a request carrying an "Authorization: PrivateToken" stays on
@@ -1922,8 +1924,8 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		AIServices:            aiagents.Services,
 		LBIPRanges:            effectiveLBs(s.Nginx.TrustedLBPresets, s.Nginx.TrustedLBExtra),
 		TrustedLBRealIP:       realIPEmission(s),
-		WebBotAuthEnabled:     s.Nginx.WebBotAuthActive(),
-		PrivacyPassEnabled:    s.Nginx.PrivacyPassActive(),
+		WebBotAuthEnabled:     s.Nginx.WebBotAuthActive() && DetoursReadable(),
+		PrivacyPassEnabled:    s.Nginx.PrivacyPassActive() && DetoursReadable(),
 	}
 	d.RealIPFrom, d.RealIPHeader = realIPTrust(d.LBIPRanges)
 	d.PowValidHosts, d.CaptchaValidHosts = passWindowHosts(s)

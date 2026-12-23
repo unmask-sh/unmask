@@ -52,6 +52,22 @@ func SetNginxVersion(ver string) {
 	}
 }
 
+// DetoursNginx is the first nginx whose map takes "volatile", which the two
+// credential detours (Web Bot Auth, Privacy Pass) cannot do without: the
+// verification runs in a subrequest, and its gates have to be read anew there.
+const (
+	DetoursNginx     = "1.11.7"
+	detoursNginxCode = 1_011_007
+)
+
+// DetoursReadable reports whether the host's nginx can read the detours.  An
+// older one refused the whole configuration for them, so for it they are not
+// rendered.  A process that found no nginx to ask renders them.
+func DetoursReadable() bool {
+	code := nginxCode.Load()
+	return code == 0 || code >= detoursNginxCode
+}
+
 // What @unmask_daemon_down has to tell a daemon nginx could not reach from
 // one that was reached and gave it nothing to pass on.  nginx answers 502 for
 // both, and only the first is a daemon that is down.

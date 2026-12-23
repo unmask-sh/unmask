@@ -1600,6 +1600,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 <form method="post" action="{{ .BasePath }}/admin/settings/save?section=web-bot-auth"><input type="hidden" name="_base" value="{{ $.SettingsBase }}">
   <div class="bcd-card">
     <h2>{{ t .Lang "settings.web_bot_auth.title" }}</h2>
+    {{ if .DetoursNeedNginx }}<div class="banner warn">{{ tf .Lang "settings.detours_old_nginx" .DetoursNeedNginx }}</div>{{ end }}
 
     <div class="form-row">
       <label class="ck">
@@ -1669,6 +1670,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 <form method="post" action="{{ .BasePath }}/admin/settings/save?section=privacy-pass"><input type="hidden" name="_base" value="{{ $.SettingsBase }}">
   <div class="bcd-card">
     <h2>{{ t .Lang "settings.privacy_pass.title" }}</h2>
+    {{ if .DetoursNeedNginx }}<div class="banner warn">{{ tf .Lang "settings.detours_old_nginx" .DetoursNeedNginx }}</div>{{ end }}
 
     <div class="form-row">
       <label class="ck">
