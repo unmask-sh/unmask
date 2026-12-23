@@ -981,6 +981,9 @@ func cmdServe(args []string) error {
 	h.WebBotAuth.AllowOperator = func(host string) bool {
 		return h.SnapshotSettings().Nginx.WebBotAuth.IsOperatorAllowed(host)
 	}
+	h.WebBotAuth.CacheTTL = func() time.Duration {
+		return time.Duration(h.SnapshotSettings().Nginx.WebBotAuth.ResolvedCacheTTLSec()) * time.Second
+	}
 	// Private-network directories (= intranet operators / test rigs).  Dial
 	// policy is baked into the default client per call, but we read it once
 	// here at boot: flipping the setting needs a daemon restart, unlike the

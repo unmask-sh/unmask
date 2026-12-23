@@ -579,6 +579,19 @@ func TestDirectoryCache(t *testing.T) {
 	if got := atomic.LoadInt32(&hits); got != 2 {
 		t.Errorf("cache did not expire: hits=%d, want 2", got)
 	}
+
+	// The cache time of the settings, read as it is now: a minute, set while
+	// the directory is held for an hour.  The setting was saved and never
+	// used.
+	v.CacheTTL = func() time.Duration { return time.Minute }
+	at := 1735689600 + int64(DefaultCacheTTL.Seconds()) + 1 + 61
+	v.Now = func() time.Time { return time.Unix(at, 0) }
+	if res := v.Verify(context.Background(), signedRequest(t, fx2, at-600, at+600, "cache-4")); !res.OK {
+		t.Fatalf("fourth verify failed: %q", res.Reason)
+	}
+	if got := atomic.LoadInt32(&hits); got != 3 {
+		t.Errorf("a cache time of a minute, 61 seconds on: hits=%d, want 3", got)
+	}
 }
 
 // ----- nonce replay defence -----

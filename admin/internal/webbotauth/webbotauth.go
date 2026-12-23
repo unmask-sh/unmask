@@ -98,9 +98,11 @@ type Result struct {
 // Verifier: stateful checker.  Construct via New(); Verify is goroutine-safe.
 type Verifier struct {
 	HTTPClient *http.Client
-	CacheTTL   time.Duration
-	Now        func() time.Time
-	Logger     interface {
+	// CacheTTL is how long a fetched directory is used, asked on every read
+	// (the setting may change); nil means DefaultCacheTTL.
+	CacheTTL func() time.Duration
+	Now      func() time.Time
+	Logger   interface {
 		Printf(format string, args ...any)
 	}
 
@@ -276,8 +278,8 @@ func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 }
 
 func (v *Verifier) cacheTTL() time.Duration {
-	if v.CacheTTL > 0 {
-		return v.CacheTTL
+	if v.CacheTTL != nil {
+		return v.CacheTTL()
 	}
 	return DefaultCacheTTL
 }
