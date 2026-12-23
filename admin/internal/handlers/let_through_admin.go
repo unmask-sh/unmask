@@ -72,7 +72,7 @@ type letAddrView struct {
 	ASNOrg      string
 	DetailLabel string
 	DetailOwn   bool
-	Banned      bool // already on the ban list
+	Banned      bool // a ban is in force on the latest of the row's requests
 	Listed      bool // on the bypass list: the ban guard refuses a ban on it
 }
 
@@ -178,11 +178,6 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 		s.Details = append(s.Details, letDetailView{Label: label, Own: own, Requests: row.Requests, Addresses: row.Addresses})
 	}
 
-	var bans banRows
-	if h.BanMgr != nil {
-		bans = newBanRows(h.BanMgr.Snapshot())
-	}
-
 	known := map[string]bool{}
 	var sections []*letSection
 	add := func(reason string, isKnown bool) {
@@ -205,7 +200,10 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 				queryErr = err.Error()
 			}
 			for _, row := range rows {
-				_, banned := bans.of(row.IP)
+				// The latest of the requests listed, as nginx would look its
+				// ban up: a trap's ban on another fingerprint of the address
+				// leaves these going through.
+				_, banned := h.BanMgr.On(row.IP, row.JA4)
 				v := letAddrView{LetAddrRow: row, Banned: banned}
 				v.DetailLabel, v.DetailOwn = letDetailLabel(reason, row.Detail)
 				if h.IPGeo != nil {

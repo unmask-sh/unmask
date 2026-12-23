@@ -370,11 +370,15 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 
 	cur := h.snapshotSettings().Nginx
 
-	// IP ranking: badge if already in the BAN list, BAN button otherwise.
+	// IP ranking: a badge where the address is banned, the BAN button
+	// otherwise.  The button bans the address whatever its fingerprint, so
+	// that is what the badge says: with one fingerprint of the address
+	// banned -- a trap's ban -- the row says so and keeps the button.
 	type ipRankRow struct {
 		Key         string
 		Count       int
-		Banned      bool   // true if an existing entry in unmask_ban
+		Banned      bool   // a ban on the address as a whole, or on a prefix that holds it
+		PartBanned  bool   // a ban on the address with one of its fingerprints
 		BypassIP    bool   // true if in the bypass_ips list (= rescued, BAN unnecessary)
 		CountryCode string // ISO 3166-1 alpha-2 (= IP-geo lookup. empty if mmdb is not loaded)
 	}
@@ -386,7 +390,8 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	for _, r0 := range ipRankRaw {
 		row := ipRankRow{Key: r0.Key, Count: r0.Count}
 		if r0.Key != "" && h.BanMgr != nil {
-			row.Banned = h.BanMgr.IsBanned(r.Context(), r0.Key, "")
+			row.Banned = h.BanMgr.IsAddressBanned(r.Context(), r0.Key)
+			row.PartBanned = !row.Banned && h.BanMgr.IsBanned(r.Context(), r0.Key, "")
 		}
 		if bypassSet[r0.Key] {
 			row.BypassIP = true
@@ -405,6 +410,7 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		Verdict string // verdict name if already registered, "" otherwise (= show button)
 		Action  string // "bot" / "suspect" / "ok"
 		Source  string // "preset:<id>" or "extra"
+		Banned  bool   // a ban on the fingerprint, wherever it comes from
 	}
 	ja4Rank := make([]ja4RankRow, 0, len(ja4RankRaw))
 	for _, r0 := range ja4RankRaw {
@@ -413,6 +419,7 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 			if v, a, src := lookupJA4Verdict(r0.Key, cur); v != "" {
 				row.Verdict, row.Action, row.Source = v, a, src
 			}
+			row.Banned = h.BanMgr.IsFingerprintBanned(r0.Key)
 		}
 		ja4Rank = append(ja4Rank, row)
 	}
@@ -463,19 +470,18 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	// pageSize on a full page and fall short on the last one.
 	hasMore := hasMoreRows && offset+pageSize <= huntMaxOffset
 
-	// Attach country code + ban status to event rows.  The same IP appears
-	// on multiple rows, so cache per IP (= avoid duplicate lookups).
+	// Attach country code + ban status to event rows.  The same client is on
+	// several rows, so each is looked up once: the country by address, the ban
+	// by address and fingerprint, as nginx does.
 	//   - CountryCode: empty when IP-geo is not loaded
-	//   - Banned     : an active ban exists for this IP (= including full
-	//                  wildcard).  Same semantics as IPRank
-	//                  (= ja4 empty when calling IsBanned -> per-IP count).
+	//   - Banned     : a ban is in force on the row's client
 	// huntBanInfo: the ban-list record behind an "already BANned" row, surfaced
-	// in a popover so the operator sees WHY the IP is banned without leaving the
-	// hunt log.  Source/Reason answer "what tripped it"; Action is the effective
-	// enforcement; When/By/Expires give provenance.  Times are pre-formatted in
-	// the operator's TZ (same cookie the rest of the page uses).
+	// in a popover so the operator sees WHY the client is banned without leaving
+	// the hunt log.  Source/Reason answer "what tripped it"; Action is the
+	// effective enforcement; When/By/Expires give provenance.  Times are
+	// pre-formatted in the operator's TZ (same cookie the rest of the page uses).
 	type huntBanInfo struct {
-		Range   string // the prefix the ban is on; "" for a ban on the address
+		Range   string // the prefix, or the fingerprint, the ban is on; "" for a ban on the address
 		Source  string
 		Reason  string
 		Action  string
@@ -488,22 +494,14 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		events.Row
 		CountryCode string
 		Banned      bool
-		Ban         *huntBanInfo // nil unless this IP has a ban record with detail
+		Ban         *huntBanInfo // nil unless a ban holds on the row's client
 	}
 	enriched := make([]huntEventRow, 0, len(rows))
 	// With or without a database: a local address is ipgeo.Local either way.
 	geoOK := h.IPGeo != nil
 	banOK := h.BanMgr != nil
 	ipCC := map[string]string{}
-	ipBan := map[string]bool{}
-	// bans: IP -> the ban record it falls under, for the popover detail.  One
-	// Snapshot read (not a lookup per row); only IP-bearing entries (ip_only,
-	// prefixes among them, and ip_ja4) are found, which is exactly what the
-	// per-IP IsBanned pill reflects.
-	var bans banRows
-	if banOK {
-		bans = newBanRows(h.BanMgr.Snapshot())
-	}
+	bans := map[string]*huntBanInfo{} // by address and fingerprint; nil is not banned
 	for _, e := range rows {
 		if e.IP == "" {
 			continue
@@ -513,9 +511,29 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 				ipCC[e.IP] = h.IPGeo.LookupInfo(e.IP).Country
 			}
 		}
-		if banOK {
-			if _, ok := ipBan[e.IP]; !ok {
-				ipBan[e.IP] = h.BanMgr.IsBanned(r.Context(), e.IP, "")
+		if client := e.IP + "|" + e.JA4; banOK {
+			if _, asked := bans[client]; asked {
+				continue
+			}
+			bans[client] = nil
+			if be, ok := h.BanMgr.On(e.IP, e.JA4); ok {
+				info := &huntBanInfo{
+					Source: be.Source,
+					Reason: be.Reason,
+					Action: h.BanMgr.EffectiveAction(be.Action, be.Source),
+					When:   be.BannedAt.In(banTZ).Format("2006-01-02 15:04"),
+					By:     be.BannedBy,
+				}
+				switch {
+				case be.Scope == ban.ScopeJA4Only:
+					info.Range = be.JA4
+				case strings.Contains(be.IP, "/"):
+					info.Range = be.IP
+				}
+				if !be.ExpiresAt.IsZero() {
+					info.Expires = be.ExpiresAt.In(banTZ).Format("2006-01-02 15:04")
+				}
+				bans[client] = info
 			}
 		}
 	}
@@ -527,29 +545,10 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		row := huntEventRow{
 			Row:         e,
 			CountryCode: ipCC[e.IP],
-			Banned:      ipBan[e.IP],
+			Ban:         bans[e.IP+"|"+e.JA4],
 		}
+		row.Banned = row.Ban != nil
 		row.RuleNote = h.forceEntryNote(huntLang, e.ForceReason, e.Rule)
-		if row.Banned {
-			if be, ok := bans.of(e.IP); ok {
-				expires, prefix := "", ""
-				if be.IP != e.IP {
-					prefix = be.IP
-				}
-				if !be.ExpiresAt.IsZero() {
-					expires = be.ExpiresAt.In(banTZ).Format("2006-01-02 15:04")
-				}
-				row.Ban = &huntBanInfo{
-					Range:   prefix,
-					Source:  be.Source,
-					Reason:  be.Reason,
-					Action:  h.BanMgr.EffectiveAction(be.Action, be.Source),
-					When:    be.BannedAt.In(banTZ).Format("2006-01-02 15:04"),
-					By:      be.BannedBy,
-					Expires: expires,
-				}
-			}
-		}
 		enriched = append(enriched, row)
 	}
 
@@ -951,6 +950,15 @@ func (h *Handler) AdminHuntAction(w http.ResponseWriter, r *http.Request) {
 		if net64 := h.banNet64(ip); net64 != "" && scope != ban.ScopeJA4Only && r.FormValue("address_only") != "1" {
 			banIP, banJA4, scope = net64, "", ban.ScopeIPOnly
 			beside = ip // for the audit record
+		}
+		// A ban an operator placed is not undone from a button: the row would be
+		// written again with the default action, a new end and this reason, or
+		// a narrower one put in front of it.  The pages show no button for a
+		// banned client; this is for a page opened before the ban, and for a
+		// button that asks for another width.
+		if on, ok := h.BanMgr.OperatorsBan(banIP, banJA4, scope); ok {
+			redir(i18n.Tf(lang, "hunt.ban.already", on.BannedBy, h.BanMgr.EffectiveAction(on.Action, on.Source)))
+			return
 		}
 		if err := h.BanMgr.AddManualWithScope(r.Context(), banIP, banJA4, scope, banReason, meUsername, "", durSec); err != nil {
 			if errors.Is(err, ban.ErrBypassed) && banIP != ip && !h.BanBypassMatch(ip) {

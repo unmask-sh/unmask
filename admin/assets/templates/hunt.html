@@ -400,6 +400,7 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
               <span class="action-pill action-bot">{{ t $.Lang "hunt.already_banned" }}</span>
             </span>
           {{ else }}
+            {{ if .PartBanned }}<span class="action-pill action-suspect">{{ t $.Lang "hunt.part_banned" }}</span>{{ end }}
             {{ if $.CanWrite }}
             <form method="POST" action="{{ $.BasePath }}/admin/hunt/action" style="display:inline" class="js-ban-form" data-ip="{{ .Key }}" data-ja4="" data-net64="{{ call $.BanNet64 .Key }}">
               <input type="hidden" name="op" value="ban">
@@ -521,7 +522,11 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
         <td class="num">{{ if .Key }}<a class="req-search" href="?{{ $.PeriodQuery }}&ja4={{ urlquery .Key }}" aria-label="{{ t $.Lang "hunt.filter.ja4_search_title" }}">{{ .Count }}<span class="req-mag">🔍</span></a>{{ else }}{{ .Count }}{{ end }}</td>
         <td class="actions">
           {{ if and .Key (ne .Key "NOT_TRUSTED") }}
-            {{ if .Verdict }}
+            {{ if .Banned }}
+            <span class="rank-registered cellpop">
+              <span class="action-pill action-bot">{{ t $.Lang "hunt.already_banned" }}</span>
+            </span>
+            {{ else if .Verdict }}
             {{/* already registered = show the verdict name + source.  No action button. */}}
             <span class="rank-registered cellpop">
               <span class="action-pill action-{{ .Action }}">{{ .Verdict }}</span>

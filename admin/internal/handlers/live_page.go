@@ -50,12 +50,13 @@ func (h *Handler) recentDetections(ctx context.Context, site string, hosts []str
 			}
 		}
 		banned := false
-		if banOK && r0.IP != "" {
-			if v, ok := banCache[r0.IP]; ok {
+		if client := r0.IP + "|" + r0.JA4; banOK && r0.IP != "" {
+			// By address and fingerprint, as nginx looks a ban up.
+			if v, ok := banCache[client]; ok {
 				banned = v
 			} else {
-				banned = h.BanMgr.IsBanned(ctx, r0.IP, "")
-				banCache[r0.IP] = banned
+				_, banned = h.BanMgr.On(r0.IP, r0.JA4)
+				banCache[client] = banned
 			}
 		}
 		out = append(out, recentRow{Row: r0, CountryCode: cc, Banned: banned})

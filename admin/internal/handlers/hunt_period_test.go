@@ -122,10 +122,12 @@ func TestTheHuntKeepsItsPeriod(t *testing.T) {
 
 	// Only what the page knows is carried on, and a form from a page opened
 	// before the field was there comes back to its period.
+	liftAll(t, h)
 	ban.Set("back", "range=6h&offset=100&asof=42&evil=1&saved=0")
 	if got := post(ban); got != "?range=6h&offset=100&asof=42&saved=1" {
 		t.Errorf("a ban on the second page leads to %q", got)
 	}
+	liftAll(t, h)
 	ban.Del("back")
 	ban.Set("range", "24h")
 	if got := post(ban); got != "?range=24h&saved=1" {

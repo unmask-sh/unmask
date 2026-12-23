@@ -1570,6 +1570,70 @@ func (m *Manager) IsAddressBanned(ctx context.Context, ip string) bool {
 	return banned
 }
 
+// IsFingerprintBanned: whether a ban is in force on the fingerprint wherever
+// it comes from (a ja4_only row).
+func (m *Manager) IsFingerprintBanned(ja4 string) bool {
+	if m == nil || ja4 == "" {
+		return false
+	}
+	_, found := m.onKey("", ja4, ScopeJA4Only, time.Now().Unix())
+	return found
+}
+
+// On returns the ban in force on a request from ip that showed the
+// fingerprint ja4 ("" for none), as nginx finds it, for a page that says why
+// a client is stopped.  Without the row's ID, which a ban has only once the
+// list has been read again; the reason is read from the table, which the
+// checks have no need of.
+func (m *Manager) On(ip, ja4 string) (Entry, bool) {
+	if m == nil || ip == "" {
+		return Entry{}, false
+	}
+	if ja4 == "" {
+		ja4 = noRowsFingerprint
+	}
+	b, found, _ := m.inForce(normalizeIP(ip), ja4)
+	if !found {
+		return Entry{}, false
+	}
+	return m.entryOf(b), true
+}
+
+// OperatorsBan returns the operator's ban that a new one on (ip, ja4, scope)
+// from a button beside a client would undo: the one on the same requests,
+// which it would replace, or -- for a ban on an address and a fingerprint --
+// a wider one that asks as much, which it would be looked up before.  The
+// new one's action is what a manual ban does by default.
+func (m *Manager) OperatorsBan(ip, ja4, scope string) (Entry, bool) {
+	if m == nil {
+		return Entry{}, false
+	}
+	ip, ja4 = normalizeIP(ip), strings.TrimSpace(ja4)
+	scope = EffectiveScope(ip, ja4, scope)
+	b, found := m.onKey(ip, ja4, scope, time.Now().Unix())
+	if !found && scope == ScopeIPJA4 && ja4 != "" {
+		b, found, _ = m.inForce(ip, ja4)
+		found = found && m.atLeastAsStrict(b.e.action, b.e.source, "", SourceManual)
+	}
+	if !found || b.e.automatic() {
+		return Entry{}, false
+	}
+	return m.entryOf(b), true
+}
+
+// entryOf is a ban the checks found as the list shows it.
+func (m *Manager) entryOf(b standingBan) Entry {
+	e := Entry{IP: b.e.ip, JA4: b.e.ja4, Source: b.e.source, Reason: b.reason, BannedAt: time.Unix(b.e.bannedAt, 0),
+		BannedBy: b.e.bannedBy, Action: b.e.action, Scope: b.e.scope, Held: b.haveReason}
+	if b.e.expiresAt > 0 {
+		e.ExpiresAt = time.Unix(b.e.expiresAt, 0)
+	}
+	if !b.haveReason {
+		e.Reason, _ = m.storedReason(e.IP, e.JA4, e.Scope)
+	}
+	return e
+}
+
 // IsBannedSource: returns the ban source string (= "honeypot" | "manual" |
 // "communitybans" etc.) and whether the IP/JA4 is banned, for callers that
 // don't need the per-row action.  Thin wrapper over IsBannedActionSource.

@@ -212,6 +212,16 @@ func TestBanButtonBansTheSlash64(t *testing.T) {
 	}
 }
 
+// liftAll takes every ban off the list.
+func liftAll(t *testing.T, h *Handler) {
+	t.Helper()
+	for _, e := range h.BanMgr.Snapshot() {
+		if _, err := h.BanMgr.Remove(t.Context(), e.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A /64 that holds an address of the bypass list is not banned -- the ban is
 // read before the bypass, and would take that address along -- and the page
 // says what to choose instead.  An address that is on the list itself is
@@ -273,12 +283,13 @@ func TestBanButtonKeepsOffASharedSlash64(t *testing.T) {
 				if msg := pressBan(t, h, b.form); msg != "" {
 					t.Errorf("the ban was refused: %s", msg)
 				}
+				if !h.BanMgr.IsBanned(t.Context(), seen, banDialogJA4) || h.BanMgr.IsBanned(t.Context(), another, banDialogJA4) {
+					t.Errorf("the ban list holds %+v, want the address alone", h.BanMgr.Snapshot())
+				}
+				liftAll(t, h) // the next button of the row is the first one pressed
 			}
 			if !pressed {
 				t.Fatal("no BAN button beside the address")
-			}
-			if !h.BanMgr.IsBanned(t.Context(), seen, banDialogJA4) || h.BanMgr.IsBanned(t.Context(), another, banDialogJA4) {
-				t.Errorf("the ban list holds %+v, want the address alone", h.BanMgr.Snapshot())
 			}
 		})
 	}
