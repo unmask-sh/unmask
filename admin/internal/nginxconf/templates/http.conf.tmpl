@@ -1277,8 +1277,9 @@ map "$geo_challenge_eff:$asn_challenge_eff:$unmask_cr_challenge" $is_net_challen
 # Difficulty is no answer either -- the pass cookie lasts a week, so the cost is
 # one solve per address per week whatever the difficulty is.
 #
-# The rescues stay ABOVE this, so nothing the operator exempted on purpose is
-# affected: a search bot is still rescued, a bypass IP or path still passes.
+# The bypasses stay ABOVE this, so nothing the operator exempted on purpose is
+# affected: a crawler verified by its published range, a bypass IP and a bypass
+# path still pass.  A crawler known by its name alone does not.
 # What changes is only that a client the operator denied cannot buy its way past
 # by having solved something once.
 #
@@ -1329,8 +1330,9 @@ map "" $unmask_ja4_deny { default 0; }
 {{- end }}
 {{- if .CommunityBansDeny }}
 # The community feed's action is "deny": a hit is a hard block rather than a
-# challenge.  The rescues still sit above it (see the deny dispatch below), so
-# a feed entry cannot take out a search bot or an operator-trusted IP.
+# challenge.  The bypasses still sit above it (see the deny dispatch below), so
+# a feed entry cannot take out a crawler verified by its published range or an
+# operator-trusted IP.
 map $community_bans_hit $unmask_cb_deny { default 0; "1" 1; }
 {{- else }}
 map "" $unmask_cb_deny { default 0; }
@@ -1575,8 +1577,8 @@ map "$unmask_bp_global$unmask_bp_safe" $is_bypass_path {
 #                                         action blocks earlier, in the deny
 #                                         dispatch.  Listed below the
 #                                         exemptions on purpose: a feed entry
-#                                         must never take out a search bot or a
-#                                         bypass IP the operator trusts.)
+#                                         must never take out a verified crawler
+#                                         or a bypass IP the operator trusts.)
 #   5. is_net_challenge=1             -> challenge (country OR asn veto; chMode picked by admin)
 #   6. protected_mode != ""           -> challenge (UA-agnostic; admin-panel gate)
 #   7. is_challenge_target=1          -> challenge (matches ua-filter blacklist;

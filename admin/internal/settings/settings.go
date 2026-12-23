@@ -211,9 +211,9 @@ type Secret struct {
 }
 
 // ChallengeConfig: multi-site Default + Sites wrapper around a ChallengeValues
-// record.  In v2 each site either uses Default verbatim (= no entry in Sites)
-// or carries a complete self-contained ChallengeValues record (= a full set,
-// no field-level inheritance).  Resolve(site) returns the effective record.
+// record.  A site without an entry in Sites uses Default; the record of one
+// that has it is laid over Default field by field, an empty field being
+// Default's (mergeChallenge).  Resolve(site) returns the effective record.
 type ChallengeConfig struct {
 	Default ChallengeValues            `yaml:"default"`
 	Sites   map[string]ChallengeValues `yaml:"sites,omitempty"`
@@ -2036,7 +2036,9 @@ func (a AsnConfig) ResolveExemptPaths(site string) []BypassPath {
 // CrawlerVerifyConfig controls forward-confirmed reverse-DNS (rDNS) crawler
 // authentication (crawlerverify pkg).  When Enabled, a visitor whose UA claims a
 // verifiable crawler (Googlebot/Bingbot/...) is checked against the vendor's
-// published rDNS; a genuine one is rescued and a forgery gets ForgedAction.
+// published rDNS, and the address of a forgery is banned with ForgedAction.
+// Nothing follows from a genuine one: it is let through by its range or by its
+// name, as without the check.
 // Verification is asynchronous (never blocks the request), so this adds no
 // request latency -- see crawlerverify's load discipline.
 type CrawlerVerifyConfig struct {

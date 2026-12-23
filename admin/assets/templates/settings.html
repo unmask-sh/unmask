@@ -1941,8 +1941,8 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 
   {{/* Reverse-DNS crawler verification (rDNS): the DNS-based sibling of the IP
        range presets above -- verify a crawler-claiming UA against its vendor's
-       published rDNS, so a genuine crawler is rescued even off-range and a
-       forgery is challenged/denied. */}}
+       published rDNS and ban the address of a forgery.  A genuine one gains
+       nothing by it: what lets it through is a range or its name. */}}
   <div class="bcd-card">
     <h2>{{ t .Lang "settings.rdns.title" }}
       <button type="button" class="ua-help-trigger" data-help-target="rdns-help" aria-label="?">?</button>
@@ -2383,7 +2383,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         <li><strong>deny</strong> — {{ safeHTML (t .Lang "settings.rate_limit.mode_deny_desc") }}<br>{{ safeHTML (t .Lang "settings.rate_limit.mode_deny_protected_warn") }}</li>
       </ul>
     
-      <p style="margin:.5rem 0 0">{{ safeHTML (tf .Lang "settings.select.unset_logic_fixed" "captcha_only") }}</p>
+      <p style="margin:.5rem 0 0">{{ safeHTML (tf .Lang "settings.select.unset_logic_chain" .UABlacklistFallback) }}</p>
     </script>
 
     <!-- preset sub-section -->
@@ -2643,7 +2643,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <div><strong>{{ t .Lang "settings.ua.stale_h" }}</strong></div>
       <p style="margin:.4rem 0">{{ safeHTML (t .Lang "settings.ua.stale_help_long") }}</p>
     
-      <p style="margin:.5rem 0 0">{{ safeHTML (tf .Lang "settings.select.unset_logic_fixed" "captcha_only") }}</p>
+      <p style="margin:.5rem 0 0">{{ safeHTML (tf .Lang "settings.select.unset_logic_fixed" "pow_then_captcha") }}</p>
     </script>
   </div>
 
@@ -3999,9 +3999,7 @@ function secToHuman(s){
   if (h) parts.push(h + " h");
   if (m) parts.push(m + " m");
   if (!parts.length) parts.push(s + " s");
-  // nginx HMAC verification works at 1-day granularity, so also show the effective value
-  var ceil = Math.ceil(s / 86400);
-  return "= " + parts.join(" ") + "  (= effective " + ceil + " d)";
+  return "= " + parts.join(" ");
 }
 // Every seconds input that declares a hint target gets the same treatment on
 // load AND on input.  It used to be one hardcoded id pair -- and that id had
