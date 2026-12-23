@@ -1070,6 +1070,10 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 
 // Remove: unban (= remove the entry).  Disappears from the file on the next flush.
 //
+// A ban kept on the row's key goes with it: the list shows the two as one
+// line (Snapshot).  The row alone was lifted: the client stayed banned by the
+// kept one, which became a row again when the update was over.
+//
 // Returns the ban as it was, for the audit log: the row is gone.
 func (m *Manager) Remove(ctx context.Context, id int64) (Entry, error) {
 	was, err := m.Row(ctx, id)
@@ -1083,6 +1087,7 @@ func (m *Manager) Remove(ctx context.Context, id int64) (Entry, error) {
 		// The row cannot be deleted while a schema update holds the write
 		// lock.  It is lifted now all the same: out of the file, the checks
 		// and the list from here, deleted when the lock is free.
+		m.DropHeld(was.IP, was.JA4, was.Scope)
 		m.mu.Lock()
 		if m.lifted == nil {
 			m.lifted = map[int64]bool{}
@@ -1100,6 +1105,7 @@ func (m *Manager) Remove(ctx context.Context, id int64) (Entry, error) {
 	if res.RowsAffected == 0 {
 		return Entry{}, errors.New("not found")
 	}
+	m.DropHeld(was.IP, was.JA4, was.Scope)
 	m.reloadMirror()
 	m.markDirty()
 	m.requestFlush()
