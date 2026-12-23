@@ -106,7 +106,7 @@ type countClient struct {
 	samples []string
 	last    int64
 	// quietUntil: the client was named, and is not counted again before
-	// this -- the time a ban of the rule's lasts.
+	// this (Rule.Quiet).
 	quietUntil int64
 }
 
@@ -149,6 +149,16 @@ func (p *Counter) ID() string { return p.id }
 func (p *Counter) Policy() Policy { return PolicyOf(p.cfg().AutoBanRule) }
 
 func (p *Counter) Reset() { p.clients, p.held, p.sweptAt = nil, 0, time.Time{} }
+
+func (p *Counter) Quiet(c Client, until time.Time) {
+	if cl := p.clients[countKey(c.IP, c.JA4)]; cl != nil {
+		cl.quietUntil = until.Unix()
+	}
+}
+
+// countKey is the client a rule counts for: the address (an IPv6 one's /64)
+// with the fingerprint, or alone when the rule goes by it.
+func countKey(ip, ja4 string) string { return probeAddr(ip) + "|" + ja4 }
 
 // makeRoom lets go of a share of a full table, as the probe rule's does:
 // what the window has passed first, then the clients with the fewest things
@@ -193,7 +203,7 @@ func (p *Counter) expire(c *countClient, horizon int64) {
 	}
 }
 
-func (p *Counter) Count(c Client, item, sample string, banFor time.Duration, now time.Time) *Finding {
+func (p *Counter) Count(c Client, item, sample string, now time.Time) *Finding {
 	if c.IP == "" {
 		return nil
 	}
@@ -218,7 +228,7 @@ func (p *Counter) Count(c Client, item, sample string, banFor time.Duration, now
 	}
 	// The key is kept, so it is built anew: nothing of the request that
 	// named the client stays alive through it.
-	key := strings.Clone(probeAddr(c.IP) + "|" + c.JA4)
+	key := strings.Clone(countKey(c.IP, c.JA4))
 	cl := p.clients[key]
 	if cl == nil {
 		cl = &countClient{items: map[uint64]int64{}}
@@ -268,7 +278,6 @@ func (p *Counter) Count(c Client, item, sample string, banFor time.Duration, now
 	samples := append([]string(nil), cl.samples...)
 	sort.Strings(samples)
 	cl.items, cl.samples = map[uint64]int64{}, nil
-	cl.quietUntil = ts + int64(banFor/time.Second)
 	head := fmt.Sprintf("%d %s in %d min", n, p.what, int(window/time.Minute))
 	if c.Site != "" {
 		head += " on " + c.Site

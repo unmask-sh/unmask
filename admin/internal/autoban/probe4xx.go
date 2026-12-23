@@ -124,7 +124,7 @@ type probeClient struct {
 	samples map[uint64]string
 	last    int64
 	// quietUntil: the client was named, and is not counted again before
-	// this -- the time a ban of the rule's lasts.
+	// this (Rule.Quiet).
 	quietUntil int64
 }
 
@@ -147,6 +147,12 @@ func (p *Probe4xx) ID() string { return Probe4xxID }
 func (p *Probe4xx) Policy() Policy { return PolicyOf(p.cfg().AutoBanRule) }
 
 func (p *Probe4xx) Reset() { p.clients, p.held, p.sweptAt = nil, 0, time.Time{} }
+
+func (p *Probe4xx) Quiet(c Client, until time.Time) {
+	if cl := p.clients[countKey(c.IP, c.JA4)]; cl != nil {
+		cl.quietUntil = until.Unix()
+	}
+}
 
 // probeStatus: the answers counted.
 func probeStatus(st int) bool {
@@ -283,7 +289,7 @@ func probeAddr(ip string) string {
 	return netip.PrefixFrom(a, 64).Masked().Addr().String()
 }
 
-func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding {
+func (p *Probe4xx) Request(r nginxlog.Request, now time.Time) *Finding {
 	cfg := p.cfg()
 	if r.IP == "" || r.Monitor || !probeStatus(r.Status) || !probeReason(r.Why, cfg.CountNamedCrawlers) ||
 		!probeClientCounts(r, cfg.CountNamedCrawlers) ||
@@ -308,7 +314,7 @@ func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Ti
 		}
 		p.sweptAt = now
 	}
-	key := probeAddr(r.IP) + "|" + r.JA4
+	key := countKey(r.IP, r.JA4)
 	c := p.clients[key]
 	if c == nil {
 		c = &probeClient{paths: map[uint64]int64{}, samples: map[uint64]string{}}
@@ -348,7 +354,6 @@ func (p *Probe4xx) Request(r nginxlog.Request, banFor time.Duration, now time.Ti
 	}
 	sort.Strings(samples)
 	c.paths, c.samples = map[uint64]int64{}, map[uint64]string{}
-	c.quietUntil = ts + int64(banFor/time.Second)
 	return &Finding{Count: n, Window: window, Samples: samples, Reason: probeBanReason(n, window, r.Site, samples)}
 }
 

@@ -272,10 +272,10 @@ func TestCountRuleLetsGoOfAShareWhenFull(t *testing.T) {
 	// One client close to the number, then many with one thing each.
 	near := Client{IP: "203.0.113.5", JA4: countJA4}
 	for i := 0; i < 40; i++ {
-		rule.Count(near, "", "verify:invalid_json", time.Minute, now)
+		rule.Count(near, "", "verify:invalid_json", now)
 	}
 	for i := 0; i < 500; i++ {
-		rule.Count(Client{IP: fmt.Sprintf("198.51.%d.%d", i/250, i%250), JA4: countJA4}, "", "", time.Minute, now)
+		rule.Count(Client{IP: fmt.Sprintf("198.51.%d.%d", i/250, i%250), JA4: countJA4}, "", "", now)
 		now = now.Add(time.Millisecond)
 	}
 	if len(rule.clients) > 100 || rule.held > 400 {
@@ -291,7 +291,7 @@ func TestCountRuleLetsGoOfAShareWhenFull(t *testing.T) {
 	// The client near the number was kept, and is named at it.
 	var f *Finding
 	for i := 0; i < 10 && f == nil; i++ {
-		f = rule.Count(near, "", "verify:invalid_json", time.Minute, now)
+		f = rule.Count(near, "", "verify:invalid_json", now)
 	}
 	if f == nil || f.Count != 50 {
 		t.Fatalf("the client nearest the number was let go: %+v", f)
@@ -310,7 +310,7 @@ func TestCountReasonFitsTheColumn(t *testing.T) {
 		// The number first: cut to the length a sample may have, each is
 		// still a sample of its own.
 		f = rule.Count(Client{IP: "203.0.113.5", JA4: countJA4, Site: strings.Repeat("s", 80) + ".example.com"},
-			"", fmt.Sprintf("verify:%d-%s", i, strings.Repeat("g", 80)), time.Minute, now)
+			"", fmt.Sprintf("verify:%d-%s", i, strings.Repeat("g", 80)), now)
 	}
 	if f == nil {
 		t.Fatal("no finding at the number")

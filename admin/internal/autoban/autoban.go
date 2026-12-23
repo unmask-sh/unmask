@@ -77,8 +77,13 @@ type Rule interface {
 	ID() string
 	// Policy is the rule's part of the live settings.
 	Policy() Policy
-	// Reset drops what the rule has counted: its settings turned it off.
+	// Reset drops what the rule has counted: its settings turned it off, or
+	// from observing to banning.
 	Reset()
+	// Quiet leaves c alone until then, counted for nothing: how long the
+	// client a finding named stays out of the count is the engine's to say,
+	// which knows what became of the finding (settle).
+	Quiet(c Client, until time.Time)
 }
 
 // LogRule is a rule the access log feeds.
@@ -88,11 +93,10 @@ type LogRule interface {
 	// as the rule's settings take it: with no fingerprint (r.JA4 "") when the
 	// rule goes by the address alone -- and returns a
 	// finding when that request took its client over the rule's line -- once
-	// per crossing: a rule keeps quiet about a client it has just named for
-	// as long as a ban of its would last (banFor), whether the ban was
-	// placed or not.  Called with the engine's lock held, from the log
+	// per crossing: the engine then has the rule keep quiet about the client
+	// for a while (Quiet).  Called with the engine's lock held, from the log
 	// reader's one goroutine.
-	Request(r nginxlog.Request, banFor time.Duration, now time.Time) *Finding
+	Request(r nginxlog.Request, now time.Time) *Finding
 }
 
 // CountRule is a rule the daemon feeds itself (Engine.Count): it is told of
@@ -105,7 +109,7 @@ type CountRule interface {
 	// time); sample is what a finding shows of it ("" for nothing).  It
 	// returns a finding on the terms Request does.  Called with the
 	// engine's lock held, from whichever goroutine saw the thing.
-	Count(c Client, item, sample string, banFor time.Duration, now time.Time) *Finding
+	Count(c Client, item, sample string, now time.Time) *Finding
 }
 
 // The outcomes of a finding.
@@ -124,10 +128,19 @@ const (
 // operator's, a honeypot's, a rule's own that has not run out.  Nothing is
 // placed over it: the write would replace that ban's reason, its action and
 // its end with this rule's, and a rule's ban is the shorter one more often
-// than not.  (A banned client is answered by unmask and counted by no rule;
-// the requests that reach here were on their way when the ban was placed.)
+// than not.  (The rules the access log feeds count no request unmask
+// answered: what reaches here of a banned client was on its way when the ban
+// was placed.  The calls to the challenge page's endpoints are counted all
+// the same, a ban standing or not.)
 // The other values are the ban list's (ban.Refused*).
 const RefusedStanding = "banned"
+
+// refusedQuiet is how long a rule leaves a client alone that it named and did
+// not ban, at the most: the ban that stands may be over by then, the address
+// off the list it was spared for.  As long as a ban of the rule's own would
+// last -- days, where the operator set that -- a client whose ten-minute ban
+// from elsewhere had ended went on unseen for all of it.
+const refusedQuiet = 10 * time.Minute
 
 // Client is who a finding is about.
 type Client struct {
@@ -208,6 +221,7 @@ type slot struct {
 	log     LogRule
 	count   CountRule
 	running bool
+	mode    string // the mode the rule ran in when it was last asked
 	since   time.Time
 	stats   RuleStats
 }
@@ -286,7 +300,7 @@ func (e *Engine) Request(r nginxlog.Request) {
 			q.JA4 = ""
 		}
 		s.stats.Seen++
-		f := s.log.Request(q, p.BanFor, now)
+		f := s.log.Request(q, now)
 		if f == nil {
 			continue
 		}
@@ -329,7 +343,7 @@ func (e *Engine) Count(id string, c Client, item, sample string) {
 			c.JA4 = ""
 		}
 		s.stats.Seen++
-		if f := s.count.Count(c, item, sample, p.BanFor, now); f != nil {
+		if f := s.count.Count(c, item, sample, now); f != nil {
 			t, b := e.settle(s, p, c, f, now)
 			logged = append(logged, t)
 			if b != nil {
@@ -381,14 +395,21 @@ func (e *Engine) On(id string) bool {
 
 // running keeps a slot in step with its rule's settings and says whether the
 // rule runs: a rule switched off drops what it counted, and one switched on
-// starts its numbers from now.  Called with the lock held.
+// starts its numbers from now.  One switched from observing to banning drops
+// it too: the clients it named are what the operator read before the switch,
+// and the ones to ban if they go on.  Called with the lock held.
 func (e *Engine) running(s *slot, p Policy, now time.Time) bool {
+	was := s.mode
+	s.mode = p.Mode
 	if !p.running() {
 		if s.running {
 			s.running, s.since = false, time.Time{}
 			s.rule.Reset()
 		}
 		return false
+	}
+	if s.running && was != p.Mode && p.Mode == settings.AutoBanBan {
+		s.rule.Reset()
 	}
 	if !s.running {
 		s.running, s.since, s.stats = true, now, RuleStats{}
@@ -410,10 +431,14 @@ func (e *Engine) settle(s *slot, p Policy, c Client, f *Finding, now time.Time) 
 		UA:    strings.Clone(db.FitColumn(c.UA, tripUAMax)),
 		Count: f.Count, Window: f.Window, Samples: f.Samples, Action: p.Action, BanFor: p.BanFor}
 	var b *placed
+	// Named, the client is left alone for as long as the ban lasts, or would:
+	// banned, there is nothing to count; observed, the list says it once.
+	quiet := p.BanFor
 	switch refused := e.refused(c); {
 	case refused != "":
 		t.Outcome, t.Refused = OutcomeRefused, refused
 		s.stats.Refused++
+		quiet = min(quiet, refusedQuiet)
 	case p.Mode == settings.AutoBanBan && e.bans != nil:
 		t.Outcome = OutcomeBanned
 		s.stats.Banned++
@@ -422,6 +447,7 @@ func (e *Engine) settle(s *slot, p Policy, c Client, f *Finding, now time.Time) 
 		t.Outcome = OutcomeObserved
 		s.stats.Observed++
 	}
+	s.rule.Quiet(c, now.Add(quiet))
 	e.trips = append(e.trips, t)
 	if n := len(e.trips) - tripsKept; n > 0 {
 		e.trips = append(e.trips[:0], e.trips[n:]...)
@@ -434,9 +460,10 @@ func (e *Engine) settle(s *slot, p Policy, c Client, f *Finding, now time.Time) 
 // page reads the engine meanwhile.
 func (e *Engine) finish(logged []Trip, bans []placed) {
 	// One line per finding: what the page shows is gone at a restart, the
-	// journal is not.  At most one per client per ban's time (a rule keeps
-	// quiet for that long), and the client's own text -- the address off the
-	// wire, the Host, the paths -- goes through logsafe.
+	// journal is not.  At most one per client per ban's time, or in ten
+	// minutes where no ban was placed (a rule keeps quiet for that long), and
+	// the client's own text -- the address off the wire, the Host, the paths
+	// -- goes through logsafe.
 	for _, t := range logged {
 		what := "would have banned (the rule observes)"
 		switch t.Outcome {
