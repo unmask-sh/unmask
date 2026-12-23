@@ -257,6 +257,9 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 /* highlight new presets (= added by version up + not yet acknowledged by user) */
 .preset.is-new{background:#fef3c7;border-radius:.25rem;padding:.45rem .55rem;margin:.15rem -.55rem}
 .preset.is-new .ttl{color:#92400e}
+/* A preset that is off keeps the action picked for it (the field is sent), and
+   shows that it is not in use. */
+.preset:has(> input[type="checkbox"]:not(:checked)) .preset-action-sel{opacity:.5}
 .preset.is-new .new-badge{display:inline-block;background:#f59e0b;color:#fff;font-size:.65rem;padding:.05rem .35rem;border-radius:.2rem;margin-left:.4rem;font-weight:700;letter-spacing:.02em;cursor:help}
 /* badge at top of card: makes the preset / custom distinction explicit */
 .card-badge{display:inline-block;font-size:.7rem;padding:.1rem .45rem;border-radius:.25rem;margin-left:.4rem;vertical-align:middle;font-weight:600}
@@ -2390,7 +2393,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
           <div class="ttl">{{ .Label }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
           <div class="pat">{{ template "presetPats" (dict "Lang" $.Lang "Mode" .Mode "Pats" .Patterns) }}</div>
         </label>
-        <select class="preset-action-sel" name="black_preset_action__{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.ua.upstream.action_title" }}" title="{{ t $.Lang "settings.ua.upstream.action_title" }}"{{ if not .Enabled }} disabled{{ end }}>
+        <select class="preset-action-sel" name="black_preset_action__{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.ua.upstream.action_title" }}" title="{{ t $.Lang "settings.ua.upstream.action_title" }}">
           <option value="inherit" {{ if eq $pact "" }}selected{{ end }}>{{ tf $.Lang "settings.asn.rate_inherit_ph" $.ChallengeDefaultActionLabel }}</option>
           <option value="pow_only"         {{ if eq $pact "pow_only" }}selected{{ end }}>pow_only</option>
           <option value="pow_then_captcha" {{ if eq $pact "pow_then_captcha" }}selected{{ end }}>pow_then_captcha</option>
@@ -2404,21 +2407,6 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       </div>
       {{ end }}
     </div>
-    <script{{ nonceAttr . }}>
-    // Black-preset action select: greyed out when the preset is OFF (= the
-    // pattern is not even being matched in nginx, so an override would have
-    // no effect).  Re-enable when the user turns the preset back ON.
-    (function(){
-      document.querySelectorAll('input[name="black_presets"]').forEach(function(cb){
-        cb.addEventListener('change', function(){
-          var row = cb.closest('.preset');
-          if (!row) return;
-          var sel = row.querySelector('.preset-action-sel');
-          if (sel) sel.disabled = !cb.checked;
-        });
-      });
-    })();
-    </script>
 
     <!-- custom sub-section -->
     <div class="ua-section">
@@ -3065,7 +3053,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
           <div class="ttl">{{ .Label }}{{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}{{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}</div>
           <div class="pat">{{ range $i, $r := .Rules }}{{ if $i }}<br>{{ end }}<span class="pat-lit lead" data-mode="{{ patMode $r.Pattern }}">{{ patModeLabel $.Lang $r.Pattern }}</span>{{ $r.Pattern }} → <span class="verdict">{{ $r.Verdict }}</span> <span class="action-pill action-{{ $r.Action }}">{{ t $.Lang (printf "settings.ja4.action_label.%s" $r.Action) }}</span>{{ end }}</div>
         </label>
-        <select class="preset-action-sel" name="ja4_preset_action__{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.ua.upstream.action_title" }}" title="{{ t $.Lang "settings.ua.upstream.action_title" }}"{{ if not .Enabled }} disabled{{ end }}>
+        <select class="preset-action-sel" name="ja4_preset_action__{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.ua.upstream.action_title" }}" title="{{ t $.Lang "settings.ua.upstream.action_title" }}">
           <option value="inherit" {{ if eq $jpa "" }}selected{{ end }}>{{ tf $.Lang "settings.asn.rate_inherit_ph" $.JA4DefaultActionLabel }}</option>
           <option value="pow_only"         {{ if eq $jpa "pow_only" }}selected{{ end }}>pow_only</option>
           <option value="pow_then_captcha" {{ if eq $jpa "pow_then_captcha" }}selected{{ end }}>pow_then_captcha</option>
@@ -3079,19 +3067,6 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       </div>
       {{ end }}
     </div>
-    <script{{ nonceAttr . }}>
-    // JA4 preset action select: enable/disable in sync with its checkbox.
-    (function(){
-      document.querySelectorAll('input[name="enabled_presets"]').forEach(function(cb){
-        cb.addEventListener('change', function(){
-          var row = cb.closest('.preset');
-          if (!row) return;
-          var sel = row.querySelector('.preset-action-sel');
-          if (sel) sel.disabled = !cb.checked;
-        });
-      });
-    })();
-    </script>
 
     <!-- custom sub-section -->
     <div class="ua-section">
@@ -3263,18 +3238,6 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       </div>
       {{ end }}
     </div>
-    <script{{ nonceAttr . }}>
-    (function(){
-      document.querySelectorAll('input[name="honeypot_preset_enabled"]').forEach(function(cb){
-        cb.addEventListener('change', function(){
-          var row = cb.closest('.preset');
-          if (!row) return;
-          var sel = row.querySelector('.preset-action-sel');
-          if (sel) sel.disabled = !cb.checked;
-        });
-      });
-    })();
-    </script>
 
     <!-- custom sub-section -->
     <div class="ua-section">
@@ -4889,8 +4852,8 @@ function secToHuman(s){
     var mine = ++seq;
     fetch(box.dataset.url + '?' + collect(), {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
       .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(j){ if (j && mine === seq) render(j); })
-      .catch(function(){});
+      .catch(function(){ return null; })
+      .then(function(j){ if (mine === seq) render(j); });
   }
   function later(){ clearTimeout(timer); timer = setTimeout(refresh, 350); }
   form.addEventListener('change', later);

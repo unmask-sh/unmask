@@ -29,6 +29,19 @@ func saveTab(t *testing.T, h *Handler, tab, section string, change func(url.Valu
 
 func untouched(url.Values) {}
 
+// The action picked for a preset stays when the preset is turned off.
+func TestAPresetThatIsOffKeepsItsAction(t *testing.T) {
+	h := networkTabHandler(t, func(s *settings.Settings) {
+		s.Nginx.ChallengeTargets.DisabledPresets, s.Nginx.ChallengeTargets.PresetAction = []string{"empty"}, map[string]string{"empty": "deny"}
+		s.Nginx.JA4Verdicts.DisabledPresets, s.Nginx.JA4Verdicts.PresetAction = []string{"tls12"}, map[string]string{"tls12": "deny"}
+	})
+	saveTab(t, h, "ua-filter", "ua-filter", untouched)
+	_, s := saveTab(t, h, "ja4-verdicts", "ja4-verdicts", untouched)
+	if a, b := s.Nginx.ChallengeTargets.PresetAction["empty"], s.Nginx.JA4Verdicts.PresetAction["tls12"]; a != "deny" || b != "deny" {
+		t.Errorf("after a save that changed nothing the actions are %q and %q", a, b)
+	}
+}
+
 // The performance tab: a save that changes nothing asks for no restart, and
 // the custom card says what the figure in it comes to.
 func TestPerformanceTabFigures(t *testing.T) {
