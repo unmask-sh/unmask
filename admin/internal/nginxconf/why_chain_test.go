@@ -194,7 +194,7 @@ func TestWhyLogNamesWhatAnswered(t *testing.T) {
 				t.Errorf("%s: $unmask_why_log reads %s, which this render does not define", name, v)
 			}
 		}
-		if !strings.Contains(inc, " why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$http_user_agent'") {
+		if !strings.Contains(inc, " why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$unmask_ua_log'") {
 			t.Errorf("%s: the log format does not end in why=, lp= and the User-Agent", name)
 		}
 	}

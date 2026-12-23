@@ -4,7 +4,7 @@
 //
 // On the nginx side (= rendered by admin at /var/lib/unmask/nginx/http.inc):
 //
-//	log_format unmask_minimal '$msec site=$host kind=$bv_kind fc=$unmask_fc_log hp=$serve_bot_challenge ip=$remote_addr ja4=$effective_ja4 ua=$http_user_agent';
+//	log_format unmask_minimal '$msec site=$host kind=$bv_kind fc=$unmask_fc_log hp=$serve_bot_challenge ip=$remote_addr ja4=$effective_ja4 ua=$unmask_ua_log';
 //	access_log syslog:server=unix:/run/unmask/log.sock unmask_minimal;
 //
 // The ua= field (always last — it contains spaces) is classified into crawler
@@ -944,7 +944,7 @@ func (r *Reader) Loaded() bool {
 //
 //	$msec site=$host kind=$bv_kind fc=$unmask_fc_log
 //	  hp=$serve_bot_challenge ip=$remote_addr ja4=$effective_ja4
-//	  ua=$http_user_agent
+//	  ua=$unmask_ua_log
 //
 // nginx's syslog target puts "<priority>" + optionally timestamp +
 // host at the head of the line, so we use a simple "find the
@@ -1126,10 +1126,10 @@ type parsed struct {
 
 // classifyUAMax is how much of a User-Agent the reader's classifiers read:
 // its first bytes as logged.  A crawler names itself well within them, and
-// so does a browser; the rest is the client's to fill, nginx logs it whole
-// (up to its header buffers, with a byte above 0x7e written as four), and
-// every classifier's cost is in proportion to what it is handed.  The log
-// has one reader: lines it cannot keep up with are dropped at its queue,
+// so does a browser; the rest is the client's to fill, nginx logs kilobytes
+// of it (8000 bytes, $unmask_ua_log, with a byte above 0x7e written as
+// four), and every classifier's cost is in proportion to what it is handed.
+// The log has one reader: lines it cannot keep up with are dropped at its queue,
 // the honeypot's trips among them.  With the whole User-Agent classified,
 // an ordinary line carrying eight kilobytes of it took the reader tens of
 // milliseconds and a trip most of a second, so a client that sent such lines
@@ -1251,9 +1251,9 @@ func (r *Reader) parse(line string) (parsed, bool) {
 //
 // Every field parse returns is a substring of the line, and Go keeps a
 // string's whole backing array alive for as long as any substring of it is.
-// The line is as long as the client's User-Agent makes it -- nginx logs the
-// header whole, a byte above 0x7e as four characters, up to its header
-// buffers -- so an address or a path of a few bytes, kept in one of the
+// The line is as long as the client's User-Agent makes it -- nginx logs 8000
+// bytes of the header ($unmask_ua_log), a byte above 0x7e as four characters
+// -- so an address or a path of a few bytes, kept in one of the
 // reader's tables or by one of its observers, kept tens of kilobytes alive:
 // the tables' bounds, which count entries, did not bound their bytes.  An
 // ordinary line is a few hundred bytes and pays nothing here; past
@@ -2511,10 +2511,12 @@ func (r *Reader) recvLoop() {
 	// One datagram per line, and a datagram longer than the buffer loses its
 	// tail without a word -- the fields the honeypot ban's vetoes read come
 	// after the trap URL, so a cut line banned what the whole one spares.
-	// unmask_minimal is ~200 bytes; its free-text fields are the User-Agent
-	// (bounded by nginx's header buffers) and the trap URL (1000 at most,
-	// http.inc), so 64 KB is never reached by a line nginx sends.  One that
-	// does arrive cut is counted and dropped (MSG_TRUNC), never read.
+	// unmask_minimal is ~200 bytes.  http.inc bounds every field a client
+	// writes -- the User-Agent to 8000 bytes, the trap URL to 1000, up to four
+	// times that once nginx has escaped them -- so a line of it stays under
+	// 40 KB and 64 KB is never reached.  One from a configuration rendered
+	// before the User-Agent was bounded can be longer: it is counted and
+	// dropped (MSG_TRUNC), never read.
 	buf := make([]byte, 64*1024)
 	for {
 		select {

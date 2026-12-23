@@ -25,7 +25,7 @@ func TestLogCarriesTheStatusAndARefusedPassHoldersPath(t *testing.T) {
 		// sent; none otherwise -- those two rows first, since nginx takes
 		// the first expression that matches.
 		"    \"~^cookie:4\"         $unmask_req_path;\n    \"~^cookie:[0-9]+:.\"  $unmask_req_path;\n    \"~^cookie:\"          \"\";\n",
-		" why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$http_user_agent';",
+		" why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$unmask_ua_log';",
 	} {
 		if !strings.Contains(http, want) {
 			t.Errorf("http.inc lacks %q", want)

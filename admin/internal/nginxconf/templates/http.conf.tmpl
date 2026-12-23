@@ -2474,7 +2474,7 @@ log_format unmask '$remote_addr [$time_local] "$request" $status '
 # unmask_cookie_minute), so when the plugin adds new kinds (e.g. "signature")
 # they're auto-ingested without schema changes.
 #
-# ua=$http_user_agent MUST stay last (it contains spaces).  admin classifies it
+# ua= MUST stay last (the User-Agent contains spaces).  admin classifies it
 # into crawler categories for the overview "crawler traffic" funnel — this is
 # the only way a rescued crawler (passed straight through, never in
 # unmask_event) is counted.  nginx default-escapes the value, so no log
@@ -2766,7 +2766,7 @@ map "$unmask_bv_kind:$cookie__bv" $unmask_bv_log {
 # site= / ja4= / hpuri=: the other fields that come from the request -- the
 # Host, the fingerprint a trusted proxy forwarded, the trap URL -- each held
 # to the characters it can carry and to no space.  The daemon reads the line
-# field by field, the User-Agent last and whole, so a space in an earlier
+# field by field, the User-Agent last, so a space in an earlier
 # field could carry fields of the client's choosing into the line (an
 # address to ban among them).  nginx refuses a space in the Host and in the
 # request line from 1.21.1 on; releases before that pass one through, and a
@@ -2785,6 +2785,17 @@ map $unmask_hp_uri $unmask_hp_uri_log {
     default                            "";
     "~^(?<hp_uri_log_v>[^ ]{1,1000})"  $hp_uri_log_v;
 }
+# ua=: the User-Agent, no more than its first 8000 bytes -- a header line of
+# the default buffers ("-" for a request without one, as nginx writes it).
+# nginx 1.23 and later join the lines of a header sent more than once, and
+# the log writes a quote as four characters: three long lines of quotes made
+# a line past the 64 KB the daemon reads at once, and it drops such a line
+# whole.  The request was then in none of its counts: it tripped no trap,
+# spent nothing of its pass's budget and no automatic ban saw it.
+map $http_user_agent $unmask_ua_log {
+    default                     "-";
+    "~^(?<ua_log_v>.{1,8000})"  $ua_log_v;
+}
 # mc=: what the module nginx loaded verifies that the modules before it did
 # not ($unmask_module_caps: words, "sig128" for a pass with a 32-digit
 # signature).  The daemon is replaced by the package at once and nginx runs
@@ -2796,7 +2807,7 @@ map $unmask_hp_uri $unmask_hp_uri_log {
 map "" $unmask_module_caps {
     default "";
 }
-log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$unmask_hp_log ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$http_user_agent';
+log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$unmask_hp_log ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }}{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$unmask_ua_log';
 {{- if .NginxLogEnabled }}
 # if=$unmask_log_keep drops nginx.stats_exclude_ips from the dashboard feed.
 access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_log_keep;

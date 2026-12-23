@@ -87,7 +87,14 @@ func startSite(t *testing.T, yaml, httpLines, serverLines string) func(from, tar
 		}
 		defer c.Close()
 		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-		fmt.Fprintf(c, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 test\r\n%s\r\n", target, siteHost, strings.Join(append(headers, ""), "\r\n"))
+		// A User-Agent among the headers stands in for the visitor's own, and
+		// an empty one for none at all.
+		if len(headers) == 0 || !strings.HasPrefix(headers[0], "User-Agent:") {
+			headers = append([]string{"User-Agent: Mozilla/5.0 test"}, headers...)
+		} else if headers[0] == "User-Agent:" {
+			headers = headers[1:]
+		}
+		fmt.Fprintf(c, "GET %s HTTP/1.0\r\nHost: %s\r\n%s\r\n", target, siteHost, strings.Join(append(headers, ""), "\r\n"))
 		raw, _ := io.ReadAll(c)
 		head, body, ok := strings.Cut(string(raw), "\r\n\r\n")
 		if !ok || len(head) < len("HTTP/1.1 200") {
