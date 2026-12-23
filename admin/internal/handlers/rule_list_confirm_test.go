@@ -218,6 +218,11 @@ func networkTabHandler(t *testing.T, change func(*settings.Settings)) *Handler {
 	if err := settings.Save(s, h.ConfigPath); err != nil {
 		t.Fatal(err)
 	}
+	// As the daemon has them: read back, with what an unset field stands for.
+	s, err := settings.Load(h.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.SetSettings(s)
 	return h
 }

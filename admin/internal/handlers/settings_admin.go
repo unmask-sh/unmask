@@ -6877,7 +6877,7 @@ func (h *Handler) retentionStats(ctx context.Context, loc *time.Location) retent
 				capped = pp.Capped
 			} else if dbc.SQLiteCacheMB > 0 {
 				pinned := int64(dbc.SQLiteCacheMB) << 20
-				total = humanBytes(pinned * 2)
+				total = humanBytes(pinned)
 				split = fmt.Sprintf("%s x %d", humanBytes(pinned/int64(max(v.MemConns, 1))), v.MemConns)
 			} else {
 				// Custom with the cache field left blank means "auto" (the
@@ -7819,17 +7819,21 @@ func aiEndpointHost(endpoint string) string {
 func applyAIAdvisorForm(c *settings.AIAdvisorConfig, r *http.Request) (keyCleared bool) {
 	prevProvider, prevHost := c.ResolvedProvider(), aiEndpointHost(c.Endpoint)
 	c.Enabled = r.FormValue("ai_enabled") == "1"
+	// What the page shows for an unset field is not written for it, here and
+	// in the two figures below: a save that changed nothing changes nothing.
 	switch v := strings.TrimSpace(r.FormValue("ai_provider")); v {
 	case "anthropic", "openai", "ollama":
-		c.Provider = v
+		if v != c.ResolvedProvider() {
+			c.Provider = v
+		}
 	}
 	c.Endpoint = strings.TrimSpace(r.FormValue("ai_endpoint"))
 	c.Model = strings.TrimSpace(r.FormValue("ai_model"))
 	c.NotifyEnabled = r.FormValue("ai_notify_enabled") == "1"
-	if v, err := strconv.Atoi(strings.TrimSpace(r.FormValue("ai_notify_interval"))); err == nil {
+	if v, err := strconv.Atoi(strings.TrimSpace(r.FormValue("ai_notify_interval"))); err == nil && time.Duration(v)*time.Hour != c.ResolvedNotifyInterval() {
 		c.NotifyIntervalHours = v
 	}
-	if v, err := strconv.Atoi(strings.TrimSpace(r.FormValue("ai_notify_min_score"))); err == nil {
+	if v, err := strconv.Atoi(strings.TrimSpace(r.FormValue("ai_notify_min_score"))); err == nil && v != c.ResolvedNotifyMinScore() {
 		c.NotifyMinScore = v
 	}
 	if k := strings.TrimSpace(r.FormValue("ai_api_key")); k != "" {

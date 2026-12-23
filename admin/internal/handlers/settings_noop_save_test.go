@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -149,12 +150,16 @@ func parseSelect(attrs map[string]string, inner string) formField {
 	return f
 }
 
-// parseForms extracts every <form> whose action targets /admin/settings/save.
+// parseForms extracts every <form> whose action targets /admin/settings/save,
+// without the blank rows a list keeps in a <template>: a browser sends none of
+// those.
 func parseForms(doc string) []htmlForm {
-	return parseFormsWhere(doc, func(action string) bool {
+	return parseFormsWhere(templateEl.ReplaceAllString(doc, ""), func(action string) bool {
 		return strings.Contains(action, "/admin/settings/save")
 	})
 }
+
+var templateEl = regexp.MustCompile(`(?s)<template\b.*?</template>`)
 
 // parseFormsWhere extracts every <form> whose action the caller wants.
 func parseFormsWhere(doc string, want func(action string) bool) []htmlForm {
@@ -324,8 +329,8 @@ func TestSettingsTabsNoOpSave(t *testing.T) {
 	tabs := []string{"top", "network", "global", "ua-filter", "ja4-verdicts",
 		"honeypot", "bypass-ips", "bypass-paths", "web-bot-auth", "privacy-pass",
 		"protected", "captcha", "challenge", "rate-limit", "deny-design", "geo",
-		"theme", "notifications", "retention", "community-bans", "sites",
-		"about"}
+		"asn", "custom-rules", "theme", "notifications", "retention",
+		"performance", "community-bans", "sites", "ai-advisor", "about"}
 	var forms []htmlForm
 	for _, tab := range tabs {
 		req := httptest.NewRequest(http.MethodGet, "/unmask/admin/settings/?tab="+tab, nil)

@@ -46,7 +46,11 @@ func applyPerformanceForm(cur *settings.Settings, r *http.Request) {
 		switch v {
 		case settings.PerfProfileConservative, settings.PerfProfileStandard,
 			settings.PerfProfileGenerous, settings.PerfProfileCustom:
-			cur.DB.PerfProfile = v
+			// Unset is standard: written out, a save that changed nothing
+			// asked for a restart.
+			if v != settings.PerfProfileStandard || cur.DB.PerfProfile != "" {
+				cur.DB.PerfProfile = v
+			}
 		}
 	}
 	// Custom-only fields.  Parsed whenever present so switching profile and

@@ -184,7 +184,7 @@ func TestAIAdvisorSettingsSaveRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	ai := got.AIAdvisor
-	if !ai.Enabled || ai.Provider != "anthropic" || ai.Model != "claude-sonnet-5" || ai.Endpoint != "http://127.0.0.1:9" || ai.APIKey != "k-round-trip" ||
+	if !ai.Enabled || ai.ResolvedProvider() != "anthropic" || ai.Model != "claude-sonnet-5" || ai.Endpoint != "http://127.0.0.1:9" || ai.APIKey != "k-round-trip" ||
 		!ai.NotifyEnabled || ai.NotifyIntervalHours != 12 || ai.NotifyMinScore != 7 {
 		t.Fatalf("the saved section did not persist: %+v", ai)
 	}
