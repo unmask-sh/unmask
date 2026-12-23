@@ -106,6 +106,8 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
 .filter-bar select{padding:.3rem .5rem;border:1px solid #cbd5e1;border-radius:.2rem;background:#fff;font-size:.85rem}
 .filter-bar button{padding:.3rem .8rem;border:1px solid #0f172a;border-radius:.2rem;background:#0f172a;color:#fff;cursor:pointer;font-size:.85rem}
 .filter-bar a.reset{padding:.3rem .5rem;color:#475569;text-decoration:none;font-size:.85rem}
+.filter-bar button.lift-many{background:#fff;color:#b91c1c;border-color:#fca5a5}
+.filter-bar button.lift-many:hover{background:#fef2f2}
 table.feed{width:100%;border-collapse:collapse;font-size:.88rem}
 table.feed thead th{text-align:left;padding:.4rem .55rem;border-bottom:1px solid #e2e8f0;color:#64748b;font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}
 table.feed tbody td{padding:.5rem .55rem;border-bottom:1px solid #f1f5f9;vertical-align:top}
@@ -207,6 +209,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
 .picker select option{color:#0f172a;background:#fff}
 
 </style>
+{{ template "pager_styles" }}
 {{ template "popover_pin_assets" . }}
 </head>
 <body>
@@ -227,16 +230,45 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
   {{ template "ban_tabs" . }}
 
 {{ if .Saved }}<div class="banner ok">{{ t .Lang "bans.saved" }}{{ if .SavedReload }} {{ if .GatewayActive }}{{ safeHTML (t .Lang "settings.saved_banner_also_reload_gateway") }}{{ else if .ReloadHold }}{{ safeHTML (t .Lang "reload_notice.hold_saved") }}{{ else }}{{ safeHTML (t .Lang "settings.saved_banner_also_reload") }}{{ end }}{{ end }}</div>{{ end }}
+{{ if .Lifted }}<div class="banner ok">{{ tf .Lang "bans.lifted" (comma .Lifted) }}</div>{{ end }}
 {{ if .Error }}<div class="banner bad">{{ t .Lang "bans.error_prefix" }}{{ .Error }}</div>{{ end }}
+{{ if .Unread }}<div class="banner bad">{{ t .Lang "bans.unread" }}</div>{{ end }}
 {{ if .CDNRows }}<div class="banner" style="background:#fffbeb;border:1px solid #fcd34d;color:#78350f">{{ safeHTML (tf .Lang "bans.cdn_note" .CDNRows) }} <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t .Lang "bans.cdn_note_title" }}" style="margin-left:.2rem">?<span class="info-popup">{{ safeHTML (t .Lang "bans.cdn_note_help") }}</span></span></div>{{ end }}
 
 <div class="bcd-card">
   <h2 style="display:flex;align-items:center;gap:.6rem">
     {{ t .Lang "bans.list_h" }}
-    <span style="color:#64748b;font-weight:normal;font-size:.85rem">({{ len .Entries }})</span>
+    <span style="color:#64748b;font-weight:normal;font-size:.85rem">({{ if ne .Matched .Total }}{{ comma .Matched }} / {{ end }}{{ comma .Total }})</span>
     <span style="flex:1"></span>
     <button type="button" class="btn" id="ban-add-btn" data-default-action="{{ .Bans.ManualDefaultAction }}">{{ t .Lang "bans.btn.add" }}</button>
   </h2>
+  {{ if .Total }}
+  <div class="filter-bar">
+    <form method="GET" class="filter-bar" style="margin:0">
+      <input type="text" name="q" value="{{ .Filter.Q }}" placeholder="{{ t .Lang "bans.filter.placeholder" }}" aria-label="{{ t .Lang "bans.filter.placeholder" }}">
+      <select name="source" aria-label="{{ t .Lang "bans.col.source" }}">
+        <option value="">{{ t .Lang "bans.filter.all" }} ({{ comma .Total }})</option>
+        {{ range .Sources }}<option value="{{ .Name }}"{{ if eq .Name $.Filter.Source }} selected{{ end }}>{{ .Name }} ({{ comma .Count }})</option>{{ end }}
+      </select>
+      <button type="submit">{{ t .Lang "community_bans.filter.apply" }}</button>
+      {{ if or .Filter.Q .Filter.Source }}<a href="?" class="reset">{{ t .Lang "community_bans.filter.reset" }}</a>{{ end }}
+    </form>
+    {{- /* For a rule that banned the wrong clients: what the filter leaves,
+           every page of it, in one press. */ -}}
+    {{ if .Liftable.Count }}
+    <form method="POST" action="{{ .BasePath }}/admin/bans/save" style="margin-left:auto"
+          data-confirm-title="{{ tf .Lang "bans.lift_many_confirm" (comma .Liftable.Count) }}" data-confirm="{{ t .Lang "bans.lift_many_note" }}" data-confirm-ok="{{ tf .Lang "bans.lift_many_ok" (comma .Liftable.Count) }}" data-confirm-danger="1">
+      <input type="hidden" name="_csrf" value="{{ .CSRFToken }}">
+      <input type="hidden" name="op" value="lift-matching">
+      <input type="hidden" name="q" value="{{ .Filter.Q }}">
+      <input type="hidden" name="source" value="{{ .Filter.Source }}">
+      <input type="hidden" name="up_to" value="{{ .Liftable.UpTo }}">
+      <button type="submit" class="lift-many">{{ tf .Lang "bans.lift_many" (comma .Liftable.Count) }}</button>
+    </form>
+    {{ end }}
+  </div>
+  {{ if gt .Pager.TotalPages 1 }}{{ template "pager_full" .Pager }}{{ end }}
+  {{ end }}
   <div class="bans-scroll">
   <table class="bans">
     <thead>
@@ -304,11 +336,12 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
         </td>
       </tr>
       {{ else }}
-      <tr><td colspan="8" class="muted" style="text-align:center;padding:1rem">{{ t .Lang "bans.empty" }}</td></tr>
+      {{ if not .Unread }}<tr><td colspan="8" class="muted" style="text-align:center;padding:1rem">{{ if .Total }}{{ t .Lang "bans.none_match" }}{{ else }}{{ t .Lang "bans.empty" }}{{ end }}</td></tr>{{ end }}
       {{ end }}
     </tbody>
   </table>
   </div>
+  {{ if gt .Pager.TotalPages 1 }}{{ template "pager_full" .Pager }}{{ end }}
 </div>
 
 {{/* Shared add/edit dialog.  The single form posts op=add (no id) or op=edit

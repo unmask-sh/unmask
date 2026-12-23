@@ -1,0 +1,95 @@
+package ban
+
+import (
+	"context"
+	"errors"
+)
+
+// errNoList: the ban list was asked for, and there is no table to ask.
+var errNoList = errors.New("the ban list is not available")
+
+// LiftAuto lifts the automatic bans pick names, and returns them as they were.
+// An operator's own ban stays, whatever pick says of it.
+//
+// For a rule that banned the wrong clients -- a path of the site's own among
+// the traps -- where one lift at a time is a button for each of thousands.
+//
+// What was lifted before an error is returned with it.
+func (m *Manager) LiftAuto(ctx context.Context, pick func(Entry) bool) ([]Entry, error) {
+	if m == nil || m.DB == nil {
+		return nil, errNoList
+	}
+	list, err := m.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	keys := map[[3]string]bool{}
+	for _, e := range list {
+		if isOperatorRow(e.BannedBy, e.Source) || !pick(e) {
+			continue
+		}
+		out = append(out, e)
+		keys[[3]string{e.IP, e.JA4, e.Scope}] = true
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	// As Remove: during a schema update a row is lifted now, and deleted when
+	// the lock is free.
+	holding := m.DB.WritesHeld()
+	if !holding {
+		if out, err = m.deleteAuto(ctx, out); len(out) == 0 {
+			return nil, err
+		}
+	}
+	m.mu.Lock()
+	if holding {
+		if m.lifted == nil {
+			m.lifted = map[int64]bool{}
+		}
+		for _, e := range out {
+			if !e.Held {
+				m.lifted[e.ID] = true
+			}
+		}
+	}
+	// The automatic bans kept on the same keys go with the rows.
+	rest := m.held[:0]
+	for _, h := range m.held {
+		if !isOperatorRow(h.bannedBy, h.source) && keys[[3]string{h.ip, h.ja4, h.scope}] {
+			continue
+		}
+		rest = append(rest, h)
+	}
+	m.held = rest
+	m.mu.Unlock()
+	m.reloadMirror()
+	m.markDirty()
+	m.requestFlush()
+	return out, err
+}
+
+// deleteAuto deletes the rows of list from the table, a few hundred to a
+// statement, and returns the part of it that was asked for before an error.
+// The statement names automatic rows only: an operator who put a ban of their
+// own on one of the clients meanwhile keeps it.
+func (m *Manager) deleteAuto(ctx context.Context, list []Entry) (gone []Entry, err error) {
+	for len(list) > 0 {
+		chunk := list[:min(500, len(list))]
+		list = list[len(chunk):]
+		var ids []int64
+		for _, e := range chunk {
+			if !e.Held {
+				ids = append(ids, e.ID)
+			}
+		}
+		if len(ids) > 0 {
+			if err := m.DB.Gorm.WithContext(ctx).Exec(`DELETE FROM unmask_ban WHERE id IN ? AND `+notOperator, ids, SourceManual).Error; err != nil {
+				return gone, err
+			}
+		}
+		gone = append(gone, chunk...)
+	}
+	return gone, nil
+}

@@ -394,6 +394,10 @@ func soonest(list []mirrorEntry, n int) []mirrorEntry {
 	return list[:min(n, len(list))]
 }
 
+// notOperator is the condition on a row of unmask_ban that it is an automatic
+// one; its argument is SourceManual.
+const notOperator = `COALESCE(banned_by, '') = '' AND source <> ?`
+
 // dropAuto deletes the automatic bans victims from the table and the
 // mirror, and reports how many rows went.  The statements name automatic
 // rows only, so an operator's row put on one of the keys meanwhile stays.
@@ -401,7 +405,6 @@ func (m *Manager) dropAuto(victims map[string]mirrorEntry) int {
 	if len(victims) == 0 {
 		return 0
 	}
-	const notOperator = `COALESCE(banned_by, '') = '' AND source <> ?`
 	var ids []int64
 	dropped := 0
 	for _, e := range victims {

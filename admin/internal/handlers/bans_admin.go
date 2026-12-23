@@ -47,11 +47,16 @@ func (h *Handler) AdminBansIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "template: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	entries := h.BanMgr.Snapshot()
+	// Every ban is looked at -- the filter, the counts and the note on the
+	// CDNs' addresses go over all of them -- and one page of them is drawn.
+	entries, err := h.BanMgr.List(r.Context())
+	if err != nil {
+		log.Printf("bans: list: %v", err)
+	}
+	unread := err != nil
 
-	// Look up the country code so we can render the flag to the left of the
-	// IP popover (= rDNS + IP-geo).  Cache per-IP in a map to avoid duplicate
-	// lookups.  Leave empty if IP-geo is not loaded.
+	// The country code draws the flag to the left of the address.  Cached per
+	// address; empty where no database of countries is loaded.
 	type banRow struct {
 		ban.Entry
 		CountryCode string
@@ -77,153 +82,59 @@ func (h *Handler) AdminBansIndex(w http.ResponseWriter, r *http.Request) {
 		return ""
 	}
 	cdnRows := 0
-	ipCC := map[string]string{}
-	lookupCC := func(ip string) string {
+	for _, e := range entries {
+		if cdnOf(e) != "" {
+			cdnRows++
+		}
+	}
+	lang := i18n.Resolve(r)
+	filter := banFilterOf(r.URL.Query())
+	matched := filter.pick(entries)
+	pageNo, pages := banPageOf(r.URL.Query().Get("page"), len(matched))
+	banAction := h.cfg().BanAction
+	banRows := make([]banRow, 0, bansPageSize)
+	for _, e := range matched[min((pageNo-1)*bansPageSize, len(matched)):min(pageNo*bansPageSize, len(matched))] {
+		row := banRow{Entry: e, ResolvedAction: strings.TrimSpace(e.Action), CDN: cdnOf(e)}
+		if row.ResolvedAction == "" {
+			row.ResolvedAction = banAction(e.Source)
+		}
 		// Asked with or without a database: a local address is ipgeo.Local
 		// either way.
-		if ip == "" || h.IPGeo == nil {
-			return ""
-		}
-		if cc, ok := ipCC[ip]; ok {
-			return cc
-		}
-		cc := h.IPGeo.LookupInfo(ip).Country
-		ipCC[ip] = cc
-		return cc
-	}
-	banRows := make([]banRow, 0, len(entries))
-	banAction := h.cfg().BanAction
-	for _, e := range entries {
-		resolved := strings.TrimSpace(e.Action)
-		if resolved == "" {
-			resolved = banAction(e.Source)
-		}
-		row := banRow{Entry: e, CountryCode: lookupCC(e.IP), ResolvedAction: resolved, CDN: cdnOf(e)}
-		if row.CDN != "" {
-			cdnRows++
+		if e.IP != "" && h.IPGeo != nil {
+			row.CountryCode = h.IPGeo.LookupInfo(e.IP).Country
 		}
 		banRows = append(banRows, row)
 	}
-
-	// === community-bans browse: migrated from /admin/community-bans/ ===
 	cur := h.snapshotSettings()
-	mapDir := strings.TrimSpace(cur.CommunityBans.MapDir)
-	if mapDir == "" {
-		mapDir = strings.TrimSpace(cur.Nginx.OutputDir)
-	}
-	if mapDir == "" {
-		mapDir = "/var/lib/unmask/nginx"
-	}
-	var doc communitybans.FeedDocument
-	if h.CommunityBans != nil {
-		doc = h.CommunityBans.GetCachedDoc()
-	}
-	match := strings.TrimSpace(r.URL.Query().Get("match"))
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	// FeedEntry + CountryCode (= for the flag rendered to the left of the IP popover).
-	type feedRow struct {
-		communitybans.FeedEntry
-		CountryCode string
-		Bypassed    bool // IP sits in a bypass range -> exempt from enforcement
-	}
-	bypass := communitybans.NewBypassMatcher(cur)
-	filtered := make([]feedRow, 0, len(doc.Entries))
-	for _, e := range doc.Entries {
-		if match != "" && string(e.Match) != match {
-			continue
-		}
-		if q != "" {
-			hay := e.IP + " " + e.JA4 + " " + e.Reason
-			for _, c := range e.Comments {
-				hay += " " + c.Text
-			}
-			if !strings.Contains(strings.ToLower(hay), strings.ToLower(q)) {
-				continue
-			}
-		}
-		filtered = append(filtered, feedRow{FeedEntry: e, CountryCode: lookupCC(e.IP), Bypassed: bypass.Match(e.IP)})
-	}
-	var countIPJA4, countJA4, countIP int
-	for _, e := range doc.Entries {
-		switch e.Match {
-		case communitybans.MatchIPJA4:
-			countIPJA4++
-		case communitybans.MatchJA4:
-			countJA4++
-		case communitybans.MatchIPOnly:
-			countIP++
-		}
-	}
 
-	// Effective HN: override wins (= what other installs see), with cached
-	// derived hn as fallback.  Both are kept in settings so the user can
-	// drop the override and revert without re-registering.
+	// The name this install has at the hub; the operator's own choice before
+	// the one derived from its account.
 	myHN := strings.TrimSpace(cur.CommunityBans.HNOverride)
 	if myHN == "" {
 		myHN = strings.TrimSpace(cur.CommunityBans.HN)
 	}
-
-	// BAN source breakdown -- powers the "Community Bans 効果" card.
-	// We compute from banRows (= the live snapshot) so the figures match
-	// what the operator sees in the BAN table directly above.
-	sourceCounts := make(map[string]int, 4)
-	for _, br := range banRows {
-		s := strings.TrimSpace(br.Source)
-		if s == "" {
-			s = "manual"
-		}
-		sourceCounts[s]++
-	}
-	type sourcePill struct {
-		Source string
-		Count  int
-		Pct    int
-	}
-	totalBans := len(banRows)
-	sourceOrder := []string{"community_bans", "honeypot", "manual"}
-	sourcePills := make([]sourcePill, 0, len(sourceOrder))
-	for _, s := range sourceOrder {
-		n := sourceCounts[s]
-		pct := 0
-		if totalBans > 0 {
-			pct = int((float64(n)*100 + 0.5) / float64(totalBans))
-		}
-		sourcePills = append(sourcePills, sourcePill{Source: s, Count: n, Pct: pct})
-	}
-
-	// NOTE: the "Community Bans impact" 30-day figures are deliberately NOT
-	// computed here -- bans.html never rendered them, and the query scans the
-	// whole 30-day serve window (measured 5s on a fleet DB).  The community
-	// tab (AdminCommunityBansIndex) shows them via the communityHits cache.
+	lifted, _ := strconv.Atoi(r.URL.Query().Get("lifted"))
 	data := map[string]any{
-		"BanTab":                    "bans",
-		"Lang":                      i18n.Resolve(r),
-		"TZ":                        resolveTZ(r),
-		"BasePath":                  h.cfg().Server.BasePath,
-		"Version":                   h.Version,
-		"Entries":                   banRows,
-		"CDNRows":                   cdnRows,
-		"BanFilePath":               h.cfg().Nginx.Honeypot.BanFilePath,
-		"Bans":                      h.cfg().Nginx.Bans,
-		"Saved":                     r.URL.Query().Get("saved") != "",
-		"SavedReload":               r.URL.Query().Get("reload") == "1",
-		"Error":                     readFlash(w, r, h.cfg().Server.BasePath, "err"),
-		"SubscribeMode":             cur.CommunityBans.ResolvedSubscribeMode(),
-		"MyHN":                      myHN,
-		"SourcePills":               sourcePills,
-		"CommunityBansFromHub":      sourceCounts["community_bans"],
-		"CommunityBansLastPulledAt": cur.CommunityBans.LastPulledAt,
-		"CommunityBansGeneratedAt":  doc.GeneratedAt,
-		"CommunityBansVersion":      doc.Version,
-		"CommunityBansEntries":      filtered,
-		"CommunityBansTotalEntries": len(doc.Entries),
-		"CommunityBansFiltered":     len(filtered),
-		"CommunityBansCountIPJA4":   countIPJA4,
-		"CommunityBansCountJA4":     countJA4,
-		"CommunityBansCountIP":      countIP,
-		"CommunityBansMatch":        match,
-		"CommunityBansQuery":        q,
-		"CommunityBansMapDir":       mapDir,
+		"BanTab":      "bans",
+		"Lang":        lang,
+		"TZ":          resolveTZ(r),
+		"BasePath":    h.cfg().Server.BasePath,
+		"Version":     h.Version,
+		"Entries":     banRows,
+		"Unread":      unread,
+		"Total":       len(entries),
+		"Matched":     len(matched),
+		"Filter":      filter,
+		"Sources":     banSourcesOf(entries),
+		"Liftable":    newBanLift(filter, matched),
+		"Lifted":      lifted,
+		"Pager":       buildPagerData(lang, pageNo, pages, bansPageSize, len(matched), "?"+filter.query()),
+		"CDNRows":     cdnRows,
+		"Bans":        h.cfg().Nginx.Bans,
+		"Saved":       r.URL.Query().Get("saved") != "",
+		"SavedReload": r.URL.Query().Get("reload") == "1",
+		"Error":       readFlash(w, r, h.cfg().Server.BasePath, "err"),
+		"MyHN":        myHN,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	h.addMeToData(r, data)
@@ -823,14 +734,19 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 	case "bans", "":
 		returnTo = base + "/admin/bans/"
 	}
+	// Back to the part of the ban list the button was on.
+	at := ""
+	if returnTo == base+"/admin/bans/" {
+		at = h.bansListAt(r)
+	}
 	redir := func(msg string) {
-		dst := returnTo
+		dst := returnTo + "?" + at
 		if msg == "" {
-			dst += "?saved=1"
+			dst += "saved=1"
 		} else {
 			setFlash(w, r, base, "err", msg)
 		}
-		http.Redirect(w, r, dst, http.StatusFound)
+		http.Redirect(w, r, strings.TrimRight(dst, "?&"), http.StatusFound)
 	}
 	// redirRendered: a save that rendered nginx's configuration, whose page
 	// says the change waits for a reload.
@@ -911,6 +827,30 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_remove", banClient(was.IP, was.JA4), h.liftedRecord(was).String())
 		}
 		redir("")
+		return
+
+	case "lift-matching":
+		// The automatic bans the list is narrowed to, on its other pages too.
+		// Those placed since the page was drawn stay (banLift).
+		filter := banFilterOf(r.PostForm)
+		upTo, err := strconv.ParseInt(r.PostFormValue("up_to"), 10, 64)
+		if err != nil || !filter.active() {
+			redir("unban: which bans is missing")
+			return
+		}
+		lifted, err := h.BanMgr.LiftAuto(r.Context(), func(e ban.Entry) bool { return e.ID <= upTo && filter.matches(e) })
+		if h.UserRepo != nil && len(lifted) > 0 {
+			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_remove_many", "", liftManyRecord(filter, lifted))
+		}
+		if err != nil {
+			redir(fmt.Sprintf("unban: %d lifted, then: %v", len(lifted), err))
+			return
+		}
+		if len(lifted) == 0 {
+			redir("unban: none of them is in force any more")
+			return
+		}
+		http.Redirect(w, r, returnTo+"?"+at+"lifted="+strconv.Itoa(len(lifted)), http.StatusFound)
 		return
 
 	case "edit":

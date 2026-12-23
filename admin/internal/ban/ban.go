@@ -1708,13 +1708,22 @@ func (m *Manager) Row(ctx context.Context, id int64) (Entry, error) {
 	return scanEntry(m.DB.QueryRowContext(ctx, `SELECT `+entryColumns+` FROM unmask_ban WHERE id = ?`, id))
 }
 
-// Snapshot: return the current ban list (= excluding expired) sorted.
-// For UI list display.
+// Snapshot: return the current ban list (= excluding expired) sorted, or none
+// of it where it cannot be read (List).
 func (m *Manager) Snapshot() []Entry {
-	if m == nil {
-		return nil
+	out, err := m.List(context.Background())
+	if err != nil {
+		log.Printf("ban snapshot: %v", err)
 	}
-	ctx := context.Background()
+	return out
+}
+
+// List is the bans in force, by address and fingerprint.  For the page that
+// lists them.
+func (m *Manager) List(ctx context.Context) ([]Entry, error) {
+	if m == nil {
+		return nil, nil
+	}
 	now := time.Now().Unix()
 	rows, err := m.DB.QueryContext(ctx,
 		`SELECT `+entryColumns+`
@@ -1722,8 +1731,7 @@ func (m *Manager) Snapshot() []Entry {
 		 WHERE expires_at = 0 OR expires_at > ?
 		 ORDER BY ip, ja4`, now)
 	if err != nil {
-		log.Printf("ban snapshot: %v", err)
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	lifted := m.liftedIDs()
@@ -1740,6 +1748,9 @@ func (m *Manager) Snapshot() []Entry {
 		}
 		keys[[3]string{e.IP, e.JA4, e.Scope}] = true
 		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	// The bans kept while the database's writes are held: in force, so
 	// listed, as the rows they will be.  One whose key the table has (a
@@ -1765,7 +1776,7 @@ func (m *Manager) Snapshot() []Entry {
 			return out[i].JA4 < out[j].JA4
 		})
 	}
-	return out
+	return out, nil
 }
 
 // Count is the number of entries Snapshot lists -- of those from source when
