@@ -63,6 +63,14 @@ const card = (page) => page.evaluate(() => {
     boxDisabled: cb ? cb.disabled : null, probe: window.__probe || 0, ct: window.UNMASK && window.UNMASK.ct,
   };
 });
+// The card once pred holds for it, and a moment later, for the beacon that goes
+// with it; after ten seconds as it is.  How long it takes is the host's to say.
+const cardWhen = async (page, pred) => {
+  for (const end = Date.now() + 10000; Date.now() < end; await sleep(50)) {
+    if (pred(await card(page))) { await sleep(100); break; }
+  }
+  return card(page);
+};
 const short = (beacons) => JSON.stringify(beacons.map(b => b.slice(0, 200)));
 const hasBeacon = (beacons, kind, method) => beacons.some(b =>
   b.indexOf('"phase":"error"') >= 0 && b.indexOf('"kind":"' + kind + '"') >= 0 && (!method || b.indexOf('"method":"' + method + '"') >= 0));
@@ -94,8 +102,7 @@ const fresh = async (page, url) => {
   await spoilCT(page);
   let nav = page.waitForNavigation({ waitUntil: 'load', timeout: 6000 }).then(() => true, () => false);
   await page.click('#notRobot');
-  await sleep(600);
-  let st = await card(page);
+  let st = await cardWhen(page, c => c.expired);
   ok(st.expired, '1: the expired line is shown, got ' + JSON.stringify(st));
   ok(st.expiredMsg && st.expiredMsg.indexOf('expired') >= 0, '1: the line says the check expired, got ' + JSON.stringify(st.expiredMsg));
   ok(st.boxDisabled === true, '1: the box takes no more input');
@@ -128,8 +135,7 @@ const fresh = async (page, url) => {
   beacons.length = 0;
   nav = page.waitForNavigation({ waitUntil: 'load', timeout: 6000 }).then(() => true, () => false);
   await page.click('#notRobot');
-  await sleep(600);
-  st = await card(page);
+  st = await cardWhen(page, c => c.expired);
   ok(st.expired, '3: a refused question shows the expired line, got ' + JSON.stringify(st));
   ok((st.mathQ || '').indexOf('undefined') < 0, '3: the question is never drawn as undefined, got ' + JSON.stringify(st.mathQ));
   ok(hasBeacon(beacons, 'stale_challenge', 'captcha_new'), '3: an error beacon names the refused question, saw ' + short(beacons));
@@ -145,8 +151,7 @@ const fresh = async (page, url) => {
   await fresh(page, PAGE);
   beacons.length = 0;
   await page.click('#notRobot');
-  await sleep(800);
-  st = await card(page);
+  st = await cardWhen(page, c => c.expired);
   ok(st.expired && (st.expiredMsg || '').indexOf('(E-429)') >= 0, '4: a refused question says E-429, got ' + JSON.stringify(st));
   ok(!st.math && st.reloadLabel === 'Reload', '4: the card offers the reload, and no field without a question, got ' + JSON.stringify(st));
   ok((st.mathQ || '').indexOf('undefined') < 0, '4: no undefined, got ' + JSON.stringify(st.mathQ));
@@ -176,8 +181,7 @@ const fresh = async (page, url) => {
   await fresh(page, PAGE);
   beacons.length = 0;
   await page.click('#notRobot');
-  await sleep(600);
-  st = await card(page);
+  st = await cardWhen(page, c => c.expired);
   ok(st.expired && !st.math && (st.expiredMsg || '').indexOf('(E-429)') >= 0 && st.reloadLabel === 'Reload',
      '4a: an address over its budget is told to try again in a while, and can, got ' + JSON.stringify(st));
   ok(hasBeacon(beacons, 'verify_bad_response', 'behavioral'), '4a: an error beacon carries the status, saw ' + short(beacons));
@@ -191,8 +195,7 @@ const fresh = async (page, url) => {
   beacons.length = 0;
   nav = page.waitForNavigation({ waitUntil: 'load', timeout: 6000 }).then(() => true, () => false);
   await page.click('#notRobot');
-  await sleep(600);
-  st = await card(page);
+  st = await cardWhen(page, c => c.expired);
   ok(st.expired && !st.math, '4b: an answer the site no longer takes shows the expired line, not the arithmetic, got ' + JSON.stringify(st));
   ok(hasBeacon(beacons, 'stale_challenge', 'behavioral'), '4b: an error beacon records it, saw ' + short(beacons));
   ok(await nav, '4b: the page reloads itself');
@@ -203,22 +206,19 @@ const fresh = async (page, url) => {
   canned.verify = LOW;
   await fresh(page, PAGE + '?_preview_lang=ja');
   await page.click('#notRobot');
-  await sleep(800);
-  st = await card(page);
+  st = await cardWhen(page, c => c.math && c.mathQ);
   ok(st.math, '5: the arithmetic is shown on a low score, got ' + JSON.stringify(st));
   ok(st.desc === '続行するには足し算の答えを入れてください。', '5: the arithmetic wording is Japanese, got ' + JSON.stringify(st.desc));
   ok(/^\d+ \+ \d+ = \?$/.test(st.mathQ || ''), '5: a real question, got ' + JSON.stringify(st.mathQ));
   await page.click('#submitBtn');
-  await sleep(300);
-  st = await card(page);
+  st = await cardWhen(page, c => c.err);
   ok(st.err === '数字を入れてください。', '5: the number prompt is Japanese, got ' + JSON.stringify(st.err));
   canned.verify = STALE;
   beacons.length = 0;
   await page.type('#answerInput', '7');
   nav = page.waitForNavigation({ waitUntil: 'load', timeout: 6000 }).then(() => true, () => false);
   await page.click('#submitBtn');
-  await sleep(600);
-  st = await card(page);
+  st = await cardWhen(page, c => c.expired);
   ok(st.expired && st.expiredMsg === 'この確認の有効期限が切れました。ページを読み込み直すと続けられます。',
      '5: the expired line is Japanese, got ' + JSON.stringify(st.expiredMsg));
   ok(st.reloadLabel === '読み込み直す', '5: the button is Japanese, got ' + JSON.stringify(st.reloadLabel));
