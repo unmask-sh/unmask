@@ -29,9 +29,11 @@ import (
 	"fmt"
 	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 	"log"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,7 +111,7 @@ type Entry struct {
 	Scope     string    // ip_ja4 / ja4_only / ip_only (= ScopeIPJA4 etc.)
 	// Held: not a row yet.  Placed while a schema update held the database's
 	// writes: in force from the file and the checks, written when the lock
-	// is free.  No ID, so the page lifts it by its key (DropHeld).
+	// is free.  No ID, so the page lifts it by its key (LiftKept).
 	Held bool
 }
 
@@ -181,9 +183,10 @@ type Manager struct {
 	// with what it answers now: a changed default action marks the file
 	// for writing.  Under mu.
 	actionsWritten string
-	// rowsWritten: the mark of the table's live rows the file was last
-	// written from (liveRows).  The tick compares it with the table's: nodes
-	// that share a database each write a file for their own nginx.  Under mu.
+	// rowsWritten: the mark of the bans the file was last written from: the
+	// table's live rows (liveRows) and the kept ones.  The tick compares it
+	// with what there is now: nodes that share a database each write a file
+	// for their own nginx, and a kept ban can run out during a hold.  Under mu.
 	rowsWritten uint64
 
 	// OnCreated: callback invoked when a ban is successfully added (= so
@@ -196,7 +199,8 @@ type Manager struct {
 	// written once the lock is free.  heldFull: the list reached heldBansMax
 	// and that has been logged.  lifted: the rows an operator unbanned
 	// meanwhile, out of the file, the checks and the list from then on,
-	// deleted once the lock is free.  All under mu.
+	// deleted once the lock is free; the map is never changed in place
+	// (setLifted), so a reader keeps the one it was given.  All under mu.
 	held     []heldBan
 	heldFull bool
 	lifted   map[int64]bool
@@ -211,6 +215,12 @@ type Manager struct {
 	// until they are written -- two at once would write and announce each
 	// of them twice.
 	writeHeldMu sync.Mutex
+	// placeMu: a kept ban on its way into the table, one at a time, and the
+	// lifts and edits.  writeHeld works through a copy of the list, and a ban
+	// lifted meanwhile was written all the same: the page said it was gone,
+	// and the client was banned again.  Taken before mu, mirrorMu and loadMu,
+	// and not kept through a write of the file.
+	placeMu sync.Mutex
 	// outsideDataRootOnce: the one log line about a list outside the data
 	// directory (ensureReadable).
 	outsideDataRootOnce sync.Once
@@ -708,7 +718,7 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 		}
 		source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
 	}
-	if m.DB.WritesHeld() {
+	if m.DB.WritesHeld() || m.behindKept(ip, ja4, DeriveScope(ip, ja4)) {
 		// A schema update holds the write lock.  This runs on the access
 		// log's receive loop (a honeypot hit), which must not stand still
 		// for the busy timeout at every hit; and a ban that fails to write
@@ -716,10 +726,8 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 		// is free (loop).  It is enforced meanwhile: the ban file is
 		// written from the database and the kept bans (reading goes on
 		// under the hold), and the checks look at both.
-		m.hold(heldBan{ip: ip, ja4: ja4, source: source, reason: reason, bannedBy: bannedBy,
+		m.keep(heldBan{ip: ip, ja4: ja4, source: source, reason: reason, bannedBy: bannedBy,
 			action: action, scope: DeriveScope(ip, ja4), bannedAt: now, expiresAt: expires})
-		m.markDirty()
-		m.requestFlush()
 		return
 	}
 	// The write, within a bound (autoBanWriteWithin): this runs on the
@@ -847,20 +855,14 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		return
 	}
 	source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
-	keep := func() {
-		m.hold(heldBan{ip: ip, ja4: ja4, source: source, reason: reason,
-			action: action, scope: scope, bannedAt: now, expiresAt: expires})
-		m.markDirty()
-		m.requestFlush()
-	}
-	if m.DB.WritesHeld() {
-		keep()
+	kept := heldBan{ip: ip, ja4: ja4, source: source, reason: reason, action: action, scope: scope, bannedAt: now, expiresAt: expires}
+	if m.DB.WritesHeld() || m.behindKept(ip, ja4, scope) {
+		m.keep(kept)
 		return
 	}
 	written, err := m.writeAuto(ctx, autoBanWriteWithin, b, now)
 	if err != nil {
-		keep()
-		m.wakeLoop()
+		m.keep(kept)
 		return
 	}
 	if !written {
@@ -934,19 +936,17 @@ func (m *Manager) AddManualWithScope(ctx context.Context, ip, ja4, scope, reason
 	if expiresSec > 0 {
 		expiresAt = now + expiresSec
 	}
-	if m.DB.WritesHeld() {
+	if m.DB.WritesHeld() || m.behindKept(ip, ja4, scope) {
 		// A schema update holds the write lock.  The operator's ban is kept
 		// the way an automatic one is -- in force from the file and the
 		// checks at once, written when the lock is free -- and announced
 		// now, since the operator is here now; the write does not announce
 		// it again.  A full list is an error the operator sees, not a ban
 		// that silently never happens.
-		if !m.hold(heldBan{ip: ip, ja4: ja4, source: SourceManual, reason: reason, bannedBy: bannedBy,
+		if !m.keep(heldBan{ip: ip, ja4: ja4, source: SourceManual, reason: reason, bannedBy: bannedBy,
 			action: strings.TrimSpace(action), scope: scope, bannedAt: now, expiresAt: expiresAt, announced: true}) {
 			return ErrHeldFull
 		}
-		m.markDirty()
-		m.requestFlush()
 		if m.OnCreated != nil {
 			m.OnCreated(ip, ja4, SourceManual, reason, bannedBy)
 		}
@@ -1032,9 +1032,23 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 	if err := validateScopeKey(ip, ja4, scope); err != nil {
 		return Entry{}, err
 	}
+	was, err := m.updateRow(ctx, id, ip, ja4, scope, reason, action, expiresSec)
+	if err != nil {
+		return Entry{}, err
+	}
+	m.reloadMirror()
+	m.markDirty()
+	m.requestFlush()
+	return was, nil
+}
+
+// updateRow is UpdateManual's part in the table, on fields it has checked.
+func (m *Manager) updateRow(ctx context.Context, id int64, ip, ja4, scope, reason, action string, expiresSec int64) (Entry, error) {
+	m.placeMu.Lock()
+	defer m.placeMu.Unlock()
 	notEditable := errors.New("not found or row is not editable (= non-manual source)")
 	was, err := m.Row(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && was.Source != SourceManual {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (was.Source != SourceManual || m.liftedIDs()[id]) {
 		return Entry{}, notEditable
 	}
 	if err != nil {
@@ -1055,14 +1069,20 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 	}
 	// Pre-check the UNIQUE (ip, ja4) collision so the SQL error never
 	// reaches the caller (= portable across sqlite / mariadb).
-	var dup int64
+	var dup []int64
 	if err := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
 		Where("ip = ? AND ja4 = ? AND scope = ? AND id <> ?", ip, ja4, scope, id).
-		Count(&dup).Error; err != nil {
+		Pluck("id", &dup).Error; err != nil {
 		return Entry{}, err
 	}
-	if dup > 0 {
-		return Entry{}, errors.New("another entry already covers this (ip, ja4, scope)")
+	if len(dup) > 0 {
+		if !m.liftedIDs()[dup[0]] {
+			return Entry{}, errors.New("another entry already covers this (ip, ja4, scope)")
+		}
+		// Lifted during a hold and not deleted yet: it goes now.
+		if err := m.deleteLifted(ctx, dup); err != nil {
+			return Entry{}, err
+		}
 	}
 	res := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
 		Where("id = ? AND source = ?", id, SourceManual).
@@ -1082,9 +1102,10 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 			return Entry{}, notEditable
 		}
 	}
-	m.reloadMirror()
-	m.markDirty()
-	m.requestFlush()
+	// A ban kept on the row's key, or on the one it has now, is older than the
+	// edit, and would be written over it.
+	m.dropHeld(was.IP, was.JA4, was.Scope)
+	m.dropHeld(ip, ja4, scope)
 	return was, nil
 }
 
@@ -1096,6 +1117,18 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 //
 // Returns the ban as it was, for the audit log: the row is gone.
 func (m *Manager) Remove(ctx context.Context, id int64) (Entry, error) {
+	was, err := m.lift(ctx, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	m.markDirty()
+	m.requestFlush()
+	return was, nil
+}
+
+func (m *Manager) lift(ctx context.Context, id int64) (Entry, error) {
+	m.placeMu.Lock()
+	defer m.placeMu.Unlock()
 	was, err := m.Row(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Entry{}, errors.New("not found")
@@ -1103,33 +1136,61 @@ func (m *Manager) Remove(ctx context.Context, id int64) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
+	if err := m.liftRow(ctx, id); err != nil {
+		return Entry{}, err
+	}
+	m.dropHeld(was.IP, was.JA4, was.Scope)
+	return was, nil
+}
+
+// liftRow takes one row out of the table and the mirror.  While a schema
+// update holds the write lock it cannot be deleted, and it is lifted all the
+// same: out of the file, the checks and the list from here, deleted when the
+// lock is free.  The caller holds placeMu.
+func (m *Manager) liftRow(ctx context.Context, id int64) error {
 	if m.DB.WritesHeld() {
-		// The row cannot be deleted while a schema update holds the write
-		// lock.  It is lifted now all the same: out of the file, the checks
-		// and the list from here, deleted when the lock is free.
-		m.DropHeld(was.IP, was.JA4, was.Scope)
-		m.mu.Lock()
-		if m.lifted == nil {
-			m.lifted = map[int64]bool{}
-		}
-		m.lifted[id] = true
-		m.mu.Unlock()
-		m.markDirty()
-		m.requestFlush()
-		return was, nil
+		m.setLifted(func(ids map[int64]bool) { ids[id] = true })
+		return nil
 	}
 	res := m.DB.Gorm.WithContext(ctx).Where("id = ?", id).Delete(&db.Ban{})
 	if res.Error != nil {
-		return Entry{}, res.Error
+		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return Entry{}, errors.New("not found")
+		return errors.New("not found")
 	}
-	m.DropHeld(was.IP, was.JA4, was.Scope)
 	m.reloadMirror()
-	m.markDirty()
-	m.requestFlush()
-	return was, nil
+	return nil
+}
+
+// setLifted changes the rows lifted during a hold: a new map each time, since
+// the checks go on reading the one they were given (liftedIDs).
+func (m *Manager) setLifted(change func(ids map[int64]bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := make(map[int64]bool, len(m.lifted)+1)
+	maps.Copy(next, m.lifted)
+	change(next)
+	m.lifted = next
+}
+
+// deleteLifted deletes rows lifted during a hold, of ids those that still are:
+// the caller holds placeMu, and may have waited for it.
+func (m *Manager) deleteLifted(ctx context.Context, ids []int64) error {
+	lifted := m.liftedIDs()
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !lifted[id] })
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := m.DB.Gorm.WithContext(ctx).Where("id IN ?", ids).Delete(&db.Ban{}).Error; err != nil {
+		return err
+	}
+	m.setLifted(func(lifted map[int64]bool) {
+		for _, id := range ids {
+			delete(lifted, id)
+		}
+	})
+	return nil
 }
 
 // heldBan is a ban that could not be written while the database's writes
@@ -1161,33 +1222,103 @@ func (b *heldBan) listed() Entry {
 // ErrHeldFull: the list of bans kept for the end of a schema update is full.
 var ErrHeldFull = errors.New("too many bans are waiting for the database update to finish; try again when it has")
 
-// DropHeld takes a kept ban off the list before it is written: the operator
-// lifting one placed during the hold.  Returns the ban, and whether one was
-// there.
-func (m *Manager) DropHeld(ip, ja4, scope string) (was Entry, found bool) {
+// LiftKept lifts a ban the list showed as one still to be written, by its key:
+// it had no ID.  It may be a row by now -- the page was drawn before the write,
+// or the write is this moment's -- and then the row goes.  Returns the ban as
+// it was, for the audit log.
+func (m *Manager) LiftKept(ctx context.Context, ip, ja4, scope string) (Entry, error) {
 	if m == nil {
-		return Entry{}, false
+		return Entry{}, errors.New("manager nil")
 	}
 	ip, ja4 = normalizeIP(ip), strings.TrimSpace(ja4)
 	if scope == "" {
 		scope = DeriveScope(ip, ja4)
 	}
-	m.mu.Lock()
-	rest := m.held[:0]
-	for _, h := range m.held {
-		if !found && h.ip == ip && h.ja4 == ja4 && h.scope == scope {
-			was, found = h.listed(), true
-			continue
+	was, err := m.liftKey(ctx, ip, ja4, scope)
+	if err != nil {
+		return Entry{}, err
+	}
+	m.markDirty()
+	m.requestFlush()
+	return was, nil
+}
+
+func (m *Manager) liftKey(ctx context.Context, ip, ja4, scope string) (Entry, error) {
+	m.placeMu.Lock()
+	defer m.placeMu.Unlock()
+	was, kept := m.dropHeld(ip, ja4, scope)
+	row, err := scanEntry(m.DB.QueryRowContext(ctx,
+		`SELECT `+entryColumns+` FROM unmask_ban WHERE ip = ? AND ja4 = ? AND scope = ?`, ip, ja4, scope))
+	switch {
+	case err == nil && !m.liftedIDs()[row.ID]:
+		if err := m.liftRow(ctx, row.ID); err != nil {
+			return Entry{}, err
 		}
-		rest = append(rest, h)
+		if !kept {
+			was = row
+		}
+	case kept: // no row, or a table that cannot be read, which has not taken it
+	case err == nil || errors.Is(err, sql.ErrNoRows):
+		return Entry{}, errors.New("not found")
+	default:
+		return Entry{}, err
 	}
-	m.held = rest
-	m.mu.Unlock()
-	if found {
-		m.markDirty()
-		m.requestFlush()
+	return was, nil
+}
+
+// dropHeld takes the ban kept on a key off the list, and returns it.  The
+// caller holds placeMu, or writeHeld may be writing it.
+func (m *Manager) dropHeld(ip, ja4, scope string) (was Entry, found bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.held {
+		if h := &m.held[i]; h.ip == ip && h.ja4 == ja4 && h.scope == scope {
+			was = h.listed()
+			m.held = slices.Delete(m.held, i, i+1)
+			return was, true
+		}
 	}
-	return was, found
+	return Entry{}, false
+}
+
+// keep holds b, in force from now on, for the loop to write: when the lock is
+// free, and now where it is.  It reports whether there was room for it (hold).
+func (m *Manager) keep(b heldBan) bool {
+	if !m.hold(b) {
+		return false
+	}
+	m.markDirty()
+	m.requestFlush()
+	if !m.DB.WritesHeld() {
+		m.wakeLoop()
+	}
+	return true
+}
+
+// behindKept reports whether a ban on the key waits behind what a hold left to
+// write, now that writes are free again.  A ban kept on the same key would be
+// written over the new one, and a row lifted is deleted by its ID, which a ban
+// placed on that row's key takes over.
+func (m *Manager) behindKept(ip, ja4, scope string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.lifted) > 0 || slices.ContainsFunc(m.held, func(h heldBan) bool {
+		return h.ip == ip && h.ja4 == ja4 && h.scope == scope
+	})
+}
+
+// stillHeld reports whether b, the at-th of the list when it was copied, is on
+// it yet: not lifted since, nor replaced by a newer ban on its key.  A ban only
+// ever moves towards the front.
+func (m *Manager) stillHeld(b heldBan, at int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := min(at, len(m.held)-1); i >= 0; i-- {
+		if m.held[i] == b {
+			return true
+		}
+	}
+	return false
 }
 
 // heldBansMax bounds the bans kept while writes are held.  One per offending
@@ -1238,25 +1369,29 @@ func (m *Manager) FlushHeld() {
 	m.writeHeld()
 }
 
-// heldMatch finds the kept ban that holds on (ip, ja4) the way the mirror
-// does: by the shape the ban's scope gives it, with ja4 == "" matching any
-// ban naming the address; of several, the one nginx takes (nearer).
-func (m *Manager) heldMatch(ip, ja4 string) (b heldBan, found bool) {
-	now := time.Now().Unix()
+// liveHeld is the kept bans in force at now, as the checks see them.
+func (m *Manager) liveHeld(now int64) (out []mirrorEntry) {
 	m.mu.Lock()
-	var on []heldBan
+	defer m.mu.Unlock()
+	for i := range m.held {
+		if e := m.held[i].entry(); e.live(now) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// heldOn is the kept bans in force that hold on (ip, ja4), by the shape their
+// scope gives them as in the mirror; with ja4 == "" any ban naming the address.
+func (m *Manager) heldOn(ip, ja4 string, now int64) (on []heldBan) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, h := range m.held {
 		if (h.expiresAt == 0 || h.expiresAt > now) && heldMatches(h, ip, ja4) {
 			on = append(on, h)
 		}
 	}
-	m.mu.Unlock()
-	for _, h := range on {
-		if e, best := h.entry(), b.entry(); !found || m.nearer(&e, &best, ja4) {
-			b, found = h, true
-		}
-	}
-	return b, found
+	return on
 }
 
 // heldMatches: whether the kept ban h holds on a request from (ip, ja4).
@@ -1287,28 +1422,26 @@ func (m *Manager) writeHeld() {
 	defer m.writeHeldMu.Unlock()
 	m.mu.Lock()
 	held := append([]heldBan(nil), m.held...)
-	lifted := make([]int64, 0, len(m.lifted))
-	for id := range m.lifted {
-		lifted = append(lifted, id)
-	}
+	lifted := slices.Sorted(maps.Keys(m.lifted))
 	m.mu.Unlock()
 	if len(held) == 0 && len(lifted) == 0 {
 		return
 	}
 	// The lifted rows first: a ban placed again during the hold on a lifted
 	// row's key is a row of its own, not a refresh of the one on its way
-	// out.  A row already gone counts as lifted; a delete that fails stays
-	// on the list for the next pass.
+	// out.  A row already gone counts as lifted.  Where a delete fails all of
+	// it waits for the next pass, in force as it is: a ban written now would
+	// take over a lifted row, and go with it then.
 	deleted := 0
-	for _, id := range lifted {
-		if err := m.DB.Gorm.Where("id = ?", id).Delete(&db.Ban{}).Error; err != nil {
-			log.Printf("ban delete (lifted during the schema update): %v", err)
-			continue
+	for chunk := range slices.Chunk(lifted, 500) {
+		m.placeMu.Lock()
+		err := m.deleteLifted(context.Background(), chunk)
+		m.placeMu.Unlock()
+		if err != nil {
+			log.Printf("ban delete (lifted during the schema update; what was kept waits with it): %v", err)
+			return
 		}
-		deleted++
-		m.mu.Lock()
-		delete(m.lifted, id)
-		m.mu.Unlock()
+		deleted += len(chunk)
 	}
 	// written: the kept bans whose row is in the table now.  One whose
 	// write fails -- the database busy with the backlog that follows a hold,
@@ -1319,7 +1452,12 @@ func (m *Manager) writeHeld() {
 	// it out.
 	written := make(map[heldBan]bool, len(held))
 	n := 0
-	for _, b := range held {
+	for i, b := range held {
+		m.placeMu.Lock()
+		if !m.stillHeld(b, i) {
+			m.placeMu.Unlock()
+			continue
+		}
 		// An automatic ban is written the way it is at once (writeAuto): an
 		// operator's row placed on its key since it was kept is left alone,
 		// and the kept ban leaves the list unwritten and unannounced.
@@ -1331,6 +1469,7 @@ func (m *Manager) writeHeld() {
 			taken, err = m.writeAuto(context.Background(), 0, autoBan{ip: b.ip, ja4: b.ja4, scope: b.scope, source: b.source,
 				reason: b.reason, action: b.action, bannedAt: b.bannedAt, expiresAt: b.expiresAt}, time.Now().Unix())
 		}
+		m.placeMu.Unlock()
 		if err != nil {
 			log.Printf("ban upsert (kept during the schema update; it stays kept and is tried again): %v", err)
 			continue
@@ -1410,8 +1549,9 @@ func (m *Manager) actionsChangedSinceWrite() bool {
 	return fp != m.actionsWritten
 }
 
-// rowsChangedSinceWrite reports whether the table's live rows are others than
-// the ones the file was last written from.
+// rowsChangedSinceWrite reports whether the bans in force -- the table's live
+// rows, and the kept ones -- are others than the ones the file was last written
+// from.
 //
 // The file was written for this node's own changes only.  On a database that
 // several nodes share, a ban placed on one was not enforced by the nginx of
@@ -1422,6 +1562,9 @@ func (m *Manager) rowsChangedSinceWrite() bool {
 	if err != nil {
 		log.Printf("ban: looking for changes in the ban list: %v", err)
 		return false
+	}
+	for _, e := range m.liveHeld(time.Now().Unix()) {
+		mark += m.markOf(&e)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1637,21 +1780,21 @@ func (m *Manager) On(ip, ja4 string) (Entry, bool) {
 
 // OperatorsBan returns the operator's ban that a new one on (ip, ja4, scope)
 // from a button beside a client would undo: the one on the same requests,
-// which it would replace, or -- for a ban on an address and a fingerprint --
-// a wider one that asks as much, which it would be looked up before.  The
-// new one's action is what a manual ban does by default.
+// which it would replace, or a wider one that asks as much, which it would be
+// looked up before.  The new one's action is what a manual ban does by default.
 func (m *Manager) OperatorsBan(ip, ja4, scope string) (Entry, bool) {
 	if m == nil {
 		return Entry{}, false
 	}
 	ip, ja4 = normalizeIP(ip), strings.TrimSpace(ja4)
 	scope = EffectiveScope(ip, ja4, scope)
-	b, found := m.onKey(ip, ja4, scope, time.Now().Unix())
-	if !found && scope == ScopeIPJA4 && ja4 != "" {
-		b, found, _ = m.inForce(ip, ja4)
+	now := time.Now().Unix()
+	b, found := m.onKey(ip, ja4, scope, now)
+	if !found || b.e.automatic() {
+		b, found = m.operatorsOver(ip, ja4, scope, now)
 		found = found && m.atLeastAsStrict(b.e.action, b.e.source, "", SourceManual)
 	}
-	if !found || b.e.automatic() {
+	if !found {
 		return Entry{}, false
 	}
 	return m.entryOf(b), true
@@ -1818,19 +1961,15 @@ func (m *Manager) Count(source string) int {
 	return n
 }
 
-// liftedIDs is a copy of the rows lifted during a hold, nil when there are
-// none: the common case, and no allocation on the checks' path.
+// liftedIDs is the rows lifted during a hold, not to be changed (setLifted);
+// nil when there are none, the common case.
 func (m *Manager) liftedIDs() map[int64]bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.lifted) == 0 {
 		return nil
 	}
-	out := make(map[int64]bool, len(m.lifted))
-	for id := range m.lifted {
-		out[id] = true
-	}
-	return out
+	return m.lifted
 }
 
 func (m *Manager) loop() {
@@ -2070,31 +2209,29 @@ func (m *Manager) flush() (err error) {
 		m.noteFlush(err)
 	}()
 	now := time.Now().Unix()
+	// Read before the table: a kept ban that becomes a row meanwhile is in
+	// the one or the other.
+	kept := m.liveHeld(now)
 	rows, mark, err := m.loadMirror()
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	m.rowsWritten = mark
-	m.mu.Unlock()
 	// The bans kept while a schema update holds the writes: enforced now,
 	// written to the table when the lock is free.  Ahead of the table's
 	// rows, so that of two that ask the same the kept ban -- the newer --
 	// has the line.  An operator's replaces the row on its key whatever that
 	// one asks, as it will in the table.
-	keys := make([]mirrorEntry, 0, len(rows)+8)
+	keys := make([]mirrorEntry, 0, len(rows)+len(kept))
 	replaced := map[[3]string]bool{}
-	m.mu.Lock()
-	for _, h := range m.held {
-		e := h.entry()
-		if !e.live(now) {
-			continue
-		}
+	for _, e := range kept {
 		if !e.automatic() {
 			replaced[[3]string{e.ip, e.ja4, e.scope}] = true
 		}
+		mark += m.markOf(&e)
 		keys = append(keys, e)
 	}
+	m.mu.Lock()
+	m.rowsWritten = mark
 	m.mu.Unlock()
 	for _, e := range rows {
 		if len(replaced) == 0 || !replaced[[3]string{e.ip, e.ja4, e.scope}] {
@@ -2119,6 +2256,24 @@ func (m *Manager) flush() (err error) {
 	m.mu.Lock()
 	m.egressSkipped = skipped
 	m.mu.Unlock()
+
+	// Nor is an automatic ban in the file that an operator's wider one is to
+	// hold in place of (overruled): nginx takes the narrower line first.
+	ops := newOperators(m.holdsBefore)
+	for _, e := range keys {
+		if !e.automatic() {
+			ops.add(e)
+		}
+	}
+	ops.sortPrefixes()
+	behind := func(e *mirrorEntry) (mirrorEntry, bool) { return ops.behind(e, now, nil) }
+	filtered = keys[:0]
+	for _, e := range keys {
+		if !m.overruled(&e, behind) {
+			filtered = append(filtered, e)
+		}
+	}
+	keys = filtered
 
 	// File-line shape per scope (banKey).  DB always carries both ip + ja4
 	// so the operator never loses the captured context; the file only
@@ -2440,15 +2595,12 @@ func (m *Manager) RestoreSpilled(dir string) (int, error) {
 	}
 	n := 0
 	if len(in.Lifted) > 0 {
-		m.mu.Lock()
-		if m.lifted == nil {
-			m.lifted = map[int64]bool{}
-		}
-		for _, id := range in.Lifted {
-			m.lifted[id] = true
-			n++
-		}
-		m.mu.Unlock()
+		m.setLifted(func(ids map[int64]bool) {
+			for _, id := range in.Lifted {
+				ids[id] = true
+				n++
+			}
+		})
 		m.reloadMirror()
 	}
 	now := time.Now().Unix()

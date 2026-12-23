@@ -93,11 +93,15 @@ func banSourcesOf(list []ban.Entry) []banSource {
 }
 
 // banLift is the automatic bans the filter has left, to be lifted together:
-// how many, and the newest row there was when the page was drawn.  A ban
-// placed since is not one the operator was asked about.
+// how many, and what tells them from one placed since the page was drawn,
+// which the operator was not asked about.  That is the newest row there was,
+// and the time the last of them was placed: one still kept for the end of a
+// schema update has no ID, nor the ID of the row it is by the time the button
+// is pressed.
 type banLift struct {
-	Count int
-	UpTo  int64
+	Count    int
+	UpTo     int64
+	PlacedBy int64 // unix seconds
 }
 
 func newBanLift(f banFilter, matched []ban.Entry) (l banLift) {
@@ -108,9 +112,15 @@ func newBanLift(f banFilter, matched []ban.Entry) (l banLift) {
 		if e.BannedBy == "" && e.Source != ban.SourceManual {
 			l.Count++
 			l.UpTo = max(l.UpTo, e.ID)
+			l.PlacedBy = max(l.PlacedBy, e.BannedAt.Unix())
 		}
 	}
 	return l
+}
+
+// had reports whether e was there when the page was drawn.
+func (l banLift) had(e ban.Entry) bool {
+	return e.ID != 0 && e.ID <= l.UpTo || e.BannedAt.Unix() <= l.PlacedBy
 }
 
 // bansListAt is the part of the list a button was pressed on, for the page

@@ -348,8 +348,8 @@ func TestDoorNormalizesSpellings(t *testing.T) {
 		}
 	}
 	// Lifting by the kept-ban key normalises too.
-	if _, ok := mgr.DropHeld("2001:DB8::9", "", ScopeIPOnly); ok {
-		t.Error("DropHeld found a kept ban where the ban is a row of the table")
+	if _, err := mgr.LiftKept(ctx, "2001:DB8:0::9", "", ScopeIPOnly); err != nil || mgr.IsBanned(ctx, "2001:db8::9", "") {
+		t.Errorf("the ban on 2001:db8::9 is not lifted by another spelling of it: %v", err)
 	}
 }
 

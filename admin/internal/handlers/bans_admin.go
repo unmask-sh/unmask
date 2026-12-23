@@ -796,13 +796,13 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		return
 
 	case "delete":
-		// A ban placed while the database's writes were held is not a row
-		// yet: the page lifts it by its key.
+		// A ban placed while the database's writes were held was not a row
+		// yet when the page was drawn: it is lifted by its key.
 		if r.FormValue("held") == "1" {
 			ip, ja4, scope := strings.TrimSpace(r.FormValue("ip")), strings.TrimSpace(r.FormValue("ja4")), strings.TrimSpace(r.FormValue("scope"))
-			was, ok := h.BanMgr.DropHeld(ip, ja4, scope)
-			if !ok {
-				redir("unban: not found")
+			was, err := h.BanMgr.LiftKept(r.Context(), ip, ja4, scope)
+			if err != nil {
+				redir("unban: " + err.Error())
 				return
 			}
 			if h.UserRepo != nil {
@@ -834,11 +834,13 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		// Those placed since the page was drawn stay (banLift).
 		filter := banFilterOf(r.PostForm)
 		upTo, err := strconv.ParseInt(r.PostFormValue("up_to"), 10, 64)
-		if err != nil || !filter.active() {
+		placedBy, errAt := strconv.ParseInt(r.PostFormValue("placed_by"), 10, 64)
+		if err != nil || errAt != nil || !filter.active() {
 			redir("unban: which bans is missing")
 			return
 		}
-		lifted, err := h.BanMgr.LiftAuto(r.Context(), func(e ban.Entry) bool { return e.ID <= upTo && filter.matches(e) })
+		drawn := banLift{UpTo: upTo, PlacedBy: placedBy}
+		lifted, err := h.BanMgr.LiftAuto(r.Context(), func(e ban.Entry) bool { return drawn.had(e) && filter.matches(e) })
 		if h.UserRepo != nil && len(lifted) > 0 {
 			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_remove_many", "", liftManyRecord(filter, lifted))
 		}

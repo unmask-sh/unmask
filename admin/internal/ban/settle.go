@@ -237,7 +237,9 @@ func (m *Manager) covered(ctx context.Context, b autoBan, now int64) bool {
 	if !m.ensureMirror() {
 		return false
 	}
-	skip := m.matchSkip()
+	kept, lifted := m.keptOperators(now), m.skipLifted()
+	out := m.notInFile(kept, now)
+	skip := func(row *mirrorEntry) bool { return lifted(row) || kept.replaces(row) || out(row) }
 	m.mirrorMu.RLock()
 	cov, ok := m.mirror.cover(b.ip, b.ja4, b.scope, now, skip)
 	if !ok && b.scope == ScopeIPJA4 && b.ja4 != "" {

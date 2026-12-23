@@ -63,15 +63,26 @@ type mirror struct {
 	// before says which of two live entries with one key holds, as the file's
 	// writer picks its line (Manager.holdsBefore); nil takes the first.
 	before func(a, b *mirrorEntry) bool
+	// ops: the operator's bans among them once more, for the question whether
+	// one stands behind an automatic ban (overruled).  nil in ops itself.
+	ops *mirror
 }
 
-func newMirror() *mirror {
+func newMirror(before func(a, b *mirrorEntry) bool) *mirror {
+	mr := newOperators(before)
+	mr.ops = newOperators(before)
+	return mr
+}
+
+// newOperators is a mirror for an operator's bans alone.
+func newOperators(before func(a, b *mirrorEntry) bool) *mirror {
 	return &mirror{
-		tuple: map[string][]mirrorEntry{},
-		ja4:   map[string][]mirrorEntry{},
-		ip:    map[string][]mirrorEntry{},
-		byIP:  map[string][]mirrorEntry{},
-		by64:  map[netip.Prefix]map[string]int{},
+		tuple:  map[string][]mirrorEntry{},
+		ja4:    map[string][]mirrorEntry{},
+		ip:     map[string][]mirrorEntry{},
+		byIP:   map[string][]mirrorEntry{},
+		by64:   map[netip.Prefix]map[string]int{},
+		before: before,
 	}
 }
 
@@ -188,6 +199,9 @@ func banKey(ip, ja4, scope string) string {
 // (sortPrefixes), and a single ban goes into its place (put).  Sorting at
 // every prefix made a load of P prefix rows cost P squared.
 func (mr *mirror) add(e mirrorEntry) {
+	if mr.ops != nil && !e.automatic() {
+		mr.ops.add(e)
+	}
 	switch e.scope {
 	case ScopeJA4Only:
 		mr.ja4[e.ja4] = append(mr.ja4[e.ja4], e)
@@ -210,11 +224,17 @@ func (mr *mirror) add(e mirrorEntry) {
 // sortPrefixes puts the prefixes longest first: the more specific row wins,
 // as in the module.  Stable, so rows of one length keep the load's order.
 func (mr *mirror) sortPrefixes() {
+	if mr.ops != nil {
+		mr.ops.sortPrefixes()
+	}
 	sort.SliceStable(mr.prefix, func(i, j int) bool { return mr.prefix[i].prefix.Bits() > mr.prefix[j].prefix.Bits() })
 }
 
 // remove takes out the entries on the upsert's key (ip, ja4, scope).
 func (mr *mirror) remove(ip, ja4, scope string) {
+	if mr.ops != nil {
+		mr.ops.remove(ip, ja4, scope)
+	}
 	same := func(e mirrorEntry) bool { return e.ip == ip && e.ja4 == ja4 && e.scope == scope }
 	drop := func(m map[string][]mirrorEntry, key string, counted bool) {
 		list := m[key]
@@ -266,6 +286,9 @@ func (mr *mirror) put(e mirrorEntry) {
 	mr.remove(e.ip, e.ja4, e.scope)
 	if e.scope == ScopeIPOnly {
 		if p, ok := parsePrefixKey(e.ip); ok {
+			if mr.ops != nil && !e.automatic() {
+				mr.ops.put(e)
+			}
 			i := sort.Search(len(mr.prefix), func(i int) bool { return mr.prefix[i].prefix.Bits() < p.Bits() })
 			mr.prefix = append(mr.prefix, mirrorPrefix{})
 			copy(mr.prefix[i+1:], mr.prefix[i:])
@@ -431,9 +454,98 @@ func (e *mirrorEntry) place(ja4 string) int {
 	return 2
 }
 
-// nearer reports whether, of two bans that both hold on a request that shows
-// ja4, a is the one nginx goes by: the one looked up first, else the one that
-// has the line of the file (holdsBefore).
+// behind is the ban of mr that would hold on every request of e if e were not
+// there: the first that match finds for them.  A ban on a fingerprint is on
+// requests from everywhere, which no other covers.
+func (mr *mirror) behind(e *mirrorEntry, now int64, skip func(*mirrorEntry) bool) (mirrorEntry, bool) {
+	if mr.n == 0 {
+		return mirrorEntry{}, false
+	}
+	switch e.scope {
+	case ScopeJA4Only:
+		return mirrorEntry{}, false
+	case ScopeIPOnly:
+		if _, ok := parsePrefixKey(e.ip); ok {
+			return mr.cover(e.ip, "", ScopeIPOnly, now, skip)
+		}
+		return mr.match(e.ip, noRowsFingerprint, now, skip)
+	}
+	return mr.match(e.ip, e.ja4, now, skip)
+}
+
+// overruled reports whether e is an automatic ban that the operator's behind it
+// (operatorBehind) is to hold in place of: one on all of its requests that asks
+// at least as much.  The narrower ban is looked up first, so an address that a
+// trap had banned to a CAPTCHA went on getting one after an operator had banned
+// its whole range with 403, for as long as the trap's ban lasted.  (An
+// automatic ban on a client an operator's covers already gets no row; covered.)
+func (m *Manager) overruled(e *mirrorEntry, behind func(*mirrorEntry) (mirrorEntry, bool)) bool {
+	if !e.automatic() {
+		return false
+	}
+	op, ok := behind(e)
+	return ok && m.atLeastAsStrict(op.action, op.source, e.action, e.source)
+}
+
+// keptOps is the operator's bans kept for the end of a hold.  Each stands in
+// place of the row on its key: in the file and the checks from now, in the
+// table once the lock is free.
+type keptOps struct {
+	*mirror
+	keys map[[3]string]bool
+}
+
+// keptOperators is the operator's of the kept bans in force, nil without one.
+func (m *Manager) keptOperators(now int64) (kept *keptOps) {
+	for _, e := range m.liveHeld(now) {
+		if e.automatic() {
+			continue
+		}
+		if kept == nil {
+			kept = &keptOps{mirror: newOperators(m.holdsBefore), keys: map[[3]string]bool{}}
+		}
+		kept.add(e)
+		kept.keys[[3]string{e.ip, e.ja4, e.scope}] = true
+	}
+	if kept != nil {
+		kept.sortPrefixes()
+	}
+	return kept
+}
+
+// replaces reports whether one of them stands in place of the row e.
+func (k *keptOps) replaces(e *mirrorEntry) bool {
+	return k != nil && k.keys[[3]string{e.ip, e.ja4, e.scope}]
+}
+
+// operatorBehind is the operator's ban that holds, or would if no automatic one
+// were in front of it, on every request of e: of the kept ones and the rows,
+// the one nginx finds first.  The caller holds mirrorMu.
+func (m *Manager) operatorBehind(kept *keptOps, e *mirrorEntry, now int64, lifted func(*mirrorEntry) bool) (b mirrorEntry, found bool) {
+	if m.mirror != nil {
+		b, found = m.mirror.ops.behind(e, now, func(row *mirrorEntry) bool { return lifted(row) || kept.replaces(row) })
+	}
+	if kept != nil {
+		if k, ok := kept.behind(e, now, nil); ok && (!found || !m.nearer(&b, &k, e.ja4)) {
+			return k, true
+		}
+	}
+	return b, found
+}
+
+// operatorsOver is the operator's ban behind a ban on (ip, ja4, scope).
+func (m *Manager) operatorsOver(ip, ja4, scope string, now int64) (standingBan, bool) {
+	m.ensureMirror()
+	kept, lifted := m.keptOperators(now), m.skipLifted()
+	m.mirrorMu.RLock()
+	defer m.mirrorMu.RUnlock()
+	e, found := m.operatorBehind(kept, &mirrorEntry{ip: ip, ja4: ja4, scope: scope}, now, lifted)
+	return standingBan{e: e}, found
+}
+
+// nearer reports whether, of two bans in force on a request that shows ja4, a
+// is the one nginx goes by: the one looked up first, else the one that has the
+// line of the file (holdsBefore).
 func (m *Manager) nearer(a, b *mirrorEntry, ja4 string) bool {
 	if p, q := a.place(ja4), b.place(ja4); p != q {
 		return p < q
@@ -441,22 +553,33 @@ func (m *Manager) nearer(a, b *mirrorEntry, ja4 string) bool {
 	return m.holdsBefore(a, b)
 }
 
-// inForce finds the ban in force on a request, among the mirror's and the
-// ones kept for the end of a schema update.  loaded is false when there is
-// no mirror to ask.
+// inForce finds the ban in force on a request, among the mirror's and the ones
+// kept for the end of a schema update: the one nginx finds in the file (flush).
+// loaded is false when there is no mirror to ask.
 func (m *Manager) inForce(ip, ja4 string) (b standingBan, found, loaded bool) {
-	e, found, loaded := m.mirrorMatch(ip, ja4)
-	h, held := m.heldMatch(ip, ja4)
-	if !held {
-		return standingBan{e: e}, found, loaded
+	loaded = m.ensureMirror()
+	now := time.Now().Unix()
+	ops, kept, lifted := m.keptOperators(now), m.heldOn(ip, ja4, now), m.skipLifted()
+	out := m.notInFile(ops, now)
+	m.mirrorMu.RLock()
+	defer m.mirrorMu.RUnlock()
+	find := func(out func(*mirrorEntry) bool) {
+		if m.mirror != nil {
+			b.e, found = m.mirror.match(ip, ja4, now, func(row *mirrorEntry) bool { return lifted(row) || ops.replaces(row) || out(row) })
+		}
+		for _, h := range kept {
+			if e := h.entry(); !out(&e) && (!found || !m.nearer(&b.e, &e, ja4)) {
+				b, found = standingBan{e: e, reason: h.reason, haveReason: true}, true
+			}
+		}
 	}
-	kept := h.entry()
-	// An operator's is the row on its key already, as in the file (flush).
-	replaces := !kept.automatic() && kept.ip == e.ip && kept.ja4 == e.ja4 && kept.scope == e.scope
-	if found && !replaces && m.nearer(&e, &kept, ja4) {
-		return standingBan{e: e}, true, loaded
+	find(out)
+	if !found && ja4 == "" {
+		// Whether the address is banned at all: a trap's ban there counts,
+		// also where an operator's on the fingerprint holds in its place.
+		find(m.leftOut)
 	}
-	return standingBan{e: kept, reason: h.reason, haveReason: true}, true, loaded
+	return b, found, loaded
 }
 
 // prefixHolds reports whether p holds the address a, a v4-mapped address
@@ -471,6 +594,14 @@ func prefixHolds(p netip.Prefix, a netip.Addr) bool {
 
 // rowSeed is of the marks of one process (liveRows).
 var rowSeed = maphash.MakeSeed()
+
+// markOf is what one ban adds to the mark of a list.
+func (m *Manager) markOf(e *mirrorEntry) uint64 {
+	return maphash.Comparable(rowSeed, struct {
+		row mirrorEntry
+		out bool
+	}{*e, m.leftOut(e)})
+}
 
 // liveRows hands the table's live rows to fn as they are stored, in order (an
 // ORDER BY clause, or "" for none), and returns a mark of them: the same rows
@@ -489,10 +620,7 @@ func (m *Manager) liveRows(order string, fn func(mirrorEntry)) (mark uint64, err
 		if err := rows.Scan(&e.id, &e.ip, &e.ja4, &e.source, &e.action, &e.scope, &e.bannedBy, &e.bannedAt, &e.expiresAt); err != nil {
 			return 0, err
 		}
-		mark += maphash.Comparable(rowSeed, struct {
-			row mirrorEntry
-			out bool
-		}{e, m.leftOut(&e)})
+		mark += m.markOf(&e)
 		if fn != nil {
 			fn(e)
 		}
@@ -508,8 +636,7 @@ func (m *Manager) loadMirror() ([]mirrorEntry, uint64, error) {
 	m.loadMu.Lock()
 	defer m.loadMu.Unlock()
 	lifted := m.liftedIDs()
-	mr := newMirror()
-	mr.before = m.holdsBefore
+	mr := newMirror(m.holdsBefore)
 	all := []mirrorEntry{}
 	mark, err := m.liveRows("ORDER BY ip, ja4, id", func(e mirrorEntry) {
 		if lifted[e.id] {
@@ -579,30 +706,19 @@ func (m *Manager) reloadMirror() {
 	}
 }
 
-// mirrorMatch answers the check from memory.  loaded is false when there is
-// no mirror to ask (the table could not be read), found when a ban is in
-// force on (ip, ja4).  A row lifted during a hold and an automatic ban on a
-// CDN's egress do not hold, as in the file.
-func (m *Manager) mirrorMatch(ip, ja4 string) (e mirrorEntry, found, loaded bool) {
-	if !m.ensureMirror() {
-		return mirrorEntry{}, false, false
-	}
-	skip := m.matchSkip()
-	now := time.Now().Unix()
-	m.mirrorMu.RLock()
-	defer m.mirrorMu.RUnlock()
-	e, found = m.mirror.match(ip, ja4, now, skip)
-	return e, found, true
+// notInFile tells the automatic bans that do not hold and are not in the file:
+// on a CDN's egress (leftOut), or overruled by an operator's.  For a caller
+// that holds mirrorMu.
+func (m *Manager) notInFile(kept *keptOps, now int64) func(*mirrorEntry) bool {
+	lifted := m.skipLifted()
+	behind := func(e *mirrorEntry) (mirrorEntry, bool) { return m.operatorBehind(kept, e, now, lifted) }
+	return func(e *mirrorEntry) bool { return m.leftOut(e) || m.overruled(e, behind) }
 }
 
-// matchSkip rules out, for a lookup, the entries that do not hold: a row
-// lifted during a hold, and an automatic ban on a CDN's egress (left out of
-// the file).
-func (m *Manager) matchSkip() func(*mirrorEntry) bool {
+// skipLifted tells the rows lifted during a hold, which do not hold.
+func (m *Manager) skipLifted() func(*mirrorEntry) bool {
 	lifted := m.liftedIDs()
-	return func(e *mirrorEntry) bool {
-		return lifted != nil && e.id != 0 && lifted[e.id] || m.leftOut(e)
-	}
+	return func(e *mirrorEntry) bool { return e.id != 0 && lifted[e.id] }
 }
 
 // MirrorSize is the number of live bans held in memory, for diagnostics.

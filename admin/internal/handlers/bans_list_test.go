@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/user"
@@ -158,6 +160,53 @@ func TestBansAreLiftedTogether(t *testing.T) {
 	form.Del("q")
 	if rr := post(form, "/unmask/admin/bans/"); strings.Contains(rr.Header().Get("Location"), "lifted") || len(h.BanMgr.Snapshot()) != 3 {
 		t.Errorf("a lift of everything: %d %s", rr.Code, rr.Header().Get("Location"))
+	}
+}
+
+// The bans kept during a schema update have no ID until it is over.  Those the
+// page listed are lifted with the others, whether they are rows by then or not;
+// one placed since the page was drawn stays.
+func TestKeptBansAreLiftedTogetherToo(t *testing.T) {
+	for _, over := range []bool{false, true} {
+		h := bansPageHandler(t)
+		seedBans(t, h, 2, "custom: /search")
+		h.DB.HoldWrites(true)
+		h.BanMgr.AddWithSource(t.Context(), "203.0.113.8", listJA4, ban.SourceHoneypot, "custom: /search", "")
+		const at = "/unmask/admin/bans/?q=%2Fsearch"
+		var form url.Values
+		for _, f := range parseFormsWhere(renderAs(t, h.AdminBansIndex, at, user.RoleAdmin, "en"), func(string) bool { return true }) {
+			if v := f.values(); v.Get("op") == "lift-matching" {
+				form = v
+			}
+		}
+		if form == nil {
+			t.Fatal("no button that lifts them")
+		}
+		// The next second, as far as the bans can tell.
+		drawn, err := strconv.ParseInt(form.Get("placed_by"), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for time.Now().Unix() <= drawn {
+			time.Sleep(20 * time.Millisecond)
+		}
+		h.BanMgr.AddWithSource(t.Context(), "203.0.113.9", listJA4, ban.SourceHoneypot, "custom: /search", "")
+		if over {
+			h.DB.HoldWrites(false)
+			h.BanMgr.FlushHeld()
+		}
+		r := httptest.NewRequest(http.MethodPost, "/unmask/admin/bans/save", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr := httptest.NewRecorder()
+		h.AdminBansSave(rr, asRole(r, "admin"))
+		if loc := rr.Header().Get("Location"); !strings.Contains(loc, "lifted=3") {
+			t.Errorf("the update over %v: lifting ends at %s", over, loc)
+		}
+		h.DB.HoldWrites(false)
+		h.BanMgr.FlushHeld()
+		if left := h.BanMgr.Snapshot(); len(left) != 1 || left[0].IP != "203.0.113.9" {
+			t.Errorf("the update over %v: left on the list: %+v", over, left)
+		}
 	}
 }
 

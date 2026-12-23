@@ -263,6 +263,7 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
       <input type="hidden" name="q" value="{{ .Filter.Q }}">
       <input type="hidden" name="source" value="{{ .Filter.Source }}">
       <input type="hidden" name="up_to" value="{{ .Liftable.UpTo }}">
+      <input type="hidden" name="placed_by" value="{{ .Liftable.PlacedBy }}">
       <button type="submit" class="lift-many">{{ tf .Lang "bans.lift_many" (comma .Liftable.Count) }}</button>
     </form>
     {{ end }}

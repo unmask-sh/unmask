@@ -402,17 +402,17 @@ func TestLiftingABanDuringAHold(t *testing.T) {
 	}
 }
 
-// TestDropHeld: a ban placed during a hold is lifted again from the list, by
+// TestLiftKept: a ban placed during a hold is lifted again from the list, by
 // its key, since it has no row yet.
-func TestDropHeld(t *testing.T) {
+func TestLiftKept(t *testing.T) {
 	d, mgr, banFile := openHeldTest(t)
 	ctx := context.Background()
 	d.HoldWrites(true)
 	if err := mgr.AddManualWithScope(ctx, "203.0.113.70", "", ScopeIPOnly, "x", "op", "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := mgr.DropHeld("203.0.113.70", "", ScopeIPOnly); !ok {
-		t.Fatal("the kept ban was not found by its key")
+	if was, err := mgr.LiftKept(ctx, "203.0.113.70", "", ScopeIPOnly); err != nil || was.Reason != "x" {
+		t.Fatalf("the kept ban was not found by its key: %+v, %v", was, err)
 	}
 	if mgr.IsBanned(ctx, "203.0.113.70", "") {
 		t.Error("a dropped ban is still enforced")
@@ -424,8 +424,8 @@ func TestDropHeld(t *testing.T) {
 	if snap := mgr.Snapshot(); len(snap) != 0 {
 		t.Errorf("the list still shows the dropped ban: %+v", snap)
 	}
-	if _, ok := mgr.DropHeld("203.0.113.70", "", ScopeIPOnly); ok {
-		t.Error("dropped twice")
+	if _, err := mgr.LiftKept(ctx, "203.0.113.70", "", ScopeIPOnly); err == nil {
+		t.Error("lifted twice")
 	}
 	d.HoldWrites(false)
 	mgr.writeHeld()

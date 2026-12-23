@@ -58,7 +58,7 @@ func TestBurstAfterASlowWriteWaitsTheLongerWindow(t *testing.T) {
 // passed over for the next one that holds.
 func TestCoverTable(t *testing.T) {
 	now := time.Now().Unix()
-	mr := newMirror()
+	mr := newMirror(nil)
 	add := func(id int64, ip, scope string, expires int64) {
 		mr.add(mirrorEntry{id: id, ip: ip, scope: scope, source: SourceHoneypot, bannedAt: now, expiresAt: expires})
 	}

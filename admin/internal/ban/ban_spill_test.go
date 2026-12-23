@@ -71,8 +71,8 @@ func TestHeldBansCarriedAcrossAStop(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(spillDir, HeldSpillFile)); !os.IsNotExist(err) {
 		t.Errorf("the spill file is still there")
 	}
-	if b, ok := mgr2.heldMatch("203.0.113.51", "t13d_x"); !ok || b.action != "deny" {
-		t.Errorf("the carried-over ban is not in force before it is written (ok=%v action=%q)", ok, b.action)
+	if action, _, ok := mgr2.IsBannedActionSource(context.Background(), "203.0.113.51", "t13d_x"); !ok || action != "deny" {
+		t.Errorf("the carried-over ban is not in force before it is written (ok=%v action=%q)", ok, action)
 	}
 	mgr2.writeHeld()
 	if count("ip = ?", "203.0.113.51") != 1 {
@@ -106,7 +106,7 @@ func TestRestoreSpilledLeavesOutWhatExpired(t *testing.T) {
 	if err != nil || got != 1 {
 		t.Fatalf("RestoreSpilled = %d, %v; want only the ban still running", got, err)
 	}
-	if _, ok := mgr.heldMatch("203.0.113.60", ""); ok {
+	if mgr.IsBanned(context.Background(), "203.0.113.60", "") {
 		t.Errorf("an expired ban came back")
 	}
 }
