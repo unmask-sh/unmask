@@ -1744,15 +1744,11 @@ if (document.readyState === 'loading') {
       btn.textContent = {{ t .Lang "cellpop.copied" }};
       setTimeout(function(){ btn.textContent = orig; }, 1200);
     };
-    if (navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(url).then(done, function(){
-        // fall back to execCommand on browsers that block the async API
-        var ta = document.createElement('textarea');
-        ta.value = url; document.body.appendChild(ta); ta.select();
-        try { document.execCommand('copy'); done(); } catch(_) {}
-        document.body.removeChild(ta);
-      });
-    }
+    // The older way (popover-pin.js) where the browser refuses the clipboard,
+    // and where it has none: on an address without https.
+    var legacy = function(){ if (window._popoverLegacyCopy) _popoverLegacyCopy(url, done); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, legacy);
+    else legacy();
   });
   // wire(root): every .cellpop under root, once.  Exposed for pages that
   // swap rows in after load (the advisor page re-renders its candidates
