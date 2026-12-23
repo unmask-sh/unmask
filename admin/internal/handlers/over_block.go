@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/notice"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
 	"github.com/unmask-sh/unmask/admin/internal/safe"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -83,6 +84,9 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 	if !overBlocking && hasLong && evalOverBlock(cfg, *long) {
 		overBlocking, report = true, *long
 	}
+	if !h.overBlockAsked.Swap(true) && h.overBlockWasOut(ctx) {
+		h.overBlockTripped.Store(true)
+	}
 	tripped := h.overBlockTripped.Load()
 	switch {
 	case overBlocking && !tripped:
@@ -103,6 +107,29 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 			short.Stuck, short.Loaders, short.StuckShare(), short.Minutes)
 		h.Notifier.OverBlock(overBlockReport(false, short, cfg.MinStuckIPsResolved(), cfg.StuckPercentResolved(), cfg.AutoPassthrough, adminURL(st)))
 	}
+}
+
+// overBlockOutFor: an alert older than this whose end was never told is not one
+// the daemon was stopped in the middle of.
+const overBlockOutFor = 24 * time.Hour
+
+// overBlockWasOut reports whether the breaker's alert was out when the daemon
+// was stopped, by the last row of it on the notification list.  The alert's
+// own advice after an update is to restart the daemon, which then knew of no
+// alert: nobody was told that visitors get through again, and where they did
+// not, the alert came a second time.
+func (h *Handler) overBlockWasOut(ctx context.Context) bool {
+	if h.Notices == nil {
+		return false
+	}
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	rows, err := h.Notices.List(rctx, 0, notice.KindOverBlock, 1, 0)
+	if err != nil {
+		log.Printf("over-block monitor: the last alert: %v", err)
+		return false
+	}
+	return len(rows) > 0 && rows[0].Bool("tripped") && time.Since(time.Unix(rows[0].CreatedAt, 0)) < overBlockOutFor
 }
 
 // evalOverBlock is the pure decision: are visitors stuck in this window?  At

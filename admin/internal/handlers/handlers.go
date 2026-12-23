@@ -262,6 +262,9 @@ type Handler struct {
 	// overBlockTripped is the over-block circuit breaker state, sampled and set
 	// by RunOverBlockMonitor (over_block.go) and read in ServeChallenge.
 	overBlockTripped atomic.Bool
+	// overBlockAsked: the breaker has asked the notification list whether
+	// the alert was out when the daemon stopped (overBlockWasOut).
+	overBlockAsked atomic.Bool
 	// overBlockLong: the breaker's last reading of its long window (read
 	// every few minutes, see longWindowEvery).
 	overBlockLong atomic.Pointer[events.StuckReport]
