@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/notice"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
@@ -45,7 +46,8 @@ type failsafeSeen struct {
 // where nginx was running and has the module loaded still, that it ends with
 // nginx's next reload or restart, and then that it has.  When the marker
 // goes, they say it is back.  The first look after a start compares with the
-// list's last word, so a restart in either state repeats nothing.
+// list's last word on this host, so a restart in either state repeats
+// nothing, and says nothing of the module of another node.
 func (h *Handler) RunNativeFailsafeWatch(ctx context.Context) {
 	for {
 		func() {
@@ -109,6 +111,9 @@ func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
 		return
 	}
 	e := notice.Entry{Kind: notice.KindFailsafe, Severity: notice.SeverityInfo, Detail: map[string]any{"active": active}}
+	if h.HostID != "" {
+		e.Detail["host"] = h.HostID
+	}
 	if active {
 		e.Severity = notice.SeverityCrit
 		e.Detail["protection"] = protection
@@ -126,7 +131,7 @@ func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
 	// the daemon has, critical while the module is out.  The row for the
 	// list is this watch's own, below.
 	if h.Notifier != nil {
-		h.Notifier.NativeFailsafe(notifier.FailsafeReport{Active: active, Protection: protection, Reason: reason, Since: since})
+		h.Notifier.NativeFailsafe(notifier.FailsafeReport{Active: active, Protection: protection, Reason: reason, Since: since, Host: h.HostID})
 	}
 	if h.Notices == nil {
 		return
@@ -138,20 +143,47 @@ func (h *Handler) noticeFailsafe(ctx context.Context, dir string) {
 	}
 }
 
-// lastFailsafeNotice is what the list's newest fail-safe row says: whether the
-// module is out, and whether protection was said to be off -- which every row
-// said before the rows told the difference.  Neither when there is no row, or
-// no list.
+// lastFailsafeNotice is what the list last said of this node's module
+// (failsafeWord).  Nothing when there is no list.
 func (h *Handler) lastFailsafeNotice(ctx context.Context) (active, off bool) {
 	if h.Notices == nil {
 		return false, false
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rows, err := h.Notices.List(rctx, 0, notice.KindFailsafe, 1, 0)
-	if err != nil || len(rows) == 0 || !rows[0].Bool("active") {
+	rows, err := h.Notices.List(rctx, 0, notice.KindFailsafe, failsafeRowsRead, 0)
+	if err != nil {
 		return false, false
 	}
-	p := rows[0].Str("protection")
-	return true, p != notifier.ProtectionUntilReload && p != notifier.ProtectionUnknown
+	return failsafeWord(rows, h.HostID, h.DB != nil && h.DB.Driver == db.DriverMariaDB)
+}
+
+// failsafeRowsRead is how many of the list's fail-safe rows are looked through
+// for the last one of this host: a few for each of many nodes.
+const failsafeRowsRead = 200
+
+// failsafeWord is what rows, the newest first, said last of the module of
+// host: whether it is out, and whether protection was said to be off -- which
+// every row said before the rows told the difference.
+//
+// shared: several nodes may write into the list.  Each has an nginx of its
+// own, so a row counts for the node it names and for no other.  A node whose
+// module was in place read another's "taken out" as its own, and told
+// everyone at its start that the module was back, while that other nginx
+// still ran without it; and one that had just lost its own read the same row
+// as said, and said nothing.  Where the database is one daemon's own, the
+// newest row counts whatever host it names: a container has another name
+// after each new start.
+func failsafeWord(rows []notice.Entry, host string, shared bool) (active, off bool) {
+	for _, e := range rows {
+		if shared && e.Str("host") != host {
+			continue
+		}
+		if !e.Bool("active") {
+			return false, false
+		}
+		p := e.Str("protection")
+		return true, p != notifier.ProtectionUntilReload && p != notifier.ProtectionUnknown
+	}
+	return false, false
 }

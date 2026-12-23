@@ -335,6 +335,9 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 			title = i18n.T(lang, "notice.failsafe.title_cleared")
 			body = i18n.T(lang, "notice.failsafe.body_cleared")
 		}
+		if host := e.Str("host"); host != "" {
+			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body
+		}
 	case notice.KindPanic:
 		// The About tab has the version and the update commands; the
 		// daemon log has the stack.

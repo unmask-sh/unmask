@@ -34,6 +34,7 @@ type FailsafeReport struct {
 	Protection string    // one of the above while it is out
 	Reason     string    // what place-module wrote as the cause ("" when it wrote none)
 	Since      time.Time // when the marker was written (zero when unknown)
+	Host       string    // the node whose nginx it is ("" when it has no name)
 }
 
 // NativeFailsafe sends the fail-safe alert by webhook and by mail.  The
@@ -56,6 +57,9 @@ func (n *Notifier) NativeFailsafe(r FailsafeReport) {
 	if !r.Since.IsZero() {
 		fields["since"] = r.Since.Unix()
 	}
+	if r.Host != "" {
+		fields["host"] = r.Host
+	}
 	if r.Active {
 		fields["protection"] = r.Protection
 	}
@@ -73,7 +77,7 @@ func (n *Notifier) NativeFailsafe(r FailsafeReport) {
 // failsafeLine is the webhook's text.
 func failsafeLine(r FailsafeReport, site string) string {
 	if !r.Active {
-		return "[OK] unmask: the nginx module is back; protection resumes once nginx reloads (restarts, when the module file changed)" + siteSuffix(site)
+		return "[OK] unmask: the nginx module is back; protection resumes once nginx reloads (restarts, when the module file changed)" + siteSuffix(site) + r.hostSuffix(site)
 	}
 	var what, then string
 	switch r.Protection {
@@ -90,6 +94,7 @@ func failsafeLine(r FailsafeReport, site string) string {
 	var b strings.Builder
 	b.WriteString("[CRITICAL] unmask: " + what)
 	b.WriteString(siteSuffix(site))
+	b.WriteString(r.hostSuffix(site))
 	b.WriteString("\nThe plugin's fail-safe stripped the module and rendered the configuration without it" + then)
 	if r.Reason != "" {
 		b.WriteString("\n• cause: ")
@@ -113,10 +118,21 @@ func failsafeSubject(r FailsafeReport, site string) string {
 	case r.Protection == ProtectionUntilReload:
 		what = "nginx module taken out: protection ends with nginx's next reload"
 	}
+	what += r.hostSuffix(site)
 	if site == "" {
 		return "[unmask] " + what
 	}
 	return "[unmask:" + site + "] " + what
+}
+
+// hostSuffix names the node the report is about: of several behind one
+// address, one can be without its module while the others protect.  Not where
+// the site label is that name already (site_label: __hostname__).
+func (r FailsafeReport) hostSuffix(site string) string {
+	if r.Host == "" || r.Host == site {
+		return ""
+	}
+	return " (host: " + r.Host + ")"
 }
 
 // failsafeMail is the mail's body: the webhook's text with what to do.

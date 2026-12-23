@@ -154,3 +154,22 @@ func TestNativeFailsafeSaysWhatNginxStillDoes(t *testing.T) {
 		t.Errorf("the return: %s", back)
 	}
 }
+
+// Behind one load balancer, one nginx can be without its module while the
+// others protect: the alert says which.
+func TestFailsafeAlertNamesTheHost(t *testing.T) {
+	out := FailsafeReport{Active: true, Protection: ProtectionOff, Host: "web-2"}
+	for what, got := range map[string]string{
+		"the subject":            failsafeSubject(out, "shop"),
+		"the subject, no label":  failsafeSubject(out, ""),
+		"the text":               failsafeLine(out, "shop"),
+		"the text of the return": failsafeLine(FailsafeReport{Host: "web-2"}, "shop"),
+	} {
+		if !strings.Contains(got, "(host: web-2)") {
+			t.Errorf("%s does not name the host: %q", what, got)
+		}
+	}
+	if got := failsafeSubject(out, "web-2"); strings.Count(got, "web-2") != 1 {
+		t.Errorf("the host is named twice where the site label is its name: %q", got)
+	}
+}

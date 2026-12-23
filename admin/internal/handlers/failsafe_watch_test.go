@@ -431,3 +431,105 @@ func TestFailsafeWatchKnowsWhetherNginxStillHasTheModule(t *testing.T) {
 		t.Error("a row from an earlier version no longer reads as it did")
 	}
 }
+
+// Several nodes may write into one list, and each has an nginx of its own.  A
+// node whose module was in place read another's "taken out" as its own at its
+// start, and told everyone that the module was back.
+func TestFailsafeWordIsTheNodesOwn(t *testing.T) {
+	row := func(host string, active bool, protection string) notice.Entry {
+		return notice.Entry{Kind: notice.KindFailsafe, Detail: map[string]any{"host": host, "active": active, "protection": protection}}
+	}
+	rows := []notice.Entry{ // the newest first
+		row("web-1", true, notifier.ProtectionOff),
+		row("web-3", false, ""),
+		row("web-2", true, notifier.ProtectionUntilReload),
+		row("web-3", true, notifier.ProtectionOff),
+	}
+	for _, tc := range []struct {
+		host        string
+		shared      bool
+		active, off bool
+	}{
+		{"web-1", true, true, true},
+		{"web-2", true, true, false},
+		{"web-3", true, false, false}, // its newest: the module is back
+		{"web-4", true, false, false}, // healthy all along, or new
+		{"0f3a6c", false, true, true}, // one daemon's own database: the same host under a new name
+	} {
+		if active, off := failsafeWord(rows, tc.host, tc.shared); active != tc.active || off != tc.off {
+			t.Errorf("%s (shared %v): active %v, off %v; want %v, %v", tc.host, tc.shared, active, off, tc.active, tc.off)
+		}
+	}
+	if active, off := failsafeWord(nil, "web-1", true); active || off {
+		t.Error("an empty list says the module is out")
+	}
+}
+
+// The database of one daemon: a container that comes back under another name
+// still says that the module is back, and the row and the page name the host.
+func TestFailsafeEndsForAHostWithAnotherName(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, nginxconf.FailsafeMarker)
+	h := failsafeHandler(t, dir)
+	h.HostID = "0f3a6c"
+	if err := os.WriteFile(marker, []byte("reason: nginx -t failed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.failsafeTick(context.Background())
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	h2 := failsafeHandler(t, dir)
+	h2.DB, h2.Notices, h2.HostID = h.DB, h.Notices, "9b21d4"
+	h2.failsafeTick(context.Background())
+	rows := failsafeRows(t, h2)
+	if len(rows) != 2 || rows[0].Bool("active") || rows[0].Str("host") != "9b21d4" || rows[1].Str("host") != "0f3a6c" {
+		t.Fatalf("after the restart under another name: %+v", rows)
+	}
+	for lang, want := range map[i18n.Lang]string{"en": "Host: 0f3a6c.", "ja": "ホスト: 0f3a6c。"} {
+		if _, body, _ := noticeText(rows[1], lang, "/unmask"); !strings.HasPrefix(body, want) {
+			t.Errorf("%s: the row does not begin with its host: %q", lang, body)
+		}
+	}
+}
+
+// Two nodes on one MariaDB: the one that is healthy says nothing of the other
+// at its start, and the one that has just lost its module says so although the
+// other has.
+func TestMariaDB_FailsafeOfTwoNodes(t *testing.T) {
+	shared := openMariaDB(t)
+	ctx := context.Background()
+	clear := func() {
+		if _, err := shared.Exec(`DELETE FROM unmask_notice WHERE kind = ?`, notice.KindFailsafe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clear()
+	t.Cleanup(clear)
+	node := func(host, dir string) *Handler {
+		h := failsafeHandler(t, dir)
+		h.DB, h.Notices, h.HostID = shared, notice.New(shared), host
+		return h
+	}
+	strip := func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, nginxconf.FailsafeMarker), []byte("reason: nginx -t failed\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dirA, dirB := t.TempDir(), t.TempDir()
+	strip(dirA)
+	node("web-1", dirA).failsafeTick(ctx)
+	node("web-2", dirB).failsafeTick(ctx)
+	if rows := failsafeRows(t, node("web-1", dirA)); len(rows) != 1 || !rows[0].Bool("active") || rows[0].Str("host") != "web-1" {
+		t.Fatalf("a healthy node's start changed the list: %+v", rows)
+	}
+	strip(dirB)
+	node("web-2", dirB).failsafeTick(ctx)
+	if rows := failsafeRows(t, node("web-1", dirA)); len(rows) != 2 || !rows[0].Bool("active") || rows[0].Str("host") != "web-2" {
+		t.Fatalf("the second node's own is not in the list: %+v", rows)
+	}
+	node("web-1", dirA).failsafeTick(ctx) // a restart under its own marker
+	if rows := failsafeRows(t, node("web-1", dirA)); len(rows) != 2 {
+		t.Errorf("a restart repeated what the list says already: %+v", rows)
+	}
+}
