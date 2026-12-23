@@ -122,8 +122,8 @@ func (h *Handler) AdminForgotPasswordPost(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if u.Disabled {
-		// The link would set no password (AdminResetPasswordPost); the mail
-		// told the owner of a suspended account otherwise.
+		// Signing in is refused while the account is suspended, whatever the
+		// password; the mail told its owner otherwise.
 		log.Printf("forgot password: user %s is suspended", u.Username)
 		http.Redirect(w, r, base+"/admin/forgot-password?sent=1", http.StatusFound)
 		return

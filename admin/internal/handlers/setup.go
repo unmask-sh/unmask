@@ -224,19 +224,25 @@ func (h *Handler) SetupNeeded(r *http.Request) (needed bool, step string) {
 // chunk, a long aggregate) must not turn a live install into one that
 // redirects every page to the setup wizard.
 func (h *Handler) setupHasAdmin() (bool, error) {
-	if h.DB == nil {
-		return false, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	var n int
-	if err := h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user`).Scan(&n); err != nil {
+	n, err := h.accounts()
+	if err != nil {
 		return h.adminSeen.Load(), err
 	}
 	if n > 0 {
 		h.MarkSetupComplete()
 	}
 	return n > 0, nil
+}
+
+// accounts is how many admin accounts there are; none without a database.
+func (h *Handler) accounts() (n int, err error) {
+	if h.DB == nil {
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err = h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user`).Scan(&n)
+	return n, err
 }
 
 // setupSuperadmin returns the session payload IFF the request is an

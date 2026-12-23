@@ -131,6 +131,36 @@ func donePage(t *testing.T, h *Handler, to string) string {
 	return string(b)
 }
 
+// The same where nobody opens a page of the admin afterwards: what waits for
+// the setup looks for the account itself, and starts at the second look -- the
+// wizard makes its own account a moment before its options are in force.
+func TestTheWaitForTheSetupFindsTheAccount(t *testing.T) {
+	was := setupAskEvery
+	setupAskEvery = 20 * time.Millisecond
+	t.Cleanup(func() { setupAskEvery = was })
+	h, _ := optionsWizard(t)
+	if err := db.Migrate(h.DB); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(d time.Duration) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		return h.WaitSetupComplete(ctx)
+	}
+	if wait(200 * time.Millisecond) {
+		t.Fatal("open before there is an account")
+	}
+	if _, err := user.New(h.DB).CreateWithHash(context.Background(), "cli", "x", user.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if wait(30 * time.Millisecond) {
+		t.Error("open at the first look")
+	}
+	if !wait(10 * time.Second) {
+		t.Error("an account made on the command line, and what waits for the setup never starts")
+	}
+}
+
 // An install whose account was made with `unmask user create`, with the wizard
 // never run, is set up as well: the first admin request finds the account.
 func TestAnAccountFromTheCommandLineEndsTheSetup(t *testing.T) {
