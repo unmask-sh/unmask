@@ -67,6 +67,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'E2E-ANSWER: the ban list has ' + count + ' rows, most from 203.0.113.5. See /admin/bans/ for them.\n```\nbans count=' + count + '\n```\nA rule for it: /admin/settings/custom-rules/?new=1&label=e2e%20rule&c=ip%3A203.0.113.5&action=captcha_only' } }], usage: { prompt_tokens: 40, completion_tokens: 9 } }));
     });
   });
+  stub.keepAliveTimeout = 0; // an idle connection is not closed under the daemon's next question
   await new Promise(r => stub.listen(0, '127.0.0.1', r));
   const stubURL = 'http://127.0.0.1:' + stub.address().port;
 

@@ -21,6 +21,11 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
+// underALockWait is less than the one busy timeout (5 s) a write under the
+// lock waits out, and enough for what else is timed with it: checking a
+// password alone takes a second or two on a loaded host.
+const underALockWait = 4 * time.Second
+
 // holdTheWriteLock takes SQLite's write lock the way a schema update's index
 // build does, and holds the daemon's writers as the daemon does when it sees
 // one.  The returned function lets both go.
@@ -64,7 +69,7 @@ func TestSignInDuringAHold(t *testing.T) {
 	rr := httptest.NewRecorder()
 	t0 := time.Now()
 	h.AdminLoginPost(rr, req)
-	if took := time.Since(t0); took > 2*time.Second {
+	if took := time.Since(t0); took > underALockWait {
 		t.Errorf("signing in took %v under the lock", took)
 	}
 	signedIn := false
@@ -132,7 +137,7 @@ func TestBeaconLimitDuringAHold(t *testing.T) {
 			t.Fatalf("beacon %d answered %d: %s", i, rr.Code, rr.Body.String())
 		}
 	}
-	if took := time.Since(t0); took > 2*time.Second {
+	if took := time.Since(t0); took > underALockWait {
 		t.Errorf("40 beacons took %v under the lock", took)
 	}
 	if accepted != 20 || refused != 20 {
@@ -276,7 +281,7 @@ func TestPasswordResetDuringAHold(t *testing.T) {
 	rr := httptest.NewRecorder()
 	t0 := time.Now()
 	h.AdminResetPasswordPost(rr, req)
-	if took := time.Since(t0); took > 2*time.Second {
+	if took := time.Since(t0); took > underALockWait {
 		t.Errorf("the reset took %v under the lock", took)
 	}
 	if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "The database is being updated") {

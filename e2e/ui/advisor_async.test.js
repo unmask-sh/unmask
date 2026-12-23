@@ -62,6 +62,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       }, 3000);
     });
   });
+  stub.keepAliveTimeout = 0; // an idle connection is not closed under the daemon's next question
   await new Promise(r => stub.listen(0, '127.0.0.1', r));
   const stubURL = 'http://127.0.0.1:' + stub.address().port;
 

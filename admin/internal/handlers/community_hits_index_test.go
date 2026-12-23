@@ -79,7 +79,10 @@ func TestCommunityHitsIndexAnswersAsTheTable(t *testing.T) {
 	want := communityHitStats{Count: 3, UniqueIP: 2}
 
 	// The rollup tells that the feed refused nobody, which is what sends the
-	// figure to the index: before its first pass the table is read.
+	// figure to the index: before its first pass the table is read.  That it
+	// has run is remembered by the process, and the next test's pages would
+	// read their own empty hourly totals instead of its events.
+	t.Cleanup(dashboard.ResetHourlyAggReadyForTest)
 	rollup := func() {
 		t.Helper()
 		if err := dashboard.AggregateHourly(ctx, d, nil); err != nil {
