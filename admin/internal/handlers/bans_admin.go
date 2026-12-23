@@ -873,9 +873,8 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.UserRepo != nil {
-			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_add",
-				fmt.Sprintf("%s|%s", ip, ja4),
-				fmt.Sprintf(`{"reason":%q,"duration_sec":%d}`, reason, durSec))
+			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_add", banClient(ip, ja4), banRecord{
+				Scope: ban.EffectiveScope(ip, ja4, scope), Action: h.banActionRecord(action, ban.SourceManual), Reason: reason, DurationSec: &durSec}.String())
 		}
 		redir("")
 		return
@@ -885,12 +884,13 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		// yet: the page lifts it by its key.
 		if r.FormValue("held") == "1" {
 			ip, ja4, scope := strings.TrimSpace(r.FormValue("ip")), strings.TrimSpace(r.FormValue("ja4")), strings.TrimSpace(r.FormValue("scope"))
-			if !h.BanMgr.DropHeld(ip, ja4, scope) {
+			was, ok := h.BanMgr.DropHeld(ip, ja4, scope)
+			if !ok {
 				redir("unban: not found")
 				return
 			}
 			if h.UserRepo != nil {
-				h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_remove", ip+"|"+ja4, `{"held":1}`)
+				h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_remove", banClient(was.IP, was.JA4), h.liftedRecord(was).String())
 			}
 			redir("")
 			return
@@ -902,13 +902,13 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		}
 		// A row lifted during a hold is unbanned at once and deleted when
 		// the lock is free (ban.Manager.Remove).
-		if err := h.BanMgr.Remove(r.Context(), id); err != nil {
+		was, err := h.BanMgr.Remove(r.Context(), id)
+		if err != nil {
 			redir("unban: " + err.Error())
 			return
 		}
 		if h.UserRepo != nil {
-			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_remove",
-				strconv.FormatInt(id, 10), "")
+			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_remove", banClient(was.IP, was.JA4), h.liftedRecord(was).String())
 		}
 		redir("")
 		return
@@ -954,19 +954,14 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 			redir("ip or ja4 is required")
 			return
 		}
-		if err := h.BanMgr.UpdateManual(r.Context(), id, ip, ja4, scope, reason, action, durSec); err != nil {
+		was, err := h.BanMgr.UpdateManual(r.Context(), id, ip, ja4, scope, reason, action, durSec)
+		if err != nil {
 			redir("edit: " + err.Error())
 			return
 		}
 		if h.UserRepo != nil {
-			// No duration_sec: the edit left the end alone.
-			duration := ""
-			if durSec != ban.KeepExpiry {
-				duration = fmt.Sprintf(`"duration_sec":%d,`, durSec)
-			}
 			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "ban_edit",
-				fmt.Sprintf("%d|%s|%s", id, ip, ja4),
-				fmt.Sprintf(`{"reason":%q,%s"action":%q}`, reason, duration, action))
+				fmt.Sprintf("%d|%s", id, banClient(ip, ja4)), h.editedRecord(was, ip, ja4, scope, reason, action, durSec).String())
 		}
 		redir("")
 		return

@@ -69,7 +69,7 @@ func TestCountIsTheSnapshotsLength(t *testing.T) {
 
 	d.HoldWrites(true)
 	mgr.AddWithSourceAction(ctx, "203.0.113.6", "", SourceHoneypot, "trap /.env", "", "")
-	if err := mgr.Remove(ctx, lift); err != nil {
+	if _, err := mgr.Remove(ctx, lift); err != nil {
 		t.Fatal(err)
 	}
 	check("during a hold", 3, 1)

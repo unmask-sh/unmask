@@ -136,13 +136,13 @@ func TestMariaDB_EditThatChangesNothing(t *testing.T) {
 		return n
 	}
 	ends = row()
-	if err := mgr.UpdateManual(t.Context(), id, ip, "", ScopeIPOnly, "as it is", "deny", KeepExpiry); err != nil {
+	if _, err := mgr.UpdateManual(t.Context(), id, ip, "", ScopeIPOnly, "as it is", "deny", KeepExpiry); err != nil {
 		t.Errorf("an edit that changes nothing: %v", err)
 	}
 	if got := row(); got != ends {
 		t.Errorf("the end moved from %d to %d", ends, got)
 	}
-	if err := mgr.UpdateManual(t.Context(), id+1000, ip, "", ScopeIPOnly, "as it is", "deny", KeepExpiry); err == nil {
+	if _, err := mgr.UpdateManual(t.Context(), id+1000, ip, "", ScopeIPOnly, "as it is", "deny", KeepExpiry); err == nil {
 		t.Error("an edit of a ban that is not there was accepted")
 	}
 }

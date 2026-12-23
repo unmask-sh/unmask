@@ -132,7 +132,7 @@ func TestBanButtonBansTheSlash64(t *testing.T) {
 			unban := func() {
 				t.Helper()
 				for _, e := range h.BanMgr.Snapshot() {
-					if err := h.BanMgr.Remove(t.Context(), e.ID); err != nil {
+					if _, err := h.BanMgr.Remove(t.Context(), e.ID); err != nil {
 						t.Fatal(err)
 					}
 				}

@@ -343,7 +343,7 @@ func TestLiftingABanDuringAHold(t *testing.T) {
 	}
 
 	d.HoldWrites(true)
-	if err := mgr.Remove(ctx, id); err != nil {
+	if _, err := mgr.Remove(ctx, id); err != nil {
 		t.Fatalf("lifting a ban during a hold: %v", err)
 	}
 	var n int
@@ -364,7 +364,7 @@ func TestLiftingABanDuringAHold(t *testing.T) {
 	if snap := mgr.Snapshot(); len(snap) != 0 {
 		t.Errorf("the list still shows the lifted ban: %+v", snap)
 	}
-	if err := mgr.Remove(ctx, id+100); err == nil {
+	if _, err := mgr.Remove(ctx, id+100); err == nil {
 		t.Error("lifting a row that is not there must fail")
 	}
 	// The same key, placed again during the hold: kept, listed, in force.
@@ -411,7 +411,7 @@ func TestDropHeld(t *testing.T) {
 	if err := mgr.AddManualWithScope(ctx, "203.0.113.70", "", ScopeIPOnly, "x", "op", "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if !mgr.DropHeld("203.0.113.70", "", ScopeIPOnly) {
+	if _, ok := mgr.DropHeld("203.0.113.70", "", ScopeIPOnly); !ok {
 		t.Fatal("the kept ban was not found by its key")
 	}
 	if mgr.IsBanned(ctx, "203.0.113.70", "") {
@@ -424,7 +424,7 @@ func TestDropHeld(t *testing.T) {
 	if snap := mgr.Snapshot(); len(snap) != 0 {
 		t.Errorf("the list still shows the dropped ban: %+v", snap)
 	}
-	if mgr.DropHeld("203.0.113.70", "", ScopeIPOnly) {
+	if _, ok := mgr.DropHeld("203.0.113.70", "", ScopeIPOnly); ok {
 		t.Error("dropped twice")
 	}
 	d.HoldWrites(false)
@@ -449,7 +449,7 @@ func TestEditDuringAHoldIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.HoldWrites(true)
-	if err := mgr.UpdateManual(ctx, id, "203.0.113.80", "", ScopeIPOnly, "y", "", 0); !errors.Is(err, db.ErrWritesHeld) {
+	if _, err := mgr.UpdateManual(ctx, id, "203.0.113.80", "", ScopeIPOnly, "y", "", 0); !errors.Is(err, db.ErrWritesHeld) {
 		t.Errorf("an edit during a hold: %v, want ErrWritesHeld", err)
 	}
 }

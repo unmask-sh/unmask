@@ -110,11 +110,11 @@ func nodesShareTheirBans(t *testing.T, connect func() *db.DB) {
 		t.Errorf("a minute without a change wrote the file %d time(s)", n-was)
 	}
 
-	if err := a.Remove(ctx, idOf(lifted)); err != nil {
+	if _, err := a.Remove(ctx, idOf(lifted)); err != nil {
 		t.Fatal(err)
 	}
 	// The end, the time and the action of this one stay as they are.
-	if err := a.UpdateManual(ctx, idOf(mistyped), meant, sharedJA4, ScopeIPJA4, "by hand", "deny", 0); err != nil {
+	if _, err := a.UpdateManual(ctx, idOf(mistyped), meant, sharedJA4, ScopeIPJA4, "by hand", "deny", 0); err != nil {
 		t.Fatal(err)
 	}
 	place(a, placed, 0)

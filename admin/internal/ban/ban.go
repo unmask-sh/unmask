@@ -982,25 +982,27 @@ const KeepExpiry = -1
 // not be on the bypass whitelist.  UNIQUE (ip, ja4) collisions are
 // surfaced as a user-friendly error so the dialog can show "another row
 // already covers this fingerprint" instead of a generic SQL message.
-func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, reason, action string, expiresSec int64) error {
+//
+// Returns the ban as it was, for the audit log.
+func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, reason, action string, expiresSec int64) (Entry, error) {
 	if m == nil {
-		return errors.New("manager nil")
+		return Entry{}, errors.New("manager nil")
 	}
 	if m.DB.WritesHeld() {
 		// An edit rewrites a row: nothing to keep in memory for it.  The
 		// page says why and when to come back.
-		return db.ErrWritesHeld
+		return Entry{}, db.ErrWritesHeld
 	}
 	ip = normalizeIP(ip)
 	ja4 = strings.TrimSpace(ja4)
 	if ip == "" && ja4 == "" {
-		return errors.New("ip or ja4 is required")
+		return Entry{}, errors.New("ip or ja4 is required")
 	}
 	if m.isWhitelisted(ip) {
-		return ErrBypassed
+		return Entry{}, ErrBypassed
 	}
 	if err := validateBanKey(ip, ja4); err != nil {
-		return err
+		return Entry{}, err
 	}
 	if scope == "" {
 		scope = DeriveScope(ip, ja4)
@@ -1008,7 +1010,15 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 		scope = ValidateScope(scope)
 	}
 	if err := validateScopeKey(ip, ja4, scope); err != nil {
-		return err
+		return Entry{}, err
+	}
+	notEditable := errors.New("not found or row is not editable (= non-manual source)")
+	was, err := m.Row(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && was.Source != SourceManual {
+		return Entry{}, notEditable
+	}
+	if err != nil {
+		return Entry{}, err
 	}
 	fields := map[string]any{
 		"ip":     ip,
@@ -1029,16 +1039,16 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 	if err := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
 		Where("ip = ? AND ja4 = ? AND scope = ? AND id <> ?", ip, ja4, scope, id).
 		Count(&dup).Error; err != nil {
-		return err
+		return Entry{}, err
 	}
 	if dup > 0 {
-		return errors.New("another entry already covers this (ip, ja4, scope)")
+		return Entry{}, errors.New("another entry already covers this (ip, ja4, scope)")
 	}
 	res := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
 		Where("id = ? AND source = ?", id, SourceManual).
 		Updates(fields)
 	if res.Error != nil {
-		return res.Error
+		return Entry{}, res.Error
 	}
 	if res.RowsAffected == 0 {
 		// Or an edit that changes nothing, the dialog saved as it opened:
@@ -1046,34 +1056,33 @@ func (m *Manager) UpdateManual(ctx context.Context, id int64, ip, ja4, scope, re
 		var there int64
 		if err := m.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).
 			Where("id = ? AND source = ?", id, SourceManual).Count(&there).Error; err != nil {
-			return err
+			return Entry{}, err
 		}
 		if there == 0 {
-			return errors.New("not found or row is not editable (= non-manual source)")
+			return Entry{}, notEditable
 		}
 	}
 	m.reloadMirror()
 	m.markDirty()
 	m.requestFlush()
-	return nil
+	return was, nil
 }
 
 // Remove: unban (= remove the entry).  Disappears from the file on the next flush.
-func (m *Manager) Remove(ctx context.Context, id int64) error {
-	if m == nil {
-		return errors.New("manager nil")
+//
+// Returns the ban as it was, for the audit log: the row is gone.
+func (m *Manager) Remove(ctx context.Context, id int64) (Entry, error) {
+	was, err := m.Row(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Entry{}, errors.New("not found")
+	}
+	if err != nil {
+		return Entry{}, err
 	}
 	if m.DB.WritesHeld() {
 		// The row cannot be deleted while a schema update holds the write
 		// lock.  It is lifted now all the same: out of the file, the checks
 		// and the list from here, deleted when the lock is free.
-		var n int
-		if err := m.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_ban WHERE id = ?`, id).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
-			return errors.New("not found")
-		}
 		m.mu.Lock()
 		if m.lifted == nil {
 			m.lifted = map[int64]bool{}
@@ -1082,19 +1091,19 @@ func (m *Manager) Remove(ctx context.Context, id int64) error {
 		m.mu.Unlock()
 		m.markDirty()
 		m.requestFlush()
-		return nil
+		return was, nil
 	}
 	res := m.DB.Gorm.WithContext(ctx).Where("id = ?", id).Delete(&db.Ban{})
 	if res.Error != nil {
-		return res.Error
+		return Entry{}, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return errors.New("not found")
+		return Entry{}, errors.New("not found")
 	}
 	m.reloadMirror()
 	m.markDirty()
 	m.requestFlush()
-	return nil
+	return was, nil
 }
 
 // heldBan is a ban that could not be written while the database's writes
@@ -1107,25 +1116,35 @@ type heldBan struct {
 	announced bool
 }
 
+// listed is the ban as the list shows it: the row it will be.
+func (b *heldBan) listed() Entry {
+	e := Entry{IP: b.ip, JA4: b.ja4, Source: b.source, Reason: b.reason, BannedAt: time.Unix(b.bannedAt, 0),
+		BannedBy: b.bannedBy, Action: b.action, Scope: b.scope, Held: true}
+	if b.expiresAt > 0 {
+		e.ExpiresAt = time.Unix(b.expiresAt, 0)
+	}
+	return e
+}
+
 // ErrHeldFull: the list of bans kept for the end of a schema update is full.
 var ErrHeldFull = errors.New("too many bans are waiting for the database update to finish; try again when it has")
 
 // DropHeld takes a kept ban off the list before it is written: the operator
-// lifting one placed during the hold.  Reports whether one was there.
-func (m *Manager) DropHeld(ip, ja4, scope string) bool {
+// lifting one placed during the hold.  Returns the ban, and whether one was
+// there.
+func (m *Manager) DropHeld(ip, ja4, scope string) (was Entry, found bool) {
 	if m == nil {
-		return false
+		return Entry{}, false
 	}
 	ip, ja4 = normalizeIP(ip), strings.TrimSpace(ja4)
 	if scope == "" {
 		scope = DeriveScope(ip, ja4)
 	}
 	m.mu.Lock()
-	found := false
 	rest := m.held[:0]
 	for _, h := range m.held {
 		if !found && h.ip == ip && h.ja4 == ja4 && h.scope == scope {
-			found = true
+			was, found = h.listed(), true
 			continue
 		}
 		rest = append(rest, h)
@@ -1136,7 +1155,7 @@ func (m *Manager) DropHeld(ip, ja4, scope string) bool {
 		m.markDirty()
 		m.requestFlush()
 	}
-	return found
+	return was, found
 }
 
 // heldBansMax bounds the bans kept while writes are held.  One per offending
@@ -1549,6 +1568,36 @@ func (m *Manager) IsBannedSource(ctx context.Context, ip, ja4 string) (string, b
 	return src, banned
 }
 
+// entryColumns are the columns of unmask_ban an Entry is read from, in
+// scanEntry's order.
+const entryColumns = `id, ip, ja4, source, COALESCE(reason,''), banned_at, expires_at, COALESCE(banned_by,''), COALESCE(action,''), COALESCE(scope,'')`
+
+// scanEntry reads one row of entryColumns.
+func scanEntry(row interface{ Scan(...any) error }) (Entry, error) {
+	var e Entry
+	var bannedAt, expiresAt int64
+	if err := row.Scan(&e.ID, &e.IP, &e.JA4, &e.Source, &e.Reason, &bannedAt, &expiresAt, &e.BannedBy, &e.Action, &e.Scope); err != nil {
+		return Entry{}, err
+	}
+	e.BannedAt = time.Unix(bannedAt, 0)
+	if expiresAt > 0 {
+		e.ExpiresAt = time.Unix(expiresAt, 0)
+	}
+	if e.Scope == "" {
+		e.Scope = DeriveScope(e.IP, e.JA4)
+	}
+	return e, nil
+}
+
+// Row is one ban of the table by its ID, as the list shows it: what the audit
+// log says of one that is lifted or edited.  sql.ErrNoRows when it is gone.
+func (m *Manager) Row(ctx context.Context, id int64) (Entry, error) {
+	if m == nil {
+		return Entry{}, errors.New("manager nil")
+	}
+	return scanEntry(m.DB.QueryRowContext(ctx, `SELECT `+entryColumns+` FROM unmask_ban WHERE id = ?`, id))
+}
+
 // Snapshot: return the current ban list (= excluding expired) sorted.
 // For UI list display.
 func (m *Manager) Snapshot() []Entry {
@@ -1558,7 +1607,7 @@ func (m *Manager) Snapshot() []Entry {
 	ctx := context.Background()
 	now := time.Now().Unix()
 	rows, err := m.DB.QueryContext(ctx,
-		`SELECT id, ip, ja4, source, COALESCE(reason,''), banned_at, expires_at, COALESCE(banned_by,''), COALESCE(action,''), COALESCE(scope,'')
+		`SELECT `+entryColumns+`
 		 FROM unmask_ban
 		 WHERE expires_at = 0 OR expires_at > ?
 		 ORDER BY ip, ja4`, now)
@@ -1571,21 +1620,13 @@ func (m *Manager) Snapshot() []Entry {
 	out := []Entry{}
 	keys := map[[3]string]bool{}
 	for rows.Next() {
-		var e Entry
-		var bannedAt, expiresAt int64
-		if err := rows.Scan(&e.ID, &e.IP, &e.JA4, &e.Source, &e.Reason, &bannedAt, &expiresAt, &e.BannedBy, &e.Action, &e.Scope); err != nil {
+		e, err := scanEntry(rows)
+		if err != nil {
 			log.Printf("ban scan: %v", err)
 			continue
 		}
 		if lifted[e.ID] {
 			continue // unbanned during a hold; the row goes when the lock is free
-		}
-		e.BannedAt = time.Unix(bannedAt, 0)
-		if expiresAt > 0 {
-			e.ExpiresAt = time.Unix(expiresAt, 0)
-		}
-		if e.Scope == "" {
-			e.Scope = DeriveScope(e.IP, e.JA4)
 		}
 		keys[[3]string{e.IP, e.JA4, e.Scope}] = true
 		out = append(out, e)
@@ -1602,12 +1643,7 @@ func (m *Manager) Snapshot() []Entry {
 		if keys[[3]string{h.ip, h.ja4, h.scope}] {
 			continue
 		}
-		e := Entry{IP: h.ip, JA4: h.ja4, Source: h.source, Reason: h.reason, BannedAt: time.Unix(h.bannedAt, 0),
-			BannedBy: h.bannedBy, Action: h.action, Scope: h.scope, Held: true}
-		if h.expiresAt > 0 {
-			e.ExpiresAt = time.Unix(h.expiresAt, 0)
-		}
-		out = append(out, e)
+		out = append(out, h.listed())
 		kept = true
 	}
 	m.mu.Unlock()

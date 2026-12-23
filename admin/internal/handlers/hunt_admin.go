@@ -947,11 +947,10 @@ func (h *Handler) AdminHuntAction(w http.ResponseWriter, r *http.Request) {
 		// back with "this address only".  A form that says neither (a page
 		// opened before the dialog asked) gets the default the dialog has.  A
 		// shared exit's /64 is not on offer (banNet64).
-		banIP, banJA4, listed := ip, ja4, ""
+		banIP, banJA4, beside := ip, ja4, ""
 		if net64 := h.banNet64(ip); net64 != "" && scope != ban.ScopeJA4Only && r.FormValue("address_only") != "1" {
 			banIP, banJA4, scope = net64, "", ban.ScopeIPOnly
-			// The audit record keeps the address the button was beside.
-			listed = fmt.Sprintf(`,"address":%q`, ip)
+			beside = ip // for the audit record
 		}
 		if err := h.BanMgr.AddManualWithScope(r.Context(), banIP, banJA4, scope, banReason, meUsername, "", durSec); err != nil {
 			if errors.Is(err, ban.ErrBypassed) && banIP != ip && !h.BanBypassMatch(ip) {
@@ -962,9 +961,8 @@ func (h *Handler) AdminHuntAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.UserRepo != nil {
-			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "hunt_ban",
-				fmt.Sprintf("%s|%s", banIP, banJA4),
-				fmt.Sprintf(`{"reason":%q,"duration_sec":%d%s}`, banReason, durSec, listed))
+			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "hunt_ban", banClient(banIP, banJA4), banRecord{
+				Address: beside, Scope: ban.EffectiveScope(banIP, banJA4, scope), Action: h.banActionRecord("", ban.SourceManual), Reason: banReason, DurationSec: &durSec}.String())
 		}
 		// submit to community bans (= async if the share checkbox is ON and a
 		// CommunityBans client exists).  If the submit fails, the BAN itself

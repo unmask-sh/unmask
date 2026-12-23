@@ -48,7 +48,7 @@ func TestHeldBansCarriedAcrossAStop(t *testing.T) {
 
 	d.HoldWrites(true)
 	mgr.AddWithSourceAction(ctx, "203.0.113.51", "t13d_x", SourceHoneypot, "trap /wp-login.php", "", "deny")
-	if err := mgr.Remove(ctx, liftID); err != nil {
+	if _, err := mgr.Remove(ctx, liftID); err != nil {
 		t.Fatalf("lift during the hold: %v", err)
 	}
 	spillDir := t.TempDir()

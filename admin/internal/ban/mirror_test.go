@@ -348,7 +348,7 @@ func TestDoorNormalizesSpellings(t *testing.T) {
 		}
 	}
 	// Lifting by the kept-ban key normalises too.
-	if mgr.DropHeld("2001:DB8::9", "", ScopeIPOnly) {
+	if _, ok := mgr.DropHeld("2001:DB8::9", "", ScopeIPOnly); ok {
 		t.Error("DropHeld found a kept ban where the ban is a row of the table")
 	}
 }
@@ -364,7 +364,7 @@ func TestEditsReachTheMirrorAtOnce(t *testing.T) {
 	if err := d.QueryRow(`SELECT id FROM unmask_ban WHERE ip = '203.0.113.20'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.UpdateManual(ctx, id, "203.0.113.21", "", ScopeIPOnly, "moved", "captcha_only", 0); err != nil {
+	if _, err := mgr.UpdateManual(ctx, id, "203.0.113.21", "", ScopeIPOnly, "moved", "captcha_only", 0); err != nil {
 		t.Fatal(err)
 	}
 	if mgr.IsBanned(ctx, "203.0.113.20", "") {
@@ -373,7 +373,7 @@ func TestEditsReachTheMirrorAtOnce(t *testing.T) {
 	if action, _, ok := mgr.IsBannedActionSource(ctx, "203.0.113.21", ""); !ok || action != "captcha_only" {
 		t.Errorf("the edited row: %q %v", action, ok)
 	}
-	if err := mgr.Remove(ctx, id); err != nil {
+	if _, err := mgr.Remove(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	if mgr.IsBanned(ctx, "203.0.113.21", "") {
@@ -405,10 +405,10 @@ func unchangedEditSaves(t *testing.T, d *db.DB, mgr *Manager) {
 	if err := mgr.AddManualWithScope(ctx, mine, "", ScopeIPOnly, "noisy", "op", "deny", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.UpdateManual(ctx, id(mine), mine, "", ScopeIPOnly, "noisy", "deny", 0); err != nil {
+	if _, err := mgr.UpdateManual(ctx, id(mine), mine, "", ScopeIPOnly, "noisy", "deny", 0); err != nil {
 		t.Errorf("an edit with nothing changed: %v", err)
 	}
-	if err := mgr.UpdateManual(ctx, id(mine), mine, "", ScopeIPOnly, "quiet", "deny", 0); err != nil {
+	if _, err := mgr.UpdateManual(ctx, id(mine), mine, "", ScopeIPOnly, "quiet", "deny", 0); err != nil {
 		t.Errorf("an edit of the reason: %v", err)
 	}
 	var reason string
@@ -419,10 +419,10 @@ func unchangedEditSaves(t *testing.T, d *db.DB, mgr *Manager) {
 		VALUES (?, '', ?, 'trap', ?, 0, '', 'deny', ?)`, auto, SourceHoneypot, time.Now().Unix(), ScopeIPOnly); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.UpdateManual(ctx, id(auto), auto, "", ScopeIPOnly, "trap", "deny", 0); err == nil {
+	if _, err := mgr.UpdateManual(ctx, id(auto), auto, "", ScopeIPOnly, "trap", "deny", 0); err == nil {
 		t.Error("an automatic ban was accepted for an edit")
 	}
-	if err := mgr.UpdateManual(ctx, 1<<40, "198.18.15.3", "", ScopeIPOnly, "x", "deny", 0); err == nil {
+	if _, err := mgr.UpdateManual(ctx, 1<<40, "198.18.15.3", "", ScopeIPOnly, "x", "deny", 0); err == nil {
 		t.Error("an edit of a row that is not there was accepted")
 	}
 }

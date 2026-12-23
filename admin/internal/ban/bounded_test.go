@@ -256,7 +256,7 @@ func TestPrefixOrderAndThe64AcrossChanges(t *testing.T) {
 	if err := d.QueryRow(`SELECT id FROM unmask_ban WHERE ip = '2001:db8:a:1::1'`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.Remove(ctx, id); err != nil {
+	if _, err := mgr.Remove(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	trip("2001:db8:a:1::3")
