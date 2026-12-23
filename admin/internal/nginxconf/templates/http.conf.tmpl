@@ -377,7 +377,8 @@ real_ip_recursive on;
 {{- end }}
 {{- end }}
 
-# A trusted LB that forwards no JA4 (CloudFront) names this variable as its
+# A trusted LB that forwards no JA4 (CloudFront, an operator's own row that
+# says so) names this variable as its
 # header: always empty, so the module's own fingerprint stands and no client
 # header is read for it.
 map $host $unmask_lb_no_ja4 {

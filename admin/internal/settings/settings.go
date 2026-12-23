@@ -2856,15 +2856,23 @@ type JA4VerdictsConfig struct {
 //     etc.). Default is "$http_x_client_ja4".
 //   - label  : for UI display (= optional).
 type TrustedLBExtra struct {
-	ID     string   `yaml:"id"`
-	Label  string   `yaml:"label,omitempty"`
-	CIDRs  []string `yaml:"cidrs"`
-	Header string   `yaml:"header,omitempty"`
+	ID    string   `yaml:"id"`
+	Label string   `yaml:"label,omitempty"`
+	CIDRs []string `yaml:"cidrs"`
+	// Header: the nginx variable of the header the load balancer names the
+	// visitor's JA4 in; "" for X-Client-JA4, LBSendsNoJA4 for one that sends
+	// none.
+	Header string `yaml:"header,omitempty"`
 	// Disabled: row kept in the yml but excluded from the trusted set (=
 	// the render, the daemon's trusted proxies and the settings preview all
 	// skip it).
 	Disabled bool `yaml:"disabled,omitempty"`
 }
+
+// LBSendsNoJA4 in a TrustedLBExtra's Header: no header is read from the load
+// balancer.  One that passes on whatever a client sends would otherwise let
+// the client name a JA4 of its own.
+const LBSendsNoJA4 = "-"
 
 type JA4VerdictExtraRule struct {
 	ID      int    `yaml:"id,omitempty"`

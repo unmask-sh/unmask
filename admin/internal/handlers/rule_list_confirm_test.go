@@ -488,3 +488,28 @@ func TestNetworkTabRendersConfirmedRows(t *testing.T) {
 		t.Error("note text lost")
 	}
 }
+
+// "-" as the JA4 header of an own load balancer is stored, and is what the
+// page shows in the field again.
+func TestNetworkTabTakesALoadBalancerThatSendsNoJA4(t *testing.T) {
+	h := networkTabHandler(t, func(*settings.Settings) {})
+	form := networkTabForm(t, draftPage(t, h, "network", nil))
+	form.Add("lb_extra_id", "quiet")
+	form.Add("lb_extra_cidrs", "192.0.2.0/24")
+	form.Add("lb_extra_header", settings.LBSendsNoJA4)
+	form.Add("lb_extra_label", "")
+	form.Add("lb_extra_enabled", "1")
+	if loc := settingsSave(t, h, "network", form).Header.Get("Location"); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("the save was refused: %s", loc)
+	}
+	cur, err := settings.Load(h.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := cur.Nginx.TrustedLBExtra; len(e) != 1 || e[0].Header != settings.LBSendsNoJA4 {
+		t.Fatalf("stored: %+v", e)
+	}
+	if again := networkTabForm(t, draftPage(t, h, "network", nil)); !slices.Contains(again["lb_extra_header"], settings.LBSendsNoJA4) {
+		t.Errorf("the page shows %q for the header", again["lb_extra_header"])
+	}
+}

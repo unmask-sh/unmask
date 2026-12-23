@@ -101,3 +101,21 @@ func TestCloudFrontPresetAndRealIP(t *testing.T) {
 		t.Error("a commented real_ip_header counted as declared")
 	}
 }
+
+// A load balancer of the operator's own that sends no JA4 is trusted for the
+// visitor's address alone.  An empty field stood for X-Client-JA4, which such
+// a load balancer passes on as the client wrote it.
+func TestOwnLoadBalancerThatSendsNoJA4(t *testing.T) {
+	s := settings.Settings{}
+	s.Nginx.ConfPath = filepath.Join(t.TempDir(), "nginx.conf")
+	s.Nginx.TrustedLBExtra = []settings.TrustedLBExtra{
+		{ID: "quiet", CIDRs: []string{"192.0.2.0/24"}, Header: settings.LBSendsNoJA4},
+		{ID: "usual", CIDRs: []string{"198.51.100.0/24"}},
+	}
+	inc := renderHTTP(t, s)
+	for _, want := range []string{`"quiet" $unmask_lb_no_ja4;`, `"usual" $http_x_client_ja4;`, `192.0.2.0/24 "quiet";`} {
+		if !strings.Contains(inc, want) {
+			t.Errorf("http.inc lacks %q", want)
+		}
+	}
+}

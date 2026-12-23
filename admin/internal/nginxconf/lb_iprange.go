@@ -300,7 +300,9 @@ func effectiveLBs(enabledIDs []string, extras []settings.TrustedLBExtra) []LBIPR
 		// one place every path passes through on its way into a file nginx
 		// loads as root.
 		hdr := e.Header
-		if hdr == "" || !httpHeaderVarRE.MatchString(hdr) {
+		if hdr == settings.LBSendsNoJA4 {
+			hdr = NoJA4HeaderVar
+		} else if !httpHeaderVarRE.MatchString(hdr) {
 			hdr = "$http_x_client_ja4"
 		}
 		label := strings.TrimSpace(OneLine(e.Label))
@@ -376,8 +378,9 @@ type LBIPRange struct {
 }
 
 // NoJA4HeaderVar: the nginx variable http.inc declares empty, for a trusted
-// LB with no JA4 header to rely on (CloudFront).  Naming a client-settable header
-// there would hand the fingerprint to the client.
+// LB with no JA4 header to rely on (CloudFront, an operator's own that sends
+// none).  Naming a client-settable header there would hand the fingerprint to
+// the client.
 const NoJA4HeaderVar = "$unmask_lb_no_ja4"
 
 // LBIPRanges: per-vendor IP range snapshots.  Add to this list by appending.

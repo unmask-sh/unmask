@@ -3640,6 +3640,9 @@ func applyTrustedLBForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) erro
 		}
 		name := defStr(label, defStr(id, defStr(c, h))) // what the message calls the row
 		header := nginxconf.NginxVarFromHeader(h)
+		if h == settings.LBSendsNoJA4 {
+			header = h
+		}
 		switch {
 		case id == "":
 			return refuse("err.lb_extra_no_id", name)
