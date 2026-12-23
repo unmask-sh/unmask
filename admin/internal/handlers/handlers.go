@@ -1059,6 +1059,7 @@ func (h *Handler) serveRateDeny(w http.ResponseWriter, r *http.Request, site, re
 				"deny":         1,
 				"method":       r.Method,
 				"ref":          ref,
+				"orig_path":    h.recordedOrigPath(r),
 			},
 		})
 	}
