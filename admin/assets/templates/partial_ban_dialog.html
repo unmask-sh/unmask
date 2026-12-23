@@ -302,6 +302,10 @@ window.unmaskCollateral = function(gate, refuse){
     // accept_terms: ticking share while not yet opted in IS the consent (the
     // unified clickwrap label carries the terms + privacy links).
     if (aIn) aIn.value = (!feedActive && sharing) ? '1' : '';
+    // The candidates may have been drawn again while the dialog was open (an
+    // answer of the model's): the form is off the page then, and a form off
+    // the page is not sent.  Nothing said so.
+    if (!form.isConnected) { form.hidden = true; document.body.appendChild(form); }
     // re-submit (= bypass the js-ban-form intercept)
     form.dataset.confirmed = '1';
     unmaskBusy.submit(form);
