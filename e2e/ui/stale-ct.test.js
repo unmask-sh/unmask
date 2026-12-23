@@ -9,10 +9,12 @@
 // page's own clock disables the card before the daemon would refuse, and the
 // arithmetic copy comes in the visitor's language.
 //
-// Two more of the same kind: with no question drawn the arithmetic's button
-// is off (an answer under no question went to the daemon with no token), and
-// a page from before the site was set to a CAPTCHA provider starts over on
-// its first refused answer.
+// Three more of the same kind: with no question drawn no answer goes out (one
+// under no question went to the daemon with no token), and the card offers
+// the reload in place of a field nothing can be typed under; an address that
+// has had its fill of checks is told so, and offered the same, instead of a
+// question it would be refused as well; and a page from before the site was
+// set to a CAPTCHA provider starts over on its first refused answer.
 //
 // The challenge page is not the admin, so this test does not log in; it drives
 // /unmask/test/force-captcha, which run.sh enables on the throwaway instance.
@@ -28,6 +30,7 @@ const fails = [];
 const ok = (c, m) => { if (!c) fails.push(m); };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const STALE = { status: 403, contentType: 'application/json', body: '{"ok":0,"error":"stale_challenge"}' };
+const FULL = { status: 429, contentType: 'application/json', body: '{"ok":0,"error":"rate_limit"}' };
 const LOW = { status: 403, contentType: 'application/json', body: '{"ok":0,"error":"low_score","score":0.1}' };
 
 // Beacons go through fetch here, not sendBeacon, so their bodies are visible
@@ -134,29 +137,51 @@ const fresh = async (page, url) => {
   canned.verify = null; canned.question = null;
 
   // 4. A question the daemon refuses for another reason (the address's budget)
-  //    is reported with its status, the way a non-JSON answer is.
+  //    is reported with its status, the way a non-JSON answer is, and the card
+  //    has a button that starts over: the field, with nothing to answer in it,
+  //    and a button that stays off were all there was.
   canned.verify = LOW;
-  canned.question = { status: 429, contentType: 'application/json', body: '{"ok":0,"error":"rate_limit"}' };
+  canned.question = FULL;
   await fresh(page, PAGE);
   beacons.length = 0;
   await page.click('#notRobot');
   await sleep(800);
   st = await card(page);
-  ok(st.err.indexOf('(E-429)') >= 0, '4: a refused question says E-429, got ' + JSON.stringify(st.err));
+  ok(st.expired && (st.expiredMsg || '').indexOf('(E-429)') >= 0, '4: a refused question says E-429, got ' + JSON.stringify(st));
+  ok(!st.math && st.reloadLabel === 'Reload', '4: the card offers the reload, and no field without a question, got ' + JSON.stringify(st));
   ok((st.mathQ || '').indexOf('undefined') < 0, '4: no undefined, got ' + JSON.stringify(st.mathQ));
   ok(hasBeacon(beacons, 'verify_bad_response', 'captcha_new'), '4: an error beacon carries the status, saw ' + short(beacons));
   // No question was drawn, so there is nothing to answer: the button is off,
-  // and a number typed and sent with Enter goes nowhere.  It used to go to
-  // the daemon with no page token -- a call the daemon counts as no page's.
+  // and a number sent all the same goes nowhere.  It used to go to the daemon
+  // with no page token -- a call the daemon counts as no page's.
   const sentBefore = canned.answers || 0;
   ok(await page.evaluate(() => document.getElementById('submitBtn').disabled) === true,
      '4: the OK button is off while there is no question');
-  await page.type('#answerInput', '7');
-  await page.keyboard.press('Enter');
-  await page.evaluate(() => document.getElementById('submitBtn').click());
+  await page.evaluate(() => {
+    const f = document.getElementById('answerInput');
+    f.value = '7';
+    f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    document.getElementById('submitBtn').click();
+  });
   await sleep(300);
   ok((canned.answers || 0) === sentBefore, '4: an answer was sent under no question (' + ((canned.answers || 0) - sentBefore) + ' posts)');
+  nav = page.waitForNavigation({ waitUntil: 'load', timeout: 6000 }).then(() => true, () => false);
+  await page.click('#ctExpiredReload');
+  ok(await nav, '4: the button starts over');
   canned.verify = null; canned.question = null;
+
+  // 4a. The answer itself is refused for the address's budget: nothing is
+  //     wrong with it, and the arithmetic would be refused as well.
+  canned.verify = FULL;
+  await fresh(page, PAGE);
+  beacons.length = 0;
+  await page.click('#notRobot');
+  await sleep(600);
+  st = await card(page);
+  ok(st.expired && !st.math && (st.expiredMsg || '').indexOf('(E-429)') >= 0 && st.reloadLabel === 'Reload',
+     '4a: an address over its budget is told to try again in a while, and can, got ' + JSON.stringify(st));
+  ok(hasBeacon(beacons, 'verify_bad_response', 'behavioral'), '4a: an error beacon carries the status, saw ' + short(beacons));
+  canned.verify = null;
 
   // 4b. The site was set to a CAPTCHA provider while this page was open: the
   //     daemon refuses every answer from it.  The page starts over, where it

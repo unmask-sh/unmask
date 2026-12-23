@@ -608,10 +608,10 @@
 
   // offerReload puts msg on the card with a button that reloads the page
   // for a fresh challenge -- the block the expired check uses, without its
-  // automatic reload.
-  function offerReload(msg){
+  // automatic reload -- in place of what the card asked for, also.
+  function offerReload(msg, also){
     revealNow();
-    var hide = ['extCaptcha', 'errMsg', 'captchaBusy'];
+    var hide = ['extCaptcha', 'errMsg', 'captchaBusy'].concat(also || []);
     for (var i = 0; i < hide.length; i++) {
       var h = document.getElementById(hide[i]);
       if (h) h.style.display = 'none';
@@ -821,6 +821,8 @@
         // CAPTCHA this page does not carry.  Not a score to fall back from,
         // and the fallback's question needs the same token: say so, start over.
         challengeExpired('stale_challenge', { method: 'behavioral', http_status: res.status, error: res.data.error });
+      } else if (res.data && res.data.error === 'rate_limit') {
+        stuck({ status: res.status }, 'behavioral');
       } else {
         // A low score, or an answer the daemon found too quick after the
         // page was served (too_fast): either way the arithmetic is the way
@@ -1583,6 +1585,8 @@
         passAndRedirect();
       } else if (res.data && staleAnswer(res.data.error)) {
         challengeExpired('stale_challenge', { method: 'math', http_status: res.status, error: res.data.error });
+      } else if (res.data && res.data.error === 'rate_limit') {
+        stuck({ status: res.status }, 'math');
       } else {
         _bcDebug('verify_ng', { method:'math', http_status: res.status, error: res.data && res.data.error });
         showError(t.wrong);
@@ -1622,6 +1626,19 @@
   // failure used to show the text and leave no trace at all.)
   function verifyFailed(e, method){
     showError(t.error + ' ' + failCode(e));
+    failBeacon(e, method);
+  }
+  // A failure that leaves nothing on the card to press: no question came, or
+  // the address has had its fill of checks for now -- an office, a carrier's
+  // exit, where other people's count as well -- and the daemon says nothing
+  // of this answer.  The text asks to try again in a while; with the field
+  // empty and its button off, or the arithmetic refused like the box before
+  // it, there was no way to but the browser's own reload.
+  function stuck(e, method){
+    offerReload(t.error + ' ' + failCode(e), ['clickRow', 'mathFallback', 'captchaDesc', 'captchaNote']);
+    failBeacon(e, method);
+  }
+  function failBeacon(e, method){
     _bcDebug('error', { kind: failKind(e), method: method,
                         http_status: (e && typeof e.status === 'number') ? e.status : 0,
                         error: (e && e.message) ? _bcClip(e.message, 300) : '' });
@@ -1652,7 +1669,7 @@
       document.getElementById('answerInput').value='';
       if (focus) document.getElementById('answerInput').focus();
       document.getElementById('submitBtn').disabled=false;
-    }).catch(function(e){ verifyFailed(e, 'captcha_new'); });
+    }).catch(function(e){ stuck(e, 'captcha_new'); });
   }
 
   function showError(msg){
