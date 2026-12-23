@@ -13,7 +13,7 @@
 //	unmask_ban_file_worker_readable                0 when nginx's worker cannot read the ban list (gauge)
 //	unmask_nginxlog_dropped_total                  access-log lines dropped at a full receiver queue (counter)
 //	unmask_events_bad_rows_total                   event rows dropped because the database refused their data (counter)
-//	unmask_events_dropped_total                    events dropped by the batch writer's backlog cap (counter)
+//	unmask_events_dropped_total                    events dropped because they could not be written in time (counter)
 //	unmask_pass_budget_evicted_total               clients the pass budget's full table dropped (counter)
 //	unmask_pass_budget_clients                     clients the pass budget's table holds (gauge)
 //	unmask_pass_budget_passes                      passes the pass budget's table holds over all clients (gauge)
@@ -227,14 +227,15 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 	// What the ingest let go, since the daemon started: lines the access-log
 	// receiver dropped at a full queue (nginx then counts them as sent), event
 	// rows a batch write dropped because the database refused their data, and
-	// events the batch writer's backlog cap dropped.
+	// events dropped at a full queue or at the cap of what is kept while the
+	// database refuses writes.
 	fmt.Fprintln(w, "# HELP unmask_nginxlog_dropped_total access-log lines the receiver dropped at a full queue since the daemon started")
 	fmt.Fprintln(w, "# TYPE unmask_nginxlog_dropped_total counter")
 	fmt.Fprintf(w, "unmask_nginxlog_dropped_total %d\n", h.NginxLog.DroppedLines())
 	fmt.Fprintln(w, "# HELP unmask_events_bad_rows_total event rows a batch write dropped because the database refused their data, since the daemon started")
 	fmt.Fprintln(w, "# TYPE unmask_events_bad_rows_total counter")
 	fmt.Fprintf(w, "unmask_events_bad_rows_total %d\n", events.GlobalFlusherDroppedBadRows())
-	fmt.Fprintln(w, "# HELP unmask_events_dropped_total events the batch writer dropped at its backlog cap since the daemon started")
+	fmt.Fprintln(w, "# HELP unmask_events_dropped_total events dropped because they could not be written in time (a full queue, or a database that refuses writes) since the daemon started")
 	fmt.Fprintln(w, "# TYPE unmask_events_dropped_total counter")
 	fmt.Fprintf(w, "unmask_events_dropped_total %d\n", events.GlobalFlusherDropped())
 	// The pass budget's table makes room when full by dropping the clients

@@ -79,3 +79,17 @@ func TestFlusherBacksOffAfterAFailedWrite(t *testing.T) {
 		t.Errorf("%d of %d events were written once the database took writes again", stored, sent)
 	}
 }
+
+// The page and /metrics show one count of the events that were not written in
+// time.  What was let go while the database refused writes was missing from
+// it: a full disk cost hours of events, and the count said none.
+func TestDroppedCountsWhatARefusingDatabaseCost(t *testing.T) {
+	f := &Flusher{}
+	f.dropped.Add(2)        // at a full queue
+	f.droppedOnError.Add(3) // at the cap of what is kept for a retry
+	old := globalFlusher.Swap(f)
+	defer globalFlusher.Store(old)
+	if got := GlobalFlusherDropped(); got != 5 {
+		t.Errorf("%d events shown as dropped, want 5", got)
+	}
+}

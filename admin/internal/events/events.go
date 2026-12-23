@@ -288,10 +288,14 @@ func GlobalFlusherSetConfig(batchSize, intervalMs int) {
 	}
 }
 
-// GlobalFlusherDropped returns the number of dropped events.  Used by metrics / status.
+// GlobalFlusherDropped returns the number of events let go because they could
+// not be written in time: at a full queue, and at the cap of what is kept
+// while the database refuses writes.  The second kind was counted and shown
+// nowhere, so the hours a full disk or a locked database cost had no trace on
+// a page or in /metrics.  Used by metrics / status.
 func GlobalFlusherDropped() uint64 {
 	if f := globalFlusher.Load(); f != nil {
-		return f.DroppedCount()
+		return f.DroppedCount() + f.DroppedOnErrorCount()
 	}
 	return 0
 }

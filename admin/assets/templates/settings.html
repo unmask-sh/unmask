@@ -7213,8 +7213,8 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       <div class="field-label"><label for="f-events_batch_interval_ms">{{ t .Lang "settings.retention.batch_interval" }}</label></div>
       <input id="f-events_batch_interval_ms" type="number" name="events_batch_interval_ms" value="{{ .EventsBatchIntervalMs }}" min="50" max="60000" style="width:8rem"> ms
     </div>
-    {{/* Dropped events belong with the knobs that cause them: the queue filled
-         faster than the flusher drained it. */}}
+    {{/* Dropped events belong with the knobs of the write: the queue filled
+         faster than the flusher drained it, or the database refused writes. */}}
     {{ if gt .EventsDropped 0 }}
     <div class="note" style="color:#b91c1c;font-weight:600">⚠ {{ t .Lang "settings.retention.dropped_warn" }}: {{ .EventsDropped }}</div>
     {{ end }}
