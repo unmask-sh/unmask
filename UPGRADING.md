@@ -152,6 +152,16 @@ render.
   - No automatic ban goes on a trusted load balancer's address any more, and
     on a private address only together with the client's TLS fingerprint.
     Bans by hand are not affected.
+  - Nodes that share a database hold each other's bans.  Until now a node
+    took up the others' only when it had a change of its own, or was
+    restarted.  If a ban was meant for one node alone, look through the Bans
+    page before you upgrade.
+  - Bans placed by a trap follow the rate limit's default action when the
+    honeypot tab has none of its own, as the tab says; they used
+    `pow_then_captcha`.  Only an install that changed
+    `rate_limit.default.challenge_mode` and left the honeypot tab's default
+    unset sees a difference: pick an action on the honeypot tab to keep the
+    old one.
 - **Statistics: "human" comes out lower and "blocked" higher** on an install
   that stops clients holding a pass.  A request stopped by a ban, a deny rule
   or a rate limit counts as blocked now, whatever pass it carried; for bans
@@ -168,12 +178,35 @@ render.
   yet, with a link back to it, where what they typed still is.  Where the
   form's own page can be protected too, visitors pass there, and the form goes
   through at the first try.
+- **A single sign-on *or* an address, in the server block.**  unmask's own
+  pages are not behind the site's sign-on any more.  With `satisfy any`, an
+  address list or a password, and `auth_request` together at server level, the
+  address list (or the password) is all that is left there: a visitor from
+  elsewhere gets nginx's 403 (or a password prompt) where the challenge would
+  be, signed in or not.  Before you upgrade, take these lines out of the server
+  block and write them in the site's own locations.  `unmask doctor` names such
+  a server.
 - **A config.yml made from an exported settings file** may hold the mask in
   place of its keys: `grep REDACTED /etc/unmask/config.yml`.  Where that
   finds one, the host has signed its passes with a word anyone can read.  The
   upgrade gives it a key of its own.  Reload nginx right after it, as no pass
   is taken until then, and enter the masked passwords again (mail, database,
   the CAPTCHA provider's secret key).
+- **A config.yml written by hand: run `unmask doctor` after the upgrade.**  It
+  names each row that is not applied as written.
+  - A country or network rule whose action is not one of the known words
+    takes the default action for rules, where it did nothing.  `pass`,
+    `allow`, `none`, `off` and `monitor` go on doing nothing, and `Deny` is
+    read as `deny`.
+  - A custom rule with a condition of an unknown kind, or with none of its
+    values readable, is not applied; it used to be applied without that
+    condition.  One such value among others is left out.
+  - `server.base_path` is read as `/unmask`, whatever it says: another value
+    never worked behind nginx.  If you reach the admin directly under another
+    path (a tunnel to the daemon's port), use `/unmask/admin/`.
+- **A row for one site whose name is longer than 64 characters** is refused at
+  the next save of its tab.  nginx applied such a row, and the daemon did not
+  know it.
 - **A CAPTCHA provider without its secret key** is not used: visitors get the
   built-in CAPTCHA until the key is set.  Until now nobody could pass it.
 - **Users.**  On MariaDB or MySQL, if saving a user ended in "set profile:
@@ -204,6 +237,11 @@ render.
     signing key: to put the files elsewhere, use `-out-dir`.
   - A second `unmask serve` does not start on the log socket of a running
     one: give it an `nginx_log.socket_path` of its own.
+- **A script that asks an admin address without a session gets 401** where it
+  got a 302 to the login page: a request that takes JSON, a post that does not
+  take a page for an answer (curl's, unless told otherwise), or one a browser
+  marks as made by a page's script.  A GET of a page, a monitor's too, is
+  still sent to the login page.
 - **An image, or a chroot, with unmask in it.**  The package enables the
   daemon's unit there now, so the daemon starts when the image boots.  The
   config.yml and the setup token made in the image are the same on every host
@@ -227,11 +265,13 @@ render.
   /usr/share/unmask/plugin/place-module.sh` and restart nginx.
 - **A gateway container that restarts over and over** with `"real_ip_header"
   directive is duplicate` in its log starts again with this image.
-- **UA filter: the black list wins over the white list**, as it has since
-  0.1.53; the page said the opposite.  A white-list row for a client whose
-  name also holds a stopped library's (python-requests, okhttp and the like)
-  has no effect: add the client's address under Bypass IPs, or set that
-  library to "normal checks" or "pass" in its group's Detail.
+- **UA filter: your own rows come before the bundled groups.**  A white-list
+  row you added passes a client even where a group set to Stop matches its
+  name too (python-requests, okhttp and the like).  Since 0.1.53 such a
+  client was stopped, and the page said the opposite.  A black-list row of
+  your own still wins over both.  In force once nginx has loaded the new
+  configuration.  Look through the white-list rows you added if one of them
+  is wider than the tool it was written for.
 - **The AI advisor uses Claude Opus 5.5 where no model was picked.**  It
   used Claude Opus 5.  This touches only an install that has the advisor on
   with Anthropic and left the model to unmask: its questions and reviews go
