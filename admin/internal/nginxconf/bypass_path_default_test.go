@@ -108,7 +108,7 @@ func TestRenderAppliesPresetDefaults(t *testing.T) {
 		t.Fatalf("buildRenderData: %v", err)
 	}
 	out := joined(d)
-	for _, pat := range []string{`^/\.well-known/`, `^/robots\.txt$`, `^/healthz$`, `^/manifest\.json$`} {
+	for _, pat := range []string{`^/\.well-known/`, `^/robots\.txt$`, `^/healthz$`, `^/manifest\.json$`, `^/site\.webmanifest$`} {
 		if !strings.Contains(out, pat) {
 			t.Errorf("default-ON pattern %q missing from render:\n%s", pat, out)
 		}

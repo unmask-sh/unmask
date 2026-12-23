@@ -136,13 +136,16 @@ var BypassPathPresetGroups = []BypassPathGroup{
 	{
 		ID:              "browser-metadata",
 		DefaultOn:       true,      // browsers fetch these cookie-less without user action; a challenge page breaks them silently
-		UpdatedIn:       "v0.1.53", // GET / HEAD / OPTIONS only
+		UpdatedIn:       "v0.1.65", // /site.webmanifest
 		SafeMethodsOnly: true,
 		Label:           "Browser metadata (= manifest / browserconfig / apple-touch-icon / service worker -- browsers fetch these without user action)",
 		Rules: []BypassPathRule{
-			// PWA manifests (= both naming conventions).
+			// PWA manifests: the two names the specification's examples
+			// have, and the one the favicon generators write.  A browser
+			// reads the file without cookies, so a pass does not help it.
 			{Pattern: `^/manifest\.json$`},
 			{Pattern: `^/manifest\.webmanifest$`},
+			{Pattern: `^/site\.webmanifest$`},
 			// Microsoft IE / Edge tile config.
 			{Pattern: `^/browserconfig\.xml$`},
 			// iOS / iPadOS home-screen icons (= every size variant Safari probes).
