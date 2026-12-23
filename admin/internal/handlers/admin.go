@@ -619,7 +619,7 @@ func (h *Handler) AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 				case sessionRevoked:
 					sec := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 					http.SetCookie(w, clearSessionCookie(cookiePath, sec))
-					http.Redirect(w, r, h.cfg().Server.BasePath+"/admin/login", http.StatusFound)
+					h.askToSignIn(w, r)
 					return
 				case sessionUnchecked:
 					h.respondSessionUnchecked(w, r)
@@ -697,18 +697,63 @@ func (h *Handler) AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		// failure
-		if strings.HasPrefix(r.URL.Path, h.cfg().Server.BasePath+"/admin/api/") {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": 0, "error": "unauthorized"})
-			return
-		}
+		h.askToSignIn(w, r)
+	}
+}
+
+// askToSignIn answers a request that has no session (any more).  A page
+// somebody opened goes to the login form, and from there back to the page.
+//
+// A form's post goes there as well, and the form says that what was asked for
+// has not been done: the way back is the page the form was on, where the
+// address posted to is none that opens (405), and the settings' own landed on
+// their first tab as if they had been saved.
+//
+// A page's script gets a 401.  Sent to the login form it had that page's HTML
+// with a 200, and put it into the dashboard and under the bell in place of
+// the figures, its styles with it; and the switch that leaves a shared ban
+// out reads any redirect as saved.
+func (h *Handler) askToSignIn(w http.ResponseWriter, r *http.Request) {
+	base := h.basePath()
+	if strings.HasPrefix(r.URL.Path, base+"/admin/api/") {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": 0, "error": "unauthorized"})
+		return
+	}
+	if fromPageScript(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": i18n.T(i18n.Resolve(r), "login.ended")})
+		return
+	}
+	login := base + "/admin/login?"
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		ret := r.URL.Path
 		if r.URL.RawQuery != "" {
 			ret += "?" + r.URL.RawQuery
 		}
-		dst := h.cfg().Server.BasePath + "/admin/login?return=" + loginReturnParam(ret)
-		http.Redirect(w, r, dst, http.StatusFound)
+		http.Redirect(w, r, login+"return="+loginReturnParam(ret), http.StatusFound)
+		return
 	}
+	// The admin's pages send their whole address to the admin itself
+	// (Referrer-Policy: same-origin).
+	ret := ""
+	if from, err := url.Parse(r.Referer()); err == nil && strings.HasPrefix(from.Path, base+"/admin/") {
+		ret = from.RequestURI()
+	}
+	http.Redirect(w, r, login+"err=undone&return="+loginReturnParam(ret), http.StatusFound)
+}
+
+// fromPageScript tells a fetch by one of the admin's pages from a page being
+// opened or a form being sent.  The browser says which it is (Sec-Fetch-Mode),
+// but on https and localhost alone; elsewhere the scripts' requests are known
+// by what they ask for, and a post by not taking a page for an answer.
+func fromPageScript(r *http.Request) bool {
+	if mode := r.Header.Get("Sec-Fetch-Mode"); mode != "" {
+		return mode != "navigate"
+	}
+	accept := r.Header.Get("Accept")
+	if r.URL.Query().Has("partial") || strings.HasPrefix(accept, "application/json") {
+		return true
+	}
+	return r.Method != http.MethodGet && r.Method != http.MethodHead && accept != "" && !strings.Contains(accept, "text/html")
 }
 
 // loginReturnParam is ret as the redirects to the login form carry it in

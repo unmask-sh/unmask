@@ -8961,9 +8961,10 @@ unmaskDialog.watchEdits();
       method: 'POST', credentials: 'same-origin', headers: {'Accept': 'application/json'},
       body: f.enctype === 'multipart/form-data' ? data : new URLSearchParams(data)
     }).then(function(r){
+      if (r.status === 401) return {error: L.signedOut};
       if (/^application\/json/.test(r.headers.get('Content-Type') || '')) return r.json();
-      // The login page, or an answer of nginx's own (a logo over its limit).
-      return {error: r.redirected ? L.signedOut : L.failed.replace('%s', 'HTTP ' + r.status)};
+      // An answer of nginx's own (a logo over its limit).
+      return {error: L.failed.replace('%s', 'HTTP ' + r.status)};
     }).catch(function(err){
       return {error: L.failed.replace('%s', (err && err.message) || String(err))};
     }).then(function(d){

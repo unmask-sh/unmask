@@ -50,6 +50,7 @@ button:hover { background: #1d4ed8; }
   {{if eq .Error "invalid"}}
   <div class="err">{{ t .Lang "login.invalid" }}</div>
   {{end}}
+  {{if eq .Error "undone"}}<div class="err">{{ t .Lang "login.undone" }}</div>{{end}}
   {{if eq .Error "expired"}}
   <div class="err">{{ t .Lang "login.expired" }}</div>
   {{end}}
