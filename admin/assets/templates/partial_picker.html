@@ -99,8 +99,11 @@
   // 2. If the cookie has drifted from localStorage, sync (first run or
   //    cross-tab change).
   let needReload = false;
-  if (getCookie('unmask_tz') !== (tz || '')) {
-    setCookie('unmask_tz', tz || '');
+  //    The cookie names the zone "auto" stands for: an empty one is filled in
+  //    again by the first script of every page (init_tz_cookie), which loads
+  //    the page anew for it.
+  if (getCookie('unmask_tz') !== (tz || detectBrowserTZ())) {
+    setCookie('unmask_tz', tz || detectBrowserTZ());
     // tz isn't used server-side (all datetimes use js-datetime + JS to
     // reformat), so no reload needed.
   }
@@ -117,7 +120,7 @@
   // 3. On change, update both localStorage and cookie, then reload.
   if (tzSel) tzSel.addEventListener('change', function(){
     lsSet(TZ_KEY, tzSel.value);
-    setCookie('unmask_tz', tzSel.value);
+    setCookie('unmask_tz', tzSel.value || detectBrowserTZ());
     // A tz change only requires reformatting js-datetime elements, but it
     // also affects chart x-axes, so we just reload for simplicity.
     location.reload();
