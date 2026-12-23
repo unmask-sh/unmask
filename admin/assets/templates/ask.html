@@ -490,10 +490,11 @@ h1{font-size:1.5rem;margin:0 0 .2rem}
   }
   // A stopped question: its turn says so, and the question comes back to
   // the field, selected, so a changed question types over it and the same
-  // one goes out again on Enter.
+  // one goes out again on Enter -- unless the next one is being written there.
   function stopped(ad, q){
     ad.classList.remove('pending'); ad.classList.add('stopped');
     ad.innerHTML = '<div class="txt">' + esc(turns.dataset.txtStopped) + '</div>';
+    if (ta.value.trim()) return;
     ta.value = q; grow(); ta.focus({ preventScroll: true }); ta.select();
   }
   form.addEventListener('submit', function(ev){

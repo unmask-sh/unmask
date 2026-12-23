@@ -246,6 +246,16 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
 // clipped user agent, path or network in the cell, the whole of it a click
 // away.
 {{ template "cellpop_js" . }}
+
+// Each rule is a form of its own, and saving one loads the page again: what
+// was changed in another and not saved went with it, without a word.
+unmaskDialog.watchEdits();
+document.querySelectorAll('.ab-form').forEach(function(f){
+  f.addEventListener('submit', function(e){
+    var lose = unmaskDialog.editsBeside(f);
+    if (lose) unmaskDialog.confirmSubmit(e, lose);
+  });
+});
 </script>
 </body>
 </html>

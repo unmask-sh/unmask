@@ -5226,21 +5226,24 @@ func applyCaptchaForm(c *settings.Captcha, r *http.Request, lang i18n.Lang) erro
 
 	// reCAPTCHA v3 min_score (0.0..1.0). Empty / invalid falls back to 0.5.
 	if v := strings.TrimSpace(r.FormValue("recaptcha_min_score")); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 && f <= 1 {
-			c.RecaptchaMinScore = f
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f <= 0 || f > 1 {
+			return fmt.Errorf("recaptcha_min_score must be above 0 and at most 1 (got %q)", v)
 		}
+		c.RecaptchaMinScore = f
 	}
 	if c.RecaptchaMinScore <= 0 {
 		c.RecaptchaMinScore = 0.5
 	}
 
-	// Builtin behavioral CAPTCHA threshold (0.0..1.0). Only consulted when
-	// Provider == "builtin"; harmless to store otherwise.  Empty submit
-	// preserves the current value; explicit invalid input falls back to 0.5.
+	// Builtin behavioral CAPTCHA threshold, above 0 and at most 1: 0 would let
+	// everything pass, and in the file it stands for unset.  Only consulted
+	// when Provider == "builtin"; harmless to store otherwise.  Empty submit
+	// preserves the current value.
 	if v := strings.TrimSpace(r.FormValue("builtin_score_threshold")); v != "" {
 		f, err := strconv.ParseFloat(v, 64)
-		if err != nil || f < 0 || f > 1 {
-			return fmt.Errorf("builtin_score_threshold must be a float in 0.0-1.0 (got %q)", v)
+		if err != nil || f <= 0 || f > 1 {
+			return fmt.Errorf("builtin_score_threshold must be above 0 and at most 1 (got %q)", v)
 		}
 		c.BuiltinScoreThreshold = f
 	}

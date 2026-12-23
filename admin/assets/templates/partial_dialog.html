@@ -17,6 +17,13 @@
       for a form's own submit handler that asks only sometimes:
       `return unmaskDialog.confirmSubmit(event, {...})` holds the post, asks,
       and posts again on OK.
+    unmaskDialog.watchEdits()
+      from the page's end on, remembers what its forms hold.  Then, for an
+      action that loads the page again although no form was saved,
+    unmaskDialog.beforeReload()  -> Promise<boolean>
+      asks first where that would lose changes, and is true otherwise; and
+    unmaskDialog.editsBeside(form) -> null, or the o above
+      is for the submit of one form of several.
   Markup:
     data-confirm="message" on a <form>, or on one of its submit buttons
     (then only that button asks), with data-confirm-title, data-confirm-ok
@@ -47,6 +54,7 @@
 <script{{ nonceAttr . }}>
 window.unmaskDialog = (function(){
   var L = {ok: {{ t .Lang "dialog.ok" }}, cancel: {{ t .Lang "dialog.cancel" }}, error: {{ t .Lang "dialog.error_title" }}};
+  var LOSE = {title: {{ t .Lang "dialog.edits_title" }}, message: {{ t .Lang "dialog.edits_lost" }}, ok: {{ t .Lang "dialog.edits_go" }}, danger: true};
   var native = typeof HTMLDialogElement !== 'function';
   var dlg, form, titleEl, msgEl, inputEl, okBtn, cancelBtn, settle = null;
 
@@ -155,7 +163,35 @@ window.unmaskDialog = (function(){
     open('confirm', fromAttrs(src)).then(function(ok){ if (ok) resubmit(f, submitter); });
   }, true);
 
+  // What a form would send, by which a change is told: rows added, moved and
+  // removed count as much as a field typed into.  The names that begin with
+  // "_" are the page's own (the CSRF token, the stamp of the settings).
+  var asLoaded = null;
+  function holds(f){
+    var out = [];
+    new FormData(f).forEach(function(v, k){
+      if (k.charAt(0) !== '_') out.push(k + '=' + (typeof v === 'string' ? v : v.name + ' ' + v.size));
+    });
+    return out.join('\n');
+  }
+  function editsBeside(form){
+    var changed = false;
+    if (asLoaded) asLoaded.forEach(function(was, f){ if (f !== form && f.isConnected && holds(f) !== was) changed = true; });
+    return changed ? LOSE : null;
+  }
+
   return {
+    watchEdits: function(){
+      // After the page's own scripts have put their fields in order.
+      window.addEventListener('load', function(){
+        asLoaded = new Map();
+        for (var i = 0; i < document.forms.length; i++) {
+          if (document.forms[i].method === 'post') asLoaded.set(document.forms[i], holds(document.forms[i]));
+        }
+      });
+    },
+    editsBeside: editsBeside,
+    beforeReload: function(){ return editsBeside(null) ? open('confirm', LOSE) : Promise.resolve(true); },
     confirm: function(o){ return open('confirm', o); },
     alert: function(o){ return open('alert', o); },
     prompt: function(o){ return open('prompt', o); },

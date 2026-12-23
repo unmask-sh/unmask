@@ -1325,9 +1325,11 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       var btn = document.getElementById(btnId);
       var box = document.getElementById(boxId);
       if (!btn) return;
-      btn.addEventListener('click', function(){
+      btn.addEventListener('click', function(){ unmaskDialog.beforeReload().then(function(go){
+        if (!go) return;
         btn.disabled = true;
         var orig = btn.textContent;
+        function idle(){ btn.disabled = false; btn.textContent = orig; }
         btn.textContent = '… downloading';
         box.style.display = 'block';
         box.style.color = '#475569';
@@ -1339,7 +1341,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
             if (r.ok && r.body.ok === 1) {
               box.style.color = '#166534';
               box.textContent = '✓ ' + (r.body.path || '') + ' · ' + (r.body.month || '') + ' · ' + (r.body.bytes || '?') + ' B';
-              if (r.body.render_error) { box.textContent += ' · nginx render failed: ' + r.body.render_error; }
+              if (r.body.render_error) { box.textContent += ' · nginx render failed: ' + r.body.render_error; idle(); }
               // The install rendered nginx's configuration (the country and
               // ASN rules carry CIDRs read from the file): when it changed,
               // land on the saved banner that asks for the reload.
@@ -1350,17 +1352,15 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
             } else {
               box.style.color = '#991b1b';
               box.textContent = '✗ ' + (r.body && r.body.error ? r.body.error : 'install failed');
-              btn.disabled = false;
-              btn.textContent = orig;
+              idle();
             }
           })
           .catch(function(e){
             box.style.color = '#991b1b';
             box.textContent = '✗ ' + e;
-            btn.disabled = false;
-            btn.textContent = orig;
+            idle();
           });
-      });
+      }); });
     }
     wire('ipgeo-install-btn',     'ipgeo-install-status',     'country');
     wire('ipgeo-asn-install-btn', 'ipgeo-asn-install-status', 'asn');
@@ -1780,7 +1780,8 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       var btn = document.getElementById('iprange-sync-now-btn');
       var stat = document.getElementById('iprange-sync-status');
       if(!btn) return;
-      btn.addEventListener('click', function(){
+      btn.addEventListener('click', function(){ unmaskDialog.beforeReload().then(function(go){
+        if (!go) return;
         btn.disabled = true;
         stat.textContent = '{{ t .Lang "settings.bypass.iprange_sync.running" }}';
         fetch('{{ .BasePath }}/admin/api/iprange/sync', {method:'POST',credentials:'same-origin'})
@@ -1798,7 +1799,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
             btn.disabled = false;
             stat.textContent = String(e);
           });
-      });
+      }); });
     })();
   </script>
   {{ end }}
@@ -2948,7 +2949,9 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
     });
   });
   document.addEventListener('keydown', function(e){
-    if (e.key !== 'Escape') return;
+    // Not the Escape that closed a help box over the dialog: it threw away
+    // what had been changed in the dialog as well.
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
     document.querySelectorAll('.upstream-modal').forEach(function(m){
       if (m.style.display === 'flex') {
         restoreSnapshot(m.dataset.cat);
@@ -3502,7 +3505,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
           <label class="captcha-keylabel">
             {{ t .Lang "settings.captcha.builtin.score_threshold" }}
             <button type="button" class="ua-help-trigger" data-help-target="builtin-score-help" aria-label="?">?</button>
-            <input type="number" name="builtin_score_threshold" min="0" max="1" step="0.05"
+            <input type="number" name="builtin_score_threshold" min="0.05" max="1" step="0.05"
                    value="{{ if gt .Captcha.BuiltinScoreThreshold 0.0 }}{{ .Captcha.BuiltinScoreThreshold }}{{ else }}0.5{{ end }}"
                    style="width:6rem">
           </label>
@@ -3540,7 +3543,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
         <div class="captcha-keys">
           <label class="captcha-keylabel">{{ t .Lang "settings.captcha.site_key" }}<input type="text"     name="recaptcha_site_key"   value="{{ .Captcha.RecaptchaSiteKey }}" data-captcha-key autocomplete="off" placeholder="6Lc..."></label>
           <label class="captcha-keylabel">{{ t .Lang "settings.captcha.secret_key" }}<input type="text" name="recaptcha_secret_key" value="" {{ if not .Captcha.RecaptchaSecretKey }}data-captcha-key {{ end }}autocomplete="off" placeholder="{{ if .Captcha.RecaptchaSecretKey }}{{ t .Lang "settings.captcha.secret_kept" }}{{ else }}6Lc...{{ end }}"></label>
-          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.recaptcha_min_score" }}<input type="number" name="recaptcha_min_score" min="0" max="1" step="0.05" value="{{ if gt .Captcha.RecaptchaMinScore 0.0 }}{{ .Captcha.RecaptchaMinScore }}{{ else }}0.5{{ end }}" style="width:6rem"></label>
+          <label class="captcha-keylabel">{{ t .Lang "settings.captcha.recaptcha_min_score" }}<input type="number" name="recaptcha_min_score" min="0.05" max="1" step="0.05" value="{{ if gt .Captcha.RecaptchaMinScore 0.0 }}{{ .Captcha.RecaptchaMinScore }}{{ else }}0.5{{ end }}" style="width:6rem"></label>
         </div>
         <script{{ nonceAttr . }} type="text/html" id="captcha-recaptcha-help">{{ safeHTML (t .Lang "settings.captcha.provider.recaptcha_desc") }}</script>
       </label>
@@ -5203,7 +5206,7 @@ function secToHuman(s){
 
   if (!sugBox) return;
   var SUGGEST_URL = {{ .BasePath }} + '/admin/settings/asn/suggest';
-  var SUG_NONE = '{{ t .Lang "settings.asn.suggest_none" }}';
+  var SUG_NONE = {{ t .Lang "settings.asn.suggest_none" }}, SUG_NO_DB = {{ t .Lang "settings.asn.suggest_no_db" }};
   var sugTimer = null, sugItems = [], sugActive = -1, sugSeq = 0, curNum = null;
   function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
   function fmtSize(s){
@@ -5215,9 +5218,9 @@ function secToHuman(s){
   // (== the dropdown max-height, reserved from first paint), so opening the
   // dropdown never changes scrollHeight.  No JS height juggling needed.
   function hideSug(){ sugBox.hidden = true; sugBox.innerHTML=''; sugItems=[]; sugActive=-1; }
-  function renderSug(items){
+  function renderSug(items, none){
     sugItems = items; sugActive = -1;
-    if (!items.length){ sugBox.innerHTML = '<div class="asn-suggest-empty">'+esc(SUG_NONE)+'</div>'; sugBox.hidden=false; return; }
+    if (!items.length){ sugBox.innerHTML = '<div class="asn-suggest-empty">'+esc(none)+'</div>'; sugBox.hidden=false; return; }
     sugBox.innerHTML = items.map(function(it, i){
       if (it.kind === 'asn'){
         return '<div class="asn-suggest-item" data-i="'+i+'"><div class="s-top">'
@@ -5255,7 +5258,7 @@ function secToHuman(s){
     var seq = ++sugSeq;
     fetch(SUGGEST_URL + '?q=' + encodeURIComponent(q), {credentials:'same-origin'})
       .then(function(r){ return r.ok ? r.json() : {items:[]}; })
-      .then(function(d){ if (seq === sugSeq) renderSug(d.items||[]); })
+      .then(function(d){ if (seq === sugSeq) renderSug(d.items||[], d.loaded === false ? SUG_NO_DB : SUG_NONE); })
       .catch(function(){ if (seq === sugSeq) hideSug(); });
   }
   function moveSug(d){
@@ -5549,9 +5552,11 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
           var fd = new FormData();
           fd.append('branding_logo_file', f, f.name);
           fetch('{{ .BasePath }}/admin/test/preview-logo', { method:'POST', body: fd, credentials:'same-origin' })
-            .then(function(r){ return r.ok ? r.json() : null; })
-            .then(function(j){ if (j && j.token){ window.__unmaskPreviewLogo = j.token; broadcast(); } })
-            .catch(function(){});
+            .then(function(r){ return r.ok ? r.json() : r.text().then(function(t){ throw new Error(t.trim() || 'HTTP ' + r.status); }); })
+            .then(function(j){ window.__unmaskPreviewLogo = j.token; broadcast(); })
+            // The save would refuse the file as well: say why now, and take
+            // the pick back.
+            .catch(function(e){ inp.value = ''; reset(); unmaskDialog.error(e.message || e); });
         });
         btn.addEventListener('click', function(){
           if (state === 'selected'){        // cancel the unsaved pick
@@ -7463,7 +7468,9 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
         setTimeout(function(){ location.reload(); }, 1200);
       }).catch(fail);
     });
-    if (openStart) b.addEventListener('click', openStart);
+    if (openStart) b.addEventListener('click', function(){
+      unmaskDialog.beforeReload().then(function(go){ if (go) openStart(); });
+    });
 
     // A run going: its progress every few seconds.  When it ends the tab is
     // loaded again for the new figures -- unless this tab's form was edited
@@ -7473,11 +7480,6 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     if (!el) return;
     var L = function(k){ return el.getAttribute('data-l-' + k) || ''; };
     var api = el.getAttribute('data-api');
-    var edited = false, form = card.closest('form');
-    if (form) {
-      form.addEventListener('input', function(){ edited = true; });
-      form.addEventListener('change', function(){ edited = true; });
-    }
     function mmss(sec){
       sec = Math.max(0, Math.floor(sec));
       var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
@@ -7542,7 +7544,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
         clearInterval(poll);
         clearInterval(clock);
         if (v.ended_at) lsSet(SEEN_KEY, String(v.ended_at));
-        if (!edited) { location.reload(); return; }
+        if (!unmaskDialog.editsBeside(null)) { location.reload(); return; }
         var msg = v.state === 'done' ? L('done').replace('%s', v.file_before || '').replace('%s', v.file_after || '').replace('%s', v.took || '')
                 : v.state === 'cancelled' ? L('cancelled')
                 : v.state === 'failed' ? L('failed') + ' ' + (v.err || '') : '';
@@ -7804,13 +7806,16 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
   // POST via fetch then reload; type=button so they never submit the form.
   var BASE = '{{ .BasePath }}';
   function instant(btn, path, params){
-    unmaskBusy.on(btn);
-    fetch(BASE + path, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body: new URLSearchParams(params).toString(),
-      redirect: 'manual'
-    }).then(function(){ location.reload(); }).catch(function(){ location.reload(); });
+    unmaskDialog.beforeReload().then(function(go){
+      if (!go) return;
+      unmaskBusy.on(btn);
+      fetch(BASE + path, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: new URLSearchParams(params).toString(),
+        redirect: 'manual'
+      }).then(function(){ location.reload(); }).catch(function(){ location.reload(); });
+    });
   }
   document.querySelectorAll('.js-host-toggle').forEach(function(b){
     b.addEventListener('click', function(){
@@ -7933,6 +7938,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
         if (sel.value === '__custom__') { txt.style.display = ''; txt.focus(); }
         else { txt.value = sel.value; txt.style.display = 'none'; }
       });
+      var savedProv = prov ? prov.value : '';
       if (prov) {
         var prevProv = prov.value;
         prov.addEventListener('change', function(){
@@ -7947,6 +7953,9 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
         });
       }
       if (btn) btn.addEventListener('click', function(){
+        // The daemon asks the provider that is saved: its models are no
+        // choice under another one.
+        if (prov && prov.value !== savedProv) { st.textContent = {{ t .Lang "settings.ai_advisor.model_saved" }}; return; }
         st.textContent = '…';
         fetch('{{ .BasePath }}/admin/api/ai-models', {credentials: 'same-origin'})
           .then(function(r){ return r.json(); })
@@ -8890,6 +8899,12 @@ document.querySelectorAll('form').forEach(function(f){
     fs.setAttribute('data-style', el.value);
   });
 })();
+</script>
+
+<script{{ nonceAttr . }}>
+// What loads the page again without a save -- a host paused, a list fetched --
+// asks first where a change would be lost with it.
+unmaskDialog.watchEdits();
 </script>
 
 <script{{ nonceAttr . }}>

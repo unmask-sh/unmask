@@ -10,13 +10,21 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
+
+// ipgeoInstallTime is what a download may take: a minute for each source, with
+// this month's file and the last one's, and the render after it.
+const ipgeoInstallTime = 5 * time.Minute
+
+var installDBIPLite = ipgeo.InstallDBIPLite // a test puts its own here
 
 // AdminIPGeoInstall: POST /admin/api/ipgeo/install?kind=country|asn.
 //
@@ -46,6 +54,13 @@ func (h *Handler) AdminIPGeoInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A source that does not answer is given a minute before the next is
+	// asked, which is all the time the server gives an answer: the file was in
+	// place, and the page said that the download had failed.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(ipgeoInstallTime)); err != nil {
+		log.Printf("ipgeo install: the response's write deadline could not be extended: %v", err)
+	}
+
 	cfg := h.snapshotSettings()
 	var path string
 	if kind == ipgeo.InstallKindASN {
@@ -57,7 +72,7 @@ func (h *Handler) AdminIPGeoInstall(w http.ResponseWriter, r *http.Request) {
 		path = ipgeo.DefaultPathForKind(kind)
 	}
 
-	res, err := ipgeo.InstallDBIPLite(ipgeo.InstallOptions{
+	res, err := installDBIPLite(ipgeo.InstallOptions{
 		Kind: kind,
 		Path: path,
 	})
