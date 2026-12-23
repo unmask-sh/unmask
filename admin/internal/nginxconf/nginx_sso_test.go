@@ -2,6 +2,7 @@ package nginxconf
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -37,6 +38,45 @@ func TestNginxServesTheChallengeOnASiteWithSingleSignOn(t *testing.T) {
 	}
 }
 
+// TestNginxAnswersAheadOfTheSignOn: two more locations of unmask's own are
+// ahead of the site's sign-on.  A banned client is told so, whatever the
+// sign-on says of it; and an upload over the size unmask's location takes meets
+// the challenge.
+//
+// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set.
+func TestNginxAnswersAheadOfTheSignOn(t *testing.T) {
+	bin, mod, flows := nginxFlows(t)
+	was := withAuthRequest
+	withAuthRequest = func() bool { return true }
+	t.Cleanup(func() { withAuthRequest = was })
+	sso := func(says string) string {
+		return "        auth_request /sso;\n        location = /sso { internal; return " + says + "; }\n"
+	}
+
+	const banned = "127.0.0.2"
+	banFile := filepath.Join(t.TempDir(), "banned.txt")
+	if err := os.WriteFile(banFile, []byte(banned+"||manual|deny\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ask := startSite(t, "nginx:\n  honeypot:\n    ban_file_path: "+banFile+"\n", "",
+		sso("401")+"        include DIR/protect.inc;\n        location / { try_files /none @site; }\n        location @site { return 200 SITE; }\n")
+	if status, body := ask(banned, "/page"); status != "403" || body != "DAEMON" {
+		t.Errorf("a banned client: %s %.80q, want the ban's page", status, body)
+	}
+	if status, _ := ask(siteVisitor, "/page", sitePass(t)); status != "401" {
+		t.Errorf("a visitor with a pass who is not signed in: %s, want the sign-on's 401", status)
+	}
+
+	for _, mode := range flows {
+		d := newAskedDaemon(t)
+		port, _ := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: "+mode+"\n", sso("204")+uploadLocations, d.port())
+		answer := sendUpload(t, port, "/photos/up?x=1", 5<<20, "", false)
+		if asked := d.take(); !strings.HasPrefix(answer, "403 CHALLENGE") || asked != "POST /unmask/challenge/ for /photos/up?x=1, 0 bytes" {
+			t.Errorf("rate_compose_mode=%s, an upload of 5 MB: answered %.60q, the daemon asked %q", mode, answer, asked)
+		}
+	}
+}
+
 // An nginx built without auth_request refuses a file that names it; and the
 // admin stays behind the site's sign-on in one that has it.
 func TestAuthRequestIsNamedForAnNginxThatHasIt(t *testing.T) {
@@ -53,12 +93,20 @@ func TestAuthRequestIsNamedForAnNginxThatHasIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv = withoutComments(srv)
-		if n := strings.Count(srv, "auth_request"); (n == 1) != has || n > 1 {
-			t.Errorf("auth_request in nginx: %v, and %d lines name it", has, n)
+		for location, off := range map[string]bool{
+			"location ^~ /unmask/admin/ {": false,
+			"location ^~ /unmask/_ban {":   has,
+			"location ^~ /unmask/ {":       has,
+			"location @unmask_big_body {":  has,
+		} {
+			_, body, ok := strings.Cut(srv, location)
+			body, _, _ = strings.Cut(body, "\n}")
+			if !ok || strings.Contains(body, "auth_request off;") != off {
+				t.Errorf("auth_request in nginx: %v; %s is out from behind the site's sign-on: %v, want %v (there: %v)", has, location, !off, off, ok)
+			}
 		}
-		admin := srv[strings.Index(srv, "location ^~ /unmask/admin/ {"):]
-		if strings.Contains(admin[:strings.Index(admin, "\n}")], "auth_request") {
-			t.Error("the admin is taken out from behind the site's sign-on")
+		if !has && strings.Contains(srv, "auth_request") {
+			t.Error("a file for an nginx without auth_request names it")
 		}
 	}
 }

@@ -599,6 +599,11 @@ location ^~ /unmask/_ban {
     {{ template "unmask_daemon_proxy" . }}
     proxy_intercept_errors on;
     error_page 502 503 504 = @unmask_ban_deny_down;
+{{- if .AuthRequest }}
+    # Ahead of the site's single sign-on (see ^~ /unmask/): a ban holds for
+    # who is not signed in.
+    auth_request off;
+{{- end }}
 }
 location @unmask_ban_deny_down {
     return 403;
@@ -671,6 +676,10 @@ location @unmask_big_body {
     proxy_set_header   Content-Length "";
     # The daemon's own answer goes out, whatever the vhost does with errors.
     proxy_intercept_errors off;
+{{- if .AuthRequest }}
+    # As ^~ /unmask/: the subrequest would take what is kept of the original.
+    auth_request off;
+{{- end }}
 }
 
 # Daemon-down fail-open.  Reached via error_page from the /unmask/* proxy
