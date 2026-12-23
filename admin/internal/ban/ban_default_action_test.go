@@ -67,6 +67,11 @@ func TestChangedDefaultActionRewritesTheFile(t *testing.T) {
 	if !mgr.actionsChangedSinceWrite() {
 		t.Fatal("a changed default action goes unnoticed by the tick")
 	}
+	// The window follows the last write's duration (flushWindow), which a
+	// loaded runner can stretch; a small list's write is taken as quick.
+	mgr.mu.Lock()
+	mgr.lastFlushTook = 0
+	mgr.mu.Unlock()
 	time.Sleep(flushDebounce) // past the debounce of the write above
 	mgr.SettingsChanged()
 	deadline := time.Now().Add(2 * time.Second)
