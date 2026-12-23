@@ -472,8 +472,8 @@ type Exclusions struct {
 	Exempt func(ip string) bool
 }
 
-// skipsIP reports whether the address must not be proposed.
-func (e Exclusions) skipsIP(ip string) bool {
+// SkipsIP reports whether the address must not be proposed.
+func (e Exclusions) SkipsIP(ip string) bool {
 	return e.IPBanned(ip) || e.DismissedIP[ip] || (e.Exempt != nil && e.Exempt(ip))
 }
 
@@ -774,7 +774,7 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 }
 
 func skipIP(ip string, excl Exclusions) bool {
-	if excl.skipsIP(ip) {
+	if excl.SkipsIP(ip) {
 		return true
 	}
 	parsed := net.ParseIP(ip)

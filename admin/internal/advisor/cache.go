@@ -173,7 +173,7 @@ func applyExclusions(raw []Candidate, excl Exclusions, limit int) []Candidate {
 	for _, c := range raw {
 		switch c.Type {
 		case "ip":
-			if excl.skipsIP(c.Target) {
+			if excl.SkipsIP(c.Target) {
 				continue
 			}
 		case "ja4":

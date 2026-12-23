@@ -126,7 +126,7 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 						// window (advisor.Merge drops both on the next run).
 						continue
 					}
-					if n.Type == "ip" && (excl.IPBanned(n.Target) || excl.DismissedIP[n.Target]) {
+					if n.Type == "ip" && excl.SkipsIP(n.Target) {
 						continue
 					}
 					if n.Type == "ja4" && (excl.BannedJA4s[n.Target] || excl.DismissedJA4[n.Target]) {

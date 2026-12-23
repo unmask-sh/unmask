@@ -23,6 +23,7 @@ func TestAdvisorStoredContainedPickIsHidden(t *testing.T) {
 	h := newTestHandler(t)
 	cur := h.snapshotSettings()
 	cur.AIAdvisor = settings.AIAdvisorConfig{Enabled: true, Provider: "anthropic", APIKey: "k", Endpoint: "http://127.0.0.1:9"}
+	cur.Nginx.StatsExcludeIPs = []string{"198.51.100.27"}
 	h.settingsPtr.Store(&cur)
 	key := advisor.ResultKey(cur.AIAdvisor, 24*60, string(i18n.Resolve(jaRequest(http.MethodGet, "/", nil))))
 	pick := func(ip string, passes, serves, requests int) advisor.Candidate {
@@ -74,6 +75,8 @@ func TestAdvisorStoredContainedPickIsHidden(t *testing.T) {
 			// a breakdown line would only restate the count.
 			onlyPow(pick("198.51.100.25", 7, 20, 30)),
 			chainOnly(pick("198.51.100.26", 1, 4, 6)),
+			// The operator's own monitoring, put on its list after the run.
+			pick("198.51.100.27", 30, 40, 80),
 			// A fingerprint pick: its kind reads before the value.
 			{Type: "ja4", Target: "t13d_pick", Scope: "ja4_only", Nominated: true, Passes: 2, Serves: 30, Requests: 40, DistinctIPs: 4, UA: "Mozilla/5.0",
 				Signals: []advisor.Signal{{ID: "ai_pick", Detail: "proposed by the model from the wider ranking"}}},
@@ -94,6 +97,9 @@ func TestAdvisorStoredContainedPickIsHidden(t *testing.T) {
 	}
 	if !strings.Contains(body, `data-ip="198.51.100.20"`) {
 		t.Error("a pick that passes must be shown")
+	}
+	if strings.Contains(body, `data-ip="198.51.100.27"`) {
+		t.Error("an address nginx lets through is proposed for a ban, from a run before it was on the list")
 	}
 	// The cell reads the challenge by chain, each as shown → passed · not
 	// completed on its own ↳ line, the two gates of pow_then_captcha each,
