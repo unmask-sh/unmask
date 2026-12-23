@@ -1195,12 +1195,18 @@ test-mariadb-env:
 # These tests skip themselves when they are given no nginx, and a run that
 # skipped is green and proves nothing: the target fails unless every TestNginx*
 # of the package ran and passed.
+#
+# It waits until the machine has been up for 63 seconds, which CI's may not have
+# been.  nginx counts a client's first request to a rate zone from the zero of
+# its clock, the boot: until then a zone of one request a minute lets one fewer
+# in, and the tests that fill such a zone fail.
 NGINX_TEST_VERSION ?= 1.10.3
 .PHONY: test-nginx-accepts
 test-nginx-accepts:
 	@mkdir -p build/test-nginx
 	@tools/build-test-nginx.sh $(NGINX_TEST_VERSION) build/test-nginx > build/test-nginx/build-$(NGINX_TEST_VERSION).log 2>&1 \
 		|| { cat build/test-nginx/build-$(NGINX_TEST_VERSION).log; exit 1; }
+	@up=$$(cut -d. -f1 /proc/uptime 2>/dev/null); [ "$${up:-63}" -ge 63 ] || sleep $$((63 - up))
 	@eval "$$(tail -n 2 build/test-nginx/build-$(NGINX_TEST_VERSION).log | sed 's/^/export /')"; \
 	out=$$(cd admin && go test -timeout $(GO_TEST_TIMEOUT) ./internal/nginxconf/ -run '^TestNginx' -v -count=1 2>&1); ret=$$?; \
 	echo "$$out" | grep -E '^( *--- (PASS|FAIL|SKIP)|FAIL|ok|panic:)|_test\.go:[0-9]+:'; \
