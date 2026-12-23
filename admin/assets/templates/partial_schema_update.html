@@ -24,9 +24,9 @@
 .schup-msg{flex:1;min-width:16rem}
 .schup-sub{display:block;font-size:.8125rem;opacity:.85}
 .schup-sub[hidden]{display:none}
-.schup button{font:inherit;font-size:.8125rem;font-weight:600;padding:.3rem .8rem;border-radius:.3rem;border:1px solid currentColor;background:#fff;color:inherit;cursor:pointer}
-.schup button:hover{background:rgba(255,255,255,.6)}
-.schup button[disabled]{opacity:.5;cursor:default}
+.schup>button{font:inherit;font-size:.8125rem;font-weight:600;padding:.3rem .8rem;border-radius:.3rem;border:1px solid currentColor;background:#fff;color:inherit;cursor:pointer}
+.schup>button:hover{background:rgba(255,255,255,.6)}
+.schup>button[disabled]{opacity:.5;cursor:default}
 .schup-err{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8125rem;word-break:break-word}
 .schup-near{color:#b45309;font-weight:600;opacity:1}
 .schup-steps{display:flex;gap:.3rem;max-width:30rem;margin:.35rem 0 .3rem}
@@ -51,15 +51,15 @@
 .schup-dialog button.schup-danger{background:#b91c1c;border-color:#b91c1c}
 .schup-dialog button[disabled]{opacity:.6;cursor:default}
 </style>
-<div id="schup" class="schup schup-{{ .State }}" role="status" hidden
+<div id="schup" class="schup schup-{{ if and .Required (eq .State "pending") }}failed{{ else }}{{ .State }}{{ end }}" role="status" hidden
      data-state="{{ .State }}" data-started="{{ .StartedAt }}" data-ended="{{ .EndedAt }}" data-now="{{ .Now }}"
      data-api="{{ $.BasePath }}/admin/api/schema-update"
      data-l-elapsed="{{ t $.Lang "schema_update.elapsed" }}"
      data-l-stopping="{{ t $.Lang "schema_update.stopping" }}">
   <span class="schup-msg">
     {{- if eq .State "pending" -}}
-      {{ if .Cancelled }}{{ t $.Lang "schema_update.cancelled" }} {{ end }}{{ tf $.Lang "schema_update.pending" .Est }}
-      <span class="schup-sub">{{ if .HoldsWrites }}{{ t $.Lang "schema_update.pending_sub" }}{{ else }}{{ t $.Lang "schema_update.pending_sub_online" }}{{ end }}{{ if not .CanRun }} {{ t $.Lang "schema_update.needs_superadmin" }}{{ end }}</span>
+      {{ if .Cancelled }}{{ t $.Lang "schema_update.cancelled" }} {{ end }}{{ if .Required }}{{ t $.Lang "schema_update.required" }}{{ else }}{{ tf $.Lang "schema_update.pending" .Est }}{{ end }}
+      <span class="schup-sub">{{ if .Required }}{{ if .CanRun }}{{ safeHTML (t $.Lang "schema_update.required_sub") }}{{ end }}{{ else if .HoldsWrites }}{{ t $.Lang "schema_update.pending_sub" }}{{ else }}{{ t $.Lang "schema_update.pending_sub_online" }}{{ end }}{{ if not .CanRun }} {{ t $.Lang "schema_update.needs_superadmin" }}{{ end }}</span>
     {{- else if eq .State "running" -}}
       {{ t $.Lang "schema_update.running" }} <span id="schup-elapsed"></span>{{ if .Est }} {{ tf $.Lang "schema_update.expected" .Est }}{{ end }}
       <span class="schup-steps" aria-hidden="true">{{ range .Bars }}<span class="schup-step{{ if .Current }} is-current{{ end }}{{ if .Busy }} is-busy{{ end }}" data-step="{{ .Phase }}"><span class="schup-step-bar"><i style="width:{{ .Fill }}%"></i></span><span class="schup-step-name">{{ t $.Lang (printf "schema_update.step_%s" .Phase) }}</span></span>{{ end }}</span>
@@ -72,7 +72,7 @@
       {{ tf $.Lang "schema_update.done" .Took }}
     {{- else if eq .State "failed" -}}
       {{ t $.Lang "schema_update.failed" }} <span class="schup-err">{{ .Err }}</span>
-      <span class="schup-sub">{{ tf $.Lang "schema_update.pending" .Est }}{{ if not .CanRun }} {{ t $.Lang "schema_update.needs_superadmin" }}{{ end }}</span>
+      <span class="schup-sub">{{ if .Required }}{{ t $.Lang "schema_update.required" }}{{ else }}{{ tf $.Lang "schema_update.pending" .Est }}{{ end }}{{ if not .CanRun }} {{ t $.Lang "schema_update.needs_superadmin" }}{{ end }}</span>
     {{- end -}}
   </span>
   {{ if and .CanRun (or (eq .State "pending") (eq .State "failed")) }}<button type="button" id="schup-run">{{ if eq .State "failed" }}{{ t $.Lang "schema_update.retry" }}{{ else }}{{ t $.Lang "schema_update.run" }}{{ end }}</button>{{ end }}
@@ -87,7 +87,7 @@
 <dialog id="schup-run-dialog" class="schup-dialog" aria-labelledby="schup-run-h">
   <div class="schup-dialog-body">
     <h3 id="schup-run-h">{{ t $.Lang "schema_update.dialog_h" }}</h3>
-    <p class="schup-dialog-text">{{ tf $.Lang "schema_update.pending" .Est }}</p>
+    <p class="schup-dialog-text">{{ if .Required }}{{ t $.Lang "schema_update.required" }}{{ else }}{{ tf $.Lang "schema_update.pending" .Est }}{{ end }}</p>
     <p class="schup-dialog-text">{{ if .HoldsWrites }}{{ t $.Lang "schema_update.dialog_body" }}{{ else }}{{ t $.Lang "schema_update.dialog_body_online" }}{{ end }}</p>
     <p class="schup-dialog-err" data-err role="alert" hidden>{{ t $.Lang "schema_update.request_failed" }}</p>
     <div class="schup-dialog-actions">

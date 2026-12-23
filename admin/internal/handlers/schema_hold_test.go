@@ -143,14 +143,18 @@ func TestBeaconLimitDuringAHold(t *testing.T) {
 // TestFailedStartIsShown: a run started with the button that ends before it
 // can keep a record -- it cannot open the database, it finds another run --
 // is answered with its own last words.  The notice used to return to
-// "waiting" as if the button had never been pressed.
+// "waiting" as if the button had never been pressed.  The statement an error
+// quotes below the reason is not the reason.
 func TestFailedStartIsShown(t *testing.T) {
 	h := schemaHandler(t, 200, 0.001)
 	if _, err := db.MigrateWith(h.DB, db.MigrateOptions{Defer: true, DeferOver: h.cfg().DB.SchemaUpdateDeferOver()}); err != nil {
 		t.Fatal(err)
 	}
 	h.SchemaCommand = func(by string) (*exec.Cmd, error) {
-		cmd := exec.Command("sh", "-c", `echo "migrate: open /var/lib/unmask/unmask.sqlite: permission denied" >&2; exit 1`)
+		cmd := exec.Command("sh", "-c", `echo "2026/12/23 04:02:51 unmask: migrate: apply schema: permission denied
+`+db.StatementMark+`
+CREATE INDEX IF NOT EXISTS i
+    ON t(a);" >&2; exit 1`)
 		out := &logLines{prefix: "schema update: "}
 		cmd.Stdout, cmd.Stderr = out, out
 		return cmd, nil
@@ -168,8 +172,8 @@ func TestFailedStartIsShown(t *testing.T) {
 	if v == nil || v.State != "failed" || !strings.Contains(v.Err, "permission denied") || !v.CanRun {
 		t.Fatalf("view after a start that failed = %+v, want failed with the run's own words, and a retry", v)
 	}
-	if strings.HasPrefix(v.Err, "migrate: ") {
-		t.Errorf("the reason keeps its prefix: %q", v.Err)
+	if v.Err != "apply schema: permission denied" {
+		t.Errorf("the reason reads %q, want the line that says it, without its prefix", v.Err)
 	}
 	// A run that then gets as far as its record replaces the message.
 	helperCommand(h, 0)

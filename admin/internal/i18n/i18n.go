@@ -2988,6 +2988,8 @@ var dict = map[Lang]map[string]string{
 		"country.local_desc":   "インターネット上に無いアドレス (10/8・172.16/12・192.168/16 のプライベート網、100.64/10 のキャリア NAT、ループバック、リンクローカル) からのリクエストです。同じホストや LB の内側からの到達、監視などが含まれます。国データベースでは引けないので、ISO 3166 のユーザー割当コード XL で数えています。",
 		// schema update notice (partial_schema_update.html)
 		"schema_update.pending":            "データベースの更新があります (所要時間の目安: %s)。",
+		"schema_update.required":           "この版に必要なデータベースの更新が、まだ適用されていません。適用されるまで、ログインや一部の画面がエラーになることがあります。",
+		"schema_update.required_sub":       "daemon の起動時には適用できませんでした。「今すぐ実行」でも失敗したときは、その理由をここに表示します。コマンドで適用するなら <code class=\"cmd\">sudo unmask migrate</code> です。",
 		"schema_update.pending_sub":        "実行中も challenge は動き続け、その間のイベントは完了後に記録されます。設定の保存と BAN の追加・解除はそのまま行えます。ユーザーの編集など、データベースの行を書き換える変更は完了まで待ちます。",
 		"schema_update.pending_sub_online": "実行中も challenge は動き続け、設定の保存などの変更もそのまま行えます。",
 		"schema_update.needs_superadmin":   "実行できるのは superadmin です。",
@@ -6266,6 +6268,8 @@ where <code>&lt;site-id&gt;</code> is any <code>[a-z0-9-]{1,32}</code>. Omit to 
 		"country.local_desc":                 "Requests from addresses that are not on the public Internet: a private network (10/8, 172.16/12, 192.168/16), carrier NAT (100.64/10), loopback or link-local -- reached from the same host, from inside a load balancer, by monitoring. No country database places them; they are counted under XL, a user-assigned ISO 3166 code.",
 		// schema update notice (partial_schema_update.html)
 		"schema_update.pending":            "A database update is waiting (expected to take %s).",
+		"schema_update.required":           "A database change this version needs is not applied yet. Until it is, signing in and some pages can fail.",
+		"schema_update.required_sub":       "The daemon could not apply it when it started. If \"Run now\" fails too, the reason is shown here. From a shell: <code class=\"cmd\">sudo unmask migrate</code>",
 		"schema_update.pending_sub":        "The challenge keeps working while it runs, and events from that time are recorded afterwards. Settings can be saved and bans placed or lifted as usual; changes that rewrite rows of the database, such as users, wait until it has finished.",
 		"schema_update.pending_sub_online": "The challenge keeps working while it runs, and so do changes such as saving settings.",
 		"schema_update.needs_superadmin":   "A superadmin can run it.",

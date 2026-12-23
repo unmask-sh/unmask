@@ -407,6 +407,43 @@ c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     const other = await notice(vw);
     ok(other && other.state === 'done', 'another browser, which did not dismiss it, should still be told the update finished');
 
+    // ---- a change this version needs, which the start could not make -------
+    // For want of a right, or of room: the daemon goes on without it, and
+    // pages fail over what is missing.  The notice is another one then: what
+    // is wrong, the button, and the command for a shell, whose copy button
+    // keeps its own look (it once took on the notice's: an empty box with the
+    // glyph beside it).
+    execFileSync('python3', ['-c', `
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=20)
+c.execute("DELETE FROM schema_migrations WHERE version = 56")
+`, dbPath]);
+    const stateIs = (want, ms) => waitFor(`the notice to be ${want}`, ms, () => su.evaluate(async base => {
+      const r = await fetch(base + '/admin/api/schema-update', { credentials: 'same-origin' });   // a poll has the daemon look
+      return r.ok ? (await r.json()).state : '';
+    }, BASE).then(s => s === want, () => false));
+    await stateIs('pending', 20000);
+    await su.goto(BASE + '/admin/', { waitUntil: 'networkidle2' });
+    n = await notice(su);
+    ok(n && n.state === 'pending' && /A database change this version needs is not applied yet\./.test(n.text) && !n.rawKey && !n.overflowX,
+      `a change that is missing: ${JSON.stringify(n)}`);
+    const cmd = await su.evaluate(() => {
+      const b = document.querySelector('#schup code.cmd .cmd-copy');
+      if (!b) return null;
+      const box = b.getBoundingClientRect(), g = b.querySelector('.cmd-copy-glyph').getBoundingClientRect();
+      return { text: b.parentNode.firstChild.textContent, border: getComputedStyle(b).borderTopWidth,
+        inside: g.left >= box.left - 1 && g.right <= box.right + 1 };
+    });
+    ok(cmd && cmd.text === 'sudo unmask migrate' && cmd.border === '0px' && cmd.inside, `its command: ${JSON.stringify(cmd)}`);
+    await vw.goto(BASE + '/admin/', { waitUntil: 'networkidle2' });
+    const vn = await notice(vw);
+    ok(vn && vn.buttons.length === 0 && /この版に必要なデータベースの更新/.test(vn.text), `a change that is missing, viewer: ${JSON.stringify(vn)}`);
+    await su.click('#schup-run');
+    await su.waitForSelector('#schup-run-dialog[open]', { timeout: 5000 });
+    await su.click('#schup-run-dialog [data-ok]');
+    await stateIs('done', 60000);
+    ok(/up to date/.test(cli('migrate', '-status')), 'the change the button applied is still pending');
+
     ok(errors.length === 0, 'script errors: ' + errors.join(' | '));
     // This daemon is the test's own: run.sh's look at the suite's log for
     // what the browser refused under the admin's policy does not reach it.

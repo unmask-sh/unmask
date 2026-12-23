@@ -56,6 +56,12 @@ type schemaUpdater struct {
 	// threshold: an estimate that has since dropped under it (a smaller
 	// table, a host rate recorded) does not apply anything either.
 	waiting []db.PendingMigration
+	// required: the ones the daemon applies by itself when it starts, and has
+	// not: the pass failed (no right to alter a table, a full disk), so
+	// whatever reads what they add fails.  Only `unmask doctor` and the log
+	// said so.  They wait for the operator like the others once the daemon
+	// has stopped trying (open).
+	required []db.PendingMigration
 	// rec: the last run's record as last read; hasRec false when there is none.
 	rec    db.SchemaUpdateRecord
 	hasRec bool
@@ -97,12 +103,27 @@ type schemaUpdater struct {
 // going reports whether a run is in progress.  Call with mu held.
 func (u *schemaUpdater) going() bool { return u.running || u.child != nil || u.starting }
 
+// open is what waits for the operator: the updates the daemon leaves to them,
+// and those it needs and could not apply -- the latter unless it is still to
+// try them again by itself (startPass).  Call with mu held.
+func (u *schemaUpdater) open() (all []db.PendingMigration, required int) {
+	all = append(all, u.waiting...)
+	if u.startPass != nil {
+		return all, 0
+	}
+	return append(all, u.required...), len(u.required)
+}
+
 // SchemaUpdateView is what the admin UI shows about the schema updates.  The
 // notice template renders it, and GET /admin/api/schema-update returns it.
 type SchemaUpdateView struct {
 	// State: "pending", "running", "done" or "failed".  There is no view at
 	// all (nil) when there is nothing to say.
 	State string `json:"state"`
+	// Required: among what is pending is a change this version needs, which
+	// the daemon could not apply when it started: the notice says what fails
+	// without it, not how long it takes.
+	Required bool `json:"required,omitempty"`
 	// Count is how many migrations wait; Est how long applying them is
 	// expected to take, in the reader's language.
 	Count int    `json:"count"`
@@ -201,10 +222,12 @@ func (h *Handler) SchemaRefresh(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	var waiting []db.PendingMigration
+	var waiting, required []db.PendingMigration
 	for _, m := range pending {
 		if m.Deferrable {
 			waiting = append(waiting, m)
+		} else {
+			required = append(required, m)
 		}
 	}
 	rec, ok, err := h.DB.LoadSchemaUpdate(ctx)
@@ -217,7 +240,7 @@ func (h *Handler) SchemaRefresh(ctx context.Context) {
 	}
 
 	u.mu.Lock()
-	u.waiting, u.rec, u.hasRec, u.running = waiting, rec, ok, running
+	u.waiting, u.required, u.rec, u.hasRec, u.running = waiting, required, rec, ok, running
 	if ok && rec.EndedAt > 0 && !u.startFailureAt.IsZero() && time.Unix(rec.EndedAt, 0).After(u.startFailureAt) {
 		u.startFailure, u.startFailureAt = "", time.Time{} // a run since has its own record
 	}
@@ -361,7 +384,8 @@ func (h *Handler) RunSchemaWatch(ctx context.Context) {
 		}()
 		wait := 5 * time.Minute
 		h.schema.mu.Lock()
-		waiting, going, missed := len(h.schema.waiting) > 0, h.schema.going(), h.schema.startPass != nil
+		open, _ := h.schema.open()
+		waiting, going, missed := len(open) > 0, h.schema.going(), h.schema.startPass != nil
 		h.schema.mu.Unlock()
 		switch {
 		case missed, h.DB != nil && h.DB.SchemaUpdateHoldsWrites() && (waiting || going):
@@ -410,7 +434,8 @@ func (h *Handler) schemaPoke() {
 func (h *Handler) SchemaWaiting() (waiting int, running bool) {
 	h.schema.mu.Lock()
 	defer h.schema.mu.Unlock()
-	return len(h.schema.waiting), h.schema.going()
+	open, _ := h.schema.open()
+	return len(open), h.schema.going()
 }
 
 // schemaView builds the view for a session of the given role, in lang.
@@ -421,7 +446,7 @@ func (h *Handler) schemaView(role string, lang i18n.Lang) *SchemaUpdateView {
 	}
 	u := &h.schema
 	u.mu.Lock()
-	waiting := append([]db.PendingMigration(nil), u.waiting...)
+	waiting, required := u.open()
 	rec, hasRec, running := u.rec, u.hasRec, u.running
 	ours := u.child != nil || u.starting
 	childPID, startedAt := u.childPID, u.childStarted
@@ -486,7 +511,7 @@ func (h *Handler) schemaView(role string, lang i18n.Lang) *SchemaUpdateView {
 		v.Cancellable = super && childPID != 0
 		h.schemaRunningView(v, lang, super, 0, now)
 	case len(waiting) > 0:
-		v.State = "pending"
+		v.State, v.Required = "pending", required > 0
 		v.CanRun = super
 		switch {
 		case failure != "" && now.Sub(failureAt) < doneShownFor:
@@ -496,7 +521,7 @@ func (h *Handler) schemaView(role string, lang i18n.Lang) *SchemaUpdateView {
 		case hasRec && rec.EndedAt > 0 && now.Sub(time.Unix(rec.EndedAt, 0)) < doneShownFor:
 			switch rec.State {
 			case db.SchemaUpdateFailed:
-				v.State, v.Err, v.EndedAt = "failed", rec.Err, rec.EndedAt
+				v.State, v.Err, v.EndedAt = "failed", rec.Reason(), rec.EndedAt
 			case db.SchemaUpdateCancelled:
 				v.Cancelled = true
 			}
@@ -742,7 +767,7 @@ func (h *Handler) schemaReserve() error {
 	if u.going() {
 		return db.ErrSchemaUpdateRunning
 	}
-	if len(u.waiting) == 0 {
+	if open, _ := u.open(); len(open) == 0 {
 		return errSchemaNothing
 	}
 	u.starting = true
@@ -912,12 +937,15 @@ func lowPriority(exe string, args []string, look func(string) (string, error)) (
 }
 
 // logLines writes what it is given to the log, a line at a time, and keeps
-// the last line for when the run ends without a record of its own.
+// the last line for when the run ends without a record of its own.  The
+// statement an update failed on, which stands below the reason, is no last
+// word.
 type logLines struct {
-	prefix string
-	mu     sync.Mutex
-	buf    []byte
-	last   string
+	prefix  string
+	mu      sync.Mutex
+	buf     []byte
+	last    string
+	quoting bool // from db.StatementMark on
 }
 
 func (l *logLines) Write(p []byte) (int, error) {
@@ -931,7 +959,9 @@ func (l *logLines) Write(p []byte) (int, error) {
 		}
 		if line := strings.TrimSpace(string(l.buf[:i])); line != "" {
 			log.Print(l.prefix + line)
-			l.last = line
+			if l.quoting = l.quoting || line == db.StatementMark; !l.quoting {
+				l.last = line
+			}
 		}
 		l.buf = l.buf[i+1:]
 	}
@@ -948,7 +978,7 @@ func (l *logLines) tail() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	line := l.last
-	if rest := strings.TrimSpace(string(l.buf)); rest != "" {
+	if rest := strings.TrimSpace(string(l.buf)); rest != "" && !l.quoting {
 		line = rest
 	}
 	line = logStampRE.ReplaceAllString(line, "")

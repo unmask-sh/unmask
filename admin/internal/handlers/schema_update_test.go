@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -706,6 +707,79 @@ func TestSchemaNoticeOnEveryPage(t *testing.T) {
 		if body := renderAs(t, fn, path, user.RoleSuperadmin, "en"); strings.Contains(body, `data-state="pending"`) || strings.Contains(body, `id="schup-run"`) {
 			t.Errorf("%s: still offers the update after it was applied", path)
 		}
+	}
+}
+
+// A change to the database that this version needs, and that the daemon could
+// not make when it started: only the log and `unmask doctor` said so, while
+// signing in or a page failed over the column that was not there.  It stands
+// at the top of every page, with the button that applies it -- unless the
+// daemon is still to try again by itself.
+func TestSchemaNoticeOfAChangeThisVersionNeeds(t *testing.T) {
+	h := schemaHandler(t, 50, 0)
+	if _, err := db.MigrateWith(h.DB, db.MigrateOptions{Defer: true, DeferOver: h.cfg().DB.SchemaUpdateDeferOver()}); err != nil {
+		t.Fatal(err)
+	}
+	// 0056 adds the column a sign-in reads.
+	if _, err := h.DB.Exec(`DELETE FROM schema_migrations WHERE version = 56`); err != nil {
+		t.Fatal(err)
+	}
+	h.SchemaRefresh(context.Background())
+	v := h.schemaView(user.RoleSuperadmin, i18n.LangEN)
+	if v == nil || v.State != "pending" || !v.Required || v.Count != 1 || !v.CanRun {
+		t.Fatalf("the view of a change that is not applied: %+v", v)
+	}
+	if n, going := h.SchemaWaiting(); n != 1 || going {
+		t.Errorf("SchemaWaiting = (%d, %v), want the one: /metrics counts it", n, going)
+	}
+	const says = "A database change this version needs is not applied yet"
+	page := renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, "en")
+	if !strings.Contains(page, says) || !strings.Contains(page, `class="schup schup-failed"`) || !strings.Contains(page, `id="schup-run"`) || !strings.Contains(page, `<code class="cmd">sudo unmask migrate</code>`) {
+		t.Errorf("the page does not say what is missing, or how to apply it")
+	}
+	if strings.Contains(page, "no time") || strings.Contains(page, "A database update is waiting") {
+		t.Error("the page words it as an update that can wait")
+	}
+	viewer := renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleViewer, "en")
+	if !strings.Contains(viewer, says) || !strings.Contains(viewer, "A superadmin can run it.") || strings.Contains(viewer, "sudo unmask migrate") {
+		t.Error("a viewer is not told, or is told what only a superadmin can do")
+	}
+	if ja := renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, "ja"); !strings.Contains(ja, "この版に必要なデータベースの更新が、まだ適用されていません") {
+		t.Error("ja: the notice is not in Japanese")
+	}
+
+	// The daemon still tries by itself (another process held the database).
+	h.RetryStartMigrations(func() error { return nil })
+	if v := h.schemaView(user.RoleSuperadmin, i18n.LangEN); v != nil {
+		t.Errorf("the daemon is to try again, and the page asks the operator: %+v", v)
+	}
+	if err := h.schemaReserve(); !errors.Is(err, errSchemaNothing) {
+		t.Errorf("a run beside the daemon's own try: %v", err)
+	}
+	h.RetryStartMigrations(nil)
+
+	// A run that failed says why, in the one line that says it.
+	failed := db.SchemaUpdateRecord{State: db.SchemaUpdateFailed, By: "root", EndedAt: time.Now().Unix(),
+		Err: "apply 0056_user_session_stamp: disk full\n" + db.StatementMark + "\nALTER TABLE unmask_user ADD COLUMN x"}
+	if err := h.DB.SaveMaintState(context.Background(), db.MaintSchemaUpdate, failed); err != nil {
+		t.Fatal(err)
+	}
+	h.SchemaRefresh(context.Background())
+	if v := h.schemaView(user.RoleSuperadmin, i18n.LangEN); v == nil || v.State != "failed" || !v.Required || v.Err != "apply 0056_user_session_stamp: disk full" {
+		t.Errorf("after a run that failed: %+v", v)
+	}
+
+	// The button may start a run, and once that has applied it nothing is said.
+	if err := h.schemaReserve(); err != nil {
+		t.Errorf("the button is refused: %v", err)
+	}
+	h.schema.starting = false
+	if _, err := db.ApplySchemaUpdate(context.Background(), h.DB, db.SchemaUpdateOptions{Host: h.HostID, By: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	h.SchemaRefresh(context.Background())
+	if v := h.schemaView(user.RoleSuperadmin, i18n.LangEN); v != nil && v.State == "pending" {
+		t.Errorf("applied, and still asked for: %+v", v)
 	}
 }
 
