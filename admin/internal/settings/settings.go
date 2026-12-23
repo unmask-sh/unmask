@@ -6007,11 +6007,32 @@ func preservedUnknownYAML(path string) []byte {
 	if len(keep.Content) == 0 {
 		return nil
 	}
+	adoptAnchors(keep, map[*yaml.Node]bool{})
 	b, err := yaml.Marshal(keep)
 	if err != nil {
 		return nil
 	}
 	return b
+}
+
+// adoptAnchors makes a kept section stand on its own.  It may refer to an
+// anchor of one of unmask's sections, which are written anew without it: the
+// first reference takes the value, anchor and all, and the later ones refer to
+// that.  Kept as a reference, it made a file that no longer loads.  have holds
+// the values with an anchor that stand in the section already.
+func adoptAnchors(n *yaml.Node, have map[*yaml.Node]bool) {
+	if n.Kind == yaml.AliasNode {
+		if have[n.Alias] {
+			return
+		}
+		have[n.Alias] = true
+		*n = *n.Alias
+	} else if n.Anchor != "" {
+		have[n] = true
+	}
+	for _, c := range n.Content {
+		adoptAnchors(c, have)
+	}
 }
 
 // Save writes the settings to path.  The comments of the file already there
@@ -6154,12 +6175,31 @@ func saveLocked(s Settings, path string) error {
 		body = append(body, extra...)
 	}
 
+	// Read back before it takes the place of the file: with one that does not
+	// load, every later save is refused and the daemon does not start again.
+	if err := yaml.Unmarshal(body, new(yaml.Node)); err != nil {
+		return fmt.Errorf("the file as it would be written does not read back: %w", err)
+	}
+
+	// config.yml may be a link, into a working copy or to where a tool keeps
+	// it: the file it leads to is the one written.  Renamed over the link,
+	// that one stayed as it was, and the two went apart without a word.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp") // 0600
 	if err != nil {
 		return fmt.Errorf("open temp: %w", err)
 	}
 	tmp := f.Name()
+	// A group that was given the file to read keeps it (never the others:
+	// the secrets are in here).
+	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o040 != 0 {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && f.Chown(-1, int(st.Gid)) == nil {
+			_ = f.Chmod(0o640)
+		}
+	}
 	if _, err := f.Write(body); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
