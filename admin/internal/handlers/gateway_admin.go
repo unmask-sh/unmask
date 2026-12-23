@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -11,7 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,11 +26,11 @@ import (
 // current choice are disabled in the tab rather than hidden, and a
 // disabled fieldset is not submitted: each carries a *_present marker, and
 // a section without its marker keeps its stored values.  A pasted pair is checked and
-// stored under the entry's id before the config is validated, and its
+// kept for the entry's id (files: in place once the save is made), and its
 // SANs are the entry's domains; so are a mounted file's when the admin
 // can read it (same mount as the nginx service).  The field is typed for
 // Let's Encrypt and, optionally, for a file the admin cannot see.
-func applyGatewayForm(g *settings.GatewayConfig, r *http.Request, outDir string) error {
+func applyGatewayForm(g *settings.GatewayConfig, r *http.Request, outDir string, files *heldFiles) error {
 	g.Normalize()
 	if err := r.ParseForm(); err != nil {
 		return err
@@ -93,7 +94,10 @@ func applyGatewayForm(g *settings.GatewayConfig, r *http.Request, outDir string)
 	var certs []settings.GatewayCertificate
 	for i := 0; i < len(modes); i++ {
 		c := settings.GatewayCertificate{ID: at(ids, i)}
-		if c.ID == "" && i > 0 {
+		// "new" is a row added on the page.  The first one was sent without an
+		// id, which is the name of the oldest pair: a row put in place of a
+		// deleted one had that pair without it being pasted.
+		if c.ID == "new" || c.ID == "" && i > 0 {
 			c.ID = settings.NewCertificateID()
 		}
 		// Before any file is read or written under the id (Validate runs
@@ -132,7 +136,7 @@ func applyGatewayForm(g *settings.GatewayConfig, r *http.Request, outDir string)
 			case certPEM == "" || keyPEM == "":
 				return fmt.Errorf("certificate %d: paste both the certificate and the private key", i+1)
 			default:
-				leaf, err := storeUploadedCert(outDir, c.ID, certPEM, chainPEM, keyPEM)
+				leaf, err := storeUploadedCert(files, outDir, c.ID, certPEM, chainPEM, keyPEM)
 				if err != nil {
 					return fmt.Errorf("certificate %d: %w", i+1, err)
 				}
@@ -146,8 +150,39 @@ func applyGatewayForm(g *settings.GatewayConfig, r *http.Request, outDir string)
 		}
 		certs = append(certs, c)
 	}
+	// A row that is gone takes its stored pair along, unless another row names
+	// one of the files: the private key stayed on the disk and in every backup.
+	used := map[string]bool{}
+	for _, c := range certs {
+		for _, p := range []string{settings.UploadedCertPath(outDir, c.ID), settings.UploadedKeyPath(outDir, c.ID), c.CertPathResolved(outDir), c.KeyPathResolved(outDir)} {
+			used[p] = true
+		}
+	}
+	for _, c := range g.Certificates {
+		for _, p := range []string{settings.UploadedCertPath(outDir, c.ID), settings.UploadedKeyPath(outDir, c.ID)} {
+			if !used[p] {
+				files.remove(p)
+			}
+		}
+	}
 	g.Certificates = certs
 	return g.Validate()
+}
+
+// certWithoutFiles names a pasted certificate whose pair is not there, by its
+// domains or its place on the tab; "" when each has one.
+func certWithoutFiles(g settings.GatewayConfig, outDir string) string {
+	for i, c := range g.Certificates {
+		if c.ModeResolved() != settings.GatewayTLSUpload {
+			continue
+		}
+		for _, p := range []string{c.CertPathResolved(outDir), c.KeyPathResolved(outDir)} {
+			if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+				return cmp.Or(c.Domains, strconv.Itoa(i+1))
+			}
+		}
+	}
+	return ""
 }
 
 // readLeafFile: the leaf of a certificate file, when the admin can see it.
@@ -177,10 +212,9 @@ func certDomains(c *x509.Certificate) []string {
 	return out
 }
 
-// storeUploadedCert validates a pasted pair and stores it as the entry's
-// files, key readable by the daemon only.  Temp-file + rename, so nginx
-// never reads a half-written certificate.  Returns the leaf.
-func storeUploadedCert(outDir, id, certPEM, chainPEM, keyPEM string) (*x509.Certificate, error) {
+// storeUploadedCert validates a pasted pair and keeps it as the entry's
+// files, key readable by the daemon only.  Returns the leaf.
+func storeUploadedCert(files *heldFiles, outDir, id, certPEM, chainPEM, keyPEM string) (*x509.Certificate, error) {
 	full := certPEM + "\n"
 	if chainPEM != "" {
 		full += chainPEM + "\n"
@@ -198,35 +232,13 @@ func storeUploadedCert(outDir, id, certPEM, chainPEM, keyPEM string) (*x509.Cert
 	if err := os.MkdirAll(outDir, 0o750); err != nil {
 		return nil, fmt.Errorf("certificate: mkdir %s: %w", outDir, err)
 	}
-	if err := writePrivate(settings.UploadedKeyPath(outDir, id), []byte(keyPEM+"\n"), 0o600); err != nil {
+	if err := files.write(settings.UploadedKeyPath(outDir, id), []byte(keyPEM+"\n"), 0o600); err != nil {
 		return nil, fmt.Errorf("certificate: store key: %w", err)
 	}
-	if err := writePrivate(settings.UploadedCertPath(outDir, id), []byte(full), 0o644); err != nil {
+	if err := files.write(settings.UploadedCertPath(outDir, id), []byte(full), 0o644); err != nil {
 		return nil, fmt.Errorf("certificate: store certificate: %w", err)
 	}
 	return leaf, nil
-}
-
-func writePrivate(path string, b []byte, perm os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Chmod(tmp, perm); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 func parseLeafCert(bundle string) (*x509.Certificate, error) {

@@ -47,7 +47,7 @@ func TestPrivacyURLReachesThePageWhenLinkable(t *testing.T) {
 			t.Fatal(err)
 		}
 		cur := settings.BrandingValues{PrivacyURL: "https://example.com/kept"}
-		err := applyBrandingForm(&cur, "default", r)
+		err := applyBranding(&cur, "default", r)
 		return cur, err
 	}
 	// A page without the field leaves the configured value.

@@ -397,13 +397,20 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// the snapshot is not what gets overwritten, and no secret of it is lost.
 	// A secret the live settings do not have either -- a site's CAPTCHA key,
 	// the site's record deleted since -- comes back empty, and is named.
-	var curBefore string
+	var curBefore, certGone string
 	var notRefilled []string
 	restored, err = h.mutateSettings(func(live *settings.Settings) error {
 		// Capture current state for the new audit row (= "restore" is itself a save).
 		curBefore, _ = auditSnapshotYAML(*live)
+		certs := live.Gateway.Certificates
 		*live = restored.WithSecretsFrom(*live)
 		notRefilled = live.SecretsNotRefilled(restored)
+		// A pasted certificate lies in files of its own, which went with its
+		// row.  nginx refuses a configuration that names them, and does not
+		// start again with it: the certificates stay as they are now.
+		if certGone = certWithoutFiles(live.Gateway, nginxOutDir(*live)); certGone != "" {
+			live.Gateway.Certificates = certs
+		}
 		return nil
 	})
 	if err != nil {
@@ -439,6 +446,10 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// made and its row written.
 	if err := nginxconf.RenderFor(restored, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByRestore}); err != nil {
 		redir("save ok / render failed: " + err.Error())
+		return
+	}
+	if certGone != "" {
+		redir(i18n.Tf(i18n.Resolve(r), "audit.restored_certs_kept", certGone))
 		return
 	}
 	if len(notRefilled) > 0 {

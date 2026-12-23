@@ -43,6 +43,16 @@ func withTempLogoDir(t *testing.T) string {
 	return dir
 }
 
+// applyBranding is a branding form that is saved.
+func applyBranding(cur *settings.BrandingValues, scope string, r *http.Request) error {
+	files := &heldFiles{}
+	defer files.discard()
+	if err := applyBrandingForm(cur, scope, r, files); err != nil {
+		return err
+	}
+	return files.place()
+}
+
 // TestBrandingLogoPerScopeFiles pins the fix for per-site logos: the Default
 // record and a site override land on DISTINCT files, so uploading a site
 // logo no longer overwrites the Default logo (the old shared "logo.<ext>"
@@ -51,11 +61,11 @@ func TestBrandingLogoPerScopeFiles(t *testing.T) {
 	dir := withTempLogoDir(t)
 
 	var def settings.BrandingValues
-	if err := applyBrandingForm(&def, "", brandingUploadReq(t, "d.png", []byte("DEFAULT"))); err != nil {
+	if err := applyBranding(&def, "", brandingUploadReq(t, "d.png", []byte("DEFAULT"))); err != nil {
 		t.Fatal(err)
 	}
 	var site settings.BrandingValues
-	if err := applyBrandingForm(&site, "example.com", brandingUploadReq(t, "s.png", []byte("SITE"))); err != nil {
+	if err := applyBranding(&site, "example.com", brandingUploadReq(t, "s.png", []byte("SITE"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -88,7 +98,7 @@ func TestBrandingLogoLegacyPathMigrates(t *testing.T) {
 		t.Fatal(err)
 	}
 	cur := settings.BrandingValues{LogoPath: legacy}
-	if err := applyBrandingForm(&cur, "", brandingUploadReq(t, "new.png", []byte("NEW"))); err != nil {
+	if err := applyBranding(&cur, "", brandingUploadReq(t, "new.png", []byte("NEW"))); err != nil {
 		t.Fatal(err)
 	}
 	if want := filepath.Join(dir, "logo.png"); cur.LogoPath != want {
@@ -106,11 +116,11 @@ func TestBrandingLogoExtChangeCleansOld(t *testing.T) {
 	withTempLogoDir(t)
 
 	var cur settings.BrandingValues
-	if err := applyBrandingForm(&cur, "", brandingUploadReq(t, "a.png", []byte("PNG"))); err != nil {
+	if err := applyBranding(&cur, "", brandingUploadReq(t, "a.png", []byte("PNG"))); err != nil {
 		t.Fatal(err)
 	}
 	first := cur.LogoPath
-	if err := applyBrandingForm(&cur, "", brandingUploadReq(t, "b.webp", []byte("WEBP"))); err != nil {
+	if err := applyBranding(&cur, "", brandingUploadReq(t, "b.webp", []byte("WEBP"))); err != nil {
 		t.Fatal(err)
 	}
 	if cur.LogoPath == first {
@@ -171,7 +181,7 @@ func TestBrandingLogoHeightField(t *testing.T) {
 	}
 	for _, c := range cases {
 		cur := settings.BrandingValues{LogoHeight: 99}
-		err := applyBrandingForm(&cur, "", brandingFieldsReq(t, map[string]string{"branding_site_name": "Test", "branding_logo_height": c.in}))
+		err := applyBranding(&cur, "", brandingFieldsReq(t, map[string]string{"branding_site_name": "Test", "branding_logo_height": c.in}))
 		if c.err {
 			if err == nil {
 				t.Errorf("%q: expected an error", c.in)

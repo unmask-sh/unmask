@@ -1664,6 +1664,8 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 	// callback as before (the draft, the flash, the redirect or the JSON error),
 	// which then returns errSettingsAnswered so nothing is saved.
 	var beforeYAML string
+	files := &heldFiles{}
+	defer files.discard()
 	cur, err := h.mutateSettings(func(cur *settings.Settings) error {
 		// Snapshot the pre-mutation yaml for the audit log, secrets redacted
 		// (auditSnapshotYAML).  Captured here, not after Save, so a partial /
@@ -1885,10 +1887,10 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			}
 		case "gateway":
 			// The container gateway's hostname + certificate source.  A pasted
-			// certificate is validated and stored under the render directory
-			// here, before the config is saved, so a bad paste leaves both the
-			// files and the config as they were.
-			if err := applyGatewayForm(&cur.Gateway, r, nginxOutDir(*cur)); err != nil {
+			// certificate is validated here and in place once the config is
+			// saved, so a refused save leaves both the files and the config as
+			// they were.
+			if err := applyGatewayForm(&cur.Gateway, r, nginxOutDir(*cur), files); err != nil {
 				refuse(nil, err)
 				return errSettingsAnswered
 			}
@@ -1951,7 +1953,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// Branding tab save: applyBrandingFormV2 updates Default + Sites
 			// from the same form payload.  See settings.Branding for the data
 			// shape and handlers.go ServeBrandingLogo for the logo serve path.
-			if err := applyBrandingFormV2(&cur.Branding, r); err != nil {
+			if err := applyBrandingFormV2(&cur.Branding, r, files); err != nil {
 				refuse(nil, err)
 				return errSettingsAnswered
 			}
@@ -1961,7 +1963,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// save buttons on the same page confused operators; appearance
 			// dispatches them all from one button press.  All operate on the
 			// Default record.
-			if err := applyBrandingFormV2(&cur.Branding, r); err != nil {
+			if err := applyBrandingFormV2(&cur.Branding, r, files); err != nil {
 				refuse(nil, err)
 				return errSettingsAnswered
 			}
@@ -2139,6 +2141,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The save is made: config.yml is written and the settings are live.
+	filesErr := files.place()
 	// What follows from that comes before the render, which can fail on its
 	// own (the output directory, a full disk) and used to return from here
 	// first -- a change that was saved and published, with no row in the
@@ -2170,6 +2173,10 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		// old conf). Surface the error in the banner while noting that the
 		// save itself did complete.
 		redirBack("save ok / render failed: " + err.Error())
+		return
+	}
+	if filesErr != nil {
+		redirBack("save ok / its files could not be stored: " + filesErr.Error())
 		return
 	}
 
@@ -7095,7 +7102,7 @@ const (
 	brandingFooterMax   = 160
 )
 
-func applyBrandingForm(cur *settings.BrandingValues, scope string, r *http.Request) error {
+func applyBrandingForm(cur *settings.BrandingValues, scope string, r *http.Request, files *heldFiles) error {
 	cur.SiteName = strings.TrimSpace(r.FormValue("branding_site_name"))
 	cur.FooterText = strings.TrimSpace(r.FormValue("branding_footer_text"))
 	// The privacy address: taken from a page that posts the field, kept as
@@ -7158,7 +7165,7 @@ func applyBrandingForm(cur *settings.BrandingValues, scope string, r *http.Reque
 	// Logo handling: explicit clear takes priority over file upload.
 	if r.FormValue("branding_logo_clear") == "1" {
 		if cur.LogoPath != "" {
-			_ = os.Remove(cur.LogoPath)
+			files.remove(cur.LogoPath)
 		}
 		cur.LogoPath = ""
 		return nil
@@ -7176,9 +7183,12 @@ func applyBrandingForm(cur *settings.BrandingValues, scope string, r *http.Reque
 	if !ok {
 		return fmt.Errorf("logo: unsupported extension (allowed: png, jpg, jpeg, svg, webp, gif)")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(f, 4<<20+1))
 	if err != nil {
 		return fmt.Errorf("logo: read failed: %w", err)
+	}
+	if len(data) > 4<<20 {
+		return errors.New("logo: the file is larger than 4 MB")
 	}
 	if ext == ".svg" {
 		data = sanitizeSVG(data)
@@ -7187,24 +7197,15 @@ func applyBrandingForm(cur *settings.BrandingValues, scope string, r *http.Reque
 		return fmt.Errorf("logo: mkdir failed: %w", err)
 	}
 	path := filepath.Join(brandingLogoDir, brandingLogoName(scope, ext))
-	// Write to a temp file in the same dir and rename into place so a concurrent
-	// reader (the /branding/logo serve) never sees a half-written file, matching
-	// the atomic tmp+rename pattern used for every other on-disk write.
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := files.write(path, data, 0o644); err != nil {
 		return fmt.Errorf("logo: write failed: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("logo: rename failed: %w", err)
 	}
 	// Drop the record's prior file when the new upload landed elsewhere — an
 	// extension change, or a legacy location (pre-move configs stored logos
-	// next to config.yml in /etc/unmask/branding).  Only after the new file
-	// is safely in place, and only this record's own path, so Default and
-	// site overrides can never remove each other's files.
+	// next to config.yml in /etc/unmask/branding).  Only this record's own
+	// path, so Default and site overrides can never remove each other's files.
 	if old := cur.LogoPath; old != "" && old != path {
-		_ = os.Remove(old)
+		files.remove(old)
 	}
 	cur.LogoPath = path
 	return nil
@@ -7215,8 +7216,8 @@ func applyBrandingForm(cur *settings.BrandingValues, scope string, r *http.Reque
 // per-site cards have their own add / edit / delete endpoints (see the
 // HandleBrandingSite* methods below).  Until the cards land, this is a thin
 // adapter onto applyBrandingForm targeting cur.Default.
-func applyBrandingFormV2(cur *settings.Branding, r *http.Request) error {
-	return applyBrandingForm(&cur.Default, "", r)
+func applyBrandingFormV2(cur *settings.Branding, r *http.Request, files *heldFiles) error {
+	return applyBrandingForm(&cur.Default, "", r, files)
 }
 
 // applyChallengeFormV2: top-level entry point for the challenge tab save.
@@ -7262,7 +7263,7 @@ func applyChallengeFormV2(cur *settings.ChallengeConfig, r *http.Request) error 
 // the same handler covers add + edit.  Redirects back to the theme tab,
 // where the per-site card section lives.
 func (h *Handler) AdminBrandingSiteSave(w http.ResponseWriter, r *http.Request) {
-	h.adminScalarSiteSave(w, r, "theme", func(cur *settings.Settings, site string) error {
+	h.adminScalarSiteSave(w, r, "theme", func(cur *settings.Settings, site string, files *heldFiles) error {
 		// "Override on" checkbox.  Off → flip the existing entry's Disabled
 		// flag so Resolve falls back to Default but the carefully-edited
 		// values stay around for next time.  No entry yet + off = no-op (=
@@ -7306,7 +7307,7 @@ func (h *Handler) AdminBrandingSiteSave(w http.ResponseWriter, r *http.Request) 
 		// fields with whatever the operator changed.
 		prev := cur.Branding.Sites[site]
 		bv := prev
-		if err := applyBrandingForm(&bv, site, r); err != nil {
+		if err := applyBrandingForm(&bv, site, r, files); err != nil {
 			return err
 		}
 		// theme + show_credit ride the same form as the logo, and now land on
@@ -7397,7 +7398,7 @@ func (h *Handler) AdminBrandingSiteDelete(w http.ResponseWriter, r *http.Request
 	// independent settings, and a delete here must not take a challenge
 	// policy the operator set on the other tab.  The scope picker keeps the
 	// host listed while the other record exists, and says so.
-	h.adminScalarSiteApply(w, r, "theme", func(cur *settings.Settings, site string) error {
+	h.adminScalarSiteApply(w, r, "theme", func(cur *settings.Settings, site string, _ *heldFiles) error {
 		delete(cur.Branding.Sites, site)
 		return nil
 	}, true)
@@ -7411,7 +7412,7 @@ func (h *Handler) AdminBrandingSiteDelete(w http.ResponseWriter, r *http.Request
 // challenge tab does not edit (= theme + show_credit, which live on the theme
 // tab) are not zeroed out.
 func (h *Handler) AdminChallengeSiteSave(w http.ResponseWriter, r *http.Request) {
-	h.adminScalarSiteSave(w, r, "challenge", func(cur *settings.Settings, site string) error {
+	h.adminScalarSiteSave(w, r, "challenge", func(cur *settings.Settings, site string, _ *heldFiles) error {
 		// "Override on" checkbox.  Off → flip Disabled on the existing entry
 		// (= values stay for next time, Resolve falls back to Default).
 		// First-time off with no entry yet is a no-op.
@@ -7465,7 +7466,7 @@ func (h *Handler) AdminChallengeSiteSave(w http.ResponseWriter, r *http.Request)
 
 // AdminChallengeSiteDelete: POST {base}/admin/settings/challenge/site/delete
 func (h *Handler) AdminChallengeSiteDelete(w http.ResponseWriter, r *http.Request) {
-	h.adminScalarSiteApply(w, r, "challenge", func(cur *settings.Settings, site string) error {
+	h.adminScalarSiteApply(w, r, "challenge", func(cur *settings.Settings, site string, _ *heldFiles) error {
 		delete(cur.Challenge.Sites, site)
 		return nil
 	}, true)
@@ -7489,7 +7490,7 @@ func deletedSiteParam(r *http.Request) string {
 // It loads the latest settings from disk, runs mutate, saves atomically, and
 // swaps the in-memory snapshot under settingsMu.  Errors are surfaced via the
 // same flash cookie + redirect contract as AdminSettingsSave.
-func (h *Handler) adminScalarSiteSave(w http.ResponseWriter, r *http.Request, tab string, mutate func(*settings.Settings, string) error) {
+func (h *Handler) adminScalarSiteSave(w http.ResponseWriter, r *http.Request, tab string, mutate func(*settings.Settings, string, *heldFiles) error) {
 	h.adminScalarSiteApply(w, r, tab, mutate, false)
 }
 
@@ -7497,7 +7498,7 @@ func (h *Handler) adminScalarSiteSave(w http.ResponseWriter, r *http.Request, ta
 // parameter: a save returns to the site just edited, a delete returns to the
 // Default scope -- the picker force-lists the scope being edited, so going
 // back to a deleted host showed it as the selected option.
-func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, tab string, mutate func(*settings.Settings, string) error, backToDefault bool) {
+func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, tab string, mutate func(*settings.Settings, string, *heldFiles) error, backToDefault bool) {
 	if h.ConfigPath == "" {
 		http.Error(w, "config path unknown", http.StatusBadRequest)
 		return
@@ -7567,13 +7568,15 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 	var beforeYAML string
 	stale := false // the page has to be drawn anew, over what is saved now
 	lang := i18n.Resolve(r)
+	files := &heldFiles{}
+	defer files.discard()
 	saved, err := h.mutateSettings(func(cur *settings.Settings) error {
 		beforeYAML, _ = auditSnapshotYAML(*cur)
 		// The settings as they are, whole, for a save from an older page to
 		// be merged with (mergeStaleSave, after the form is applied).
 		theirsYAML, theirsErr := settings.SavedYAML(*cur)
 		before, beforeErr := nginxconf.RenderSignature(*cur, "", h.Version)
-		if err := mutate(cur, site); err != nil {
+		if err := mutate(cur, site, files); err != nil {
 			return err
 		}
 		// A save from a page opened before another save landed, as on the
@@ -7602,6 +7605,7 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 		redirBack(err.Error(), site)
 		return
 	}
+	filesErr := files.place()
 	// The audit row, like the main save's and before the render for the same
 	// reason.  A site's record carries its CAPTCHA provider and keys, its
 	// proof-of-work difficulty, its branding: these saves and deletes wrote
@@ -7626,6 +7630,10 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 			redirBack("save ok / render failed: "+err.Error(), scope)
 			return
 		}
+	}
+	if filesErr != nil {
+		redirBack("save ok / its files could not be stored: "+filesErr.Error(), site)
+		return
 	}
 	// Stay on the just-saved scope even when the save dropped the entry
 	// (= operator unchecked "override on" + saved).  The redirect target is

@@ -6640,7 +6640,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
           <span><b data-gw-cert-title></b><span class="gw-badge" data-gw-default-badge>{{ t .Lang "settings.gateway.cert_default" }}</span></span>
           <button type="button" class="btn-sm" data-gw-cert-delete>{{ t .Lang "settings.gateway.vhost_delete" }}</button>
         </div>
-        <input type="hidden" name="cert_id" value="">
+        <input type="hidden" name="cert_id" value="new">
         <div class="field-label">{{ t .Lang "settings.gateway.tls_mode" }}</div>
         <select aria-label="{{ t .Lang "settings.gateway.tls_mode" }}" name="cert_mode" data-gw-mode>
           <option value="acme" selected>{{ t .Lang "settings.gateway.mode_acme" }}</option>

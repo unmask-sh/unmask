@@ -30,10 +30,10 @@ func TestBrandingTextLimits(t *testing.T) {
 		{"branding_footer_text", brandingFooterMax},
 	} {
 		var cur settings.BrandingValues
-		if err := applyBrandingForm(&cur, "", brandingFieldsReq(t, map[string]string{tc.field: strings.Repeat("あ", tc.max)})); err != nil {
+		if err := applyBranding(&cur, "", brandingFieldsReq(t, map[string]string{tc.field: strings.Repeat("あ", tc.max)})); err != nil {
 			t.Errorf("%s at the limit rejected: %v", tc.field, err)
 		}
-		err := applyBrandingForm(&cur, "", brandingFieldsReq(t, map[string]string{tc.field: strings.Repeat("あ", tc.max+1)}))
+		err := applyBranding(&cur, "", brandingFieldsReq(t, map[string]string{tc.field: strings.Repeat("あ", tc.max+1)}))
 		if err == nil || !strings.Contains(err.Error(), strconv.Itoa(tc.max)) {
 			t.Errorf("%s one past the limit: err=%v, want a refusal naming %d", tc.field, err, tc.max)
 		}
