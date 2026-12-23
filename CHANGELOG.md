@@ -16,9 +16,31 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- (2026-12-24) **A load balancer of your own can be marked as sending no JA4.**  With its header field empty, X-Client-JA4 is read from it, which a load balancer that knows nothing of JA4 passes on as the visitor wrote it: a visitor could name a fingerprint of its choice.  Write `-` there for one that sends none (Settings > Network).
+
 - (2026-12-23) **The admin shows how often AI crawlers read your pages, and who came from an AI's answer.**  "Read by AI", linked from the AI / crawler traffic card on the Stats page, counts the pages handed to AI crawlers by company, purpose (training, search, answering a question), day and page.  Requests that only borrow a crawler's name are counted apart.  Counting begins when nginx has loaded this release's configuration.
 
 ### Changed
+
+- (2026-12-24) **A pass row of your own is ahead of the bundled stop groups.**  A tool of yours that names a library in its User-Agent (`partner-sync/1.2 python-requests/2.31.0`) was stopped by the group for HTTP libraries, whatever the white list said.  A row you add to the white list now lets its GET and HEAD requests through; a row you add to the black list still comes first.  In force after a reload.
+
+- (2026-12-24) **The ban list comes 200 at a time, the newest first, and can be searched.**  It was one page of every ban: at the 50,000 automatic bans the table holds, some 90 MB of HTML that no browser opened.  It is narrowed by source and by a part of the address, fingerprint, reason or operator, and the automatic bans among them can be lifted in one press.  A list that cannot be read says so.
+
+- (2026-12-24) **A session that ended says so.**  Pressing a button after the session was over answered with the login page as if nothing had been asked, or, in the parts of a page that load by themselves, with nothing at all.  The login page now says that the last action was not carried out and leads back to the page it was pressed on, and a page's own requests are answered 401 with the reason.
+
+- (2026-12-24) **The JA4 tab's "allow" is called "name only".**  Such a row gives a fingerprint its name in the logs and on the dashboard, and that is all it ever did: the page called it an explicit allow, but no challenge or block was lifted by it.  A client that must always get through goes on the "Bypass IPs" tab.
+
+- (2026-12-24) **protect.inc says that a site's own `limit_req` has to be written in the location as well.**  nginx takes the limits of the server level only where a location has none of its own, so a site-wide limit stopped applying where protect.inc was included, and nothing said so.
+
+- (2026-12-24) **`server.base_path` is always `/unmask`.**  The nginx side and the challenge page name that path, so with another one every visitor who needed a challenge got "404 page not found" while `unmask doctor` found nothing.  Another value in `config.yml` is not used any more, and the log says so at the start.
+
+- (2026-12-24) **Lifting a ban says that a report of it stays with the shared bans.**  A ban placed with "share" was also reported to the hub, and lifting it here left the report there without a word.  The question before the lift names it now, and where to withdraw it.
+
+- (2026-12-24) **Settings: a protection that waits for your review says so where it is set.**  What an update adds is not in force on an install that reviews first, until you apply it on the overview page; its box was ticked on the rate limit, UA filter, JA4 and honeypot tabs with nothing beside it.  It now carries a mark that leads to the review.
+
+- (2026-12-24) **The audit log shows what each row recorded.**  Only a save of the settings showed what had changed; every other row had a dash, although the database held the detail: which role an account was given and which it had before, the reason and length of a ban, the rule bot hunt added.  The detail column shows it.  Email addresses are shown to a superadmin, as on the users page.
+
+- (2026-12-24) **A challenge page no longer decodes the crawler list.**  For each page the daemon read the whole list of about 1,500 crawlers out of its JSON to look one User-Agent up, a millisecond and a megabyte of garbage each time.  The list is decoded once.
 
 - (2026-12-23) **`unmask doctor` fails where unmask does not work.**  It ended with 0 on a host whose `nginx -t` refuses the configuration, whose daemon does not answer, or none of whose sites includes unmask's files, as after a hosting panel wrote them anew.  Each is an error now, with exit code 1.  What doctor could not look at is marked `[SKIP]`, with the command that shows it, instead of a warning.
 
@@ -31,6 +53,178 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2026-12-23) **A BAN button beside an IPv6 address bans its /64.**  An IPv6 visitor can use any address of its /64, so a ban on the one address in the list ended at the next one.  The dialog now offers both, with the /64 chosen, as automatic bans have it.  An address many people share, such as an exit of iCloud Private Relay, is banned alone, and IPv4 is unchanged.
 
 ### Fixed
+
+- (2026-12-24) **A new length for a trap's ban asks for a restart.**  The length set under Settings > Honeypot is read when unmask starts.  A change was saved and went unused until the next restart, and nothing said so.  The page names the restart now, as it does after a change of the address unmask listens on; so do a restore from the audit log and a change of config.yml by hand.
+
+- (2026-12-24) **Audit log: with several nodes on one MariaDB, a settings change names its node.**  The nodes write into one log, and "Restore this state" on another node's row put that node's whole configuration on this one, with its name, its listening address and its database connection.  The row and the question before the restore name the other node now, and those three stay as they are, with the directory this server's nginx reads and the address it reaches the daemon at.
+
+- (2026-12-24) **Stats: the funnel's explanations say that blocked pages count as served.**  A refusal by a ban, a country, an ASN, a UA rule or a rate limit is in `serve`, and in `silent` too, since the page it gets has no script.  The help said that only challenges are, and called the pass rate a gauge of false positives: for an axis that blocks it is none, as nobody there had anything to solve.
+
+- (2026-12-24) **The BAN pages say what is in the list and how wide a ban is.**  The list was said to hold the shared bans, which it does not: one is lifted on the Shared bans page.  The automatic rules, the pass budget and forged crawlers were not named as sources.  The rules' help now says that an IPv6 client is banned with its whole /64, and the honeypot's when a run of bans widens to the address.
+
+- (2026-12-24) **The BAN dialog refuses what bans nobody.**  An address with its port, `203.0.113.*`, two addresses at once or a part of a fingerprint went into the list as a ban in force, and nginx matched it with no request.  The dialog says what was typed and what to type instead, for a new ban and an edited one; a fingerprint in capitals is taken as the one it is.
+
+- (2026-12-24) **A trap's ban runs its length for a client that a shorter automatic ban covers already.**  A rule's ten-minute ban on an address, or on the /64 of an IPv6 client, took a trap's day for a repeat of itself: the client was free after ten minutes.  The trap's ban is placed beside it now, on that client.  The address as a whole can still get one after a third fingerprint, but never the rule's 403 for the trap's day.
+
+- (2026-12-24) **A site's `expires` and its cookie flags stay off unmask's answers.**  With `expires 1h` at server level a browser kept the page that carries a pass to a new address, and opened it on and on.  Where nginx or a load balancer marks every cookie HttpOnly, the challenge page could not renew a pass of the daemon's, and asked for cookies.  unmask's locations turn both off, and the page has such a cookie taken away.
+
+- (2026-12-24) **An event names the row that stopped a User-Agent your pass list has as well.**  A name on a black-list row of your own is stopped whether the white list has it or not.  The hunt log gave "UA list" as the reason for such a visitor and left out which row it was.
+
+- (2026-12-24) **A visitor who passed on https gets in from an `http://` link too.**  Where a site answers on both, the browser keeps the pass of the https side to that side and lets the http side set no other of its name.  The visitor solved the challenge, and was told to turn on cookies that were on.  The page takes them to the same address on https now, where they have passed.
+
+- (2026-12-24) **On MariaDB a pass is recorded although the visitor has gone.**  The report of a challenge page was written under the visitor's own connection.  While the database was slow, a closed tab or a lost line ended the write, and the pass was in no table, no count and no log.  The write goes on now; what a database leaves without an answer for a minute is counted among the dropped events.
+
+- (2026-12-24) **The rows of `a-b.example` and `a.b.example` are told apart.**  What is set for one site (protected and bypass paths, traps, exempt paths) is written under a name made from the site's, in which a dot and a hyphen look the same.  The first of two such sites ran on the second one's rows, without a word from nginx, and of two rate-limit zones of one name the second was left out.  Each has its own name now.
+
+- (2026-12-24) **"nginx still runs the previous configuration" stays when a change is taken back.**  The notice went by when an access-log line came, and a WebSocket or a long download opened before a reload logs the older configuration when it ends.  With a change saved, loaded and taken back, one such line said that nginx had loaded what was on disk, while it went on with the change.  It goes by when the request began now.
+
+- (2026-12-24) **A range picked by its dates ends with its last day.**  Where the clocks change, that day is 23 or 25 hours long: the statistics, bot hunting and the crawler CSV took an hour of the next day with it, or left its last hour out.
+
+- (2026-12-24) **The live tail of bot hunting starts at now.**  Opened while the database was too busy to say where the log ends, it played the log from its oldest row, a hundred rows at a time, as if that were happening.
+
+- (2026-12-24) **The profile page opens once where the time zone follows the browser.**  With "follow the browser" picked again after another zone, one script of the page emptied the zone's cookie and another filled it in and loaded the page anew, each time it loaded.
+
+- (2026-12-24) **"Ask again" on the AI page keeps the question out of the address.**  It was put into the link, so it went into nginx's access log and the browser's history, and a long question ended in an error of nginx's.  The link names the earlier exchange instead.
+
+- (2026-12-24) **The copy buttons work on an admin address without https.**  A browser gives a page the clipboard only over https: on `http://<address>:9477` the event tables' copy button did nothing and said nothing.  It copies there now, by the older way every browser still has.
+
+- (2026-12-24) **Times on the admin pages in the zone that was picked.**  A session's steps in the event tables and the list of one's own shared-ban reports showed the browser's zone beside dates in the picked one.
+
+- (2026-12-24) **The ban dialog on the candidates page bans when it is confirmed.**  Where the model's answer had drawn the candidates again while the dialog was open, "Ban" closed the dialog and sent nothing, and nothing on the page said so.
+
+- (2026-12-24) **Bot hunting: the "+ challenge list" dialog says what it will add.**  The count of matching requests minded case and was taken with another reading of the pattern than the one the row is saved with, and changing the reading did not count again; a dialog opened a second time kept the reading of the first.  Enter in one of its fields, or in the AS dialog's, cancelled the dialog instead of adding the row.
+
+- (2026-12-24) **The gateway tries a change again that nginx refused.**  With the application's container down at the moment of a save, nginx does not know its name and refuses the new configuration.  It was tried once, and nginx stayed on the old settings until the next save.  Now it is tried every 30 seconds (`UNMASK_AUTORELOAD_RETRY`); the log gives each reason once.
+
+- (2026-12-24) **A container starts when its nginx files cannot be rendered.**  A value in `config.yml` that nginx cannot take, or a volume that cannot be written, ended the start script: no daemon, and with the gateway image no nginx either, so the site was down until the file was edited by hand.  The daemon starts, nginx goes on with the files of the last render, and the log says why.
+
+- (2026-12-24) **The challenge is served on a site with a single sign-on at server level.**  With `auth_request` in the server block, nginx before 1.17.6 gave a visitor without a pass a bare 403 and nothing to solve, and any nginx gave errors while the daemon restarted.  The challenge and a ban's page are outside the sign-on now; the admin stays behind it.  A server that asks for the sign-on *or* an address: see UPGRADING.
+
+- (2026-12-24) **`nginx.output_dir` may have a space in it.**  The rendered files named their own directory without quotes, so nginx read the path as two words and refused the configuration: `nginx -t` failed and a reload changed nothing.  The includes that name it are quoted now where the path needs it.
+
+- (2026-12-24) **A rate limit counted by address and JA4 works on nginx before 1.11.0.**  With such a zone switched on, that nginx refused the configuration (`unknown "unmask_client_net$effective_ja4" variable`), and the next reload left the site on the settings it had.  The two are joined in a map of their own now, which every nginx reads.
+
+- (2026-12-24) **A crawler's address list whose rows cannot be read is not taken over.**  The check that refuses a list of less than half its former length counted rows, readable or not.  A list with a stray space in every row passed it and left the crawler without a single address, while its name was still held to them.  Only readable ranges count, and a preset without any leaves the crawler to its name.
+
+- (2026-12-24) **The shared bans apply on a socket that takes both address families.**  With `listen [::]:443 ipv6only=off`, nginx writes an IPv4 visitor's address as `::ffff:198.51.100.7`, and no entry of the shared list with an IPv4 address matched there.
+
+- (2026-12-24) **A custom rule's rate limit counts an IPv6 visitor by the /64.**  It counted each address by itself, so the limit started over with every one of the many addresses a line has.  All other limits count by the /64 already.
+
+- (2026-12-24) **A row for one site holds in the daemon as it does in nginx.**  nginx has no regard for capitals in a host name and the daemon had: over the limit of a zone set to deny, `Shop.Example.com` typed in the row got the client a challenge.  Names are read in lower case now, and one over 64 characters is refused.  The list of sites refuses what it saved with letters missing (`*.example.com`, a path).
+
+- (2026-12-24) **A request with a new host name does not have the crawler ranges parsed again.**  The daemon kept the table of bypass addresses per host name, so each new one cost a few milliseconds while other requests waited, and freshly pulled ranges were not seen there until the next save.  One table serves every site now and follows the pull.
+
+- (2026-12-24) **`/site.webmanifest` passes with the other browser metadata.**  It is the name the favicon generators write, browsers read the file without cookies, and it was answered with a 403 for everybody.  It is in the "Browser metadata" preset of the bypass paths, which is on by default; GET, HEAD and OPTIONS only.
+
+- (2026-12-24) **A challenge with no question to answer offers a reload.**  When the arithmetic question could not be fetched, the card kept an empty field and a button that does nothing.  An address that has had its fill of checks was told its answer was wrong, and sent on to a question that was refused as well.  Both show the code and a button that starts over.
+
+- (2026-12-24) **The challenge page is in a language the visitor reads.**  A first path part that looks like a language decided it, so a page under `/id/` or `/it/` came up in Indonesian or Italian for everybody.  It counts now where the browser lists that language, and otherwise the page takes the first language of the browser's list that it speaks, not only the very first one.  The rate-limit page reads `zh-Hant-HK` as Traditional Chinese.
+
+- (2026-12-24) **A request answered with a hard limit is recorded with the address it asked for.**  The hunt log's URL column was empty for a request that a rate limit had refused (429), and the rate-limit card's ranking by path left it out, so the page that was being hammered did not show there.
+
+- (2026-12-24) **The JSON answer to a fetch names the reason the page would name.**  It went by an older, shorter list: a request stopped by a protected path, a custom rule, a UA rule, a missing header, an old browser or a country rule read `none` in the answer, and under the site's default posture in the statistics.
+
+- (2026-12-24) **The JSON answer's `challenge_url` leads back to the page the call was made from.**  A front end that opens it, as the answer suggests, left its visitor on the site's top page after the challenge, or, for a visitor whose address had changed, on the call's own answer.  The address carries that page in `_return` now.
+
+- (2026-12-24) **A WebSocket handshake is not taken for a page.**  Chrome sends one without saying what it is for.  A page that reconnects by itself had a challenge counted as served for every try, and a visitor on a new address used up the silent hand-overs of an hour that way.
+
+- (2026-12-24) **A page's own `theme=`, `_preview=1` or `_test_ja4=1` is no switch of the challenge's.**  nginx hands the page's arguments over with its address, and the challenge read some of them as said to itself: the theme changed, and a form posted to such a page was not handed over in place.  They count at the challenge page's own address only.
+
+- (2026-12-24) **Setup: a `config.yml` that cannot be written is said before anything is made.**  The account was created and the database filled first, and the error at the last step left an install that had an account and none of the choices.  The file is written once at the start now, as it stands, and the wizard stays open with the reason.
+
+- (2026-12-24) **Over-blocking: the "back to normal" notice comes after a restart as well.**  The daemon kept the state of the alert in memory only, so an alert raised before a restart was never closed: neither the notices nor the mail said that it was over.  The state is read back from the notices at the start.
+
+- (2026-12-24) **The notice that protection is off is not lost while the database is held.**  A notice was written once and dropped on an error, and the row that says nginx is running without the module's decision could be missing from the notices for good when a schema update or a VACUUM held the database at that moment.  It is kept, and written when the hold is over.
+
+- (2026-12-24) **A new install fetches nothing before its setup is done.**  The setup asks which outside services the daemon may talk to, and the crawler ranges and the browser versions were pulled from unmask.sh from the first minute, before the answer.  They wait for it now, for an hour at most; an install that has fetched them before goes on as it did.  The page also names db-ip.com, which the country database comes from.
+
+- (2026-12-24) **Forgotten password: an address typed in other capitals finds its account.**  On SQLite the case counted, so an address typed as `Ops@Example.com` for an account that has `ops@example.com` got no mail, and the page, which answers the same either way, could not say so.  The sign-in fields also tell phones not to begin with a capital letter.
+
+- (2026-12-24) **A rule switched from Observe to Ban bans the clients it had listed.**  An automatic-ban rule left a client it had named out of its count for as long as its ban would last, placed or not: with week-long bans, those on the list went on for a week after the switch.  The switch starts the count afresh, and a client that was refused a ban is counted again after ten minutes.
+
+- (2026-12-24) **Calls with no page behind them no longer keep a visitor from answering the CAPTCHA.**  From 0.1.62, an address that sent twenty such calls to the answer endpoint in five minutes was answered 429 whatever it sent, and with it everyone behind the same office or carrier address.  The 429 is for those calls alone now: a question or an answer under a page's own token goes on as before.
+
+- (2026-12-24) **A range added to your CDN's list lifts the bans on it from nginx within a minute.**  The settings page says so, and the daemon's own checks did follow at once, but the ban list nginx reads was rewritten only when another ban came or went: on a quiet site the CDN's address stayed banned for up to a day.  A restart of the daemon wrote such bans back into the list.
+
+- (2026-12-24) **A ban list that cannot be written is tried once a minute, and the admin says so.**  On a full disk, or in a directory the daemon cannot write, every new ban read the whole table and tried again.  After a minute and a half, each admin page says that bans placed or lifted since have not reached nginx, and why; the log has a line at either end, and the metrics a gauge (`unmask_ban_file_write_failing`).
+
+- (2026-12-24) **"Banned" beside a client means that nginx stops it.**  Let through, the hunt's log and Realtime went by the address: with a trap's ban on another of its fingerprints, requests that go on read as banned and had no BAN button.  They ask with the row's fingerprint now, and the fingerprint ranking marks a banned one.  A BAN button leaves an operator's ban as it is, and says whose it is.
+
+- (2026-12-24) **An automatic ban no longer takes the place of an operator's.**  A BAN button's ban on an address, which keeps the fingerprint beside it, and an automatic one on the address are two rows and one line for nginx, and the order of the table picked the line.  The operator's counts now, then the stricter.  Nor is an automatic challenge put in front of an operator's 403 on the client's network or fingerprint.
+
+- (2026-12-24) **A ban lifted while a schema update runs stays lifted.**  A ban placed during the update is kept in memory until the database takes writes again.  Where the client had a row already, the list showed one line for the two; lifting it took the row only, and the kept ban held on and was a row again after the update.  It goes with the row now.
+
+- (2026-12-24) **The audit log names the ban that was lifted.**  It held the row's number, and the row is gone after a lift.  Now it says the address and fingerprint, the width, source, action and end, and a ban that was placed or edited is recorded with its action and width as well.
+
+- (2026-12-24) **BAN candidates: a fingerprint stays in the list when one address that carries it is banned.**  A trap's ban is on one address with its fingerprint, and the page counted the fingerprint itself as banned: a botnet's fingerprint went from the list, and from what the AI is given, as soon as one of its addresses stepped on a trap.  Only a ban on the fingerprint as such takes it out now.
+
+- (2026-12-24) **The admin pages do not drop an edit, or fail, without a word.**  Pausing a host, fetching a list, starting a compaction, or saving one of the automatic ban rules loads the page again: it asks first where other changes would be lost.  A refused logo, a missing AS database and a CAPTCHA threshold of 0 are now named, and a slow database download is waited for.
+
+- (2026-12-24) **The page of removal requests, for whoever runs a hub.**  Its times were bare numbers, and the buttons of the database update's notice were refused on it.  Marking a request done or rejected now asks first, with the address in question: neither can be taken back from the page.
+
+- (2026-12-24) **The previews on the appearance tab are what a visitor will get.**  With no tone picked, the refused pages were previewed in the challenge page's tone.  Editing one site, these previews and the links to a new tab showed the site that serves the admin pages.  Colors switched off, and a new logo height, were not in the preview until saved.
+
+- (2026-12-24) **The lists in the settings: a row just added, and a row being edited.**  The button that switches a pattern between contains, exact and regular expression did nothing on a row added with "+".  An edited row took today as the day it was added, with no day of the edit.  On a site's own settings, a delete that was called off left the next save refused.
+
+- (2026-12-24) **Country rules: the link-preview estimate says when it could not count.**  The box under the rules tells, before a save, how many social-network fetches they would stop.  With the numbers unreadable, or no answer at all, it said that nothing would be stopped, or kept the answer for the rules before.
+
+- (2026-12-24) **The JA4 / UA playground reads the tabs that link to it.**  It called a User-Agent on the stop list "human", let a crawler of a stopped group pass on its name, and knew neither an address inside a bypassed range nor the page an old browser gets.  It now follows nginx's order and the current settings, names the action and the lifetime of the pass, and answers in the page's language.
+
+- (2026-12-24) **Rules written by hand in `config.yml` are applied as written, or named.**  `action: block` on a country did nothing, and the tab listed it as enabled; it does what a rule without an action does now.  A custom rule without an id was never rendered, and one with a condition that could not be read matched more than it said.  The start's log and `unmask doctor` name each such row, and what is done instead.
+
+- (2026-12-24) **Changing the database through the setup wizard no longer switches on what waits for review.**  The wizard marks a fresh install as reviewed up to its own release.  Run again on a running install, for another database or one more admin, it did the same there: every protection an update had added and held came into force at once.
+
+- (2026-12-24) **A trap's ban does what the honeypot tab says it does.**  With no action of its own the tab reads "(unset = acts as …)" and names the rate limit's action; the ban a trap placed answered with a proof of work and a CAPTCHA whatever that was.  The bans page, the MCP server and the assistant name the same action now.
+
+- (2026-12-24) **Settings: the help texts say what the settings do.**  Some twenty of them had stayed behind the code: the order in which a verified crawler, a country rule and a custom rule are asked, the default figures of the rate limits and of the outdated-browser check, what a forged crawler name gets, when old rows are deleted.  The cookie lifetime fields no longer name an "effective" lifetime in whole days.
+
+- (2026-12-24) **Audit log: the page says what a snapshot and a restore did.**  Taking a snapshot, which changes nothing, was answered with "restored".  A restore now says when nginx has to be reloaded and when unmask has to be restarted, as a save of the settings does: it puts the database and the listen address back too, and nothing said so.
+
+- (2026-12-24) **Shared bans: new terms are accepted by ticking the box, not by any save of the tab.**  After the terms changed, the box that shares your bans was still drawn ticked, and saving another field recorded your consent to the new ones.  It is now empty until you tick it, and nothing is shared meanwhile, as before.
+
+- (2026-12-24) **UA filter and JA4: the action picked for a preset stays when the preset is turned off.**  Any save of the tab dropped it, so a preset set to `deny` came back with the default challenge when it was turned on again.  The honeypot tab kept it already.
+
+- (2026-12-24) **A settings page built while another admin saves is taken for the older one it is.**  The page read its values first and its version stamp after its counts, seconds later on a large database.  A save made in between was then undone by the next save of that page, without the warning that is meant for this.
+
+- (2026-12-24) **Performance: saving the tab without a change no longer asks for a restart.**  On a new install every save of the tab wrote `perf_profile: standard`, which is what runs without it, and the page then asked to restart unmask.  The AI advisor tab wrote its built-in values the same way.  The memory estimate on the custom card is no longer twice what the setting uses.  The custom card's fields show only while it is picked.
+
+- (2026-12-24) **Web Bot Auth: the cache time of the key directory is used.**  The setting was saved and shown, and every directory was kept for an hour whatever it said.  A shorter time now follows a replaced key sooner, and a change takes effect with the save.
+
+- (2026-12-24) **A site's challenge settings written into `config.yml` as a copy of the default keep the one field you changed.**  The record was taken for a plain copy and dropped at the load when that field was the display style, one of the display times, inline script, page compression or the path of `challenge.js`.  The site ran on the default, and nothing said so.
+
+- (2026-12-24) **A save keeps `config.yml` where it is and readable.**  When `config.yml` is a link, a save now writes the file it leads to; it replaced the link, and the file behind it was never read again.  A group that may read the file keeps that.  And a section of another program that refers to a value of unmask's by a YAML anchor no longer leaves a file that does not load.
+
+- (2026-12-24) **A logo or a pasted certificate is in place when the save is made, not before.**  A save refused at the end, because another got ahead of it or `config.yml` could not be written, had already put the new certificate into use or removed the logo.  A certificate deleted on the gateway tab takes its private key along, which stayed on the disk.  A logo over 4 MB is refused; it was cut there.
+
+- (2026-12-24) **An entry that cannot be saved is refused, not dropped.**  A mistyped address could empty the list of who may open the admin, which admits everybody.  A rate-limit zone without a name was gone after the save, and so was a custom rule's condition without a value, which made the rule match more.  Each is refused by name now, and so is an alert recipient that is no email address.  Semicolons and spaces separate recipients.
+
+- (2026-12-24) **A save that is refused leaves the page as you filled it in.**  On the rate limit, custom rules, gateway, theme and sites tabs the page came back as last saved: a new rule or a pasted certificate was gone, and the network tab forgot a load balancer just ticked.  It stays now, says what is wrong and opens the row at fault, also when the session has ended or the daemon does not answer.
+
+- (2026-12-24) **The ban suggestions leave out ranges, too.**  An address nginx lets through is not proposed for a ban, but a range among the addresses excluded from the statistics was compared as text and matched nothing, and the bypass list was not looked at: a monitoring service's addresses could stand there to be banned.  Both lists count now, with their presets.
+
+- (2026-12-24) **A request let through while the daemon was down is counted as let through.**  With protect.inc at server level, the log line of such a request still said that a challenge had been given, and that nothing explained why the site had answered: the statistics showed a challenge nobody saw, and BAN > Let through listed the visitor under "none", a fault.  It says "down", as it does with protect.inc in a location.
+
+- (2026-12-24) **Web Bot Auth and Privacy Pass no longer break an nginx older than 1.11.7.**  Their configuration uses a word such an nginx does not know: with either turned on it refused the whole configuration, so a reload changed nothing and a restart did not come up.  Nothing of them is written for such an nginx now, and their settings pages say which version they need.
+
+- (2026-12-24) **No reset link goes to a suspended account.**  "Forgot your password?" sent one, and the new password did not sign in.  None is issued or sent; the page answers as it does for an unknown name.
+
+- (2026-12-24) **The profile page says that an email address is taken.**  An address another account has was answered with "the profile could not be saved" and a 500, as if the server had failed.  The page comes back with what is wrong, as the users page does.
+
+- (2026-12-24) **Nodes that share a database share their bans.**  Each node wrote the list its nginx reads for its own changes only: a ban placed on one node did not hold on another, and one lifted there held on, until that node had a change of its own or was restarted.  Every node looks at the table once a minute and writes its list when the rows are others.
+
+- (2026-12-24) **The count of dropped events includes what a refusing database cost.**  While the database took no writes (a full disk), events beyond what is kept in memory were let go, and both the retention page and `unmask_events_dropped_total` went on saying none.  They count those as well now, beside the ones a full queue lets go.
+
+- (2026-12-24) **The alert of a missing nginx module names its host, and comes from that host alone.**  Nodes that share a database shared the state of this alert too: one whose module was in place read another's "taken out" as its own when it started and told everyone that the module was back.  The mail, the webhook and the notice now say which host.
+
+- (2026-12-24) **A change is in the audit log although its page was closed.**  A save made just as the browser went away was in force, and its row in the audit log was never written, with nothing in the journal about it.  A sign-out whose tab was closed the same way left the session good.  Both are now finished whatever becomes of the request.
+
+- (2026-12-24) **A change whose render fails is in the audit log.**  Bot hunt's three rules, the upgrade review and the restore wrote their row after nginx's configuration was rendered: when that failed, the rule was saved and in force in the daemon with no row to say who had made it.  The row comes first, as the settings page has it, and bot hunt says that the rule is saved.
+
+- (2026-12-24) **"Restore this state" reaches everything that runs on the settings.**  A restore from the audit log changed config.yml and the pages, and nothing else: alerts went on to the webhook that had just been taken back, and the mail relay, the outbound rules, the event buffer and the hosts left out of the statistics waited for a restart of the daemon.  They follow at once.
+
+- (2026-12-24) **A ban shows the page its action names.**  A banned client was shown the rate limit's default page whatever action the ban had: "CAPTCHA only" changed nothing.  The page now follows the ban's own action, or its source's default.  Behind the proof of work of "PoW only" comes a CAPTCHA: no pass ends a ban, and the page would solve and reload for good.  A ban set to deny is refused by nginx, as before.
+
+- (2026-12-24) **A very long User-Agent no longer keeps a request out of the counts.**  nginx 1.23 and later join the lines of a header sent more than once, and three long ones made a log line the daemon could not read, so the request tripped no trap, spent nothing of its pass's budget and was seen by no automatic ban.  nginx now logs at most the first 8,000 bytes of it.  In force after a reload.
 
 - (2026-12-24) **Web Bot Auth lets ChatGPT's signed requests through.**  ChatGPT gives its address in `Signature-Agent` as a bare string (`"https://chatgpt.com"`), the form of the standard's first drafts, and unmask read only the later one (`sig1="https://chatgpt.com"`): with ChatGPT allowed in the settings, its requests were challenged all the same.  A signature that covers the path now also holds where the address has percent-encoded characters.
 
@@ -138,7 +332,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-23) **A `load_module` line you commented out no longer turns the protection off.**  The package took such a comment, in `nginx.conf` or in a file beside unmask's own, for a line of yours and wrote none: from the next start of nginx, or the next update, the site ran without unmask, and a comment in `nginx.conf` was deleted.  Now only a line in effect counts, and comments stay.
 
-- (2026-12-23) **The UA filter tab says which list wins.**  Since 0.1.53 a name on the black list, or in a group set to Stop, is challenged even when the white list has it; the page still said that the white list won.  The texts now say how it is, the log names the rule that stopped the visitor, and the hunt no longer blames the address of a crawler your own row stops.
+- (2026-12-23) **The UA filter tab says which list wins.**  Since 0.1.53 a name on the black list, or in a group set to Stop, was challenged even where the white list had it; the page still said that the white list won.  The texts now say in which order the lists go (from this version on a pass row of your own is ahead of the bundled groups, see Changed), the log names the rule that stopped the visitor, and the hunt no longer blames the address of a crawler your own row stops.
 
 - (2026-12-23) **A save from an older tab no longer switches off another row.**  A list's rows, notes and switches are stored side by side, and a save from a page opened before another save was merged column by column: with a row added or removed in between, a switch landed on a different one.  On the addresses that may open the admin, that could lock the operator out.  Such a save is now refused.
 
