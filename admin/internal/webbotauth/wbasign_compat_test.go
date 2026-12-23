@@ -41,7 +41,7 @@ func TestVerify_E2ESignerFormat(t *testing.T) {
 	v.Now = time.Now        // the signer stamps real time; the verifier must agree
 	agentURL := fx.agentURL // the httptest server's https URL
 
-	// ---- byte-for-byte copy of e2e/lib/wbasign.go main() ----
+	// ---- what e2e/lib/wbasign.go signs without -bare and -path ----
 	authority := "localhost"
 	nonce := "compat-test-nonce"
 	const label = "sig1"

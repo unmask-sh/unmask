@@ -13,6 +13,8 @@
 #   - a garbage signature degrades to the normal challenge (not 404/500)
 #   - a valid signature passes through to the proxied content
 #   - replaying the same nonce is rejected (anti-replay)
+#   - the form ChatGPT signs in passes as well: a bare Signature-Agent string,
+#     with the method and the encoded path covered
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 . "$DIR/lib/env.sh"
@@ -113,4 +115,24 @@ if printf '%s' "$body" | grep -q 'unmask e2e index'; then
 else
     log_pass "the protected file is not served through the detour"
 fi
+
+# 9. The form ChatGPT signs in.  Signature-Agent is one bare string, not a
+#    dictionary, and the signature covers the method and the path as sent.  The
+#    daemon read the dictionary alone, and compared the path decoded: a request
+#    signed like this was challenged with its operator on the allowlist.
+ENCODED=/wba-test/%E8%A8%98%E4%BA%8B
+mapfile -t BARE < <(sign -bare -path "$ENCODED")
+tmp=$(mktemp)
+st=$(curl -sk -A "$UA_CURL" -H "X-Forwarded-For: 203.0.113.52" \
+    -H "${BARE[0]}" -H "${BARE[1]}" -H "${BARE[2]}" \
+    -o "$tmp" -w '%{http_code}' "${BASE_URL}${ENCODED}?q=1")
+body=$(cat "$tmp"); rm -f "$tmp"
+assert_eq 200 "$st" "a bare Signature-Agent with the encoded path covered skips the challenge (200)"
+assert_in $'uri=/wba-test/\xe8\xa8\x98\xe4\xba\x8b' "$body" "its request comes back with the path it asked for"
+assert_in "args=q=1" "$body" "its request comes back with its query"
+
+# 10. The path it covers is bound: the same signature opens no other page.
+mapfile -t BARE < <(sign -bare -path "$ENCODED")
+st=$(code 203.0.113.53 /wba-test/other -H "${BARE[0]}" -H "${BARE[1]}" -H "${BARE[2]}")
+assert_eq 403 "$st" "a signature for one page does not open another (403)"
 

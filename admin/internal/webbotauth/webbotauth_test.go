@@ -236,6 +236,58 @@ func TestExtractAgentURLForLabel(t *testing.T) {
 	}
 }
 
+// ----- signedAgentURL -----
+
+func TestSignedAgentURL(t *testing.T) {
+	const (
+		bare   = `"signature-agent"`
+		sig1   = `"signature-agent";key="sig1"`
+		agent1 = `"signature-agent";key="agent1"`
+	)
+	for _, tc := range []struct {
+		header  string
+		covered []string // beside "@authority"
+		want    string
+	}{
+		// One bare string: the agent of the signature that covers it.
+		{`"https://a.test"`, []string{bare}, "https://a.test"},
+		{`"https://a.test"`, nil, ""},
+		{`"https://a.test"`, []string{sig1}, ""},
+		// One string and nothing else.
+		{`"https://a.test", "https://b.test"`, []string{bare}, ""},
+		{`"https://a.test", sig1="https://b.test"`, []string{bare}, ""},
+		{`"https://a.test";v=1`, []string{bare}, ""},
+		{`"https://a.test";v="1"`, []string{bare}, ""},
+		{`"https://a.test\"`, []string{bare}, ""},
+		{`"https://a.test`, []string{bare}, ""},
+		{`"`, []string{bare}, ""},
+		{`""`, []string{bare}, ""},
+
+		// A dictionary: the member the signature covers.
+		{`sig1="https://a.test"`, []string{sig1}, "https://a.test"},
+		{`agent1="https://a.test"`, []string{agent1}, "https://a.test"},
+		{`sig1="https://b.test", agent1="https://a.test"`, []string{agent1}, "https://a.test"},
+		// Its own, where it covers another's too, in either order.
+		{`sig1="https://a.test", agent1="https://b.test"`, []string{sig1, agent1}, "https://a.test"},
+		{`sig1="https://a.test", agent1="https://b.test"`, []string{agent1, sig1}, "https://a.test"},
+		// A member the header does not have.
+		{`sig1="https://a.test"`, []string{agent1}, ""},
+		// Covered as a whole, or not at all: the member of its label.
+		{`sig1="https://a.test"`, []string{bare}, "https://a.test"},
+		{`sig1="https://a.test"`, nil, "https://a.test"},
+		// A member with a parameter is to be ignored.
+		{`sig1="https://a.test";v=1`, []string{sig1}, ""},
+		{`sig1="https://a.test";v="1"`, []string{sig1}, ""},
+
+		{"", []string{bare}, ""},
+		{"https://a.test", []string{bare}, ""},
+	} {
+		if got := signedAgentURL(tc.header, "sig1", append([]string{`"@authority"`}, tc.covered...)); got != tc.want {
+			t.Errorf("Signature-Agent: %s\n\tcovered as %q: %q, want %q", tc.header, tc.covered, got, tc.want)
+		}
+	}
+}
+
 // ----- agentURLHost -----
 
 func TestAgentURLHost(t *testing.T) {
@@ -782,10 +834,12 @@ func TestVerify_MalformedByteSequence_NoPanic(t *testing.T) {
 		t.Fatal("malformed single-colon byte sequence passed verify")
 	}
 
-	req2 := signedRequest(t, fx2, 1735689000, 1735690000)
-	req2.Header.Set("Signature-Agent", `sig1="`)
-	if res := v.Verify(context.Background(), req2); res.OK { // must not panic
-		t.Fatal("malformed single-quote agent url passed verify")
+	for _, agent := range []string{`sig1="`, `"`, `""`} {
+		req := signedRequest(t, fx2, 1735689000, 1735690000)
+		req.Header.Set("Signature-Agent", agent)
+		if res := v.Verify(context.Background(), req); res.OK { // must not panic
+			t.Fatalf("malformed agent url %s passed verify", agent)
+		}
 	}
 }
 

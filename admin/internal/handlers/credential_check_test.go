@@ -150,6 +150,24 @@ func (a *signingAgent) sign(r *http.Request, host, nonce string) {
 	r.Header.Set("Signature", label+"=:"+base64.StdEncoding.EncodeToString(sig)+":")
 }
 
+// signBare signs r in the form ChatGPT uses: Signature-Agent is one bare
+// string, and the method and the path as sent are covered beside the host.
+func (a *signingAgent) signBare(r *http.Request, host, path, nonce string) {
+	const covered = `("@authority" "@method" "@path" "signature-agent")`
+	created := time.Now().Unix()
+	params := fmt.Sprintf(`;created=%d;keyid="%s";expires=%d;nonce="%s";tag="web-bot-auth";alg="ed25519"`,
+		created, a.kid, created+3600, nonce)
+	agent := `"` + strings.TrimSuffix(a.agentURL, "/") + `"`
+	base := `"@authority": ` + host + "\n" +
+		`"@method": GET` + "\n" +
+		`"@path": ` + path + "\n" +
+		`"signature-agent": ` + agent + "\n" +
+		`"@signature-params": ` + covered + params
+	r.Header.Set("Signature-Agent", agent)
+	r.Header.Set("Signature-Input", "sig1="+covered+params)
+	r.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(a.priv, []byte(base)))+":")
+}
+
 // signedAgentHandler: Web Bot Auth on, with the agent's host on the
 // allowlist unless allow is false.
 func signedAgentHandler(t *testing.T, allow bool) (*Handler, *signingAgent) {
@@ -172,6 +190,22 @@ func TestCredentialCheckPassesAVerifiedSignature(t *testing.T) {
 	a.sign(r, checkHost, "nonce-verified")
 	res, body := runCredentialCheck(h, r)
 	wantPass(t, res, body, "signed_agent:"+a.operator)
+}
+
+// The path reaches the check as the client sent it, and is compared so.
+func TestCredentialCheckPassesTheFormChatGPTSigns(t *testing.T) {
+	h, a := signedAgentHandler(t, true)
+	const path = "/%E8%A8%98%E4%BA%8B/1"
+	r := detourRequest(path + "?page=2")
+	a.signBare(r, checkHost, path, "nonce-bare")
+	res, body := runCredentialCheck(h, r)
+	wantPass(t, res, body, "signed_agent:"+a.operator)
+
+	// Signed for another page.
+	r = detourRequest("/%E8%A8%98%E4%BA%8B/2")
+	a.signBare(r, checkHost, path, "nonce-bare-other-page")
+	res, body = runCredentialCheck(h, r)
+	wantPass(t, res, body, credentialUnverified)
 }
 
 func TestCredentialCheckRefusesAGarbageSignature(t *testing.T) {

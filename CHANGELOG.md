@@ -32,6 +32,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-24) **Web Bot Auth lets ChatGPT's signed requests through.**  ChatGPT gives its address in `Signature-Agent` as a bare string (`"https://chatgpt.com"`), the form of the standard's first drafts, and unmask read only the later one (`sig1="https://chatgpt.com"`): with ChatGPT allowed in the settings, its requests were challenged all the same.  A signature that covers the path now also holds where the address has percent-encoded characters.
+
 - (2026-12-23) **`unmask doctor` no longer repeats a request's text as nginx's words.**  The address a visitor asked for could put a line into nginx's error log that looked like nginx's own, and doctor quoted it, to the AI advisor and `unmask mcp` too; a `[crit]` in an address counted as a failure.  It now reads the severity where nginx writes it, counts, and gives the command that shows the lines.
 
 - (2026-12-23) **`unmask doctor` names the lines that keep `protect.inc` from running.**  A `break`, or a `rewrite` with `last` or `break`, that stands in a server block above unmask's include ends nginx's rewrite step for the requests it matches: nobody there was challenged, and above `server.inc` no ban applied, without a word anywhere.  doctor now lists those lines and says where the include belongs.

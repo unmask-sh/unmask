@@ -2,15 +2,21 @@
 // bot traffic).  Lets a request prove its bot identity cryptographically
 // instead of via easily-spoofed User-Agent and rDNS lookups.
 //
-// Wire shape (= per draft-meunier-web-bot-auth-architecture-05):
+// Wire shape (= per draft-ietf-webbotauth-httpsig-protocol-01):
 //
 //	Signature:        sig1=:<base64 signature>:
-//	Signature-Input:  sig1=("@authority" "signature-agent";key="agent1")
+//	Signature-Input:  sig1=("@authority" "signature-agent";key="sig1")
 //	                   ;created=<unix>;expires=<unix>
 //	                   ;keyid="<base64url-jwk-thumbprint>"
 //	                   ;alg="ed25519";nonce="<base64url-random>"
 //	                   ;tag="web-bot-auth"
-//	Signature-Agent:  agent1="https://operator.example/"
+//	Signature-Agent:  sig1="https://operator.example/"
+//
+// The first drafts had one bare string in Signature-Agent, covered without a
+// key, and that is what ChatGPT still sends:
+//
+//	Signature-Input:  sig1=("@authority" "@method" "@path" "signature-agent")...
+//	Signature-Agent:  "https://chatgpt.com"
 //
 // Verification:
 //
@@ -354,7 +360,7 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 		return Result{Reason: "unsupported alg: " + alg}
 	}
 
-	agentURL := extractAgentURLForLabel(agentHdr, label)
+	agentURL := signedAgentURL(agentHdr, label, components)
 	if agentURL == "" {
 		return Result{Reason: "signature-agent missing for label " + label}
 	}
@@ -679,6 +685,57 @@ func splitTopLevel(s string, sep byte) []string {
 	return out
 }
 
+// signedAgentURL returns the URL of the agent that the signature under label
+// speaks for, "" when the header names none for it.
+//
+// In a dictionary that is the member the signature covers.  Its key is the
+// label as a rule, not always: the draft of September 2026 still named the two
+// apart in its examples, and an intermediary may give a signature another
+// label.  A signature that covers several members (its own, and those of a
+// signature it vouches for) speaks for the one under its label.
+//
+// A bare string is the older form, which a verifier may read as the one member
+// of the signature that covers it (draft-ietf-webbotauth-httpsig-protocol-01,
+// section 5.2.1).  A dictionary never begins with a quote.
+func signedAgentURL(h, label string, components []string) string {
+	if strings.HasPrefix(h, `"`) {
+		for _, c := range components {
+			if c == `"signature-agent"` {
+				return quotedURL(h)
+			}
+		}
+		return ""
+	}
+	member := ""
+	for _, c := range components {
+		name, key, err := splitComponentNameAndKey(c)
+		if err != nil || name != `"signature-agent"` {
+			continue
+		}
+		if member == "" || key == label {
+			member = key
+		}
+	}
+	if member == "" {
+		member = label
+	}
+	return extractAgentURLForLabel(h, member)
+}
+
+// quotedURL returns what stands between the quotes of s, "" unless s is one
+// quoted string and nothing else.  A URL needs no escape, so a quote or a
+// backslash inside means a second string, a parameter, or no URL.
+func quotedURL(s string) string {
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return ""
+	}
+	s = s[1 : len(s)-1]
+	if strings.ContainsAny(s, `"\`) {
+		return ""
+	}
+	return s
+}
+
 // extractAgentURLForLabel pulls the URL whose dictionary key matches `label`
 // out of a Signature-Agent header.  Example header:
 //
@@ -698,13 +755,7 @@ func extractAgentURLForLabel(h, label string) string {
 		if strings.TrimSpace(part[:eq]) != label {
 			continue
 		}
-		val := strings.TrimSpace(part[eq+1:])
-		// len(val) >= 2 guard: a single `"` satisfies both prefix+suffix and
-		// val[1:len-1] would panic (see parseSignatureForLabel).
-		if len(val) < 2 || !strings.HasPrefix(val, `"`) || !strings.HasSuffix(val, `"`) {
-			return ""
-		}
-		return val[1 : len(val)-1]
+		return quotedURL(strings.TrimSpace(part[eq+1:]))
 	}
 	return ""
 }
@@ -796,7 +847,7 @@ func componentValue(req *http.Request, name, key, agentHdr string) (string, erro
 	case `"@method"`:
 		return strings.ToUpper(req.Method), nil
 	case `"@path"`:
-		return req.URL.Path, nil
+		return sentPath(req.URL), nil
 	case `"@scheme"`:
 		if req.URL.Scheme != "" {
 			return req.URL.Scheme, nil
@@ -824,6 +875,19 @@ func componentValue(req *http.Request, name, key, agentHdr string) (string, erro
 		return v, nil
 	}
 	return "", fmt.Errorf("component %q not present", name)
+}
+
+// sentPath is the path as the client sent it, before any decoding: what
+// "@path" covers (RFC 9421 §2.2.6), "/" where there is none.  The URL parser
+// leaves it in RawPath when encoding Path again would come out differently.
+func sentPath(u *url.URL) string {
+	if u.RawPath != "" {
+		return u.RawPath
+	}
+	if p := u.EscapedPath(); p != "" {
+		return p
+	}
+	return "/"
 }
 
 // ----- directory fetch + key lookup -----

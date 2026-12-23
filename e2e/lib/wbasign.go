@@ -13,6 +13,9 @@
 // repeated runs don't trip the verifier's replay defence — unless -nonce
 // pins one, which scenario 34 uses to PROVE the replay defence fires.
 //
+// -bare and -path give the form ChatGPT signs in: Signature-Agent as one bare
+// string, and "@method" and "@path" covered beside the host.
+//
 // Stdlib-only on purpose: the e2e harness runs it via `go run` from the
 // host, outside any Go module.
 //
@@ -42,6 +45,8 @@ func main() {
 	agentURL := flag.String("agent", "", "Signature-Agent URL (= the operator's https base URL)")
 	nonce := flag.String("nonce", "", "pin the nonce (default: random per run)")
 	ttl := flag.Int64("ttl", 300, "seconds until the signature expires")
+	bare := flag.Bool("bare", false, "send Signature-Agent as one bare string instead of a dictionary")
+	path := flag.String("path", "", `cover "@method" (GET) and "@path" too: the path as the request sends it, without the query`)
 	flag.Parse()
 	if *seedPath == "" || *kid == "" || *authority == "" || *agentURL == "" {
 		fmt.Fprintln(os.Stderr, "wbasign: -seed, -kid, -authority, -agent are required")
@@ -70,17 +75,28 @@ func main() {
 	}
 
 	const label = "sig1"
-	covered := []string{`"@authority"`, `"signature-agent";key="` + label + `"`}
+	agentHdr, agentComponent := label+`="`+*agentURL+`"`, `"signature-agent";key="`+label+`"`
+	if *bare {
+		agentHdr, agentComponent = `"`+*agentURL+`"`, `"signature-agent"`
+	}
+	covered := []string{`"@authority"`}
+	values := []string{strings.ToLower(*authority)}
+	if *path != "" {
+		covered = append(covered, `"@method"`, `"@path"`)
+		values = append(values, "GET", *path)
+	}
+	covered = append(covered, agentComponent)
+	values = append(values, `"`+*agentURL+`"`)
 	created := time.Now().Unix()
 	params := fmt.Sprintf(`;created=%d;expires=%d;keyid="%s";alg="ed25519";nonce="%s";tag="web-bot-auth"`,
 		created, created+*ttl, *kid, *nonce)
-	agentHdr := label + `="` + *agentURL + `"`
 
 	// Signature base per RFC 9421 §2.5 — must byte-match what the verifier
 	// recomputes (webbotauth.buildSignatureBase).
 	var base strings.Builder
-	base.WriteString(`"@authority": ` + strings.ToLower(*authority) + "\n")
-	base.WriteString(covered[1] + `: "` + *agentURL + `"` + "\n")
+	for i, c := range covered {
+		base.WriteString(c + ": " + values[i] + "\n")
+	}
 	base.WriteString(`"@signature-params": (` + strings.Join(covered, " ") + ")" + params)
 
 	sig := ed25519.Sign(priv, []byte(base.String()))
