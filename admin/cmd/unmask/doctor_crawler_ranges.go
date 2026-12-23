@@ -97,7 +97,7 @@ func checkCrawlerRanges(s settings.Settings, dir string, now time.Time, addOK, a
 		}
 	case len(missing) > 0:
 		addWarn("crawler IP ranges", fmt.Sprintf(
-			"%d crawler UA pattern(s) rely on vendor IP ranges, but these presets have never been synced (serving the compiled-in snapshot): %s. Check the daemon log for 'iprange sync' errors; a stale snapshot can eventually challenge genuine crawlers from new vendor IPs.",
+			"%d crawler UA pattern(s) rely on vendor IP ranges, but these presets have never been synced (serving the compiled-in snapshot): %s. The daemon fetches them once the setup is done (an hour after its start where nobody does one); past that, check its log for 'iprange sync' errors. A stale snapshot can eventually challenge genuine crawlers from new vendor IPs.",
 			relying, strings.Join(missing, ", ")))
 	case now.Sub(oldest) > staleAfter:
 		addWarn("crawler IP ranges", fmt.Sprintf(

@@ -64,6 +64,34 @@ func (g *workerGroup) GoAfterSetup(name string, h *handlers.Handler, fn func(ctx
 	})
 }
 
+// GoAfterSetupWithin is GoAfterSetup for what goes on without a setup as well:
+// fn starts after limit where nobody has done one.
+func (g *workerGroup) GoAfterSetupWithin(name string, limit time.Duration, h *handlers.Handler, fn func(ctx context.Context)) {
+	g.Go(name, func(ctx context.Context) {
+		wait, done := context.WithTimeout(ctx, limit)
+		h.WaitSetupComplete(wait)
+		done()
+		if ctx.Err() == nil {
+			fn(ctx)
+		}
+	})
+}
+
+// hubWait: how long the crawler ranges and the browser versions wait for the
+// setup, whose options step asks whether they are fetched.  An install that
+// has fetched them before does not wait: it may have no account and never get
+// one, being run from its config.yml, and its ranges would have stood still
+// from the update on.  Nor does a new one of that kind wait for good: an hour
+// later config.yml's own answer holds.  Not a day: a container without a volume
+// starts over each time it is made again, and one that is made every day would
+// never get there.
+func hubWait() time.Duration {
+	if nginxconf.SyncedDocumentAt().IsZero() {
+		return time.Hour
+	}
+	return 0
+}
+
 // Cancel ends the group's context: every worker stops at its next step.
 func (g *workerGroup) Cancel() { g.cancel() }
 
