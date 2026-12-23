@@ -249,6 +249,11 @@ type Manager struct {
 	autoDropped      uint64
 	dropLoggedAt     time.Time
 	oversizeLoggedAt time.Time
+	// flushFailingSince, flushFailedAt, flushErr: while the writes of the
+	// file fail, when the first did, when the last did and why
+	// (FlushFailing).  Under mu.
+	flushFailingSince, flushFailedAt time.Time
+	flushErr                         string
 }
 
 // flushDebounce is the window within which requests to write the file are
@@ -259,6 +264,13 @@ type Manager struct {
 // write at its end.  The checks do not wait for it: a ban is in the mirror
 // (or kept) the moment it is placed.
 const flushDebounce = 200 * time.Millisecond
+
+// flushRetry is how long after a write that failed -- a full disk, a
+// directory the daemon cannot write -- no ban tries again: the loop's tick
+// does, once a minute.  A write reads the whole table, for a trap's ban on
+// the goroutine that reads the access log, and only a write that succeeded
+// used to start the window: every ban tried again at once.
+const flushRetry = time.Minute
 
 // autoBanWriteWithin bounds the write of an automatic ban on the access log's
 // receive loop.  Against another writer's transaction -- a backlog being
@@ -516,9 +528,7 @@ func (m *Manager) Start() {
 	}
 	m.normalizeStoredIPs()
 	if m.filePath != "" {
-		if err := m.flush(); err != nil {
-			log.Printf("ban: initial flush: %v", err)
-		}
+		_ = m.flush() // it says so itself when it fails
 	} else {
 		m.ensureMirror()
 	}
@@ -1815,7 +1825,7 @@ func (m *Manager) loop() {
 				defer m.rearmOnPanic()
 				// A ban kept by the receive loop: into the file now, and
 				// into the table when the lock is free.
-				if m.shouldFlush() && m.filePath != "" {
+				if m.flushDue() && m.filePath != "" {
 					_ = m.flush()
 				}
 				if !m.DB.WritesHeld() {
@@ -1890,6 +1900,14 @@ func (m *Manager) shouldFlush() bool {
 	return m.dirty
 }
 
+// flushDue is shouldFlush between the loop's ticks: not after a write that
+// just failed (flushRetry).
+func (m *Manager) flushDue() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.dirty && !m.flushOnHold()
+}
+
 // flushWindowMax caps the window between two writes of the file
 // (flushWindow).
 const flushWindowMax = 5 * time.Second
@@ -1918,12 +1936,14 @@ func (m *Manager) requestFlush() {
 		m.mu.Unlock()
 		return // one is due, and writes the list as it is then
 	}
+	if m.flushOnHold() {
+		m.mu.Unlock()
+		return // the file is marked, and the loop's tick writes it
+	}
 	wait := flushWindow(m.lastFlushTook) - time.Since(m.lastFlushAt)
 	if wait <= 0 {
 		m.mu.Unlock()
-		if err := m.flush(); err != nil {
-			log.Printf("ban: writing the ban file: %v", err)
-		}
+		_ = m.flush() // it says so itself when it fails
 		return
 	}
 	m.flushTimerWait = wait
@@ -1931,11 +1951,50 @@ func (m *Manager) requestFlush() {
 		m.mu.Lock()
 		m.flushTimer = nil
 		m.mu.Unlock()
-		if err := m.flush(); err != nil {
-			log.Printf("ban: writing the ban file: %v", err)
-		}
+		_ = m.flush()
 	})
 	m.mu.Unlock()
+}
+
+// flushOnHold reports whether the last write failed within flushRetry.  The
+// caller holds mu.
+func (m *Manager) flushOnHold() bool {
+	return !m.flushFailedAt.IsZero() && time.Since(m.flushFailedAt) < flushRetry
+}
+
+// noteFlush keeps how a write of the file went, and says so in the log when
+// that changed: the first of a run of failures, another reason, the end of it.
+func (m *Manager) noteFlush(err error) {
+	m.mu.Lock()
+	was := m.flushErr
+	if err == nil {
+		m.flushFailingSince, m.flushFailedAt, m.flushErr = time.Time{}, time.Time{}, ""
+	} else {
+		m.flushFailedAt, m.flushErr = time.Now(), err.Error()
+		if was == "" {
+			m.flushFailingSince = m.flushFailedAt
+		}
+	}
+	m.mu.Unlock()
+	switch {
+	case err == nil && was != "":
+		log.Printf("ban: the ban file is written again")
+	case err != nil && was != err.Error():
+		log.Printf("ban: writing the ban file: %v; nginx keeps the list it has, and the write is tried again every minute", err)
+	}
+}
+
+// FlushFailing reports why the ban file could not be written, and since when,
+// while that lasts; "" otherwise.  Until it is written again, nginx enforces
+// the list from before: a ban placed since is not in it, and one lifted since
+// still is.
+func (m *Manager) FlushFailing() (since time.Time, why string) {
+	if m == nil {
+		return time.Time{}, ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.flushFailingSince, m.flushErr
 }
 
 // settle writes a write that is due now rather than at the end of the
@@ -1981,6 +2040,7 @@ func (m *Manager) flush() (err error) {
 		if err != nil {
 			m.markDirty()
 		}
+		m.noteFlush(err)
 	}()
 	now := time.Now().Unix()
 	rows, mark, err := m.loadMirror()

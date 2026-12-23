@@ -12,6 +12,9 @@
   rendered -- while the worker reads the list, and where there is nothing
   to say (no list written yet, no nginx on this host).
 
+  Or the daemon cannot write the list (.WriteErr: a full disk, a directory
+  that is not its own): nginx goes on with the list from before.
+
   One line: who cannot read what, and the consequence.  The cause (which
   directory or file, and the missing bit), the commands that fix it (each
   with its copy button) and what happens then sit behind the pages' shared
@@ -27,9 +30,11 @@
 .bfnote .info-tip.pinned{background:#3b82f6}
 </style>
 <div id="bfnote" class="bfnote" role="alert" hidden>
-  <span class="bfnote-msg">{{ tf $.Lang "ban_file_notice.msg" .User .Path }}</span>
+  {{ if .WriteErr }}<span class="bfnote-msg">{{ tf $.Lang "ban_file_notice.unwritten" .Path }}</span>
+  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang "ban_file_notice.unwritten_h" }}">?<span class="info-popup"><code>{{ .WriteErr }}</code><br>{{ safeHTML (t $.Lang "ban_file_notice.unwritten_p") }}</span></span>
+  {{ else }}<span class="bfnote-msg">{{ tf $.Lang "ban_file_notice.msg" .User .Path }}</span>
   <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang "ban_file_notice.title" }}">?<span class="info-popup">{{ if eq .Need "r" }}{{ tf $.Lang "ban_file_notice.cause_r" .Blocker }}{{ else }}{{ tf $.Lang "ban_file_notice.cause_x" .Blocker }}{{ end }}<br>{{ t $.Lang "ban_file_notice.fix" }}{{ range .Fix }} <code class="cmd">{{ . }}</code>{{ end }}<br>{{ safeHTML (t $.Lang "ban_file_notice.after") }}</span></span>
-</div>
+  {{ end }}</div>
 <script{{ nonceAttr $ }}>
 (function(){
   var el = document.getElementById('bfnote');

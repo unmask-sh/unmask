@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"html"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/banfile"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
@@ -72,6 +76,61 @@ func TestBanFileNoticeOnEveryPage(t *testing.T) {
 		if body := renderAs(t, fn, path, user.RoleSuperadmin, "en"); strings.Contains(body, "bfnote") {
 			t.Errorf("%s: carries the ban-list notice although the worker reads the list", path)
 		}
+	}
+}
+
+// While the daemon cannot write the ban list -- a full disk, a directory that
+// is not its own -- nginx goes on with the one from before, and every page
+// says that a ban placed or lifted since has not reached it, and why.  Not at
+// the first failure, and no more once the list is written.
+func TestTheNoticeOfABanListThatIsNotWritten(t *testing.T) {
+	h := installedHandler(t)
+	s := *h.cfg()
+	s.Server.BasePath = "/unmask"
+	// A file where the directory belongs: nobody writes there, root included.
+	inTheWay := filepath.Join(t.TempDir(), "nginx")
+	if err := os.WriteFile(inTheWay, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.Nginx.Honeypot.BanFilePath = filepath.Join(inTheWay, "banned.txt")
+	h.SetSettings(s)
+	h.BanMgr = ban.New(h.DB, s.Nginx.Honeypot.BanFilePath, 24*time.Hour)
+	notice := func(lang string) string {
+		t.Helper()
+		body := renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleViewer, lang)
+		at := strings.Index(body, `id="bfnote"`)
+		if at < 0 {
+			return ""
+		}
+		return body[at : at+strings.Index(body[at:], "</div>")]
+	}
+	h.BanMgr.Add("203.0.113.60", "t13d_x")
+	if _, why := h.BanMgr.FlushFailing(); why == "" {
+		t.Fatal("the write into a directory that is a file did not fail")
+	}
+	if n := notice("en"); n != "" {
+		t.Errorf("the notice is there at the first failure: %s", n)
+	}
+	was := banFileFailsAfter
+	banFileFailsAfter = 0
+	t.Cleanup(func() { banFileFailsAfter = was })
+	n := notice("en")
+	if !strings.Contains(n, "The ban list "+s.Nginx.Honeypot.BanFilePath+" cannot be written") || !strings.Contains(n, "have not reached nginx") {
+		t.Errorf("the notice does not name the list, or what follows from it: %s", n)
+	}
+	if _, why := h.BanMgr.FlushFailing(); !strings.Contains(html.UnescapeString(n), why) || !strings.Contains(n, `class="info-tip"`) {
+		t.Errorf("the notice does not give the reason (%s): %s", why, n)
+	}
+	if n := notice("ja"); !strings.Contains(n, "書けていません") || strings.Contains(n, "ban_file_notice.") {
+		t.Errorf("ja: %s", n)
+	}
+	if err := os.Remove(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	h.BanMgr.Start() // writes the list
+	defer h.BanMgr.Close()
+	if n := notice("en"); n != "" {
+		t.Errorf("the notice stays although the list is written: %s", n)
 	}
 }
 

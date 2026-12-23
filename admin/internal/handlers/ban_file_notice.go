@@ -12,26 +12,39 @@ import (
 // part of header_tools like the reload notice).  The module reads the list
 // from the worker, which runs as nginx.conf's `user`; through 0.1.53-rc12
 // the package's 0750 data directory stopped it there, and the admin went on
-// showing every ban as in force (kanagawa, 2026-10-24).  nil while the
-// worker reads the list, and where there is nothing to say: no ban list
-// written yet, no nginx on this host.
+// showing every ban as in force (kanagawa, 2026-10-24).  Or it says that the
+// daemon cannot write the list (WriteErr): nginx goes on with the one from
+// before, and the admin showed every ban placed and lifted since as done.
+// nil while the list is written and the worker reads it, and where there is
+// nothing to say: no ban list written yet, no nginx on this host.
 type BanFileNotice struct {
-	User    string   // the worker user
-	Path    string   // the ban list
-	Blocker string   // the directory it cannot pass through, or the file it cannot read
-	Need    string   // "x" or "r"
-	Fix     []string // the commands that let it through
+	User     string   // the worker user
+	Path     string   // the ban list
+	Blocker  string   // the directory it cannot pass through, or the file it cannot read
+	Need     string   // "x" or "r"
+	Fix      []string // the commands that let it through
+	WriteErr string   // why the list is not written
 }
 
 // banFileNoticeTTL: how long one verdict stands before the path is looked
 // at again -- a few stats, but on every page render.
 const banFileNoticeTTL = 30 * time.Second
 
+// banFileFailsAfter: how long the writes of the list have to fail before the
+// bar says so -- longer than the minute between two tries.  A variable for
+// the tests.
+var banFileFailsAfter = 90 * time.Second
+
 // banFileNotice: the notice for this render, from a verdict at most
 // banFileNoticeTTL old.
 func (h *Handler) banFileNotice() *BanFileNotice {
 	if h == nil {
 		return nil
+	}
+	// Not at the first failure: a write the database could not serve at once
+	// is made at the next tick.
+	if since, why := h.BanMgr.FlushFailing(); why != "" && time.Since(since) > banFileFailsAfter {
+		return &BanFileNotice{Path: h.cfg().Nginx.Honeypot.BanFilePath, WriteErr: why}
 	}
 	h.banFileMu.Lock()
 	defer h.banFileMu.Unlock()
@@ -59,8 +72,8 @@ func (h *Handler) banFileNotice() *BanFileNotice {
 
 // defaultBanFileCheck: the verdict for this install's ban list.  OK -- no
 // notice -- where there is no list to read: no path configured, no list
-// written since the daemon started (a list it could not write is the
-// doctor's "ban file dir"; a test instance writing nowhere has none), or
+// written since the daemon started (one it cannot write is asked about
+// before this; a test instance writing nowhere has none), or
 // the file absent.  banfile.Check itself answers ErrNoNginx on a host
 // without nginx, which the notice treats as nothing to say.
 func (h *Handler) defaultBanFileCheck() banfile.Verdict {
