@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -117,6 +118,13 @@ type SchemaUpdateRecord struct {
 	Current string `json:"current,omitempty"`
 	Done    int    `json:"done,omitempty"`
 	StageAt int64  `json:"stage_at,omitempty"`
+}
+
+// Reason is what went wrong with a run that failed, for one line of a page or
+// a report: Err without the statement below it.
+func (r SchemaUpdateRecord) Reason() string {
+	reason, _, _ := strings.Cut(r.Err, "\n"+StatementMark)
+	return reason
 }
 
 // The stages of a schema update run (SchemaUpdateRecord.Stage).

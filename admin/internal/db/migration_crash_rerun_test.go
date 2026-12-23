@@ -63,7 +63,7 @@ func TestEveryMigrationFinishesAfterACrashBetweenItsStatements(t *testing.T) {
 	before := func(name string, version int) *DB {
 		t.Helper()
 		d := open(name)
-		if err := migrateBase(d); err != nil {
+		if err := migrateBase(d, MigrateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		pending, err := pendingMigrations(d, false)

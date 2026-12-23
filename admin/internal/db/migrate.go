@@ -7,6 +7,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -50,7 +51,7 @@ func MigrateWith(conn *DB, opt MigrateOptions) (MigrateResult, error) {
 
 func migrate(conn *DB, opt MigrateOptions) (MigrateResult, error) {
 	var none MigrateResult
-	if err := migrateBase(conn); err != nil {
+	if err := migrateBase(conn, opt); err != nil {
 		return none, err
 	}
 	// numbered migration framework.  Apply the baseline marker + future deltas.
@@ -61,9 +62,20 @@ func migrate(conn *DB, opt MigrateOptions) (MigrateResult, error) {
 	return res, nil
 }
 
+// StatementMark stands on a line of its own between what went wrong with an
+// update of the schema and the statement it went wrong on, which follows to
+// the end of the error.
+const StatementMark = "--- stmt ---"
+
+// baseSlowAfter: a statement of the base schema that runs longer than this is
+// named in the log.  They look at what is there and end at once, but for one:
+// the indexes a `db-prune -mode rebuild` that was interrupted had not made
+// yet are made here, before the daemon listens, however large the table is.
+var baseSlowAfter = 3 * time.Second
+
 // migrateBase is everything Migrate does before the numbered migrations: the
 // legacy normalisation and the base schema.
-func migrateBase(conn *DB) error {
+func migrateBase(conn *DB, opt MigrateOptions) error {
 	if err := ensureSiteColumn(conn); err != nil {
 		return err
 	}
@@ -103,8 +115,13 @@ func migrateBase(conn *DB) error {
 		if s == "" {
 			continue
 		}
-		if _, err := conn.Exec(s); err != nil {
-			return fmt.Errorf("apply schema: %w\n--- stmt ---\n%s", err, s)
+		slow := time.AfterFunc(baseSlowAfter, func() {
+			opt.logf("db: still at `%s`: unmask serves once this is done", strings.Join(strings.Fields(strings.SplitN(s, "(\n", 2)[0]), " "))
+		})
+		_, err := conn.Exec(s)
+		slow.Stop()
+		if err != nil {
+			return fmt.Errorf("apply schema: %w\n%s\n%s", err, StatementMark, s)
 		}
 	}
 	// Move data from the old schema (= already renamed to v1 by ensureCookieMinuteKind).
@@ -350,20 +367,29 @@ func ensureUserExtras(conn *DB) error {
 // MariaDB STRICT_TRANS_TABLES the INSERT errored out (fresh install broken)
 // and on relaxed mode the hash was silently truncated (every login failed).
 // SQLite ignores VARCHAR length (= the declared type is informational, TEXT
-// underneath), so no SQLite branch is needed.  Idempotent: MariaDB MODIFY
-// COLUMN on a column already at the target width is a no-op.
+// underneath), so no SQLite branch is needed.
+//
+// The width is looked up first.  Run at every start, as it was, the ALTER
+// changed nothing and still needed the table to itself: a dump that held it
+// locked, or a transaction left open on it, kept the daemon from listening
+// for as long, with nothing in its log.  It dropped the column's comment too.
 func ensurePasswordHashWidth(conn *DB) error {
 	if conn.Driver != DriverMariaDB {
 		return nil
 	}
-	hasTbl, err := hasTable(conn, "unmask_user")
-	if err != nil {
-		return fmt.Errorf("introspect unmask_user: %w", err)
+	var width sql.NullInt64
+	err := conn.QueryRow(`SELECT CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'unmask_user' AND COLUMN_NAME = 'password_hash'`).Scan(&width)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // no table yet: the base schema makes it
 	}
-	if !hasTbl {
+	if err != nil {
+		return fmt.Errorf("introspect unmask_user.password_hash: %w", err)
+	}
+	if width.Int64 >= 128 {
 		return nil
 	}
-	stmt := `ALTER TABLE unmask_user MODIFY COLUMN password_hash VARCHAR(128) NOT NULL`
+	stmt := `ALTER TABLE unmask_user MODIFY COLUMN password_hash VARCHAR(128) NOT NULL COMMENT 'argon2id PHC hash'`
 	if _, err := conn.Exec(stmt); err != nil {
 		return fmt.Errorf("widen password_hash: %w", err)
 	}

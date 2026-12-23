@@ -155,7 +155,7 @@ func ApplySchemaUpdate(ctx context.Context, conn *DB, opt SchemaUpdateOptions) (
 		}
 	}
 	// The base schema first: the record lives in a table it creates.
-	if err := migrateBase(conn); err != nil {
+	if err := migrateBase(conn, MigrateOptions{Logf: opt.Logf}); err != nil {
 		return res, err
 	}
 	pending, err := pendingMigrations(conn, false)
