@@ -177,6 +177,9 @@
   //    init_tz_cookie (= header_tools) so it runs on every admin page,
   //    not just profile/ where the dropdown picker is.
   function lsGet(k){ try { return localStorage.getItem(k) || ''; } catch(e){ return ''; } }
+  // The zone the operator picked, for a script that writes a time of its own;
+  // undefined is the browser's.
+  window.unmaskTimeZone = function(){ return lsGet('unmask:tz') || undefined; };
   function fmtAll(){
     // Compact, layout-neutral YYYY/MM/DD HH:MM:SS TZ.  Locale fixed to 'ja'
     // because it is the one Intl locale that already yields slash + 24h +
@@ -184,7 +187,7 @@
     // collapse the tz to GMT+offset and reorder MM/DD/YYYY in 'short'.
     // Operator language picker controls the rest of the UI -- only the
     // datetime layout is forced here, deliberately.
-    var tzVal = lsGet('unmask:tz') || undefined; // undefined → Intl auto
+    var tzVal = window.unmaskTimeZone();
     var dtFmt, dtFmtNoTz, dFmt, utcFmt, dtFmtShort;
     try {
       dtFmt = new Intl.DateTimeFormat('ja', {

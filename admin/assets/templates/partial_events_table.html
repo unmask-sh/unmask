@@ -516,12 +516,14 @@ function unmaskWireEventsTable(root){
     if (!bt) return;
     (groups[bt] = groups[bt] || []).push(tr);
   });
+  // In the zone of the row's own date column.
+  function clockIn(tz){ return new Intl.DateTimeFormat('ja', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }); }
+  var clock;
+  try { clock = clockIn(window.unmaskTimeZone && unmaskTimeZone()); } catch (e) { clock = clockIn(); }
   function fmtTs(ms){
     if (!ms) return '';
     var d = new Date(Number(ms));
-    var pad = function(n, w){ n = String(n); while (n.length < (w||2)) n = '0'+n; return n; };
-    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())
-         + '.' + pad(d.getMilliseconds(), 3);
+    return clock.format(d) + '.' + ('00' + d.getMilliseconds()).slice(-3);
   }
   // Session duration, at a precision that stays readable while the number is
   // scanned down a column: sub-second spans keep their milliseconds (the gap

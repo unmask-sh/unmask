@@ -8163,7 +8163,6 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
     });
   }
-  function fmtTime(ts){ return ts ? new Date(ts*1000).toLocaleString() : ''; }
   // Submission row delete (× button).  vote / comment are intentionally not
   // listed in this section (= the operator can't tell which (ip, ja4) they
   // belong to without joining back).  Use the community-bans page detail
@@ -8197,7 +8196,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
         '<td style="padding:.2rem .4rem;font-family:ui-monospace,Menlo,monospace">' + esc(s.ip||'') + '</td>' +
         '<td style="padding:.2rem .4rem;font-family:ui-monospace,Menlo,monospace;color:#475569;font-size:.72rem">' + esc(s.ja4||'') + '</td>' +
         '<td style="padding:.2rem .4rem">' + esc(s.reason||'') + '</td>' +
-        '<td style="padding:.2rem .4rem;color:#94a3b8;font-size:.78rem;white-space:nowrap"><time class="js-datetime" data-ts="' + esc(s.submitted_at) + '">' + fmtTime(s.submitted_at) + '</time></td>' +
+        '<td style="padding:.2rem .4rem;color:#94a3b8;font-size:.78rem;white-space:nowrap"><time class="js-datetime" data-ts="' + esc(s.submitted_at) + '"></time></td>' +
         '<td style="padding:.2rem .4rem;text-align:right">' + delBtn(s.id, [s.ip, s.ja4].filter(Boolean).join(' · ')) + '</td>' +
         '</tr>';
     });
@@ -8207,10 +8206,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     html += tableHTML(['IP', 'JA4', T.reason, T.at_col, ''], sRows, 5);
 
     document.getElementById('my-data-body').innerHTML = html;
-    document.getElementById('my-data-body').querySelectorAll('time.js-datetime').forEach(function(el){
-      var ts = parseInt(el.getAttribute('data-ts'), 10);
-      if (ts) el.textContent = new Date(ts * 1000).toLocaleString();
-    });
+    unmaskFmtTimes();
   }
   function load(){
     fetch(BASE + "/admin/api/community-bans/me/submissions", {credentials:'same-origin', cache:'no-cache'})
