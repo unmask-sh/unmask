@@ -14,12 +14,14 @@
 package ipgeo
 
 import (
+	"log"
 	"net"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/oschwald/maxminddb-golang"
 
@@ -58,6 +60,8 @@ type Reader struct {
 	overrides map[string]Info   // test-only IP -> Info override.  populated by Open() from env.
 	geoPath   string
 	asnPath   string
+	geoFile   os.FileInfo // the files at the paths as they were opened (ReloadReplaced); nil = none there
+	asnFile   os.FileInfo
 	loaded    bool // whether geoDB opened OR overrides populated
 	asnReady  bool // whether asnDB opened
 	closed    bool // Close was called: a Reload after it opens nothing
@@ -108,13 +112,13 @@ func Open(geoPath, asnPath string) *Reader {
 		asnPath:  asnPath,
 	}
 	if geoPath != "" {
-		if db, err := maxminddb.Open(geoPath); err == nil {
+		if db, err := openDB(geoPath, &r.geoFile); err == nil {
 			r.geoDB = db
 			r.loaded = true
 		}
 	}
 	if asnPath != "" {
-		if db, err := maxminddb.Open(asnPath); err == nil {
+		if db, err := openDB(asnPath, &r.asnFile); err == nil {
 			r.asnDB = db
 			r.asnReady = true
 		}
@@ -221,9 +225,9 @@ func (r *Reader) Reload(geoPath, asnPath string) {
 			r.geoDB = nil
 		}
 		r.loaded = false
-		r.geoPath = geoPath
+		r.geoPath, r.geoFile = geoPath, nil
 		if geoPath != "" {
-			if db, err := maxminddb.Open(geoPath); err == nil {
+			if db, err := openDB(geoPath, &r.geoFile); err == nil {
 				r.geoDB = db
 				r.loaded = true
 			}
@@ -235,19 +239,91 @@ func (r *Reader) Reload(geoPath, asnPath string) {
 			r.asnDB = nil
 		}
 		r.asnReady = false
-		r.asnPath = asnPath
+		r.asnPath, r.asnFile = asnPath, nil
 		r.asnIdx = nil // stale for the new DB; rebuilt on next SuggestASN
 		if asnPath != "" {
-			if db, err := maxminddb.Open(asnPath); err == nil {
+			if db, err := openDB(asnPath, &r.asnFile); err == nil {
 				r.asnDB = db
 				r.asnReady = true
 			}
 		}
 	}
-	// Discard the cache on a path change (= results may change with a new DB).
+	r.forgetAnswers()
+}
+
+// forgetAnswers discards the cache: a new database answers differently.
+func (r *Reader) forgetAnswers() {
 	r.cacheMu.Lock()
 	r.cacheCur, r.cachePrev = map[string]Info{}, nil
 	r.cacheMu.Unlock()
+}
+
+// openDB opens the file at path, and leaves in *file what it was.  Looked at
+// before it is opened, so that one put in its place in between counts as
+// another (ReloadReplaced) and is opened next time.
+func openDB(path string, file *os.FileInfo) (*maxminddb.Reader, error) {
+	*file, _ = os.Stat(path)
+	return maxminddb.Open(path)
+}
+
+// ReloadReplaced takes up a file that was put in place of the one that is
+// open -- by `unmask install-ipgeo` from cron, by a vendor's updater -- and
+// reports whether there was one.  A file that does not open is said once and
+// not taken: what is open stays in use.
+func (r *Reader) ReloadReplaced() bool {
+	if r == nil {
+		return false
+	}
+	r.idxMu.Lock()
+	defer r.idxMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return false
+	}
+	taken := false
+	if db := openReplaced(r.geoPath, &r.geoFile); db != nil {
+		if r.geoDB != nil {
+			_ = r.geoDB.Close()
+		}
+		r.geoDB, r.loaded, taken = db, true, true
+	}
+	if db := openReplaced(r.asnPath, &r.asnFile); db != nil {
+		if r.asnDB != nil {
+			_ = r.asnDB.Close()
+		}
+		r.asnDB, r.asnReady, r.asnIdx, taken = db, true, nil, true
+	}
+	if taken {
+		r.forgetAnswers()
+	}
+	return taken
+}
+
+// replacedSettle: how long a new file has to have stood before it is read.
+// One that is copied into place, not renamed, is there before it is whole.
+const replacedSettle = 10 * time.Second
+
+func openReplaced(path string, file *os.FileInfo) *maxminddb.Reader {
+	if path == "" {
+		return nil
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil // gone: the open one is still good
+	}
+	if was := *file; was != nil && os.SameFile(was, st) && was.Size() == st.Size() && was.ModTime().Equal(st.ModTime()) {
+		return nil
+	}
+	if age := time.Since(st.ModTime()); age >= 0 && age < replacedSettle {
+		return nil
+	}
+	db, err := openDB(path, file)
+	if err != nil {
+		log.Printf("ipgeo: the new file at %s does not open, and is not taken: %v", path, err)
+		return nil
+	}
+	return db
 }
 
 // Lookup returns the ISO country code only (= compatibility API).

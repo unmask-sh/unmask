@@ -794,6 +794,7 @@ func cmdServe(args []string) error {
 	workers.GoAfterSetup("ipgeo-auto-update", h, func(ctx context.Context) {
 		runIPGeoAutoUpdate(ctx, h, gip, renderNow, renderOutDir)
 	})
+	workers.Go("ipgeo-watch", func(ctx context.Context) { runIPGeoWatch(ctx, gip, renderNow, renderOutDir) })
 
 	// The automatic bans' rules (BAN > Auto ban).  Every rule is off until
 	// the settings turn it on, and reads them live: a change on the page

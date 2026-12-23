@@ -148,6 +148,24 @@ func runIPGeoAutoUpdate(ctx context.Context, h *handlers.Handler, gip *ipgeo.Rea
 	}
 }
 
+// runIPGeoWatch takes up a GeoIP file that something other than this daemon
+// put in place: `unmask install-ipgeo` from cron, a vendor's updater.  A
+// rename leaves the daemon with the file it opened, and the daily check above
+// looks at the one on disk, which is new: until a restart, the ranges of the
+// country and ASN rules and the countries on the pages stayed the old file's.
+func runIPGeoWatch(ctx context.Context, gip *ipgeo.Reader, renderNow func(nginxconf.RenderCause) error, renderOutDir func() string) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for tick(ctx, t) {
+		safe.Run("ipgeo-watch", func() {
+			if gip.ReloadReplaced() {
+				log.Printf("ipgeo: a GeoIP file was replaced on disk, and is in use now")
+				renderAfterGeoUpdate(func() error { return renderNow(nginxconf.RenderCause{Kind: nginxconf.RenderByGeoIP}) }, renderOutDir())
+			}
+		})
+	}
+}
+
 // runRetentionPrune prunes old rows from unmask_event every hour (those
 // exceeding EventsRetentionDays), and the audit log, the notification list
 // and the ask history on their own retentions.  Aggregates

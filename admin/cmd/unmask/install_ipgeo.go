@@ -8,11 +8,10 @@
 // mmdb is a generic file format that could in principle carry any IP-keyed
 // data; this command specifically installs the IP-geolocation database.
 //
-// If a running admin daemon was using the old DB, it picks up the new file
-// on SIGHUP (`systemctl kill -s HUP unmask`: it re-opens the files and
-// renders nginx's configuration from them) or a restart.  The web UI's
-// 1-click install button calls the same library function and does both
-// in-process.
+// A running daemon takes the new file up within about a minute
+// (runIPGeoWatch: it opens the file and renders nginx's configuration from
+// it), or at once on SIGHUP.  The web UI's 1-click install button calls the
+// same library function and does both in-process.
 package main
 
 import (
@@ -20,6 +19,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
@@ -29,11 +29,11 @@ import (
 func cmdInstallIPGeo(args []string) error {
 	fs := flag.NewFlagSet("install-ipgeo", flag.ExitOnError)
 	configPath := fs.String("config", os.Getenv("UNMASK_CONFIG"), "path to config.yml")
-	pathOverride := fs.String("path", "", "destination path (= overrides config / default)")
-	kindFlag := fs.String("kind", "country", "which DB to fetch (= country / asn)")
+	pathOverride := fs.String("path", "", "destination path (= overrides config / default); with one -kind only")
+	kindFlag := fs.String("kind", "country", "which DB to fetch (= country / asn / all)")
 	urlTemplate := fs.String("url", "", "override URL template (= must contain %s for YYYY-MM; testing only)")
 	quiet := fs.Bool("quiet", false, "suppress success output (= cron-friendly)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -41,6 +41,10 @@ func cmdInstallIPGeo(args []string) error {
 	// Allow "all" / "both" to fetch country + asn in one invocation (=
 	// common cron pattern: monthly refresh of every DB the admin uses).
 	if kindRaw == "all" || kindRaw == "both" {
+		// Both went to the one file, the second over the first.
+		if strings.TrimSpace(*pathOverride) != "" {
+			return usageError("install-ipgeo: -path names one file and -kind " + kindRaw + " fetches two; run it once for each kind")
+		}
 		errs := []string{}
 		for _, k := range []ipgeo.InstallKind{ipgeo.InstallKindCountry, ipgeo.InstallKindASN} {
 			if err := installOneIPGeo(k, *pathOverride, *configPath, *urlTemplate, *quiet); err != nil {
@@ -89,7 +93,7 @@ func installOneIPGeo(kind ipgeo.InstallKind, pathOverride, configPath, urlTempla
 		// Hint actionable diagnostics for the common failure modes.
 		hint := ""
 		if errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "permission") {
-			hint = "\n  hint: run as root or chown the ipgeo directory to the unmask user"
+			hint = fmt.Sprintf("\n  hint: this command works as %s, the daemon's user, who has to be able to write in %s", runsAs(), filepath.Dir(path))
 		} else if strings.Contains(err.Error(), "no such host") || strings.Contains(err.Error(), "dial tcp") {
 			hint = "\n  hint: check outbound HTTPS to download.db-ip.com is reachable"
 		}
@@ -104,6 +108,7 @@ func installOneIPGeo(kind ipgeo.InstallKind, pathOverride, configPath, urlTempla
 	fmt.Printf("  source   : %s\n", res.Source)
 	fmt.Printf("  month    : %s%s\n", res.Month, fallbackNote(res.Fallback))
 	fmt.Printf("  size     : %d bytes\n", res.Bytes)
+	fmt.Println("  a running daemon takes it up within about a minute")
 	fmt.Println()
 	return nil
 }
