@@ -293,7 +293,9 @@ table.feed tbody tr.feed-row.not-promoted .match-pill{opacity:.65}
           {{ end }}
           <form method="POST" action="{{ $.BasePath }}/admin/bans/save" style="display:inline"
                 data-confirm-title="{{ tf $.Lang "bans.unban_confirm" (printf "%s%s%s" .IP (or (and .IP .JA4 " · ") "") .JA4) }}"
-                data-confirm="" data-confirm-ok="{{ t $.Lang "bans.btn.unban" }}" data-confirm-danger="1">
+                {{- /* A lift takes nothing back from the hub: said to a site that has a
+                name there, of the bans its operators place. */}}
+                data-confirm="{{ if and $.MyHN (eq .Source "manual") }}{{ t $.Lang "bans.unban_shared" }}{{ end }}" data-confirm-ok="{{ t $.Lang "bans.btn.unban" }}" data-confirm-danger="1">
   <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}">
             <input type="hidden" name="op" value="delete">
             {{ if .Held }}<input type="hidden" name="held" value="1"><input type="hidden" name="ip" value="{{ .IP }}"><input type="hidden" name="ja4" value="{{ .JA4 }}"><input type="hidden" name="scope" value="{{ .Scope }}">{{ else }}<input type="hidden" name="id" value="{{ .ID }}">{{ end }}
