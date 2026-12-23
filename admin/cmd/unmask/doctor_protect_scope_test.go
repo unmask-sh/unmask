@@ -264,9 +264,8 @@ func TestUncoveredLocationsLeaveUnmasksOwnAlone(t *testing.T) {
 // into `location / { }` and left every .php address outside it.
 func TestDoctorNamesTheLocationsProtectIncDoesNotCover(t *testing.T) {
 	run := func(dump string) *checks {
-		withRealIPDump(t, dump)
 		got, addOK, addWarn, _ := newCaptures()
-		checkNginxProtectScope(settings.Settings{}, addOK, addWarn)
+		checkNginxProtectScope(nginxConfig{text: dump}, settings.Settings{}, addOK, addWarn)
 		return got
 	}
 	got := run(siteDump("server {\n    include /var/lib/unmask/nginx/server.inc;\n    GATE;\n" +
@@ -329,7 +328,7 @@ func TestProtectScopeIsReadWithoutNginxT(t *testing.T) {
 	var s settings.Settings
 	s.Nginx.ConfPath = conf
 	got, addOK, addWarn, _ := newCaptures()
-	checkNginxProtectScope(s, addOK, addWarn)
+	checkNginxProtectScope(readNginxConfig(s), s, addOK, addWarn)
 	if len(got.ok) != 1 || !strings.Contains(got.ok[0], "1 location answers") || !strings.Contains(got.ok[0], site+":6 `location ~ \\.php$` (fastcgi_pass)") {
 		t.Errorf("the uncovered location: got %q", got.ok)
 	}

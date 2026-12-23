@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -285,8 +284,11 @@ func TestWorkerGroupFromTheBinary(t *testing.T) {
 
 func TestDescribeAndFix(t *testing.T) {
 	v := Verdict{User: "nginx", Source: "nginx.conf", Blocker: "/var/lib/unmask", Need: "x"}
-	if d := Describe(v); !strings.Contains(d, "cannot pass through /var/lib/unmask") || !strings.Contains(d, "no ban") {
+	if d := Describe(v, "the ban list"); d != "nginx's worker user nginx (nginx.conf) cannot pass through /var/lib/unmask (no x for others)" {
 		t.Errorf("describe: %s", d)
+	}
+	if d := Describe(Verdict{OK: true, User: "nginx", Source: "nginx.conf"}, "the bypass list"); d != "nginx's worker user nginx (nginx.conf) reads the bypass list" {
+		t.Errorf("describe, a list it reads: %s", d)
 	}
 	if fix := FixCommands(v); len(fix) != 1 || fix[0] != "sudo chmod o+x /var/lib/unmask" {
 		t.Errorf("fix: %v", fix)

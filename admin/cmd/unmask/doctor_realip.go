@@ -1,87 +1,13 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"net/netip"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
-	"github.com/unmask-sh/unmask/admin/internal/nginxpath"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
-
-// nginxDumpRealIP is the nginx configuration checkRealIPFrom reads, in the
-// form `nginx -T` prints it.  nginx -T itself when it answers; it does not as
-// a rule, because doctor drops to the daemon's user before it runs and nginx
-// -T needs root to read the host's keys -- so, failing that, the files read
-// directly (nginxConfFilesDump).  A variable so the tests can hand it a dump.
-var nginxDumpRealIP = func(s settings.Settings) string {
-	if nginxBin, err := exec.LookPath("nginx"); err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		out, _ := exec.CommandContext(ctx, nginxBin, "-T").Output()
-		cancel()
-		if strings.Contains(string(out), "# configuration file ") {
-			return string(out)
-		}
-	}
-	return nginxConfFilesDump(nginxpath.ConfPath(s.Nginx.ConfPath))
-}
-
-// nginxConfFilesDump reads nginx.conf and what it includes, four levels
-// down, and lays them out as nginx -T does: each file whole, under a
-// "# configuration file <path>:" line.  Without nginx and without root --
-// files the daemon's user cannot read are left out, as are include paths
-// that use variables.  A relative include is taken from nginx.conf's
-// directory, nginx's default prefix for it.
-func nginxConfFilesDump(confPath string) string {
-	var b strings.Builder
-	seen := map[string]bool{}
-	base := filepath.Dir(confPath)
-	var walk func(path string, depth int)
-	walk = func(path string, depth int) {
-		if depth > 4 || seen[path] {
-			return
-		}
-		seen[path] = true
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return
-		}
-		b.WriteString("# configuration file " + path + ":\n")
-		b.Write(data)
-		if len(data) > 0 && data[len(data)-1] != '\n' {
-			b.WriteByte('\n')
-		}
-		for _, ln := range strings.Split(string(data), "\n") {
-			if i := strings.IndexByte(ln, '#'); i >= 0 {
-				ln = ln[:i]
-			}
-			// Braces end a statement too: `location ~ \.php$ { include x; ... }`
-			// on one line includes x like any other.
-			for _, stmt := range strings.FieldsFunc(ln, func(r rune) bool { return strings.ContainsRune(";{}", r) }) {
-				f := strings.Fields(stmt)
-				if len(f) != 2 || f[0] != "include" {
-					continue
-				}
-				arg := strings.Trim(f[1], `"'`)
-				if !filepath.IsAbs(arg) {
-					arg = filepath.Join(base, arg)
-				}
-				matches, _ := filepath.Glob(arg)
-				for _, m := range matches {
-					walk(m, depth+1)
-				}
-			}
-		}
-	}
-	walk(confPath, 0)
-	return b.String()
-}
 
 // realIPFrom is one set_real_ip_from of the loaded configuration.
 type realIPFrom struct {
@@ -204,8 +130,8 @@ func realIPPresetOff(p netip.Prefix, n settings.Nginx) string {
 // another address banned through a trap, slip a rate limit.  Loopback and
 // private ranges are the host's own and are not judged; unix: and host
 // names cannot be.  Says nothing when the configuration cannot be read.
-func checkRealIPFrom(s settings.Settings, addOK, addWarn func(t, m string)) {
-	entries := realIPFromEntries(nginxDumpRealIP(s))
+func checkRealIPFrom(conf nginxConfig, s settings.Settings, addOK, addWarn func(t, m string)) {
+	entries := realIPFromEntries(conf.text)
 	if len(entries) == 0 {
 		return
 	}

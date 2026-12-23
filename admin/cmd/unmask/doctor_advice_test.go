@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
 
 // Advice a reader cannot act on is worse than no advice: they follow it, land
 // in the same place, and conclude the check is broken.
@@ -11,41 +15,27 @@ import "testing"
 // exact command that had just failed to help -- observed across a 7-node fleet,
 // where running it under sudo changed nothing.
 func TestDoctorNeverTellsTheOperatorToSudoItself(t *testing.T) {
-	if privDropExempt["doctor"] {
-		t.Skip("doctor is exempt from the privilege drop; the advice below is reachable again")
+	if privDropExempt["doctor"] || os.Geteuid() == 0 {
+		t.Skip("doctor keeps root; the advice below is reachable again")
 	}
-	// Simulate the state a root invocation leaves behind.
 	saved := droppedFromRoot
-	droppedFromRoot = "unmask"
-	defer func() { droppedFromRoot = saved }()
+	t.Cleanup(func() { droppedFromRoot = saved })
+	nginxAsDaemonUser(t, "/etc/nginx/nginx.conf", `cannot load certificate key "/x.key": Permission denied`)
+	fail := func(_, m string) { t.Errorf("a finding about the install: %s", m) }
 
-	got := nginxTestPermissionAdvice("cannot load certificate ...")
-	if containsFold(got, "sudo unmask doctor") {
-		t.Errorf("doctor tells the operator to re-run itself under sudo, which cannot help: %q", got)
-	}
-	if !containsFold(got, "sudo nginx -t") {
-		t.Errorf("the advice should name a command that works (sudo nginx -t), got %q", got)
-	}
-	if !containsFold(got, "unmask") {
-		t.Errorf("the advice should name the account that ran the test, got %q", got)
-	}
-
-	// With no drop (a genuinely unprivileged invocation) the advice is simply
-	// to use root -- still not "sudo unmask doctor", which would be circular.
-	droppedFromRoot = ""
-	if plain := nginxTestPermissionAdvice("x"); containsFold(plain, "sudo unmask doctor") {
-		t.Errorf("unprivileged advice is circular too: %q", plain)
-	}
-}
-
-func containsFold(s, sub string) bool {
-	if len(sub) > len(s) {
-		return false
-	}
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
+	// The state a root invocation leaves behind, and a plain user's.
+	for _, dropped := range []string{"unmask", ""} {
+		droppedFromRoot = dropped
+		var got string
+		checkNginxConfTest(fail, func(_, m string) { got = m }, fail)
+		if strings.Contains(got, "sudo unmask doctor") {
+			t.Errorf("doctor tells the operator to re-run itself under sudo, which cannot help: %q", got)
+		}
+		if !strings.Contains(got, "`nginx -t` as root") {
+			t.Errorf("the advice should name a command that works (nginx -t, as root), got %q", got)
+		}
+		if !strings.Contains(got, dropped) {
+			t.Errorf("the advice should name the account that ran the test, got %q", got)
 		}
 	}
-	return false
 }

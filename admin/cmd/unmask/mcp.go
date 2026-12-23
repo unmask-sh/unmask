@@ -218,7 +218,8 @@ func mcpToolList() []map[string]any {
 		{
 			"name": "unmask_doctor",
 			"description": "Run the install's self-checks (`unmask doctor`) and return the " +
-				"report: config, DB, nginx render freshness, feed sync, alerting and more.",
+				"report: config, DB, nginx render freshness, feed sync, alerting and more.  " +
+				"A line marked [SKIP] is a check that could not look, not a fault.",
 			"inputSchema": obj(map[string]any{}),
 		},
 		{

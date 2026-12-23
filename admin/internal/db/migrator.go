@@ -333,6 +333,28 @@ func PendingMigrationsContext(ctx context.Context, conn *DB) ([]PendingMigration
 	return out, nil
 }
 
+// NewerMigration returns the newest migration the database has, and whether
+// this binary lacks it: a newer version has run on the database, and the one
+// that asks is older than its schema.
+func NewerMigration(conn *DB) (newest int, newer bool, err error) {
+	applied, err := appliedVersionsReadOnly(conn)
+	if err != nil {
+		return 0, false, err
+	}
+	all, err := listMigrations(string(conn.Driver))
+	if err != nil {
+		return 0, false, err
+	}
+	known := 0
+	for _, m := range all {
+		known = max(known, m.version)
+	}
+	for v := range applied {
+		newest = max(newest, v)
+	}
+	return newest, newest > known, nil
+}
+
 // pendingEntry pairs what is reported about a pending migration with the file
 // it is applied from.
 type pendingEntry struct {
@@ -772,7 +794,7 @@ func applyMigration(conn *DB, m pendingEntry, opt MigrateOptions) (time.Duration
 				log.Printf("db: %s: statement already in effect, continuing: %v", m.Name, err)
 				continue
 			}
-			return 0, fmt.Errorf("apply %s: %w\n--- stmt ---\n%s", m.Name, err, s)
+			return 0, fmt.Errorf("apply %s: %w\n%s\n%s", m.Name, err, StatementMark, s)
 		}
 	}
 	// Recorded outside ctx: once the statements have run, a cancel that

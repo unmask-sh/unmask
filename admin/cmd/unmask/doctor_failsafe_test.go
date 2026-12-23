@@ -104,7 +104,7 @@ func TestDoctorDuringABuildOfNginx(t *testing.T) {
 	s := settings.Settings{}
 	s.Nginx.OutputDir = dir
 	lag := func() (warns []string) {
-		checkNginxReloadLag(s, func(_, _ string) {}, func(_, m string) { warns = append(warns, m) })
+		checkNginxReloadLag(s, func(_, _ string) {}, func(_, _ string) {}, func(_, m string) { warns = append(warns, m) })
 		return
 	}
 	if w := lag(); len(w) != 0 {

@@ -165,7 +165,7 @@ func (d Deps) List() []Tool {
 			Schema: obj(map[string]any{"query": map[string]any{"type": "string", "description": "a few words: the setting, a vendor, a header, a preset name (e.g. \"GCP load balancer\", \"retention\", \"honeypot action\")"}}, "query")},
 		{Name: "settings_tab", Description: "One settings tab whole: every section heading with its help text and fields with current values.  Tabs: " + strings.Join(settingsTabNames, ", ") + ".",
 			Schema: obj(map[string]any{"tab": map[string]any{"type": "string", "description": "the tab's name as in its path /admin/settings/<tab>/"}}, "tab")},
-		{Name: "doctor", Description: "The install's health checks (unmask doctor): configuration, database, nginx render freshness, services.  Slow (a few seconds).",
+		{Name: "doctor", Description: "The install's health checks (unmask doctor): configuration, database, nginx render freshness, services.  A line marked [SKIP] is a check that could not look, not a fault.  Slow (a few seconds).",
 			Schema: obj(map[string]any{})},
 		{Name: "propose_custom_rule", Description: "Proposes a custom rule for the operator to review: condition lines that must all hold (addresses, JA4 fingerprints, countries, networks by AS number, a user-agent regex, a path regex, hosts; each given kind becomes one line, any of its values matching) and one action, with an optional rate limit beside it.  Validates the rule and returns create_path, the admin page with the rule filled in; the operator saves it there.  Nothing is changed by this call.",
 			Schema: obj(map[string]any{

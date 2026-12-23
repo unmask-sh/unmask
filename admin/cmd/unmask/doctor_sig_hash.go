@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -32,6 +33,9 @@ func checkSigHashModule(s settings.Settings, addOK, addWarn func(t, m string)) {
 	if dir == "" {
 		dir = "/var/lib/unmask/nginx"
 	}
+	if active, _, _ := nginxconf.FailsafeState(dir); active {
+		return // no module, and checkNativeFailsafe says so
+	}
 	switch strings.TrimSpace(s.Secret.SigHash) {
 	case "sha256":
 	case "sha256-128":
@@ -42,8 +46,8 @@ func checkSigHashModule(s settings.Settings, addOK, addWarn func(t, m string)) {
 		if renderwatch.CapLacks(have, lack, time.Now()) {
 			addWarn("cookie signature", fmt.Sprintf(
 				"secret.sig_hash is sha256-128, but nginx logged a line at %s from a module that does not "+
-					"verify 128-bit signatures -- a module from before 0.1.58, or a configuration from before "+
-					"this release still running. The daemon holds the form back and signs with HMAC-SHA1, "+
+					"verify 128-bit signatures -- one from before 0.1.58, or a configuration from before "+
+					"this release still running -- or from an nginx without the module. The daemon holds the form back and signs with HMAC-SHA1, "+
 					"which that module verifies, so no visitor is refused; the setting takes effect once "+
 					"nginx is restarted onto the 0.1.58 module (the admin's notice says when one waits).",
 				lack.UTC().Format("2006-01-02 15:04:05 UTC")))
@@ -70,8 +74,8 @@ func checkSigHashModule(s settings.Settings, addOK, addWarn func(t, m string)) {
 		addWarn("cookie signature", fmt.Sprintf(
 			"secret.sig_hash is sha256, but nginx last logged a line without a module id at %s -- "+
 				"a module from before 0.1.53, which verifies HMAC-SHA1 alone and refuses every cookie "+
-				"and proof-of-work pass issued now (visitors are challenged again on every page), or a "+
-				"configuration from before this release still running. Restart nginx onto the 0.1.53 "+
+				"and proof-of-work pass issued now (visitors are challenged again on every page), a "+
+				"configuration from before this release still running, or an nginx without the module. Restart nginx onto the 0.1.53 "+
 				"module (the admin's notice says which it is), or set sig_hash back to sha1 until then.",
 			lastNone.UTC().Format("2006-01-02 15:04:05 UTC")))
 		return

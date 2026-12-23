@@ -34,17 +34,10 @@ server {
 }
 `
 
-func withRealIPDump(t *testing.T, dump string) {
-	t.Helper()
-	prev := nginxDumpRealIP
-	nginxDumpRealIP = func(settings.Settings) string { return dump }
-	t.Cleanup(func() { nginxDumpRealIP = prev })
-}
-
 // The files read directly come out in nginx -T's form, includes followed
 // (glob, relative to nginx.conf's directory), so the check finds the line
 // in the file it is in.
-func TestNginxConfFilesDumpFollowsIncludes(t *testing.T) {
+func TestWalkNginxConfigFollowsIncludes(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {
 		t.Helper()
@@ -60,7 +53,7 @@ func TestNginxConfFilesDumpFollowsIncludes(t *testing.T) {
 	// nginx takes a relative include from its prefix, not from the file
 	// that names it: conf.d/site.conf's "snippets/realip.inc" is <dir>/snippets.
 	write("snippets/realip.inc", "set_real_ip_from 127.0.0.1;\nset_real_ip_from 35.227.0.0/16;\n")
-	es := realIPFromEntries(nginxConfFilesDump(filepath.Join(dir, "nginx.conf")))
+	es := realIPFromEntries(walkNginxConfig(filepath.Join(dir, "nginx.conf")).text)
 	if len(es) != 2 || es[1].value != "35.227.0.0/16" || es[1].line != 2 ||
 		es[1].file != filepath.Join(dir, "snippets/realip.inc") {
 		t.Fatalf("want 35.227.0.0/16 at snippets/realip.inc:2, got %+v", es)
@@ -90,9 +83,8 @@ func TestRealIPFromEntriesFileAndLine(t *testing.T) {
 }
 
 func TestCheckRealIPFromNamesTheWideRange(t *testing.T) {
-	withRealIPDump(t, fleetLikeDump)
 	cap, addOK, addWarn, _ := newCaptures()
-	checkRealIPFrom(settings.Settings{Nginx: settings.Nginx{TrustedLBPresets: []string{"gcp"}}}, addOK, addWarn)
+	checkRealIPFrom(nginxConfig{text: fleetLikeDump}, settings.Settings{Nginx: settings.Nginx{TrustedLBPresets: []string{"gcp"}}}, addOK, addWarn)
 	if len(cap.warn) != 1 || len(cap.ok) != 0 {
 		t.Fatalf("want 1 WARN, got ok=%v warn=%v", cap.ok, cap.warn)
 	}
@@ -108,18 +100,16 @@ func TestCheckRealIPFromNamesTheWideRange(t *testing.T) {
 }
 
 func TestCheckRealIPFromNarrowedIsOK(t *testing.T) {
-	withRealIPDump(t, strings.Replace(fleetLikeDump, "35.227.0.0/16", "35.227.192.0/18", 1))
 	cap, addOK, addWarn, _ := newCaptures()
-	checkRealIPFrom(settings.Settings{Nginx: settings.Nginx{TrustedLBPresets: []string{"gcp"}}}, addOK, addWarn)
+	checkRealIPFrom(nginxConfig{text: strings.Replace(fleetLikeDump, "35.227.0.0/16", "35.227.192.0/18", 1)}, settings.Settings{Nginx: settings.Nginx{TrustedLBPresets: []string{"gcp"}}}, addOK, addWarn)
 	if len(cap.ok) != 1 || len(cap.warn) != 0 {
 		t.Fatalf("the load balancers' own range is trusted by the preset: want 1 OK, got ok=%v warn=%v", cap.ok, cap.warn)
 	}
 }
 
 func TestCheckRealIPFromNamesThePresetThatIsOff(t *testing.T) {
-	withRealIPDump(t, "# configuration file /etc/nginx/conf.d/a.conf:\nset_real_ip_from 130.211.0.0/22;\n")
 	cap, addOK, addWarn, _ := newCaptures()
-	checkRealIPFrom(settings.Settings{}, addOK, addWarn)
+	checkRealIPFrom(nginxConfig{text: "# configuration file /etc/nginx/conf.d/a.conf:\nset_real_ip_from 130.211.0.0/22;\n"}, settings.Settings{}, addOK, addWarn)
 	if len(cap.warn) != 1 || !strings.Contains(cap.warn[0], "GCP HTTPS Load Balancer") || !strings.Contains(cap.warn[0], "which is off") {
 		t.Fatalf("want a WARN that names the gcp preset as off, got ok=%v warn=%v", cap.ok, cap.warn)
 	}
@@ -127,24 +117,21 @@ func TestCheckRealIPFromNamesThePresetThatIsOff(t *testing.T) {
 
 func TestCheckRealIPFromCustomLBAndEverything(t *testing.T) {
 	n := settings.Nginx{TrustedLBExtra: []settings.TrustedLBExtra{{ID: "own-lb", CIDRs: []string{"203.0.113.0/24"}}}}
-	withRealIPDump(t, "# configuration file /e.conf:\nset_real_ip_from 203.0.113.64/26;\n")
 	cap, addOK, addWarn, _ := newCaptures()
-	checkRealIPFrom(settings.Settings{Nginx: n}, addOK, addWarn)
+	checkRealIPFrom(nginxConfig{text: "# configuration file /e.conf:\nset_real_ip_from 203.0.113.64/26;\n"}, settings.Settings{Nginx: n}, addOK, addWarn)
 	if len(cap.ok) != 1 || len(cap.warn) != 0 {
 		t.Fatalf("a range inside a custom trusted LB is fine: got ok=%v warn=%v", cap.ok, cap.warn)
 	}
-	withRealIPDump(t, "# configuration file /e.conf:\nset_real_ip_from 0.0.0.0/0;\nset_real_ip_from 203.0.113.0/23;\n")
 	cap, addOK, addWarn, _ = newCaptures()
-	checkRealIPFrom(settings.Settings{Nginx: n}, addOK, addWarn)
+	checkRealIPFrom(nginxConfig{text: "# configuration file /e.conf:\nset_real_ip_from 0.0.0.0/0;\nset_real_ip_from 203.0.113.0/23;\n"}, settings.Settings{Nginx: n}, addOK, addWarn)
 	if len(cap.warn) != 1 || !strings.Contains(cap.warn[0], "0.0.0.0/0 (") || !strings.Contains(cap.warn[0], "203.0.113.0/23 (") {
 		t.Fatalf("everything, and a range wider than the custom LB, are named: got ok=%v warn=%v", cap.ok, cap.warn)
 	}
 }
 
 func TestCheckRealIPFromSilentWithoutDump(t *testing.T) {
-	withRealIPDump(t, "")
 	cap, addOK, addWarn, _ := newCaptures()
-	checkRealIPFrom(settings.Settings{}, addOK, addWarn)
+	checkRealIPFrom(nginxConfig{text: ""}, settings.Settings{}, addOK, addWarn)
 	if len(cap.ok)+len(cap.warn) != 0 {
 		t.Fatalf("no nginx -T, no line: got ok=%v warn=%v", cap.ok, cap.warn)
 	}

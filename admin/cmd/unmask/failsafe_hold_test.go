@@ -65,7 +65,8 @@ func TestDoctorUnderTheFailsafe(t *testing.T) {
 		t.Helper()
 		checkNativeFailsafe(s.Nginx.OutputDir, func(_, m string) { t.Errorf("a warning: %s", m) },
 			func(_, m string) { failsafe += m })
-		checkNginxReloadLag(s, func(_, m string) { lag = append(lag, m) }, func(_, m string) { lag = append(lag, m) })
+		say := func(_, m string) { lag = append(lag, m) }
+		checkNginxReloadLag(s, say, say, say)
 		return failsafe, lag
 	}
 	if failsafe, lag := report(); failsafe != "" || len(lag) != 1 || !strings.Contains(lag[0], "written but NOT live") {

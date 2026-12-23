@@ -38,7 +38,8 @@ func TestSharedBansSinceTheReloadAreTold(t *testing.T) {
 		t.Helper()
 		var b bytes.Buffer
 		afterRender(&b, s, dir, false, false, 0)
-		checkNginxReloadLag(s, func(_, m string) { doctor += m }, func(_, m string) { t.Errorf("a warning: %s", m) })
+		warn := func(_, m string) { t.Errorf("a warning: %s", m) }
+		checkNginxReloadLag(s, func(_, m string) { doctor += m }, warn, warn)
 		return b.String(), doctor
 	}
 	const inRender, inDoctor = "Shared bans are read at a reload as well", "shared bans fetched since nginx last loaded its config"

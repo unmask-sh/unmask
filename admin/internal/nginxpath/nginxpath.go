@@ -13,6 +13,7 @@
 package nginxpath
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
@@ -44,9 +45,10 @@ const defaultPrefix = "/usr/local/nginx"
 const probeTTL = time.Minute
 
 var (
-	mu       sync.Mutex
-	probedAt time.Time // zero: nginx was not asked yet
-	probed   string    // what it printed, "" with no nginx to ask
+	mu        sync.Mutex
+	probedAt  time.Time // zero: nginx was not asked yet
+	probedBin string    // the nginx on PATH then
+	probed    string    // what it printed, "" with no nginx to ask
 
 	// versionOutput is `nginx -V`; a test puts its own in its place.
 	versionOutput = func() (string, bool) {
@@ -73,13 +75,15 @@ func ConfPath(configured string) string {
 	return FromVersionOutput(versionText())
 }
 
-// versionText is what `nginx -V` printed, asked again after probeTTL.
+// versionText is what `nginx -V` printed, asked again after probeTTL, and when
+// it is another nginx that PATH finds.
 func versionText() string {
 	mu.Lock()
 	defer mu.Unlock()
-	if probedAt.IsZero() || time.Since(probedAt) >= probeTTL {
+	bin, _ := exec.LookPath("nginx")
+	if probedAt.IsZero() || bin != probedBin || time.Since(probedAt) >= probeTTL {
 		probed, _ = versionOutput()
-		probedAt = time.Now()
+		probedAt, probedBin = time.Now(), bin
 	}
 	return probed
 }
@@ -106,30 +110,52 @@ func SelfBuilt(configured string) bool {
 // when the text carries no configure line (not an nginx, or one that could
 // not be run).
 func FromVersionOutput(out string) string {
-	i := strings.Index(out, "configure arguments:")
-	if i < 0 {
+	if !strings.Contains(out, configureLine) {
 		return Packaged
 	}
-	var conf, prefix string
-	for _, f := range strings.Fields(out[i+len("configure arguments:"):]) {
-		switch {
-		case strings.HasPrefix(f, "--conf-path=") && conf == "":
-			conf = strings.TrimPrefix(f, "--conf-path=")
-		case strings.HasPrefix(f, "--prefix=") && prefix == "":
-			prefix = strings.TrimPrefix(f, "--prefix=")
+	return underPrefix(out, cmp.Or(buildOption(out, "--conf-path"), "conf/nginx.conf"))
+}
+
+// ErrorLogFile is the file the nginx on PATH takes named, the first argument
+// of an error_log directive, for; with named "", of a configuration that has
+// no such directive, the one it was built with.  "" when that is no file
+// (stderr, syslog:, memory:), and when there is no nginx to ask.
+func ErrorLogFile(named string) string {
+	out := versionText()
+	if !strings.Contains(out, configureLine) {
+		return ""
+	}
+	if named == "" {
+		named = cmp.Or(buildOption(out, "--error-log-path"), "logs/error.log")
+	}
+	if named == "stderr" || strings.HasPrefix(named, "syslog:") || strings.HasPrefix(named, "memory:") {
+		return ""
+	}
+	return underPrefix(out, named)
+}
+
+// configureLine starts the line of `nginx -V` that tells how it was built.
+const configureLine = "configure arguments:"
+
+// buildOption is the value of a configure option in what `nginx -V` printed,
+// "" when the build does not name it.
+func buildOption(out, opt string) string {
+	_, args, _ := strings.Cut(out, configureLine)
+	for _, f := range strings.Fields(args) {
+		if v, ok := strings.CutPrefix(f, opt+"="); ok {
+			return v
 		}
 	}
-	if prefix == "" {
-		prefix = defaultPrefix
+	return ""
+}
+
+// underPrefix is path as that nginx takes it: from its --prefix, or nginx's
+// own default one, unless it is absolute.
+func underPrefix(out, path string) string {
+	if strings.HasPrefix(path, "/") {
+		return path
 	}
-	switch {
-	case strings.HasPrefix(conf, "/"):
-		return conf
-	case conf == "":
-		return prefix + "/conf/nginx.conf"
-	default:
-		return prefix + "/" + conf
-	}
+	return cmp.Or(buildOption(out, "--prefix"), defaultPrefix) + "/" + path
 }
 
 // includeRE: one `include <path>;`, wherever it stands on the line (comments

@@ -1,8 +1,8 @@
 // `unmask doctor` — self-check right after install / upgrade.
 //
-// Each check reports one line of [OK] / [WARN] / [ERR].  Prints a summary at
-// the end; if any [ERR] is present, exits with code 1 (= machine-checkable
-// from automation).
+// Each check reports one line of [OK] / [WARN] / [ERR], or [SKIP] where it
+// could not look.  Prints a summary at the end; if any [ERR] is present, exits
+// with code 1 (= machine-checkable from automation).
 //
 // Checks:
 //  1. config.yml is readable / parses
@@ -14,19 +14,18 @@
 //  7. challenge cookie validity windows are sensible
 //  8. nginx output_dir is writable
 //
-// and, of the running daemon: whether it has its database (readyz), and how
-// fast it answers (the self-curl).
+// and, of the running daemon: whether it answers, how fast, and whether it has
+// its database (readyz).
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	iofs "io/fs"
 	"net"
 	"net/http"
@@ -34,7 +33,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -57,8 +55,11 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
+// A check that could not look -- doctor is the daemon's user, and some of what
+// it asks after is root's -- is a "skip": it is no fault of the install, and
+// it says how to look.
 type doctorCheck struct {
-	level   string // "ok" | "warn" | "err"
+	level   string // "ok" | "skip" | "warn" | "err"
 	title   string
 	message string
 }
@@ -66,6 +67,8 @@ type doctorCheck struct {
 func (c doctorCheck) String() string {
 	mark := "[OK]"
 	switch c.level {
+	case "skip":
+		mark = "[SKIP]"
 	case "warn":
 		mark = "[WARN]"
 	case "err":
@@ -86,6 +89,7 @@ func cmdDoctor(args []string) error {
 
 	checks := []doctorCheck{}
 	addOK := func(t, m string) { checks = append(checks, doctorCheck{"ok", t, m}) }
+	addSkip := func(t, m string) { checks = append(checks, doctorCheck{"skip", t, m}) }
 	addWarn := func(t, m string) { checks = append(checks, doctorCheck{"warn", t, m}) }
 	addErr := func(t, m string) { checks = append(checks, doctorCheck{"err", t, m}) }
 
@@ -283,7 +287,7 @@ func cmdDoctor(args []string) error {
 	}
 
 	// 3. DB ping + tables
-	conn, err := db.Open(s.DB)
+	conn, err := openDB(s)
 	if err != nil {
 		addErr("DB connect", err.Error())
 	} else {
@@ -298,21 +302,8 @@ func cmdDoctor(args []string) error {
 		// Confirm the major tables exist (= a 1-row SELECT without error is OK).
 		ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel2()
-		tables := []string{"unmask_event", "unmask_ban", "unmask_user"}
-		var missing []string
-		for _, tn := range tables {
-			row := conn.QueryRowContext(ctx2, "SELECT 1 FROM "+tn+" LIMIT 1")
-			var v int
-			if err := row.Scan(&v); err != nil && !strings.Contains(err.Error(), "no rows") {
-				missing = append(missing, tn)
-			}
-		}
+		checkTables(ctx2, conn, addOK, addWarn, addErr)
 		checkBansOnCDNEgress(conn, s, addOK, addWarn)
-		if len(missing) > 0 {
-			addErr("DB table check", fmt.Sprintf("missing: %s (= run unmask migrate)", strings.Join(missing, ", ")))
-		} else {
-			addOK("DB tables", strings.Join(tables, " / "))
-		}
 		// DB write access.  A DB the daemon can read but not write keeps
 		// serving challenges (config + HMAC only) while recording NOTHING —
 		// empty stats with a healthy-looking gate.  The classic cause is a
@@ -453,16 +444,10 @@ func cmdDoctor(args []string) error {
 	// 4.7. Admin allowlists: empty = "allow all" (reasonable behind a trusted
 	// proxy, but easy to leave open by accident).  Surface it so the operator
 	// knows the admin UI is reachable from any IP / Host (A-1 / A-2).
-	if len(s.Nginx.AdminAllowedIPs) == 0 {
-		addWarn("admin IP allowlist", "empty = admin UI reachable from any IP; set nginx.admin_allowed_ips (or rely on an upstream network ACL)")
-	} else {
-		addOK("admin IP allowlist", fmt.Sprintf("%d entr(ies)", len(s.Nginx.AdminAllowedIPs)))
-	}
-	if len(s.Nginx.AdminAllowedHosts) == 0 {
-		addWarn("admin Host allowlist", "empty = any Host header accepted for the admin UI; set nginx.admin_allowed_hosts when serving admin on a dedicated hostname")
-	} else {
-		addOK("admin Host allowlist", fmt.Sprintf("%d entr(ies)", len(s.Nginx.AdminAllowedHosts)))
-	}
+	checkAllowlist("admin IP allowlist", s.Nginx.AdminAllowedIPs, s.Nginx.AdminAllowedIPsDisabled,
+		"admin UI reachable from any IP; set nginx.admin_allowed_ips (or rely on an upstream network ACL)", addOK, addWarn)
+	checkAllowlist("admin Host allowlist", s.Nginx.AdminAllowedHosts, s.Nginx.AdminAllowedHostsDisabled,
+		"any Host header accepted for the admin UI; set nginx.admin_allowed_hosts when serving admin on a dedicated hostname", addOK, addWarn)
 
 	// 5. ban file directory writable
 	if p := s.Nginx.Honeypot.BanFilePath; p != "" {
@@ -497,20 +482,8 @@ func cmdDoctor(args []string) error {
 
 	// 7. challenge settings sanity.  Per-kind validity windows resolved via
 	// the helpers so an unset value falls back to its hard default.
-	powSec := chDefault.PowCookieValidSecondsResolved()
-	powDays := powSec / 86400
-	if powDays <= 0 || powDays > 365 {
-		addWarn("pow_cookie_valid_seconds", fmt.Sprintf("value %d (= %d days) is outside the sensible range (1-365 days)", powSec, powDays))
-	} else {
-		addOK("pow_cookie_valid_seconds", fmt.Sprintf("%d days (= %d seconds)", powDays, powSec))
-	}
-	capSec := chDefault.CaptchaCookieValidSecondsResolved()
-	capDays := capSec / 86400
-	if capDays <= 0 || capDays > 365 {
-		addWarn("captcha_cookie_valid_seconds", fmt.Sprintf("value %d (= %d days) is outside the sensible range (1-365 days)", capSec, capDays))
-	} else {
-		addOK("captcha_cookie_valid_seconds", fmt.Sprintf("%d days (= %d seconds)", capDays, capSec))
-	}
+	checkPassLifetime("pow_cookie_valid_seconds", chDefault.PowCookieValidSecondsResolved(), addOK, addWarn)
+	checkPassLifetime("captcha_cookie_valid_seconds", chDefault.CaptchaCookieValidSecondsResolved(), addOK, addWarn)
 	if th := chDefault.CaptchaProvider.BuiltinScoreThreshold; th < 0 || th > 1 {
 		addWarn("captcha.builtin_score_threshold", fmt.Sprintf("value %.2f is outside (0.0-1.0)", th))
 	} else {
@@ -566,29 +539,31 @@ func cmdDoctor(args []string) error {
 		addWarn("nginx module alerts", "when the plugin's fail-safe strips the nginx module (protection off), the alert has nowhere to go (no webhook URL, no SMTP host): it shows only in the daemon log, the admin's notification list and this doctor. Configure Settings → Notifications, or SMTP.")
 	}
 
-	// 11. runtime SLO self-curl (= measure /unmask/healthz round-trip latency
-	// + error rate on the configured admin bind).  When admin is not running,
-	// produces a single WARN and skips.  When running, fires 30 sequential
-	// curls and reports p50 / p95 / max latency.
+	// 11. what runs on this host: the daemon's files, its bind, the nginx that
+	// loads the rendered configuration, and the daemon itself.
 	checkDataOwnership(s, addOK, addWarn)
 	checkChallengeAssets(addOK, addWarn)
-	checkAdminBind(s, addOK, addWarn)
+	checkAdminBind(s, addOK, addWarn, addErr)
 	checkRealIP(conn, s, addOK, addWarn, addErr)
-	checkRealIPFrom(s, addOK, addWarn)
-	checkForwardAuthRemoved(s, addWarn, addErr)
+	conf := readNginxConfig(s)
+	conf.tellUnread(addSkip)
+	checkRealIPFrom(conf, s, addOK, addWarn)
+	checkForwardAuthRemoved(conf, s, addWarn, addErr)
 	checkNativeFailsafe(s.Nginx.OutputDir, addWarn, addErr)
-	checkNginxConfTest(addOK, addWarn, addErr)
+	checkNginxRuns(addWarn)
+	checkNginxConfTest(addOK, addSkip, addErr)
 	checkSelfBuiltNginx(addOK, addWarn)
-	checkNginxStaleLibs(addWarn)
-	checkNginxErrorLog(addOK, addWarn)
-	checkNginxReloadLag(s, addOK, addWarn)
+	checkSitesWired(conf, s, addWarn, addErr)
+	checkNginxStaleLibs(addSkip, addWarn)
+	checkNginxErrorLog(nginxErrorLogPath(conf), addOK, addSkip, addWarn)
+	checkNginxReloadLag(s, addOK, addSkip, addWarn)
 	checkSigHashModule(s, addOK, addWarn)
 	checkPowDifficultyRange(s, addWarn)
 	checkCaptchaKeys(s, addWarn)
 	checkReusePassWindow(s, addWarn)
 	checkPatternIssues(s, addWarn)
-	checkNginxProtectScope(s, addOK, addWarn)
-	checkHTTP3JA4(addWarn)
+	checkNginxProtectScope(conf, s, addOK, addWarn)
+	checkHTTP3JA4(conf, addWarn)
 	checkHTTPSRedirectApplied(s, addOK, addWarn)
 	checkHTTPSRedirectHealthCheck(s, addOK, addWarn)
 	checkBVSecretSync(s, addOK, addWarn)
@@ -596,7 +571,7 @@ func cmdDoctor(args []string) error {
 
 	checkDBTransport(s, addOK, addWarn)
 	checkDaemonHasDB(s, addOK, addErr)
-	runSLOCheck(s, addOK, addWarn, addErr)
+	checkDaemonAnswers(s, addOK, addSkip, addWarn, addErr)
 
 	return printSummary(checks)
 }
@@ -880,6 +855,13 @@ func checkSchema(s settings.Settings, conn *db.DB, addOK, addWarn, addErr func(t
 		addWarn("DB schema", fmt.Sprintf("could not read the migration state (%v)", err))
 		return
 	}
+	if newest, newer, err := db.NewerMigration(conn); err == nil && newer {
+		addWarn("DB schema", fmt.Sprintf("a newer unmask has updated this database (to schema %d) and this one, %s, does not know what changed there: "+
+			"install that version again, or restore the backup from before the update", newest, Version))
+		if len(pending) == 0 {
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	rec, hasRec, _ := conn.LoadSchemaUpdate(ctx)
@@ -931,7 +913,7 @@ func schemaVerdict(pending, left []db.PendingMigration, rec db.SchemaUpdateRecor
 	}
 	last := ""
 	if rec.State == db.SchemaUpdateFailed {
-		last = fmt.Sprintf("; the last attempt failed: %s", rec.Err)
+		last = fmt.Sprintf("; the last attempt failed: %s", rec.Reason())
 	}
 	if len(left) == len(pending) {
 		what := "estimated " + db.EstimateRange(low, high)
@@ -1121,9 +1103,82 @@ func checkDataOwnership(s settings.Settings, addOK, addWarn func(t, m string)) {
 	if len(show) > maxShow {
 		show, suffix = show[:maxShow], fmt.Sprintf(" (+%d more)", len(bad)-maxShow)
 	}
+	// By name where they are few, else what is under the directories, root's
+	// own part of them left alone (rootsOwn).  -h: the daemon's user writes
+	// there, and a link of its making must not lead root elsewhere.
+	fix := fmt.Sprintf("sudo chown -h %s %s", name, strings.Join(show, " "))
+	if suffix != "" {
+		fix = fmt.Sprintf("sudo find %s -path %s -prune -o ! -user %s -exec chown -h %s {} +",
+			strings.Join(paths, " "), filepath.Join(dataDirForOwner, rootsOwn[0]), name, name)
+	}
 	addWarn("data ownership", fmt.Sprintf(
-		"%d file(s) under the daemon's directories are not writable by its user (%s): %s%s — left by a command run as root; fix with `chown -R %s %s` (the CLI now drops to that user by itself)",
-		len(bad), name, strings.Join(show, ", "), suffix, name, strings.Join(paths, " ")))
+		"%d file(s) under the daemon's directories are not writable by its user (%s): %s%s — left by a command run as root; fix with `%s` (the CLI now drops to that user by itself)",
+		len(bad), name, strings.Join(show, ", "), suffix, fix))
+}
+
+// checkTables: can the tables everything else rests on be read?
+func checkTables(ctx context.Context, conn *db.DB, addOK, addWarn, addErr func(t, m string)) {
+	tables := []string{"unmask_event", "unmask_ban", "unmask_user"}
+	var missing []string
+	failed := false
+	for _, table := range tables {
+		var one int
+		err := conn.QueryRowContext(ctx, "SELECT 1 FROM "+table+" LIMIT 1").Scan(&one)
+		switch {
+		case err == nil || errors.Is(err, sql.ErrNoRows):
+		case db.IsMissingTable(err):
+			missing = append(missing, table)
+		case !failed: // the others have the same cause, as a rule
+			failed = true
+			say := addErr
+			if ctx.Err() != nil {
+				say = addWarn
+			}
+			say("DB tables", fmt.Sprintf("%s could not be read: %v", table, err))
+		}
+	}
+	switch {
+	case len(missing) > 0:
+		addErr("DB tables", fmt.Sprintf("missing: %s; `unmask migrate` creates them, and so does a start of the daemon", strings.Join(missing, ", ")))
+	case !failed:
+		addOK("DB tables", strings.Join(tables, " / "))
+	}
+}
+
+// checkAllowlist: who may reach the admin UI.  Only the rows that are on
+// count, for nginx as here: with every one switched off the list is empty.
+func checkAllowlist(title string, rows []string, off []bool, open string, addOK, addWarn func(t, m string)) {
+	on := len(settings.EnabledValues(rows, off))
+	switch {
+	case len(rows) == 0:
+		addWarn(title, "empty = "+open)
+	case on == 0:
+		addWarn(title, fmt.Sprintf("%d entr(ies), all switched off = %s", len(rows), open))
+	case on < len(rows):
+		addOK(title, fmt.Sprintf("%d entr(ies), %d more switched off", on, len(rows)-on))
+	default:
+		addOK(title, fmt.Sprintf("%d entr(ies)", on))
+	}
+}
+
+// checkPassLifetime: how long a pass cookie holds, within what the settings
+// page takes.
+func checkPassLifetime(key string, sec int, addOK, addWarn func(t, m string)) {
+	if sec < 60 || sec > 365*86400 {
+		addWarn(key, fmt.Sprintf("%d seconds is outside what the settings page takes (1 minute to 365 days)", sec))
+		return
+	}
+	n, unit := sec, "second"
+	for _, u := range []struct {
+		sec  int
+		name string
+	}{{86400, "day"}, {3600, "hour"}, {60, "minute"}} {
+		if sec%u.sec == 0 {
+			n, unit = sec/u.sec, u.name
+			break
+		}
+	}
+	addOK(key, fmt.Sprintf("%d %s (= %d seconds)", n, plural(n, unit, unit+"s"), sec))
 }
 
 // rootsOwn is what is root's by design under the data dir, not residue:
@@ -1154,9 +1209,13 @@ next:
 	return out
 }
 
-func checkAdminBind(s settings.Settings, addOK, addWarn func(t, m string)) {
+func checkAdminBind(s settings.Settings, addOK, addWarn, addErr func(t, m string)) {
 	rawBind := strings.TrimSpace(s.Server.Bind)
-	isUnix := strings.HasPrefix(rawBind, "unix:") || strings.HasPrefix(rawBind, "/")
+	if strings.HasPrefix(rawBind, "/") {
+		addErr("admin bind", fmt.Sprintf("server.bind is %s: without `unix:` in front the daemon takes a path for a host name and does not start.  Write `bind: unix:%s`", rawBind, rawBind))
+		return
+	}
+	isUnix := strings.HasPrefix(rawBind, "unix:")
 	// The host alone: "[::1]" is the loopback address like "::1".
 	bindHost := s.Server.TCPHost()
 	if !isUnix {
@@ -1241,34 +1300,39 @@ func checkRealIP(conn *db.DB, s settings.Settings, addOK, addWarn, addErr func(t
 	}
 }
 
+// checkNginxRuns warns where nginx is installed and no process of it runs.
+// The daemon's unit hides other users' processes (ProtectProc=invisible) and
+// pid 1 with them: from in there nothing can be said.  Nor in a container
+// that is there for the daemon alone, its pid 1: the image has an nginx for
+// the gateway's sake, and the one that serves is in another container.
+func checkNginxRuns(addWarn func(t, m string)) {
+	if _, err := exec.LookPath("nginx"); err != nil || nginxMasterPID() != 0 {
+		return
+	}
+	first := strings.Fields(procCmdline(1))
+	if len(first) == 0 || len(first) > 1 && filepath.Base(first[0]) == "unmask" && first[1] == "serve" {
+		return
+	}
+	addWarn("nginx", "not running: this host has nginx installed and no process of it, so it serves nothing")
+}
+
 // checkNginxConfTest runs `nginx -t` against the LIVE host config (not the
 // isolated dry-run render above) and surfaces the result -- the highest-signal
 // install-time check that the actually-wired config loads.  A failing nginx -t
 // means the operator's nginx cannot reload AND, when the error references unmask,
 // the plugin's place-module fail-safe may have stripped the native wiring (silent
 // unprotect -- the 2026-06-28 map_hash class).  Skipped when nginx is not on PATH
-// (admin-only box).  nginx -t needs root (reads 0640
-// http.inc, bind-tests), so a non-root permission failure is a WARN nudging sudo,
-// not a hard ERR.
-// nginxTestPermissionAdvice builds the warning for an nginx -t that could not
-// read what it needs.
+// (admin-only box).
 //
-// Do not send the operator round in a circle: doctor is not exempt from the
-// privilege drop, so `sudo unmask doctor` arrives here as the daemon user just
-// the same and prints the identical line.  Advice that cannot be followed reads
-// as a broken check -- observed across a 7-node fleet, where re-running under
-// sudo changed nothing.  Name the account that actually ran the test, and a
-// command that works.
-func nginxTestPermissionAdvice(msg string) string {
-	if droppedFromRoot != "" {
-		return "not validated: unmask drops to " + droppedFromRoot +
-			" before running checks, and nginx -t needs root to read the host's keys (" +
-			msg + ") — run `sudo nginx -t` directly"
-	}
-	return "couldn't validate as non-root (" + msg + ") — re-run as root"
-}
-
-func checkNginxConfTest(addOK, addWarn, addErr func(t, m string)) {
+// doctor is the daemon's user by now, whoever started it, and nginx -t opens
+// what root alone may: its log, the hosts' keys, the ports below 1024.  It
+// complains of the log first, at [alert], whatever else is the matter, and
+// stops at the first [emerg]: that line says whether it was a permission it
+// stopped at, which tells nothing about the configuration, or a fault.  Where
+// "syntax is ok" came before it, the configuration was read to its end, by
+// every module: nginx says so and only then opens its pid file, the logs and
+// the addresses.
+func checkNginxConfTest(addOK, addSkip, addErr func(t, m string)) {
 	nginxBin, err := exec.LookPath("nginx")
 	if err != nil {
 		return // no nginx on this host -> nothing to validate
@@ -1281,16 +1345,41 @@ func checkNginxConfTest(addOK, addWarn, addErr func(t, m string)) {
 		return
 	}
 	msg := nginxErrLine(string(out))
-	low := strings.ToLower(string(out))
-	if os.Geteuid() != 0 && (strings.Contains(low, "permission denied") || strings.Contains(low, "operation not permitted")) {
-		addWarn("nginx -t", nginxTestPermissionAdvice(msg))
-		return
+	read := strings.Contains(string(out), " syntax is ok")
+	denied := os.Geteuid() != 0 && deniedByOS(msg)
+	switch {
+	case ctx.Err() != nil:
+		addSkip("nginx -t", "no answer within 5 seconds.  `nginx -t` as root tells whether the configuration loads.")
+	case read && pidDirMissing(msg):
+		addOK("nginx -t", "nginx reads the whole configuration (\"syntax is ok\").  It stops there because the directory of its pid file is missing, which nginx's service makes when it starts.")
+	case read && denied:
+		addOK("nginx -t", "nginx reads the whole configuration (\"syntax is ok\").  The logs and the addresses it names come after that and take root: `nginx -t` as root tries them too.")
+	case denied:
+		addSkip("nginx -t", fmt.Sprintf("not validated: it needs root, and stopped for %s, the user these checks run as (%s).  `nginx -t` as root tells whether the configuration loads.", runsAs(), msg))
+	case strings.Contains(msg, "unmask"):
+		addErr("nginx -t", "live config FAILS and the error references unmask ("+msg+"). Run `unmask render-nginx` then `sudo nginx -t`; a duplicate/bad directive trips the plugin fail-safe and silently disables native protection (see the 'native module disabled' check above if it already fired).")
+	default:
+		addErr("nginx -t", "live nginx config FAILS to load ("+msg+") — nginx cannot reload until fixed; run `sudo nginx -t` for the full output.")
 	}
-	if strings.Contains(low, "unmask") || strings.Contains(string(out), "/var/lib/unmask/nginx/") {
-		addErr("nginx -t", "live config FAILS and the error references unmask ("+msg+"). Run `unmask render-nginx` then `nginx -t`; a duplicate/bad directive trips the plugin fail-safe and silently disables native protection (see the 'native module disabled' check above if it already fired).")
-		return
-	}
-	addErr("nginx -t", "live nginx config FAILS to load ("+msg+") — nginx cannot reload until fixed; run `nginx -t` for the full output.")
+}
+
+// deniedByOS: the system did not let this process do what the line reports,
+// which root may.  "Read-only file system" is what the daemon's unit makes of
+// it, for a doctor the admin starts (ProtectSystem=strict).
+func deniedByOS(line string) bool {
+	line = strings.ToLower(line)
+	return strings.Contains(line, "permission denied") ||
+		strings.Contains(line, "operation not permitted") ||
+		strings.Contains(line, "read-only file system")
+}
+
+// pidDirMissing: the line is about a pid file whose directory in /run is not
+// there.  nginx's service makes it (Alpine's /run/nginx), so that is how a host
+// looks whose nginx has not been started since the boot.
+func pidDirMissing(line string) bool {
+	_, path, _ := strings.Cut(line, `open() "`)
+	path, why, _ := strings.Cut(path, `" failed `)
+	return strings.HasPrefix(why, "(2:") && (strings.HasPrefix(path, "/run/") || strings.HasPrefix(path, "/var/run/"))
 }
 
 // checkSelfBuiltNginx: an nginx built from source -- by hand, by a hosting
@@ -1361,16 +1450,16 @@ func checkSelfBuiltNginx(addOK, addWarn func(t, m string)) {
 // server level it covers them all and there is nothing to say: its lines run
 // before nginx picks a location, and they leave unmask's own addresses alone
 // (the challenge page, its script, the verify API), so the challenge can be
-// solved.  Not looked at: a break or a rewrite of the server's own written
-// above the include, which ends those lines for the requests it matches.
+// solved -- unless a line of the server's own, above the include, ends the
+// rewrite step first (warnLinesAhead).
 //
 // An [OK] line: leaving a location out is also how an API is excluded, and a
 // warning has to mean "this needs your attention".
-func checkNginxProtectScope(s settings.Settings, addOK, addWarn func(t, m string)) {
-	dump := nginxDumpRealIP(s)
-	tellUncoveredLocations(dump, s.Nginx, addOK)
-	// The same dump: regex locations whose $1..$9 unmask's maps reset.
-	warnNumberedCaptures(dump, addWarn)
+func checkNginxProtectScope(conf nginxConfig, s settings.Settings, addOK, addWarn func(t, m string)) {
+	tellUncoveredLocations(conf.text, s.Nginx, addOK)
+	warnLinesAhead(conf.text, addWarn)
+	// And the regex locations whose $1..$9 unmask's maps reset.
+	warnNumberedCaptures(conf.text, addWarn)
 }
 
 // nginxErrLine returns the first emerg/error line of `nginx -t` output, falling
@@ -1468,192 +1557,28 @@ func checkNativeFailsafe(outputDir string, addWarn, addErr func(t, m string)) {
 	addErr("native module disabled (fail-safe)", msg)
 }
 
-// nginxErrorLogFile overrides the discovered error-log path (tests).
-var nginxErrorLogFile = ""
-
-// nginxErrorLogReport is what checkNginxErrorLog found in the log's tail.
-type nginxErrorLogReport struct {
-	Uninit     map[string]int // variable name -> lines
-	UninitLast string         // the most recent such line
-	Fatal      int            // [emerg] / [crit] / [alert] lines
-	FatalLast  string
-	// NoJA4: the module's "no JA4 for a TLS connection" lines -- its
-	// ClientHello callback was replaced on the SSL_CTX (checkNginxErrorLog).
-	NoJA4     int
-	NoJA4Last string
-	Benign    int // fatal-severity lines that report no failure (benignAlerts)
-	Lines     int
-}
-
-var uninitVarRe = regexp.MustCompile(`using uninitialized "([^"]+)" variable`)
-
-// benignAlerts: fatal-severity lines that report no failure.  The Lua module,
-// built against a LuaJIT other than OpenResty's, says so at [alert] every
-// time nginx reads its configuration -- a test, a reload, a start -- so on
-// such a host the tail always holds one, and it says nothing about unmask.
-var benignAlerts = []string{
-	"detected a LuaJIT version which is not OpenResty's",
-}
-
-func isBenignAlert(line string) bool {
-	for _, s := range benignAlerts {
-		if strings.Contains(line, s) {
-			return true
-		}
-	}
-	return false
-}
-
-// scanNginxErrorLog picks out of nginx error-log lines the two things a
-// functional test cannot see: a variable read before it is set, and the
-// fatal-severity lines (a reload that failed, a module that did not load, a
-// worker that died).  [error] and below are nginx's ordinary chatter.
-func scanNginxErrorLog(r io.Reader) nginxErrorLogReport {
-	rep := nginxErrorLogReport{Uninit: map[string]int{}}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for sc.Scan() {
-		ln := sc.Text()
-		rep.Lines++
-		if m := uninitVarRe.FindStringSubmatch(ln); m != nil {
-			rep.Uninit[m[1]]++
-			rep.UninitLast = ln
-			continue
-		}
-		if strings.Contains(ln, "[emerg]") || strings.Contains(ln, "[crit]") || strings.Contains(ln, "[alert]") {
-			if isBenignAlert(ln) {
-				rep.Benign++
-				continue
-			}
-			rep.Fatal++
-			rep.FatalLast = ln
-			continue
-		}
-		if strings.Contains(ln, "unmask: no JA4 for a TLS connection") {
-			rep.NoJA4++
-			rep.NoJA4Last = ln
-		}
-	}
-	return rep
-}
-
-// nginxErrorLogPath: the main-context error_log of the running nginx (from
-// `nginx -T`), else the packaged default.  "" when there is nothing to read
-// here -- no nginx on this host, or a log that goes to stderr / syslog.
-func nginxErrorLogPath() string {
-	if nginxErrorLogFile != "" {
-		return nginxErrorLogFile
-	}
-	nginxBin, err := exec.LookPath("nginx")
-	if err != nil {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, _ := exec.CommandContext(ctx, nginxBin, "-T").Output() // needs root; empty when it fails
-	for _, ln := range strings.Split(string(out), "\n") {
-		f := strings.Fields(strings.TrimSpace(ln))
-		if len(f) >= 2 && f[0] == "error_log" {
-			if p := strings.TrimSuffix(f[1], ";"); strings.HasPrefix(p, "/") {
-				return p
-			}
-			return "" // stderr / syslog
-		}
-	}
-	return "/var/log/nginx/error.log"
-}
-
-// checkNginxErrorLog reads the tail of nginx's error log for what the
-// functional checks above cannot see.  "using uninitialized ... variable"
-// means a directive in the rendered config reads a variable before
-// server.inc sets it -- the gateway's health checks logged one per probe
-// for a week in 0.1.38 while every test passed.  [emerg] / [crit] / [alert]
-// is a reload that failed, a module that did not load, a worker that died.
-// Unreadable (a container, another host, not ours to read) is silent.
-func checkNginxErrorLog(addOK, addWarn func(t, m string)) {
-	path := nginxErrorLogPath()
-	if path == "" {
-		return
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsPermission(err) {
-			// The log is there but not ours to read (0640 nginx:adm is the
-			// packaged default on both families).  Say so with a command
-			// that works -- doctor runs as the daemon user on purpose, and
-			// `sudo unmask doctor` arrives here just the same.
-			who := droppedFromRoot
-			if who == "" {
-				if u, uerr := user.Current(); uerr == nil {
-					who = u.Username
-				}
-			}
-			addWarn("nginx error log", fmt.Sprintf("not read: %s is not readable by %s (unmask drops to the daemon user before running checks). Run `sudo grep -c 'using uninitialized' %s` directly (0 is good), or let the daemon user read the log (`usermod -aG adm %s`).", path, who, path, who))
-		}
-		return
-	}
-	defer f.Close()
-	const tail = 4 << 20 // the last 4 MB: a busy site's day, a quiet one's month
-	var r io.Reader = f
-	if st, err := f.Stat(); err == nil && st.Size() > tail {
-		if _, err := f.Seek(st.Size()-tail, io.SeekStart); err == nil {
-			br := bufio.NewReader(f)
-			_, _ = br.ReadString('\n') // drop the partial first line
-			r = br
-		}
-	}
-	rep := scanNginxErrorLog(r)
-	if rep.NoJA4 > 0 {
-		// The module says it once a minute while it lasts, so the count is
-		// the minutes of the tail it covers, not the requests.
-		addWarn("nginx TLS callback", fmt.Sprintf("%s: %d line(s) say the module's ClientHello callback never ran on a TLS connection, the last: %s -- SSL_CTX_set_msg_callback holds one function per server context, so another module (or an nginx debug build) that sets it after unmask replaces it, and JA4-based decisions do not apply while it does. `nginx -T` lists the loaded modules; load one of the two, or report which module it is.", path, rep.NoJA4, truncLogLine(rep.NoJA4Last)))
-	}
-	if len(rep.Uninit) == 0 && rep.Fatal == 0 {
-		benign := ""
-		if rep.Benign > 0 {
-			benign = fmt.Sprintf(" (%d [alert] line(s) of the Lua module's LuaJIT notice, written at every configuration load, are not failures and are left out)", rep.Benign)
-		}
-		addOK("nginx error log", fmt.Sprintf("no uninitialized-variable warning and no [emerg]/[crit]/[alert] line in the last %d line(s) of %s%s", rep.Lines, path, benign))
-		return
-	}
-	if len(rep.Uninit) > 0 {
-		names := make([]string, 0, len(rep.Uninit))
-		for n := range rep.Uninit {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		parts := make([]string, 0, len(names))
-		for _, n := range names {
-			parts = append(parts, fmt.Sprintf("$%s x%d", n, rep.Uninit[n]))
-		}
-		addWarn("nginx error log", fmt.Sprintf("%s: a variable is read before it is set (%s) -- a directive in the rendered config runs ahead of server.inc's initialisation. After an upgrade, `unmask render-nginx` then reload nginx; if it persists on the current version, please report it with this line: %s", path, strings.Join(parts, ", "), truncLine(rep.UninitLast)))
-	}
-	if rep.Fatal > 0 {
-		addWarn("nginx error log", fmt.Sprintf("%s: %d [emerg]/[crit]/[alert] line(s) in its tail, the last: %s -- `nginx -t` and `systemctl status nginx` say whether it is current", path, rep.Fatal, truncLogLine(rep.FatalLast)))
-	}
-}
-
 // checkNginxStaleLibs warns when the running nginx still maps libraries that a
 // package already replaced on disk -- the state in which `nginx -s reload` is
 // not merely insufficient but harmful, because it forks fresh workers from a
 // master that kept the unlinked mapping and those workers can segfault.
 //
 // Silent when there is nothing to report (an alarm, not a status line), and
-// where no nginx runs.  One that runs and could not be looked into is reported:
-// only root reads the /proc/<pid>/maps of root's nginx, so a doctor that root
-// did not start proves nothing either way, and silence would read as a clean
-// install.
-func checkNginxStaleLibs(addWarn func(t, m string)) {
+// where no nginx runs.  One that runs and could not be looked into is said to
+// be: silence would read as a clean install.  Only root reads the
+// /proc/<pid>/maps of root's nginx, so that is every doctor root did not start
+// -- the admin's and the assistant's among them.  Where root did and could not
+// look either, it is a warning.
+func checkNginxStaleLibs(addSkip, addWarn func(t, m string)) {
 	paths, checked := staleNginxLibs()
 	if !checked {
 		if pid := nginxMasterPID(); pid != 0 {
-			how := "Run `sudo unmask doctor`"
+			say, how := addSkip, "`sudo unmask doctor` looks."
 			if droppedFromRoot != "" || os.Geteuid() == 0 {
-				how = "After a package upgrade, restart nginx rather than reload it"
+				say, how = addWarn, "After a package upgrade, restart nginx rather than reload it."
 			}
-			addWarn("nginx's loaded files", fmt.Sprintf(
+			say("nginx's loaded files", fmt.Sprintf(
 				"not checked: what the running nginx has loaded (/proc/%d/maps) could not be looked into, "+
-					"so a library that a package replaced since nginx started would not show here. %s.", pid, how))
+					"so a library that a package replaced since nginx started would not show here. %s", pid, how))
 		}
 		return
 	}
@@ -1836,7 +1761,9 @@ const renderedFileReadMax = 64 << 20
 // is that no nginx node holds it -- bv_secret is in every node's http.inc,
 // and until 0.1.54 the session key derived from it, so one readable
 // http.inc signed a superadmin session for every node.  Every file under
-// nginx.output_dir is read; the key's value in any of them is an ERR.  The
+// nginx.output_dir is read; the key's value in any of them is an ERR, but
+// for the daemon's own config.yml: the container renders into the directory
+// it is in, and it is where the key belongs.  The
 // OK says where the key lives: config.yml, or the sidecar settings.Load
 // keeps beside the runtime state.  Neither -- a key this process alone
 // holds -- is a WARN, because every restart then signs every operator out.
@@ -1851,6 +1778,7 @@ func checkAdminSecretNotRendered(s settings.Settings, cfgPath string, addOK, add
 	}
 	files := 0
 	found := ""
+	cfg, _ := os.Stat(cfgPath)
 	_ = filepath.WalkDir(dir, func(p string, d iofs.DirEntry, err error) error {
 		if err != nil || found != "" {
 			return nil
@@ -1859,7 +1787,7 @@ func checkAdminSecretNotRendered(s settings.Settings, cfgPath string, addOK, add
 			return nil
 		}
 		info, ierr := d.Info()
-		if ierr != nil || !info.Mode().IsRegular() || info.Size() > renderedFileReadMax {
+		if ierr != nil || !info.Mode().IsRegular() || info.Size() > renderedFileReadMax || os.SameFile(info, cfg) {
 			return nil
 		}
 		b, rerr := os.ReadFile(p)
@@ -1888,154 +1816,6 @@ func checkAdminSecretNotRendered(s settings.Settings, cfgPath string, addOK, add
 		where = "the sidecar " + settings.AdminSecretSidecarPath()
 	}
 	addOK("admin_secret", fmt.Sprintf("held by the daemon only (%s); absent from the %d rendered nginx files under %s", where, files, dir))
-}
-
-// checkDaemonHasDB asks the running daemon whether it has its database
-// (GET {base}/readyz).  The "DB connect" check above is this process's own
-// connection, made now; the daemon made its own when it started, and one
-// that started while the database was away runs without it -- challenge
-// pages served, no statistics, no new bans, no admin UI -- until its retry
-// finds the database and it starts over.  On a host where the database is
-// back, that is a daemon in trouble under a doctor that reads all green.
-//
-// A daemon that is not running is the self-curl's finding, and one older
-// than /readyz answers 404: neither is said here.
-func checkDaemonHasDB(s settings.Settings, addOK, addErr func(string, string)) {
-	url, dialer := sloTarget(s.Server)
-	if url == "" {
-		return
-	}
-	url = strings.TrimSuffix(url, "/healthz") + "/readyz"
-	client := &http.Client{
-		Timeout:   2 * time.Second,
-		Transport: &http.Transport{DialContext: dialer},
-	}
-	resp, err := client.Get(url)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		addOK("daemon database", "the running daemon has its database (readyz 200)")
-	case http.StatusServiceUnavailable:
-		addErr("daemon database", "the running daemon has no database (readyz 503): its start could not open it. "+
-			"Challenge pages are served; statistics, new bans and the admin UI are off. On an install that is set up "+
-			"the daemon retries and starts over by itself once the database answers -- its log names the error it gets; "+
-			"restarting the service retries at once")
-	}
-}
-
-// runSLOCheck probes the locally-configured admin bind with N HTTP GETs to
-// /unmask/healthz and classifies the result:
-//   - admin not running (= connect refused on first probe)  -> WARN, skip
-//   - some probes fail                                       -> ERR (flaky)
-//   - all probes succeed but p95 > 100ms                     -> WARN
-//   - all probes succeed and p95 <= 100ms                    -> OK
-//
-// The dialer auto-detects TCP (= host:port) vs unix socket (= unix:/path or
-// the "/" prefix on socket-style binds).
-func runSLOCheck(s settings.Settings,
-	addOK, addWarn, addErr func(string, string)) {
-	const samples = 30
-	const slowP95 = 100 * time.Millisecond
-
-	url, dialer := sloTarget(s.Server)
-	if url == "" {
-		addWarn("SLO self-curl", "could not derive target URL from server.bind")
-		return
-	}
-	client := &http.Client{
-		Timeout:   2 * time.Second,
-		Transport: &http.Transport{DialContext: dialer},
-	}
-
-	// Quick probe: classify "admin not running" cleanly.
-	if _, err := client.Get(url); err != nil {
-		var ne *net.OpError
-		if errors.As(err, &ne) && (strings.Contains(err.Error(), "refused") ||
-			strings.Contains(err.Error(), "no such file") ||
-			strings.Contains(err.Error(), "permission denied")) {
-			addWarn("SLO self-curl", "admin not running (or unreachable on "+url+") — skipped")
-			return
-		}
-		// other error -> still try the full run; one transient failure is
-		// expected to be visible in the percentile output.
-	}
-
-	latencies := make([]time.Duration, 0, samples)
-	failures := 0
-	for i := 0; i < samples; i++ {
-		t0 := time.Now()
-		resp, err := client.Get(url)
-		dur := time.Since(t0)
-		if err != nil || resp.StatusCode != http.StatusOK {
-			failures++
-			if resp != nil {
-				resp.Body.Close()
-			}
-			continue
-		}
-		resp.Body.Close()
-		latencies = append(latencies, dur)
-	}
-	if failures > 0 {
-		addErr("SLO self-curl",
-			fmt.Sprintf("%d/%d failures hitting %s/unmask/healthz", failures, samples, url))
-		if len(latencies) == 0 {
-			return
-		}
-	}
-	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
-	p50 := latencies[len(latencies)/2]
-	p95 := latencies[len(latencies)*95/100]
-	maxLat := latencies[len(latencies)-1]
-	fmtMs := func(d time.Duration) string { return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000.0) }
-
-	if p95 > slowP95 {
-		addWarn("SLO self-curl",
-			fmt.Sprintf("p50=%s p95=%s max=%s (= p95 > %s; check admin load / I/O wait)",
-				fmtMs(p50), fmtMs(p95), fmtMs(maxLat), fmtMs(slowP95)))
-		return
-	}
-	addOK("SLO self-curl",
-		fmt.Sprintf("/unmask/healthz × %d samples: p50=%s p95=%s max=%s",
-			len(latencies), fmtMs(p50), fmtMs(p95), fmtMs(maxLat)))
-}
-
-// sloTarget returns (urlForGet, customDialer) for the admin's configured
-// bind.  TCP binds produce a normal http://host:port URL with default dialer;
-// unix-socket binds produce a placeholder http://unmask.local URL plus a
-// dialer that always connects to the socket.
-func sloTarget(server settings.Server) (string, func(ctx context.Context, network, addr string) (net.Conn, error)) {
-	bind := strings.TrimSpace(server.Bind)
-	port := server.Port
-	base := strings.TrimSpace(server.BasePath)
-	if base == "" {
-		base = "/unmask"
-	}
-	// Unix-socket bind formats accepted: "unix:/path" or "/path".
-	socket := ""
-	if strings.HasPrefix(bind, "unix:") {
-		socket = strings.TrimPrefix(bind, "unix:")
-	} else if strings.HasPrefix(bind, "/") {
-		socket = bind
-	}
-	if socket != "" {
-		dialer := func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", socket)
-		}
-		return "http://unmask.local" + base + "/healthz", dialer
-	}
-	// TCP form.  Empty bind means "0.0.0.0"; for the self-curl we hit 127.0.0.1.
-	host := server.TCPHost()
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = "127.0.0.1"
-	}
-	if port <= 0 {
-		port = 9477
-	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + base + "/healthz", nil
 }
 
 // checkRenderFreshness compares the freshly re-rendered conf (in freshDir,
@@ -2158,16 +1938,6 @@ func truncLine(s string) string {
 	return s
 }
 
-// truncLogLine keeps a log line whole enough to judge: its message starts
-// after a timestamp and a process id, which would take a short sample's room.
-func truncLogLine(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > 240 {
-		return s[:237] + "..."
-	}
-	return s
-}
-
 // stripRenderStamps removes the per-render generated_at / unmask_version
 // header lines so two renders of the SAME config compare equal (those stamps
 // change every render even when the substance is identical).
@@ -2250,12 +2020,15 @@ func checkBansOnCDNEgress(conn *db.DB, s settings.Settings, addOK, addWarn func(
 // http.inc in force, which only a reload brings up to date.  Nothing to say
 // without a list (none written yet) or without nginx on this host.
 func checkBanFileWorkerRead(s settings.Settings, addOK, addWarn, addErr func(t, m string)) {
-	checkWorkerReads("ban file worker read", s.Nginx.Honeypot.BanFilePath, s, addOK, addWarn, addErr)
-	checkWorkerReads("bypass list worker read", nginxconf.BypassRuntimePath(s.Nginx.Honeypot.BanFilePath), s, addOK, addWarn, addErr)
+	checkWorkerReads("ban file worker read", s.Nginx.Honeypot.BanFilePath, "the ban list",
+		"nginx enforces no ban", s, addOK, addWarn, addErr)
+	checkWorkerReads("bypass list worker read", nginxconf.BypassRuntimePath(s.Nginx.Honeypot.BanFilePath), "the bypass list",
+		"nginx goes by the ranges it loaded last, and a change waits for its next reload", s, addOK, addWarn, addErr)
 }
 
-// checkWorkerReads: the one check above, for the list at p.
-func checkWorkerReads(label, p string, s settings.Settings, addOK, addWarn, addErr func(t, m string)) {
+// checkWorkerReads: the one check above, for the list at p.  so is what
+// follows where the worker cannot read it.
+func checkWorkerReads(label, p, list, so string, s settings.Settings, addOK, addWarn, addErr func(t, m string)) {
 	if p == "" {
 		return
 	}
@@ -2269,9 +2042,9 @@ func checkWorkerReads(label, p string, s settings.Settings, addOK, addWarn, addE
 	case v.Err != nil:
 		addWarn(label, v.Err.Error()+" — cannot tell whether nginx's worker reads "+p)
 	case v.OK:
-		addOK(label, banfile.Describe(v))
+		addOK(label, banfile.Describe(v, list))
 	default:
-		addErr(label, banfile.Describe(v)+". Fix: `"+strings.Join(banfile.FixCommands(v), "; ")+
+		addErr(label, banfile.Describe(v, list)+", so "+so+". Fix: `"+strings.Join(banfile.FixCommands(v), "; ")+
 			"` (the package sets this from 0.1.53-rc13 on); nginx reads the list again on the next request, no reload needed.")
 	}
 }
@@ -2319,19 +2092,25 @@ func isDefaultSecret(s string) bool {
 }
 
 func printSummary(checks []doctorCheck) error {
-	var ok, warn, errCount int
+	var ok, skip, warn, errCount int
 	for _, c := range checks {
 		fmt.Println(c.String())
 		switch c.level {
 		case "ok":
 			ok++
+		case "skip":
+			skip++
 		case "warn":
 			warn++
 		case "err":
 			errCount++
 		}
 	}
-	fmt.Printf("\n%d ok, %d warn, %d err\n", ok, warn, errCount)
+	notChecked := ""
+	if skip > 0 {
+		notChecked = fmt.Sprintf(", %d not checked", skip)
+	}
+	fmt.Printf("\n%d ok, %d warn, %d err%s\n", ok, warn, errCount, notChecked)
 	if errCount > 0 {
 		return fmt.Errorf("doctor: %d errors", errCount)
 	}

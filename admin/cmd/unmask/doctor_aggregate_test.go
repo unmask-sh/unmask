@@ -130,8 +130,8 @@ func TestSchemaVerdict(t *testing.T) {
 	if strings.Contains(msg, "0033") {
 		t.Errorf("0033 builds nothing (0032 builds its index) and should not be named: %q", msg)
 	}
-	failed := db.SchemaUpdateRecord{State: db.SchemaUpdateFailed, Err: "disk full", EndedAt: now.Add(-time.Hour).Unix()}
-	if _, msg := schemaVerdict(waiting, waiting, failed, false, now, true); !strings.Contains(msg, "the last attempt failed: disk full") {
+	failed := db.SchemaUpdateRecord{State: db.SchemaUpdateFailed, Err: "disk full\n" + db.StatementMark + "\nCREATE INDEX x ON y (z)", EndedAt: now.Add(-time.Hour).Unix()}
+	if _, msg := schemaVerdict(waiting, waiting, failed, false, now, true); !strings.Contains(msg, "the last attempt failed: disk full") || strings.Contains(msg, "CREATE INDEX") {
 		t.Errorf("after a failed attempt: msg=%q", msg)
 	}
 	// A run that is going (db.SchemaUpdateAlive says so), here on another host.

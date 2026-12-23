@@ -55,21 +55,18 @@ func TestOpenListenerSaysWhereThePortGoes(t *testing.T) {
 
 // The CLI dials, and the doctor asks, the address the daemon listens on.
 func TestDialAndSelfCheckFollowTheBind(t *testing.T) {
-	for _, c := range []struct{ bind, dial, url string }{
-		{"127.0.0.1", "127.0.0.1:9477", "http://127.0.0.1:9477/unmask/healthz"},
-		{"", "127.0.0.1:9477", "http://127.0.0.1:9477/unmask/healthz"},
-		{"0.0.0.0", "0.0.0.0:9477", "http://127.0.0.1:9477/unmask/healthz"},
-		{"::", "[::]:9477", "http://127.0.0.1:9477/unmask/healthz"},
-		{"[::]", "[::]:9477", "http://127.0.0.1:9477/unmask/healthz"},
-		{"::1", "[::1]:9477", "http://[::1]:9477/unmask/healthz"},
-		{"[::1]", "[::1]:9477", "http://[::1]:9477/unmask/healthz"},
+	for _, c := range []struct{ bind, dial string }{
+		{"127.0.0.1", "127.0.0.1:9477"},
+		{"", "127.0.0.1:9477"},
+		{"0.0.0.0", "0.0.0.0:9477"},
+		{"::", "[::]:9477"},
+		{"[::]", "[::]:9477"},
+		{"::1", "[::1]:9477"},
+		{"[::1]", "[::1]:9477"},
 	} {
 		srv := settings.Server{Bind: c.bind, Port: 9477, BasePath: "/unmask"}
 		if network, addr := daemonDial(srv); network != "tcp" || addr != c.dial {
 			t.Errorf("bind %q: dial target %s %q, want tcp %q", c.bind, network, addr, c.dial)
-		}
-		if url, _ := sloTarget(srv); url != c.url {
-			t.Errorf("bind %q: self-check URL %q, want %q", c.bind, url, c.url)
 		}
 	}
 }

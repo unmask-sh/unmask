@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,10 @@ func TestDataOwnershipLooksAtTheDaemonsFilesOnly(t *testing.T) {
 	prev := dataDirForOwner
 	dataDirForOwner = dataDir
 	t.Cleanup(func() { dataDirForOwner = prev })
+	_, _, owner, err := daemonIdentity() // root, or "nobody" in a user namespace
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	shared := t.TempDir()
 	db := filepath.Join(shared, "unmask.sqlite")
@@ -65,12 +70,27 @@ func TestDataOwnershipLooksAtTheDaemonsFilesOnly(t *testing.T) {
 			}
 			files := strings.Split(c.want, "|")
 			for _, part := range []string{
-				"2 file(s)", ": " + strings.Join(files, ", ") + " —", dataDir + " " + strings.Join(files, " ") + "`",
+				"2 file(s)", ": " + strings.Join(files, ", ") + " —", "`sudo chown -h " + owner + " " + strings.Join(files, " ") + "`",
 			} {
 				if !strings.Contains(got.warn[0], part) {
 					t.Errorf("the warning lacks %q: %s", part, got.warn[0])
 				}
 			}
 		})
+	}
+
+	// Too many to name: a command that takes them all, and leaves root's own
+	// part of the data directory to root.
+	for i := range 6 {
+		if err := os.WriteFile(filepath.Join(shared, fmt.Sprintf("unmask.sqlite.old%d", i)), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, addOK, addWarn, _ := newCaptures()
+	checkDataOwnership(settings.Settings{DB: settings.DB{SQLitePath: db}}, addOK, addWarn)
+	if len(got.warn) != 1 || !strings.Contains(got.warn[0], "(+3 more)") || strings.Contains(got.warn[0], "chown -R") ||
+		!strings.Contains(got.warn[0], "`sudo find "+dataDir+" "+db+" ") ||
+		!strings.Contains(got.warn[0], " -path "+dataDir+"/plugin -prune -o ! -user "+owner+" -exec chown -h "+owner+" {} +`") {
+		t.Errorf("many files: %q", got.warn)
 	}
 }

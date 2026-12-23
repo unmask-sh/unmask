@@ -76,11 +76,12 @@ func TestCheckMMDBPath(t *testing.T) {
 }
 
 // TestCheckAdminBind: loopback / unix binds are OK; wildcard or routable
-// binds WARN (the admin API is cleartext HTTP).
+// binds WARN (the admin API is cleartext HTTP); a path that does not say it is
+// a socket is what the daemon cannot start with.
 func TestCheckAdminBind(t *testing.T) {
 	cases := []struct {
 		bind   string
-		expect string // "ok" / "warn"
+		expect string // "ok" / "warn" / "err"
 	}{
 		{"127.0.0.1:9477", "ok"},
 		{"127.0.0.1", "ok"},
@@ -88,7 +89,7 @@ func TestCheckAdminBind(t *testing.T) {
 		{"[::1]", "ok"}, // the same address, in brackets
 		{"localhost:9477", "ok"},
 		{"unix:/run/unmask/http.sock", "ok"},
-		{"/run/unmask/http.sock", "ok"},
+		{"/run/unmask/http.sock", "err"},
 		{"", "warn"}, // written out empty: every interface (absent is the loopback default)
 		{"0.0.0.0:9477", "warn"},
 		{"0.0.0.0", "warn"},
@@ -99,16 +100,11 @@ func TestCheckAdminBind(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.bind, func(t *testing.T) {
-			cap, addOK, addWarn, _ := newCaptures()
-			checkAdminBind(settings.Settings{Server: settings.Server{Bind: c.bind}}, addOK, addWarn)
-			if c.expect == "ok" {
-				if len(cap.ok) != 1 || len(cap.warn) != 0 {
-					t.Fatalf("bind %q: expected 1 OK / 0 WARN, got ok=%v warn=%v", c.bind, cap.ok, cap.warn)
-				}
-			} else {
-				if len(cap.warn) != 1 || len(cap.ok) != 0 {
-					t.Fatalf("bind %q: expected 1 WARN / 0 OK, got ok=%v warn=%v", c.bind, cap.ok, cap.warn)
-				}
+			cap, addOK, addWarn, addErr := newCaptures()
+			checkAdminBind(settings.Settings{Server: settings.Server{Bind: c.bind}}, addOK, addWarn, addErr)
+			got := map[string][]string{"ok": cap.ok, "warn": cap.warn, "err": cap.err}
+			if len(got[c.expect]) != 1 || len(cap.ok)+len(cap.warn)+len(cap.err) != 1 {
+				t.Fatalf("bind %q: expected one line, %s, got ok=%v warn=%v err=%v", c.bind, c.expect, cap.ok, cap.warn, cap.err)
 			}
 		})
 	}
@@ -332,6 +328,27 @@ func TestCheckAdminSecretNotRendered(t *testing.T) {
 		}
 		if !strings.Contains(cap.err[0], filepath.Join(dir, "http.inc")) {
 			t.Errorf("ERR should name the file, got %q", cap.err[0])
+		}
+	})
+	// The container's own: /etc/unmask holds config.yml and the includes.
+	t.Run("config.yml in the render directory -> OK, a copy of it -> ERR", func(t *testing.T) {
+		write("http.inc", `unmask_bv_secret "bvkey";`)
+		body, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own := filepath.Join(dir, "config.yml")
+		write("config.yml", string(body))
+		cap, addOK, addWarn, addErr := newCaptures()
+		checkAdminSecretNotRendered(mk("the-admin-key"), own, addOK, addWarn, addErr)
+		if len(cap.ok) != 1 || len(cap.warn)+len(cap.err) != 0 || !strings.Contains(cap.ok[0], "2 rendered") {
+			t.Errorf("want 1 OK over the 2 rendered files, got ok=%v warn=%v err=%v", cap.ok, cap.warn, cap.err)
+		}
+		write("config.yml.bak", string(body))
+		cap, addOK, addWarn, addErr = newCaptures()
+		checkAdminSecretNotRendered(mk("the-admin-key"), own, addOK, addWarn, addErr)
+		if len(cap.err) != 1 || !strings.Contains(cap.err[0], own+".bak") {
+			t.Errorf("want 1 ERR naming the copy, got ok=%v warn=%v err=%v", cap.ok, cap.warn, cap.err)
 		}
 	})
 	t.Run("empty key -> silent", func(t *testing.T) {

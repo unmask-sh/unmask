@@ -162,7 +162,7 @@ func TestStaleNginxLibsAreLookedForBeforeThePrivilegeDrop(t *testing.T) {
 			t.Errorf("%s: after the drop: (%v,%v), want the replaced library", cmd, paths, checked)
 		}
 		var said []string
-		checkNginxStaleLibs(func(title, msg string) { said = append(said, title+": "+msg) })
+		checkNginxStaleLibs(func(_, m string) { t.Errorf("%s: skipped: %s", cmd, m) }, func(title, msg string) { said = append(said, title+": "+msg) })
 		if len(said) != 1 || !strings.Contains(said[0], "libnss_sss.so.2") || !strings.Contains(said[0], "restart nginx") {
 			t.Errorf("%s: doctor says %q, want the library and the restart", cmd, said)
 		}
@@ -179,34 +179,37 @@ func TestCheckNginxStaleLibsStaysSilentOnACleanNginxSeenAsRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	lockMaps(t, "1234")
-	checkNginxStaleLibs(func(title, msg string) { t.Errorf("said %s: %s", title, msg) })
+	say := func(title, msg string) { t.Errorf("said %s: %s", title, msg) }
+	checkNginxStaleLibs(say, say)
 }
 
 // Nginx runs and its maps cannot be read: doctor says that it could not look,
-// and what to do about it -- which is not sudo when it was run with that.
+// and what to do about it -- which is not sudo when it was run with that.  A
+// user who is not root cannot, ever: that is no warning about the install.
 func TestCheckNginxStaleLibsSaysWhenItCouldNotLook(t *testing.T) {
 	old := droppedFromRoot
 	t.Cleanup(func() { droppedFromRoot = old })
 	for _, c := range []struct {
-		name, dropped, want, not string
+		name, dropped, level, want, not string
 	}{
-		{"not started by root", "", "sudo unmask doctor", "restart nginx"},
-		{"started by root", "unmask", "restart nginx", "sudo"},
+		{"not started by root", "", "skip", "sudo unmask doctor", "restart nginx"},
+		{"started by root", "unmask", "warn", "restart nginx", "sudo"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fakeProc(t, "438467", "nginx: master process /usr/sbin/nginx", sgIncidentMaps)
 			lockMaps(t, "438467")
 			droppedFromRoot = c.dropped
 			var said []string
-			checkNginxStaleLibs(func(title, msg string) { said = append(said, msg) })
-			if len(said) != 1 || !strings.Contains(said[0], "not checked") || !strings.Contains(said[0], c.want) || strings.Contains(said[0], c.not) {
+			checkNginxStaleLibs(func(_, m string) { said = append(said, "skip: "+m) }, func(_, m string) { said = append(said, "warn: "+m) })
+			if len(said) != 1 || !strings.HasPrefix(said[0], c.level+": not checked") || !strings.Contains(said[0], c.want) || strings.Contains(said[0], c.not) {
 				t.Errorf("said %q, want \"not checked\" with %q and without %q", said, c.want, c.not)
 			}
 		})
 	}
 	// No nginx here at all is no news.
 	fakeProc(t, "555", "/usr/bin/postgres -D /var/lib/pgsql", "")
-	checkNginxStaleLibs(func(title, msg string) { t.Errorf("no nginx runs, and it said %s: %s", title, msg) })
+	say := func(title, msg string) { t.Errorf("no nginx runs, and it said %s: %s", title, msg) }
+	checkNginxStaleLibs(say, say)
 }
 
 // The process is found by the name in its cmdline, and any user can give one
@@ -352,14 +355,15 @@ func TestCheckNginxStaleLibsWarnsOnlyWhenStale(t *testing.T) {
 	fakeProc(t, "1234", "nginx: master process /usr/sbin/nginx",
 		"7f8536492000-7f8536e92000 rw-s 00000000 00:01 223815    /dev/zero (deleted)\n")
 	fired := false
-	checkNginxStaleLibs(func(string, string) { fired = true })
+	fire := func(string, string) { fired = true }
+	checkNginxStaleLibs(fire, fire)
 	if fired {
 		t.Fatal("check must stay silent when only benign mappings are deleted")
 	}
 
 	fakeProc(t, "438467", "nginx: master process /usr/sbin/nginx", sgIncidentMaps)
 	var title, msg string
-	checkNginxStaleLibs(func(t2, m string) { title, msg = t2, m })
+	checkNginxStaleLibs(func(_, m string) { t.Errorf("skipped: %s", m) }, func(t2, m string) { title, msg = t2, m })
 	if title == "" {
 		t.Fatal("check did not fire on the sg incident fixture")
 	}
@@ -396,7 +400,7 @@ func TestTheRestartAskedForIsOneThisHostHas(t *testing.T) {
 			t.Errorf("%q: render-nginx says %s", c.how, got)
 		}
 		var msg string
-		checkNginxStaleLibs(func(_, m string) { msg = m })
+		checkNginxStaleLibs(func(_, m string) { t.Errorf("skipped: %s", m) }, func(_, m string) { msg = m })
 		if !strings.Contains(msg, c.doctor) || strings.Contains(msg, "systemctl") {
 			t.Errorf("%q: doctor says %s", c.how, msg)
 		}

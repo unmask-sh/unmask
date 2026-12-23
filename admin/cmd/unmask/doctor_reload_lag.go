@@ -190,6 +190,7 @@ const reloadLagStaleTitle = "nginx running on an older render"
 func renderWaitsForReload(s settings.Settings) (waiting, known bool) {
 	checkNginxReloadLag(s,
 		func(_, _ string) { known = true },
+		func(_, _ string) {},
 		func(title, _ string) {
 			if title == reloadLagStaleTitle {
 				waiting, known = true, true
@@ -228,7 +229,7 @@ func moduleSinceFailsafe(dir string, since time.Time) (renderwatch.ModuleAfter, 
 }
 
 // checkNginxReloadLag: WARN when the rendered conf postdates the last reload.
-func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) {
+func checkNginxReloadLag(s settings.Settings, addOK, addSkip, addWarn func(t, m string)) {
 	dir := strings.TrimSpace(s.Nginx.OutputDir)
 	if dir == "" {
 		return
@@ -252,12 +253,12 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 			if reloadLagFromLog(dir, addOK, addWarn) {
 				return
 			}
-			addWarn("nginx reload freshness", fmt.Sprintf(
+			addSkip("nginx reload freshness", fmt.Sprintf(
 				"cannot be told from inside the service (the unit hides other processes: ProtectProc); "+
 					"the rendered config last CHANGED %s -- run `unmask doctor` in a shell to see whether nginx has loaded it.",
 				rendered.Format("2006-01-02 15:04:05")))
 		}
-		return // nginx not running: other checks report it down
+		return // no nginx runs: checkNginxRuns says so
 	}
 	// A render finishing in the same second as a reload must not flap.
 	if rendered.After(loaded.Add(2 * time.Second)) {
@@ -275,7 +276,7 @@ func checkNginxReloadLag(s settings.Settings, addOK, addWarn func(t, m string)) 
 			"the rendered config last CHANGED %s; nginx last loaded its config %s. "+
 				"Those changes are written but NOT live "+
 				"(saving in the admin UI renders and deliberately does not reload). "+
-				"Apply with: nginx -t && reload (systemd: systemctl reload nginx / SysVinit: service nginx reload).",
+				"Apply with: `sudo nginx -t && sudo nginx -s reload`.",
 			rendered.Format("2006-01-02 15:04:05"), loaded.Format("2006-01-02 15:04:05")))
 		return
 	}
@@ -314,7 +315,7 @@ func reloadLagFromLog(dir string, addOK, addWarn func(t, m string)) bool {
 			"the rendered config last CHANGED %s (render %s); nginx's access log still names %s (last line %s). "+
 				"Those changes are written but NOT live "+
 				"(saving in the admin UI renders and deliberately does not reload). "+
-				"Apply with: nginx -t && reload (systemd: systemctl reload nginx / SysVinit: service nginx reload).",
+				"Apply with: `sudo nginx -t && sudo nginx -s reload`.",
 			st.Written.Format("2006-01-02 15:04:05"), st.Current, running, st.LastStale.Local().Format("2006-01-02 15:04:05")))
 		return true
 	case st.Fresh():

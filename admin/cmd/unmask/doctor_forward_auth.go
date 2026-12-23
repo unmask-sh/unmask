@@ -218,8 +218,8 @@ var apachePackageInstalled = func() string {
 // the configuration, Apache by its LuaHookAccessChecker.  What is left of the
 // Apache package without the hook protects nothing either, and is a warning.
 // An install of the module hears nothing.
-func checkForwardAuthRemoved(s settings.Settings, addWarn, addErr func(t, m string)) {
-	dump := nginxDumpRealIP(s)
+func checkForwardAuthRemoved(conf nginxConfig, s settings.Settings, addWarn, addErr func(t, m string)) {
+	dump := conf.text
 	nginxFiles := forwardAuthFiles(dump)
 	apacheFiles, luaGone := apacheHookFiles()
 	if len(nginxFiles)+len(apacheFiles) > 0 {

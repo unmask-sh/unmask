@@ -132,3 +132,14 @@ func TestCheckSigHashModuleWide(t *testing.T) {
 		t.Errorf("a state file from before 0.1.58: %+v, want a warning", cap)
 	}
 }
+
+// asLoggedWithoutModule leaves the render watch's record of a line without a
+// module id.
+func asLoggedWithoutModule(t *testing.T, dir string) {
+	t.Helper()
+	w := renderwatch.New(func() string { return dir })
+	w.SawModule("", "", time.Now().Add(-time.Minute))
+	if err := w.Save(); err != nil {
+		t.Fatal(err)
+	}
+}

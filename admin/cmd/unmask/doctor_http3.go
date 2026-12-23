@@ -39,15 +39,14 @@ func versionAtLeast(major, minor, patch, fMajor, fMinor, fPatch int) bool {
 	return patch >= fPatch
 }
 
-// http3JA4Verdict decides from `nginx -V` (the build) and `nginx -T` (the
-// running configuration) whether HTTP/3 connections on this host get no
+// http3JA4Verdict decides from `nginx -V` (the build) and the configuration
+// nginx loads (nginxConfig) whether HTTP/3 connections on this host get no
 // JA4.  warn is false when the build cannot serve HTTP/3, the library's QUIC
 // TLS API is in use (quictls; OpenSSL 3.5.1+ under nginx 1.29.0+), the
 // library is not OpenSSL at all (BoringSSL, LibreSSL), or no listen socket
-// takes QUIC -- and when the configuration could not be dumped (nginx -T
-// needs root), since the sockets are then unknown.  An nginx whose version
-// cannot be read is judged on the library alone.
-func http3JA4Verdict(nginxV, nginxT string) (warn bool, msg string) {
+// takes QUIC.  An nginx whose version cannot be read is judged on the library
+// alone.
+func http3JA4Verdict(nginxV, conf string) (warn bool, msg string) {
 	if !strings.Contains(nginxV, "--with-http_v3_module") {
 		return false, ""
 	}
@@ -75,7 +74,7 @@ func http3JA4Verdict(nginxV, nginxT string) (warn bool, msg string) {
 		return false, ""
 	}
 	var sockets []string
-	for _, ln := range strings.Split(nginxT, "\n") {
+	for _, ln := range strings.Split(conf, "\n") {
 		if t := strings.TrimSpace(ln); strings.HasPrefix(t, "#") {
 			continue
 		}
@@ -96,7 +95,7 @@ func http3JA4Verdict(nginxV, nginxT string) (warn bool, msg string) {
 }
 
 // checkHTTP3JA4 runs the verdict against the host nginx.
-func checkHTTP3JA4(addWarn func(t, m string)) {
+func checkHTTP3JA4(conf nginxConfig, addWarn func(t, m string)) {
 	nginxBin, err := exec.LookPath("nginx")
 	if err != nil {
 		return // no nginx on this host
@@ -104,8 +103,7 @@ func checkHTTP3JA4(addWarn func(t, m string)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	v, _ := exec.CommandContext(ctx, nginxBin, "-V").CombinedOutput() // -V writes to stderr
-	dump, _ := exec.CommandContext(ctx, nginxBin, "-T").CombinedOutput()
-	if warn, msg := http3JA4Verdict(string(v), string(dump)); warn {
+	if warn, msg := http3JA4Verdict(string(v), conf.text); warn {
 		addWarn("HTTP/3 JA4", msg)
 	}
 }

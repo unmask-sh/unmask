@@ -408,18 +408,18 @@ func FixCommands(v Verdict) []string {
 	return []string{"sudo chmod o+r " + v.Blocker}
 }
 
-// Describe: one English sentence for logs and the doctor: who cannot do
-// what, where.
-func Describe(v Verdict) string {
+// Describe: one English sentence for logs and the doctor: who reads list, or
+// cannot do what, where.
+func Describe(v Verdict, list string) string {
 	if v.Err != nil {
 		return v.Err.Error()
 	}
 	if v.OK {
-		return fmt.Sprintf("nginx's worker user %s (%s) reads the ban list", v.User, v.Source)
+		return fmt.Sprintf("nginx's worker user %s (%s) reads %s", v.User, v.Source, list)
 	}
 	what := "pass through " + v.Blocker + " (no x for others)"
 	if v.Need == "r" {
 		what = "read " + v.Blocker + " (no r for others)"
 	}
-	return fmt.Sprintf("nginx's worker user %s (%s) cannot %s, so nginx enforces no ban", v.User, v.Source, what)
+	return fmt.Sprintf("nginx's worker user %s (%s) cannot %s", v.User, v.Source, what)
 }

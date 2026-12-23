@@ -98,9 +98,8 @@ type doctorLines struct{ warn, err []string }
 
 func forwardAuthFindings(t *testing.T, dump string, s settings.Settings) doctorLines {
 	t.Helper()
-	withRealIPDump(t, dump)
 	var got doctorLines
-	checkForwardAuthRemoved(s,
+	checkForwardAuthRemoved(nginxConfig{text: dump}, s,
 		func(title, msg string) { got.warn = append(got.warn, title+": "+msg) },
 		func(title, msg string) { got.err = append(got.err, title+": "+msg) })
 	return got

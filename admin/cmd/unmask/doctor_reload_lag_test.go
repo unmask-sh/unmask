@@ -70,6 +70,7 @@ func TestCheckNginxReloadLag(t *testing.T) {
 	run := func(s settings.Settings) (ok, warn []string) {
 		checkNginxReloadLag(s,
 			func(_, m string) { ok = append(ok, m) },
+			func(_, m string) { t.Errorf("skipped: %s", m) },
 			func(_, m string) { warn = append(warn, m) })
 		return
 	}
@@ -142,7 +143,7 @@ func TestCheckNginxReloadLag(t *testing.T) {
 // no worker and no pid 1 to be seen.  The check says it cannot tell, with
 // the render's time, instead of staying silent -- silence read as fresh to
 // the assistant.  With pid 1 visible and no worker, nginx is simply not
-// running, which other checks report.
+// running, which checkNginxRuns says.
 func TestCheckNginxReloadLagHiddenProc(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, nginxconf.SubstantiveRenderMarker)
@@ -151,20 +152,20 @@ func TestCheckNginxReloadLagHiddenProc(t *testing.T) {
 	}
 	s := settings.Settings{}
 	s.Nginx.OutputDir = dir
-	run := func() (ok, warn []string) {
-		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { warn = append(warn, m) })
+	run := func() (said, skipped []string) {
+		checkNginxReloadLag(s, func(_, m string) { said = append(said, m) }, func(_, m string) { skipped = append(skipped, m) }, func(_, m string) { said = append(said, m) })
 		return
 	}
 	btime := time.Date(2026, 8, 6, 0, 0, 0, 0, time.Local).Unix()
 	fakeProcWorkers(t, btime, nil)
-	if ok, warn := run(); len(ok) != 0 || len(warn) != 1 || !strings.Contains(warn[0], "hides other processes") || !strings.Contains(warn[0], "unmask doctor") {
-		t.Errorf("hidden /proc: want the cannot-tell warning, got ok=%v warn=%v", ok, warn)
+	if said, skipped := run(); len(said) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0], "hides other processes") || !strings.Contains(skipped[0], "unmask doctor") {
+		t.Errorf("hidden /proc: want it skipped for that, got %v and skipped %v", said, skipped)
 	}
 	if err := os.MkdirAll(filepath.Join(procRoot, "1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if ok, warn := run(); len(ok)+len(warn) != 0 {
-		t.Errorf("pid 1 visible, no worker: want silence, got ok=%v warn=%v", ok, warn)
+	if said, skipped := run(); len(said)+len(skipped) != 0 {
+		t.Errorf("pid 1 visible, no worker: want silence, got %v and skipped %v", said, skipped)
 	}
 }
 
@@ -184,7 +185,7 @@ func TestCheckNginxReloadLagFromTheAccessLog(t *testing.T) {
 	}
 	cur, written := nginxconf.RenderIDOnDisk(dir)
 	run := func() (ok, warn []string) {
-		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { warn = append(warn, m) })
+		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { t.Errorf("skipped: %s", m) }, func(_, m string) { warn = append(warn, m) })
 		return
 	}
 	btime := time.Date(2026, 8, 6, 0, 0, 0, 0, time.Local).Unix()
@@ -229,7 +230,7 @@ func TestCheckNginxReloadLagChangedAndBack(t *testing.T) {
 	loaded := written.Add(-time.Hour)
 	fakeProcWorkers(t, loaded.Add(-time.Hour).Unix(), []time.Time{loaded})
 	run := func() (ok, warn []string) {
-		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { warn = append(warn, m) })
+		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { t.Errorf("skipped: %s", m) }, func(_, m string) { warn = append(warn, m) })
 		return
 	}
 	// No line since the files were written: all there is to go by is when.
@@ -427,7 +428,7 @@ func TestNginxLastReloadCountsThisNginxOnly(t *testing.T) {
 		s := settings.Settings{}
 		s.Nginx.OutputDir = dir
 		var ok, warn []string
-		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(tl, _ string) { warn = append(warn, tl) })
+		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { t.Errorf("skipped: %s", m) }, func(tl, _ string) { warn = append(warn, tl) })
 		if len(ok) != 0 || len(warn) != 1 || warn[0] != reloadLagStaleTitle {
 			t.Fatalf("a render after the host's last reload: want the older-render warning, got ok=%v warn=%v", ok, warn)
 		}
