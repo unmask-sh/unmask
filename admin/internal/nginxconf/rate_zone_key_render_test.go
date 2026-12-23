@@ -216,6 +216,7 @@ func TestNginxReloadsAZoneThatCountsSomethingElse(t *testing.T) {
 	const (
 		byAddress = "rate_limit: {zones: [{name: api, requests_per_min: 60, burst: 10}]}\n"
 		byJA4     = "rate_limit: {zones: [{name: api, requests_per_min: 60, burst: 10, key: ja4}]}\n"
+		byBoth    = "rate_limit: {zones: [{name: api, requests_per_min: 60, burst: 10, key: ip+ja4}]}\n"
 		onPaths   = "rate_limit: {zones: [{name: api, requests_per_min: 60, burst: 10, path_patterns: ['^/api/']}]}\n"
 
 		client = "\x7f\x00\x00\x01" // 127.0.0.1 as $unmask_client_net has it
@@ -280,6 +281,8 @@ func TestNginxReloadsAZoneThatCountsSomethingElse(t *testing.T) {
 	}
 	render(byJA4)
 	expect("another count key", "t13")
+	render(byBoth)
+	expect("a count key of two", client+"t13")
 	render(onPaths)
 	expect("the first path", "")
 	render(byAddress)

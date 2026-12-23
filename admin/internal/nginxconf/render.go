@@ -1237,7 +1237,7 @@ type renderData struct {
 	// RateLimitKeyExpr: nginx variable expression for the limit_req zone key.
 	//   "ip"     -> "$unmask_client_net"
 	//   "ja4"    -> "$effective_ja4"
-	//   "ip+ja4" -> "$unmask_client_net$effective_ja4"
+	//   "ip+ja4" -> "$unmask_client_ja4" (the two, joined by a map)
 	// Empty Key falls back to "ip" (= the default).  $unmask_client_net is the
 	// plugin-provided client IP folded to a network granularity (IPv4 = /32,
 	// IPv6 = /64) so a v6 client can't multiply its budget by rotating privacy
@@ -1437,7 +1437,7 @@ func rateKeyExpr(kind string) string {
 	case settings.RateLimitKeyJA4:
 		return "$effective_ja4"
 	case settings.RateLimitKeyIPAndJA4:
-		return "$unmask_client_net$effective_ja4"
+		return "$unmask_client_ja4"
 	default:
 		return "$unmask_client_net"
 	}

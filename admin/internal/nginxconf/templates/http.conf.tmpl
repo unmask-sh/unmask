@@ -2040,6 +2040,15 @@ map "$final_challenge:$unmask_observe" $unmask_enforce {
 #   kind is a bypass IP, and a name is free to claim.)
 #   - is_bypass_ip=1   bypass IP (trusted crawler official IP range / internal LB)
 #   - is_bypass_path=1 bypass path (e.g. /static/)
+#
+# $unmask_client_ja4: the client's network and its fingerprint as one value,
+# for a limit counted by both.  Joined here, in a key: as a map's own value the
+# two are read as the name of one variable before nginx 1.11.0, and it refused
+# the file.
+map "$unmask_client_net$effective_ja4" $unmask_client_ja4 {
+    default "";
+    "~(?s)^(?<net_and_ja4_v>.+)" $net_and_ja4_v;
+}
 {{- if $.MonitorMode }}
 # Monitor mode leads the key: a watched site's request is not counted.
 map "$unmask_observe:$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key {

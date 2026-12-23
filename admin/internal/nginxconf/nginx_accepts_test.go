@@ -143,6 +143,19 @@ nginx:
 community_bans:
   subscribe_mode: fetch_apply
 `, files: map[string]string{"community-bans-ipja4.map": ipja4}},
+		// A limit counted by address and fingerprint, for every path and for
+		// one: a map's value of two variables was one unknown name to an
+		// nginx before 1.11.0.
+		{name: "rate-by-address-and-ja4", yaml: `
+rate_limit:
+  key: ip+ja4
+  zones:
+    - name: api
+      key: ip+ja4
+      path_patterns: ["^/api/"]
+      requests_per_min: 60
+      burst: 10
+`},
 		// A trusted-LB id and a custom rule's host or fingerprint are map
 		// keys too.
 		{name: "lb-id-default", yaml: `
