@@ -550,6 +550,17 @@ func sourceTooWide(src AggregatedSource) error {
 	return nil
 }
 
+// usableRows counts the ranges loadAll will take from src.
+func usableRows(src AggregatedSource) int {
+	seen := make(map[string]bool, len(src.Prefixes))
+	for _, p := range src.Prefixes {
+		if c := rangeRow(p.IPv4Prefix, p.IPv6Prefix); c != "" {
+			seen[c] = true
+		}
+	}
+	return len(seen)
+}
+
 // MaxDocumentClockSkew: how far ahead of this host's clock a document's
 // generatedAt may be and still be taken (ingest).
 const MaxDocumentClockSkew = 24 * time.Hour
@@ -623,9 +634,13 @@ func (s *Sync) ingest(body []byte, from, sigState string) (int, error) {
 		// built-in snapshot or the last copy taken -- is refused, as the CDN
 		// and relay lists refuse theirs.  Without it an empty or truncated
 		// source replaced googlebot.json, and the real crawler was
-		// challenged on every site until the next good pull.
-		if cur := g.PrefixCount(); cur > 0 && float64(len(src.Prefixes)) < BypassMinRetention*float64(cur) {
-			s.logf("iprange sync: %s dropped %d -> %d prefixes: keeping the ranges in use", g.ID, cur, len(src.Prefixes))
+		// challenged on every site until the next good pull.  Counted are
+		// the rows that will be read back (usableRows): a list as long as
+		// the last one, with a stray space in each row, left the preset
+		// with no range at all.
+		cur, now := g.PrefixCount(), usableRows(src)
+		if cur > 0 && float64(now) < BypassMinRetention*float64(cur) {
+			s.logf("iprange sync: %s dropped %d -> %d usable prefixes (%d rows): keeping the ranges in use", g.ID, cur, now, len(src.Prefixes))
 			refused++
 			continue
 		}

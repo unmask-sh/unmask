@@ -136,7 +136,8 @@ var UARangePresets = map[string][]string{
 // RangePresetsActive reports whether every preset backing pattern is enabled
 // — i.e. the vendor's published ranges are wired into geo $is_bypass_ip right
 // now, and the name passes from them only.  False for patterns with no
-// published range.
+// published range, and for a preset whose list holds none that can be read:
+// with no address to pass it from, the crawler passes by its name.
 func RangePresetsActive(n settings.Nginx, pattern string) bool {
 	ids := UARangePresets[pattern]
 	if len(ids) == 0 {
@@ -153,7 +154,7 @@ func RangePresetsActive(n settings.Nginx, pattern string) bool {
 	}
 	for _, id := range ids {
 		g := bypassIPGroupByID(id)
-		if g == nil || !enabled[id] {
+		if g == nil || !enabled[id] || g.PrefixCount() == 0 {
 			return false
 		}
 	}

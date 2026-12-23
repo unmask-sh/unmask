@@ -16,6 +16,7 @@
 package nginxconf
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -377,38 +378,9 @@ func loadAll() {
 		}
 		seen := map[string]bool{}
 		for _, pre := range p.Prefixes {
-			v := pre.IPv4Prefix
-			if v == "" {
-				v = pre.IPv6Prefix
-			}
-			// Read the row once, as nginx's geo, the module's run-time list
-			// and the daemon's matcher read it (feedrange.Parse), and keep
-			// it in the spelling Go gives the parsed value.  The row went
-			// on as it came before, so a length written with leading zeros
-			// ("/08") passed a width check that could not read it and was
-			// then applied at the width its number says; and each consumer
-			// had its own parser to read the text with.  A canonical
-			// spelling is also what keeps the unquoted geo{} render
-			// (http.conf.tmpl) free of anything but an address and a
-			// length.  A padded row within the floor is kept: a vendor
-			// that pads its lengths must not lose its crawler's ranges.
-			if v == "" {
+			c := rangeRow(pre.IPv4Prefix, pre.IPv6Prefix)
+			if c == "" {
 				continue
-			}
-			pfx, ok := feedrange.Parse(v)
-			if !ok {
-				continue
-			}
-			// And not a range wider than a feed may carry: the pull refuses
-			// a source with one (iprange_sync.go), and a file that is
-			// already on disk -- written by a daemon from before that, or
-			// by hand -- is read by the same rule.
-			if feedrange.TooWide(pfx) {
-				continue
-			}
-			c := pfx.Masked().String()
-			if !strings.Contains(v, "/") {
-				c = pfx.Addr().String()
 			}
 			if seen[c] {
 				continue
@@ -423,6 +395,32 @@ func loadAll() {
 	iprangeCheckedAt = time.Now()
 	iprangeLoaded = true
 	iprangeGen++
+}
+
+// rangeRow is the address or range a row of a vendor's list stands for, "" for
+// a row nobody can use.  It is read once, as nginx's geo, the module's run-time
+// list and the daemon's matcher read it (feedrange.Parse), and kept in the
+// spelling Go gives the parsed value.  The row went on as it came before, so a
+// length written with leading zeros ("/08") passed a width check that could
+// not read it and was then applied at the width its number says; and each
+// consumer had its own parser to read the text with.  A canonical spelling is
+// also what keeps the unquoted geo{} render (http.conf.tmpl) free of anything
+// but an address and a length.  A padded row within the floor is kept: a
+// vendor that pads its lengths must not lose its crawler's ranges.
+//
+// And not a range wider than a feed may carry: the pull refuses a source with
+// one (iprange_sync.go), and a file that is already on disk -- written by a
+// daemon from before that, or by hand -- is read by the same rule.
+func rangeRow(v4, v6 string) string {
+	v := cmp.Or(v4, v6)
+	pfx, ok := feedrange.Parse(v)
+	if !ok || feedrange.TooWide(pfx) {
+		return ""
+	}
+	if !strings.Contains(v, "/") {
+		return pfx.Addr().String()
+	}
+	return pfx.Masked().String()
 }
 
 // parseCreationTime: a vendor JSON's creationTime, whose format varies
