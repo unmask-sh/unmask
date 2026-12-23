@@ -137,7 +137,7 @@ func TestCandidatesExclusions(t *testing.T) {
 	excl := Exclusions{
 		BannedIPs:   map[string]bool{"203.0.113.40": true},
 		DismissedIP: map[string]bool{"203.0.113.50": true},
-		ExcludeIPs:  map[string]bool{"203.0.113.60": true},
+		Exempt:      func(ip string) bool { return ip == "203.0.113.60" },
 	}
 	cands, err := Candidates(context.Background(), d, nil, excl, opt)
 	if err != nil {

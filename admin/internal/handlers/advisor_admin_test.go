@@ -868,3 +868,38 @@ func TestAdvisorAIOffShowsSetupHint(t *testing.T) {
 		t.Fatal("configured: the run bar and its button replace the hint")
 	}
 }
+
+// Every address nginx lets through is left out of the list of candidates,
+// whichever way it is written: a range in stats_exclude_ips was compared with
+// the addresses as text, and a monitoring service's whole range stood there
+// to be banned.
+func TestAdvisorLeavesOutWhatNginxLetsThrough(t *testing.T) {
+	h := newTestHandler(t)
+	if _, err := h.DB.Exec(banTableDDL); err != nil {
+		t.Fatal(err)
+	}
+	h.updateSettingsInMemory(func(s *settings.Settings) {
+		s.Nginx.StatsExcludeIPs = []string{"203.0.113.0/28", "198.51.100.9"}
+		s.Nginx.BypassIPs = []string{"192.0.2.0/24"}
+	})
+	excl, err := h.advisorExclusions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ip, exempt := range map[string]bool{
+		"203.0.113.10": true, "198.51.100.9": true, "192.0.2.77": true,
+		"203.0.113.40": false, "198.51.100.10": false,
+	} {
+		if excl.Exempt(ip) != exempt {
+			t.Errorf("%s left out: %v, want %v", ip, !exempt, exempt)
+		}
+	}
+	// ... and off the page.
+	seedEvents(t, h, "203.0.113.10", "probe/1", "serve", `{"orig_path":"/.env"}`, advisor.ContainedVolumeServes)
+	seedEvents(t, h, "203.0.113.40", "curl/8", "serve", `{"orig_path":"/.env"}`, advisor.ContainedVolumeServes)
+	rr := httptest.NewRecorder()
+	h.AdminAdvisorIndex(rr, jaRequest(http.MethodGet, "/unmask/admin/advisor/?window=24", nil))
+	if body := rr.Body.String(); strings.Contains(body, "203.0.113.10") || !strings.Contains(body, "203.0.113.40") {
+		t.Errorf("the page lists the exempt address: %v, the other one: %v", strings.Contains(body, "203.0.113.10"), strings.Contains(body, "203.0.113.40"))
+	}
+}

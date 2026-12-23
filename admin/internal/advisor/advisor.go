@@ -466,7 +466,15 @@ type Exclusions struct {
 	BannedJA4s   map[string]bool
 	DismissedIP  map[string]bool
 	DismissedJA4 map[string]bool
-	ExcludeIPs   map[string]bool // stats_exclude_ips: own monitoring etc.
+	// Exempt reports whether the install lets the address through unjudged: a
+	// bypass range, the operator's own monitoring.  A ban would hold for it
+	// all the same (nginx reads the bans first).
+	Exempt func(ip string) bool
+}
+
+// skipsIP reports whether the address must not be proposed.
+func (e Exclusions) skipsIP(ip string) bool {
+	return e.IPBanned(ip) || e.DismissedIP[ip] || (e.Exempt != nil && e.Exempt(ip))
 }
 
 // IPBanned reports whether a ban names the address or a prefix that holds it.
@@ -766,7 +774,7 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 }
 
 func skipIP(ip string, excl Exclusions) bool {
-	if excl.IPBanned(ip) || excl.DismissedIP[ip] || excl.ExcludeIPs[ip] {
+	if excl.skipsIP(ip) {
 		return true
 	}
 	parsed := net.ParseIP(ip)

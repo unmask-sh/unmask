@@ -22,6 +22,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/advisor"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/safe"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -310,18 +311,15 @@ func (h *Handler) AdminAdvisorUndismiss(w http.ResponseWriter, r *http.Request) 
 }
 
 // advisorExclusions assembles everything the engine must never propose:
-// existing bans, dismissed candidates, and the install's own monitoring
-// addresses (stats_exclude_ips).
+// existing bans, dismissed candidates, and the addresses nginx lets through
+// unjudged (bypass IPs, stats_exclude_ips, their presets), a range as a range.
 func (h *Handler) advisorExclusions(ctx context.Context) (advisor.Exclusions, error) {
 	excl := advisor.Exclusions{
 		BannedIPs:    map[string]bool{},
 		BannedJA4s:   map[string]bool{},
 		DismissedIP:  map[string]bool{},
 		DismissedJA4: map[string]bool{},
-		ExcludeIPs:   map[string]bool{},
-	}
-	for _, ip := range h.cfg().Nginx.StatsExcludeIPs {
-		excl.ExcludeIPs[strings.TrimSpace(ip)] = true
+		Exempt:       nginxconf.NewChallengeBypassMatcher(h.cfg().Nginx).Match,
 	}
 	// The lists are read independently: a failure on one is reported, but
 	// the others still apply (a bans read that fails must not bring the
