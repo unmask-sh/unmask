@@ -73,6 +73,15 @@ func TestTheEndOfAnOverBlockIsToldAfterARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	third := daemon()
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := h.DB.Exec(`ALTER TABLE ` + from + ` RENAME TO ` + to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename("unmask_notice", "unmask_notice_away") // its first pass cannot read the list, the next one can
+	third.checkOverBlock(ctx, true)
+	rename("unmask_notice_away", "unmask_notice")
 	third.checkOverBlock(ctx, true)
 	third.checkOverBlock(ctx, true)
 	if r := rows(2); len(r) != 2 || r[0].Bool("tripped") {

@@ -84,8 +84,16 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 	if !overBlocking && hasLong && evalOverBlock(cfg, *long) {
 		overBlocking, report = true, *long
 	}
-	if !h.overBlockAsked.Swap(true) && h.overBlockWasOut(ctx) {
-		h.overBlockTripped.Store(true)
+	if !h.overBlockAsked.Load() {
+		// Asked again at the next pass when the list could not be read.
+		out, err := h.overBlockWasOut(ctx)
+		if err != nil {
+			log.Printf("over-block monitor: the last alert: %v", err)
+		}
+		h.overBlockAsked.Store(err == nil)
+		if out {
+			h.overBlockTripped.Store(true)
+		}
 	}
 	tripped := h.overBlockTripped.Load()
 	switch {
@@ -118,18 +126,17 @@ const overBlockOutFor = 24 * time.Hour
 // own advice after an update is to restart the daemon, which then knew of no
 // alert: nobody was told that visitors get through again, and where they did
 // not, the alert came a second time.
-func (h *Handler) overBlockWasOut(ctx context.Context) bool {
+func (h *Handler) overBlockWasOut(ctx context.Context) (bool, error) {
 	if h.Notices == nil {
-		return false
+		return false, nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rows, err := h.Notices.List(rctx, 0, notice.KindOverBlock, 1, 0)
 	if err != nil {
-		log.Printf("over-block monitor: the last alert: %v", err)
-		return false
+		return false, err
 	}
-	return len(rows) > 0 && rows[0].Bool("tripped") && time.Since(time.Unix(rows[0].CreatedAt, 0)) < overBlockOutFor
+	return len(rows) > 0 && rows[0].Bool("tripped") && time.Since(time.Unix(rows[0].CreatedAt, 0)) < overBlockOutFor, nil
 }
 
 // evalOverBlock is the pure decision: are visitors stuck in this window?  At
