@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -230,8 +231,30 @@ func TestAskSendFailureIsKept(t *testing.T) {
 		t.Error("the failed turn is not shown as failed")
 	}
 	// ... with a retry that brings the question back to the composer.
-	if b := rec.Body.String(); !strings.Contains(b, `class="a-retry" href="/unmask/admin/ask/?q=`) || !strings.Contains(b, ">再試行</a>") {
+	back := fmt.Sprintf("/unmask/admin/ask/?retry=%d", rows[0].ID)
+	if b := rec.Body.String(); !strings.Contains(b, `class="a-retry" href="`+back+`"`) || !strings.Contains(b, ">再試行</a>") {
 		t.Error("the failed turn offers no retry")
+	}
+	composer := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.AdminAsk(rec, askReq("GET", path, "", "admin"))
+		_, rest, _ := strings.Cut(rec.Body.String(), `id="ask-q"`)
+		_, rest, _ = strings.Cut(rest, ">")
+		text, _, _ := strings.Cut(rest, "</textarea>")
+		return text
+	}
+	if got := composer(back); got != rows[0].Question {
+		t.Errorf("the retry opens the composer with %q, want %q", got, rows[0].Question)
+	}
+	// Somebody else's question is not to be had by its number.
+	theirs := db.AIChat{UserID: rows[0].UserID + 1, AskedAt: rows[0].AskedAt, Question: "their question"}
+	if err := h.DB.Gorm.Create(&theirs).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/unmask/admin/ask/", "/unmask/admin/ask/?retry=x", fmt.Sprintf("/unmask/admin/ask/?retry=%d", theirs.ID)} {
+		if got := composer(path); got != "" {
+			t.Errorf("%s opens the composer with %q, want it empty", path, got)
+		}
 	}
 }
 

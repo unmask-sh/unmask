@@ -526,6 +526,17 @@ func (h *Handler) askPage(w http.ResponseWriter, r *http.Request, tab string) {
 		}
 		turns = askViews(rows, true, h.cfg().Nginx.CustomRules)
 	}
+	// ?retry=<id>: a question of the history, in the composer again.  By its
+	// number: the text itself, up to askQuestionMax characters of a pasted
+	// log, does not fit a request line of nginx's, which answered 414.
+	retry := ""
+	if id, _ := strconv.ParseInt(r.URL.Query().Get("retry"), 10, 64); id > 0 && tab == "ask" && h.DB != nil {
+		var c db.AIChat
+		if err := h.DB.Gorm.WithContext(r.Context()).Select("question").Where("id = ? AND user_id = ?", id, userID).Take(&c).Error; err != nil {
+			log.Printf("ask: retry of question %d: %v", id, err)
+		}
+		retry = c.Question
+	}
 	cfg := h.cfg().AIAdvisor
 	for i := range turns {
 		turns[i].Cost = askCostOf(cfg.ResolvedProvider(), turns[i].Model, advisor.Usage{Input: turns[i].InTokens, Output: turns[i].OutTokens, CacheRead: turns[i].CacheRead, CacheWrite: turns[i].CacheWrite})
@@ -565,6 +576,7 @@ func (h *Handler) askPage(w http.ResponseWriter, r *http.Request, tab string) {
 		"CanAsk":       canAsk,
 		"CRKinds":      settings.CustomConditionKinds,
 		"Tab":          tab,
+		"Retry":        retry,
 		"Turns":        turns,
 		"HistoryCount": total,
 		// The page: its number, the count, the turns it holds, the pages

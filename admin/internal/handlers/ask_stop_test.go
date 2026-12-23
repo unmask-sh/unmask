@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +74,7 @@ func TestAskSendStoppedFromThePage(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.AdminAskHistory(rec, askReq("GET", "/unmask/admin/ask/history/", "", "admin"))
 	b := rec.Body.String()
-	if !strings.Contains(b, `class="a stopped"`) || !strings.Contains(b, ">中止しました<") || strings.Contains(b, "失敗: ") || !strings.Contains(b, `class="a-retry" href="/unmask/admin/ask/?q=slow"`) {
+	if !strings.Contains(b, `class="a stopped"`) || !strings.Contains(b, ">中止しました<") || strings.Contains(b, "失敗: ") || !strings.Contains(b, fmt.Sprintf(`class="a-retry" href="/unmask/admin/ask/?retry=%d"`, rows[0].ID)) {
 		t.Error("the stopped turn is not shown as stopped with a retry")
 	}
 	// The next question goes straight through: the lock was let go.
