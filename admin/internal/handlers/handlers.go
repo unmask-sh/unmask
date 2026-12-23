@@ -834,6 +834,15 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 // default for legacy clients / monitoring probes that still expect the
 // classic challenge HTML).
 func isHTMLNavigation(r *http.Request) bool {
+	// A WebSocket handshake, which no answer shows a page for.  Chromium
+	// sends one with no Sec-Fetch-* and no Accept, as an old browser asks for
+	// a page; nginx passes its key on, though not the Upgrade.  A page that
+	// connects again by itself had the challenge "served" once a try, or, on
+	// an address the visitor had just moved to, used up the hour's silent
+	// hand-overs: the browser drops the cookies of a refused handshake.
+	if r.Header.Get("Sec-WebSocket-Key") != "" {
+		return false
+	}
 	mode, accept := r.Header.Get("Sec-Fetch-Mode"), r.Header.Get("Accept")
 	if mode == "navigate" {
 		return true
