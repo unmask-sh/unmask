@@ -2097,7 +2097,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		// changed differently refuses the save.  A form without a version (a
 		// page from before this, a script) is applied as it always was.
 		if pageVer := strings.TrimSpace(r.FormValue("_base")); pageVer != "" && theirsErr == nil && pageVer != settings.Version(theirsYAML) {
-			if err := h.mergeStaleSave(cur, pageVer, theirsYAML); err != nil {
+			if err := h.mergeStaleSave(cur, pageVer, theirsYAML, files); err != nil {
 				// Not refuse: the page has to be drawn anew, over the
 				// settings as they are now.
 				msg := staleSaveMessage(lang, err)
@@ -7609,7 +7609,7 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 		// record undid the first one's without a word.  Not for a delete,
 		// which drops the record whole and touches nothing else.
 		if pageVer := strings.TrimSpace(r.FormValue("_base")); !backToDefault && pageVer != "" && theirsErr == nil && pageVer != settings.Version(theirsYAML) {
-			if err := h.mergeStaleSave(cur, pageVer, theirsYAML); err != nil {
+			if err := h.mergeStaleSave(cur, pageVer, theirsYAML, files); err != nil {
 				stale = true
 				return errors.New(staleSaveMessage(lang, err))
 			}

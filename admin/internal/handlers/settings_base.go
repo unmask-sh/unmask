@@ -89,7 +89,8 @@ func (e *staleConflictError) Error() string {
 // of the page's version (base), that save and theirs: a setting only the
 // page changed keeps the page's value, one only the later change touched
 // keeps that, and one both changed differently is a staleConflictError.
-func (h *Handler) mergeStaleSave(cur *settings.Settings, base, theirs string) error {
+// The files the page's save brings and takes along follow it (fitTo).
+func (h *Handler) mergeStaleSave(cur *settings.Settings, base, theirs string, files *heldFiles) error {
 	baseText, ok := h.settingsBase(base)
 	if !ok {
 		return errStaleBaseUnknown
@@ -109,8 +110,9 @@ func (h *Handler) mergeStaleSave(cur *settings.Settings, base, theirs string) er
 	if err != nil {
 		return err
 	}
+	mine := cur.Gateway.Certificates
 	*cur = s
-	return nil
+	return files.fitTo(cur, mine)
 }
 
 // staleSaveMessage is what the operator is told when mergeStaleSave refuses

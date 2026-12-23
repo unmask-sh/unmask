@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -190,6 +191,118 @@ func TestAPastedPairFollowsItsSave(t *testing.T) {
 	if loc := postGateway(t, h, certRows([4]string{"new", up, "", ""})); strings.Contains(loc, "saved=1") {
 		t.Error("a new row took the pair of the one that was deleted")
 	}
+}
+
+// A save from a page opened before another one's: what that one brought stays.
+// The page's form has no row for a certificate added since, and its pair was
+// deleted under it while config.yml went on naming it; a logo picked on the
+// page was stored, and "saved" said, with the other save's in use.
+func TestASaveFromAnOlderPageLeavesTheOtherOnesFiles(t *testing.T) {
+	h, outDir := gatewayHandler(t)
+	now := time.Now()
+	pair := func(name string) [2]string {
+		c, k := selfSignedPEM(t, name, now.Add(-time.Hour), now.Add(365*24*time.Hour))
+		return [2]string{c, k}
+	}
+	shop, blog := pair("shop.example"), pair("blog.example")
+	const up = settings.GatewayTLSUpload
+	if loc := postGateway(t, h, certRows([4]string{"", up, shop[0], shop[1]})); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("the first certificate: %s", loc)
+	}
+	older := certRows([4]string{"", up, "", ""})
+	older.Set("_base", baseOf(t, h))
+	older.Set("upstream", "http://app:8080")
+	if loc := postGateway(t, h, certRows([4]string{"", up, "", ""}, [4]string{"new", up, blog[0], blog[1]})); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("the certificate another tab adds: %s", loc)
+	}
+	if loc := postGateway(t, h, older); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("the save from the older page: %s", loc)
+	}
+	g := h.snapshotSettings().Gateway
+	if len(g.Certificates) != 2 || g.Upstream != "http://app:8080" {
+		t.Fatalf("the merged settings: %+v", g)
+	}
+	if missing := certWithoutFiles(g, outDir); missing != "" {
+		t.Errorf("the pair of %s, added by the other save, is gone", missing)
+	}
+
+	// Both paste into the first row: this page the shop's certificate, renewed,
+	// and the other save one for another name, or a source that is no file.
+	id := g.Certificates[1].ID
+	row := func(p [2]string) [][4]string {
+		return [][4]string{{"", up, p[0], p[1]}, {id, up, "", ""}}
+	}
+	www, shop2 := pair("www.example"), pair("shop.example")
+	for what, other := range map[string][][4]string{
+		"another name":        row(www),
+		"a source of its own": {{"", settings.GatewayTLSSelfSigned, "", ""}, {id, up, "", ""}},
+	} {
+		if loc := postGateway(t, h, certRows(row(shop)...)); !strings.Contains(loc, "saved=1") {
+			t.Fatalf("%s, the state before: %s", what, loc)
+		}
+		older := certRows(row(shop2)...)
+		older.Set("_base", baseOf(t, h))
+		if loc := postGateway(t, h, certRows(other...)); !strings.Contains(loc, "saved=1") {
+			t.Fatalf("%s, the other save: %s", what, loc)
+		}
+		before := filesIn(t, outDir)["gateway.crt"]
+		if loc := postGateway(t, h, older); strings.Contains(loc, "saved=1") {
+			t.Errorf("%s: the older page's certificate is not the one config.yml has, and the save said it was made", what)
+		}
+		if filesIn(t, outDir)["gateway.crt"] != before {
+			t.Errorf("%s: the certificate of a refused save was put in place", what)
+		}
+	}
+	// Nobody else has touched the row: a renewed certificate for the same name.
+	if loc := postGateway(t, h, certRows(row(shop)...)); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("the state before: %s", loc)
+	}
+	renewed := certRows(row(shop2)...)
+	renewed.Set("_base", baseOf(t, h))
+	busy := certRows(row([2]string{})...)
+	busy.Set("upstream", "http://app:8081")
+	if loc := postGateway(t, h, busy); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("another save in between: %s", loc)
+	}
+	if loc := postGateway(t, h, renewed); !strings.Contains(loc, "saved=1") || filesIn(t, outDir)["gateway.crt"] != shop2[0] {
+		t.Errorf("the renewed certificate, with another save in between: %s", loc)
+	}
+
+	// The logo: the older page's is a .png, the other save chose an .svg.
+	dir := withTempLogoDir(t)
+	put := func(name, content string, base string) string {
+		f := url.Values{"branding_site_name": {"Shop"}, "branding_copy_preset": {settings.BrandingPresetFriendly}}
+		if base != "" {
+			f.Set("_base", base)
+		}
+		ctype, body := withFile(t, f, name, []byte(content))
+		_, got, _ := inPagePost(t, h.AdminSettingsSave, "/unmask/admin/settings/save?section=appearance", ctype, body)
+		return fmt.Sprint(got["to"])
+	}
+	if to := put("a.png", "first", ""); !strings.Contains(to, "saved=1") {
+		t.Fatalf("the first logo: %s", to)
+	}
+	base := baseOf(t, h)
+	if to := put("b.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>", ""); !strings.Contains(to, "saved=1") {
+		t.Fatalf("the logo another tab picks: %s", to)
+	}
+	if to := put("c.png", "third", base); strings.Contains(to, "saved=1") {
+		t.Errorf("the older page's logo is not in use, and the save said it was made: %s", to)
+	}
+	if got := filesIn(t, dir); len(got) != 1 || got["logo.svg"] == "" {
+		t.Errorf("the directory of the logos holds %q", got)
+	}
+}
+
+// baseOf is the version a settings page opened now carries, and remembers it
+// as the page does.
+func baseOf(t *testing.T, h *Handler) string {
+	t.Helper()
+	m := baseFieldRE.FindStringSubmatch(settingsPage(t, h, "retention", ""))
+	if m == nil {
+		t.Fatal("the page carries no _base")
+	}
+	return m[1]
 }
 
 // flashOf reads the message a redirect carries for the next page.

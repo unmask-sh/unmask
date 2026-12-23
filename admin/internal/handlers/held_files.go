@@ -5,6 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // heldFiles are the files a save brings along: a logo, a pasted certificate
@@ -32,6 +36,51 @@ func (f *heldFiles) write(path string, b []byte, perm os.FileMode) error {
 
 // remove keeps path to be removed.
 func (f *heldFiles) remove(path string) { f.drop = append(f.drop, path) }
+
+// fitTo fits the files to what a save from an older page comes to, once it is
+// merged with the one that got ahead of it.  The page's form was read against
+// the settings as they are now: a certificate the other save added is one the
+// form does not have, and its key was removed although the merge keeps the
+// certificate.  A file the page brings that the merged settings do not name --
+// the other save chose another logo -- is a conflict: it would be stored, and
+// the page say "saved", with the other one in use.  So is a certificate whose
+// row (mine: the page's rows) the other save gave another source or a
+// certificate for other names: the file would not be the one config.yml has.
+func (f *heldFiles) fitTo(s *settings.Settings, mine []settings.GatewayCertificate) error {
+	outDir := nginxOutDir(*s)
+	named := map[string]string{s.Branding.Default.LogoPath: "branding.default.logo_path"}
+	for site, b := range s.Branding.Sites {
+		named[b.LogoPath] = "branding.sites." + site + ".logo_path"
+	}
+	for _, c := range s.Gateway.Certificates {
+		for _, p := range []string{settings.UploadedCertPath(outDir, c.ID), settings.UploadedKeyPath(outDir, c.ID), c.CertPathResolved(outDir), c.KeyPathResolved(outDir)} {
+			named[p] = "gateway.certificates"
+		}
+	}
+	f.drop = slices.DeleteFunc(f.drop, func(p string) bool { return named[p] != "" })
+	for _, p := range f.put {
+		if named[p[1]] == "" {
+			return &staleConflictError{paths: []string{filepath.Base(p[1])}}
+		}
+		if names, pasted := pastedNames(mine, outDir, p[1]); pasted {
+			if now, still := pastedNames(s.Gateway.Certificates, outDir, p[1]); !still || now != names {
+				return &staleConflictError{paths: []string{strings.TrimSpace("gateway.certificates " + names)}}
+			}
+		}
+	}
+	return nil
+}
+
+// pastedNames: what the pasted certificate is for whose pair has a file at
+// path; pasted is false for any other file.
+func pastedNames(rows []settings.GatewayCertificate, outDir, path string) (names string, pasted bool) {
+	for _, c := range rows {
+		if c.ModeResolved() == settings.GatewayTLSUpload && (path == settings.UploadedCertPath(outDir, c.ID) || path == settings.UploadedKeyPath(outDir, c.ID)) {
+			return c.Domains, true
+		}
+	}
+	return "", false
+}
 
 // place puts the files where they belong: the save is made.  nginx never
 // reads a half-written one, each being renamed.
