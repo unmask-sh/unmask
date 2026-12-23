@@ -156,6 +156,14 @@ rate_limit:
       requests_per_min: 60
       burst: 10
 `},
+		// The shared bans' maps in a directory with a space in its name.
+		{name: "community-bans-in-a-directory-of-two-words", yaml: `
+community_bans:
+  subscribe_mode: fetch_apply
+`, mutate: func(s *settings.Settings) {
+			s.CommunityBans.MapDir = filepath.Join(s.Nginx.OutputDir, "shared bans")
+			_ = os.Mkdir(s.CommunityBans.MapDir, 0o755)
+		}},
 		// A trusted-LB id and a custom rule's host or fingerprint are map
 		// keys too.
 		{name: "lb-id-default", yaml: `

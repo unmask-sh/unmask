@@ -581,7 +581,7 @@ location @unmask_rate_challenge {
 # prefers it for admin paths; the machinery paths stay on the unprotected
 # catch-all so the challenge page itself never loops.
 location ^~ /unmask/admin/ {
-    include {{ .OutputDir }}/protect.inc;
+    include {{ word (print .OutputDir "/protect.inc") }};
     {{ template "unmask_daemon_proxy" . }}
     {{ template "unmask_daemon_failopen" . }}
 }

@@ -90,7 +90,7 @@ type ObserveHostRow struct {
 // The daemon's matchers resolve the list through the same function, so the
 // two cannot read a crawler's name differently.
 var tmplFuncs = template.FuncMap{
-	"nq": nginxQuote, "mapkey": mapKey,
+	"nq": nginxQuote, "mapkey": mapKey, "word": nginxWord,
 	"rx":   func(p string) string { return nginxQuote(settings.PatternRegex(p)) },
 	"uarx": func(p string) string { return nginxQuote(settings.PatternRegex(classify.MatchExpr(p))) },
 }
@@ -1737,6 +1737,15 @@ func nginxQuote(v string) string {
 	}, v)
 	v = strings.ReplaceAll(v, `\`, `\\`)
 	return strings.ReplaceAll(v, `"`, `\"`)
+}
+
+// nginxWord is v as one argument of a directive: as it is, or in quotes where
+// nginx would read more than one word of it -- a directory with a space in it.
+func nginxWord(v string) string {
+	if strings.ContainsAny(v, " \t;{}'\"\\$#") {
+		return `"` + nginxQuote(v) + `"`
+	}
+	return v
 }
 
 // mapKey makes a value a LITERAL key of an nginx map, for use inside double

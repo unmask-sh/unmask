@@ -1407,15 +1407,15 @@ map $remote_addr $unmask_cb_addr {
 }
 map "$unmask_cb_addr:$effective_ja4" $community_bans_hit_ipja4 {
     default 0;
-    include {{ .CommunityBansMapDir }}/community-bans-ipja4.map;
+    include {{ word (print .CommunityBansMapDir "/community-bans-ipja4.map") }};
 }
 map $effective_ja4 $community_bans_hit_ja4 {
     default 0;
-    include {{ .CommunityBansMapDir }}/community-bans-ja4.map;
+    include {{ word (print .CommunityBansMapDir "/community-bans-ja4.map") }};
 }
 map $unmask_cb_addr $community_bans_hit_ip {
     default 0;
-    include {{ .CommunityBansMapDir }}/community-bans-ip.map;
+    include {{ word (print .CommunityBansMapDir "/community-bans-ip.map") }};
 }
 # 1 if any of them hits.
 map "$community_bans_hit_ipja4$community_bans_hit_ja4$community_bans_hit_ip" $community_bans_hit {
