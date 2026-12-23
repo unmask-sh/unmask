@@ -148,7 +148,9 @@ ENV UNMASK_GATEWAY=1 \
     UNMASK_GATEWAY_ADDR=127.0.0.1:443
 EXPOSE 80 443
 VOLUME ["/etc/unmask", "/var/lib/unmask", "/var/cache/nginx/unmask-acme"]
+# The daemon answers, and nginx has workers: it forks them once it listens.
+# Its pid file says neither -- the `nginx -t` above left one in the image.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=6 \
-    CMD curl -fsS -o /dev/null http://127.0.0.1:9477/unmask/healthz && test -f /run/nginx.pid
+    CMD curl -fsS -o /dev/null http://127.0.0.1:9477/unmask/healthz && grep -qs 'nginx: [w]orker process' /proc/[0-9]*/cmdline
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/gateway-entrypoint.sh"]

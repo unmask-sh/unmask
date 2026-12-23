@@ -1,8 +1,9 @@
 #!/bin/bash
 # Gateway UI smoke against a running compose stack: complete the setup
-# wizard, log in, paste a certificate into settings > Gateway, and check that
-# :443 serves it within the autoreload interval.  Needs the unmask daemon on
-# ADMIN_URL (see unmask-port-override.yml) and the gateway on GATEWAY.
+# wizard, log in, paste a certificate into settings > Gateway, check that :443
+# serves it within the autoreload interval, and run doctor.  Needs the unmask
+# daemon on ADMIN_URL (see unmask-port-override.yml) and the gateway on
+# GATEWAY.
 #
 #   ADMIN_URL=http://127.0.0.1:19477/unmask GATEWAY=127.0.0.1:443 e2e/docker/gateway-ui-smoke.sh
 set -u
@@ -69,6 +70,10 @@ loc=$($C -o /dev/null -w '%{redirect_url}' --data-urlencode "_csrf=$t" --data-ur
 case "$loc" in *saved=1*) fail "a mismatched pair was accepted" ;; *) pass "a mismatched pair is refused" ;; esac
 sleep 4
 served | grep -q 'Pasted Via UI' && pass "gateway keeps the good certificate" || fail "gateway changed after a refused upload: $(served)"
+
+# 4. doctor, as an operator runs it there: this install works, so it has no
+#    error to tell of (the exit code is 1 with one).
+docker exec "$ADMIN_CONTAINER" unmask doctor > "$W/doctor" 2>&1 && pass "doctor finds no error" || fail "doctor: $(grep '^\[ERR\]' "$W/doctor" | cut -c1-300)"
 
 echo "gateway-ui-smoke: $fails failure(s)"
 exit $fails

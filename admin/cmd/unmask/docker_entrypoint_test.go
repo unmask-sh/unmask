@@ -185,6 +185,69 @@ func TestDockerEntrypointWritesConfigPrivate(t *testing.T) {
 	}
 }
 
+// A first start that did not get to the end of config.yml -- the container
+// stopped, the disk full -- left the part it had written, and every later
+// start took that for the operator's own file: a daemon without the gateway
+// section, or without its secrets.  The file is there when it is complete.
+func TestDockerEntrypointWritesConfigInOnePiece(t *testing.T) {
+	realCat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Skip("no cat")
+	}
+	root, path := entrypointRoot(t, nil)
+	cfg := filepath.Join(root, "etc", "unmask", "config.yml")
+	// The disk is full from the second write on: the gateway section.
+	full := filepath.Join(root, "bin", "cat")
+	stub := "#!/bin/sh\n[ ! -e " + root + "/second ] || { echo 'cat: write error: No space left on device' >&2; exit 1; }\n: > " + root + "/second\nexec " + realCat + " \"$@\"\n"
+	if err := os.WriteFile(full, []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := entrypointExec(root, path, "UNMASK_GATEWAY=1"); err == nil {
+		t.Fatalf("a start on a full disk ended well:\n%s", out)
+	}
+	if b, err := os.ReadFile(cfg); err == nil {
+		t.Errorf("the start that failed left a config.yml:\n%s", b)
+	}
+	// There is room again.
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := entrypointExec(root, path, "UNMASK_GATEWAY=1"); err != nil {
+		t.Fatalf("the next start: %v\n%s", err, out)
+	}
+	s, err := settings.Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Secret.BVSecret == "" || len(s.Gateway.Certificates) != 1 {
+		t.Errorf("the next start wrote bv_secret = %v, certificates = %+v: not the whole file", s.Secret.BVSecret != "", s.Gateway.Certificates)
+	}
+	if left, _ := filepath.Glob(cfg + ".*"); len(left) > 0 {
+		t.Errorf("left beside config.yml: %v", left)
+	}
+}
+
+// Docker makes a directory for a bind mount whose file does not exist on the
+// host.  The start says so, rather than what the shell says about writing to
+// a directory, and puts nothing into it.
+func TestDockerEntrypointNamesADirectoryMountedAsConfig(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	root, path := entrypointRoot(t, nil)
+	cfg := filepath.Join(root, "etc", "unmask", "config.yml")
+	if err := os.Mkdir(cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := entrypointExec(root, path, "UNMASK_GATEWAY=1")
+	if err == nil || !strings.Contains(string(out), "config.yml is a directory") {
+		t.Errorf("the start ended with %v and said:\n%s", err, out)
+	}
+	if in, _ := os.ReadDir(cfg); len(in) > 0 {
+		t.Errorf("the start wrote %v into the directory", in)
+	}
+}
+
 // The container's first start writes config.yml from its environment.  The
 // values went in bare, and YAML read them: a wildcard host name is an alias,
 // a bracketed IPv6 address a list.  The daemon then refused the file the

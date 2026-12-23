@@ -470,6 +470,10 @@ func cmdServe(args []string) error {
 	// before setup even starts.  Read here for the start; the wizard's last step
 	// opens the gate in the running daemon (handlers/setup_gate.go).
 	setupComplete := false
+	// setupDue: the wizard is where the admin pages lead (SetupNeeded), so
+	// there has to be a token to enter it with.  A database that did not say
+	// how many accounts it has leaves both open.
+	setupDue := conn == nil && !dbWaiting
 	if userRepo != nil {
 		if n, err := userRepo.Count(context.Background()); err == nil && n > 0 {
 			setupComplete = true
@@ -478,6 +482,15 @@ func cmdServe(args []string) error {
 			// first admin request: a later start that finds the database
 			// away reads the token's absence as "set up" (db_wait.go).
 			handlers.ClearStaleSetupToken()
+		} else if err == nil {
+			setupDue = true
+		}
+	}
+	if setupDue {
+		if minted, err := handlers.EnsureSetupToken(); err != nil {
+			log.Printf("setup: no admin account yet, and no setup token could be written: %v -- the setup wizard asks for one", err)
+		} else if minted {
+			log.Printf("setup: no admin account yet, and no setup token: wrote one to %s.  The setup wizard asks for it (cat the file as root, in the container with `docker exec`)", handlers.SetupTokenPath)
 		}
 	}
 

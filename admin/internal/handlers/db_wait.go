@@ -37,8 +37,9 @@ import (
 // failure means.
 //
 // It has not while the wizard can still be entered: a setup token is on disk
-// (the package's postinstall wrote it and the wizard removes it when it
-// finishes), or UNMASK_OPEN_SETUP=1 opens the wizard without one.  And it has
+// (the package's postinstall wrote it, or a start that found no admin account
+// -- EnsureSetupToken -- and the wizard removes it when it finishes), or
+// UNMASK_OPEN_SETUP=1 opens the wizard without one.  And it has
 // not while there is nothing a retry could reach: no config file, or a db
 // section that names no database.  Anything else is an install whose wizard
 // sealed itself, and whose database is merely away.

@@ -31,14 +31,16 @@ start_daemon() {
     DPID=$!
 }
 
+HEALTHZ=http://127.0.0.1:9477/unmask/healthz
+
 wait_daemon() {
     # up to 90s: a first boot migrates and renders before it listens
     for i in $(seq 1 90); do
-        if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:9477/unmask/healthz" 2>/dev/null; then return 0; fi
+        if curl -fsS -o /dev/null --max-time 2 "$HEALTHZ" 2>/dev/null; then return 0; fi
         kill -0 "$DPID" 2>/dev/null || { log "the daemon exited before it came up"; return 1; }
         sleep 1
     done
-    log "the daemon did not answer /unmask/healthz within 90s"
+    log "the daemon did not answer $HEALTHZ within 90s.  nginx in this container reaches it there: if server.bind or server.port in $CFG (UNMASK_BIND on the first start) says something else, put it back to 127.0.0.1 and 9477"
     return 1
 }
 
