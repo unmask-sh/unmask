@@ -147,17 +147,15 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		// default_action=pow_then_captcha a current-stable Chrome that failed
 		// the transparent PoW was walked into the CAPTCHA leg the operator
 		// only meant for black-listed UAs.
-		if ua := r.Header.Get("User-Agent"); ua != "" {
-			if uaListed {
-				if act := strings.TrimSpace(h.cfg().Nginx.ChallengeTargets.DefaultAction); act != "" && settings.IsValidRateChallengeMode(act) {
-					chMode = act
-				}
-				// The matched row's own chain, when it pinned one.  Same
-				// precedence as the per-preset override below: the more
-				// specific rule wins over the list-wide default.
-				if settings.IsValidRateChallengeMode(uaRowAction) {
-					chMode = uaRowAction
-				}
+		if ua := r.Header.Get("User-Agent"); uaListed {
+			if act := strings.TrimSpace(h.cfg().Nginx.ChallengeTargets.DefaultAction); act != "" && settings.IsValidRateChallengeMode(act) {
+				chMode = act
+			}
+			// The matched row's own chain, when it pinned one.  Same
+			// precedence as the per-preset override below: the more
+			// specific rule wins over the list-wide default.
+			if settings.IsValidRateChallengeMode(uaRowAction) {
+				chMode = uaRowAction
 			}
 			// Per-group override: scan the UA against the upstream-rescue
 			// crawlers resolved to "black" (group-wide or on their own) whose

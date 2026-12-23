@@ -125,13 +125,24 @@ func sitePass(t *testing.T) string {
 // takes $1 when it matches, so server.inc, which is there for every location,
 // holds the path against none: read there, a robots.txt or a certificate's
 // token was looked for in /srv/.
+//
+// Nor against the operator's own User-Agent rows, where something denies: a
+// visitor on one of them lost the site's files outside protect.inc.
 func TestNginxLeavesTheSiteItsCaptures(t *testing.T) {
-	ask := startSite(t, "nginx:\n  protected_paths:\n    enabled_presets: [common-admin]\n"+
-		"rate_limit:\n  zones: [{name: search, path_patterns: [\"^/search\"], requests_per_min: 600}]\n", "",
-		"        server_name ~^(.+)\\.sites$;\n        location / { return 200 \"/srv/$1\"; }\n")
-	for _, target := range []string{"/style.css", "/robots.txt", "/favicon.ico", "/.well-known/acme-challenge/x", "/admin/logo.png", "/search?q=x"} {
-		if status, body := ask(siteVisitor, "http://abc.sites"+target); status != "200" || body != "/srv/abc" {
-			t.Errorf("%s: %s %q, want 200 \"/srv/abc\"", target, status, body)
+	for _, own := range []string{"", "  search_bots: {extra: [\"partner-sync\"]}\n" +
+		"  challenge_targets: {extra: [\"Mozilla/5\", \"WorseTool\"], extra_action: [captcha_only, deny]}\n"} {
+		ask := startSite(t, "nginx:\n  protected_paths:\n    enabled_presets: [common-admin]\n"+own+
+			"rate_limit:\n  zones: [{name: search, path_patterns: [\"^/search\"], requests_per_min: 600}]\n", "",
+			"        server_name ~^(.+)\\.sites$;\n        location / { return 200 \"/srv/$1\"; }\n")
+		for _, ua := range []string{"Mozilla/5.0 test", "partner-sync/1.2"} {
+			for _, target := range []string{"/style.css", "/robots.txt", "/favicon.ico", "/.well-known/acme-challenge/x", "/admin/logo.png", "/search?q=x"} {
+				if status, body := ask(siteVisitor, "http://abc.sites"+target, "User-Agent: "+ua); status != "200" || body != "/srv/abc" {
+					t.Errorf("%s, %s: %s %q, want 200 \"/srv/abc\"", target, ua, status, body)
+				}
+			}
+		}
+		if status, _ := ask(siteVisitor, "http://abc.sites/style.css", "User-Agent: WorseTool/1"); own != "" && status != "403" {
+			t.Errorf("a denied name got %s outside protect.inc", status)
 		}
 	}
 }

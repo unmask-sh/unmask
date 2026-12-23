@@ -80,6 +80,9 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 	if ua == "" {
 		return "", "", ""
 	}
+	if ownPassUA(ua, n) {
+		return "extra", "search_ai", ""
+	}
 	// ChallengeTargets: the block list (= curl / Python-Requests / Headless etc.)
 	disabledCT := map[string]bool{}
 	for _, id := range n.ChallengeTargets.DisabledPresets {
@@ -140,20 +143,26 @@ func lookupUAListed(ua string, n settings.Nginx) (listed, category, action strin
 			}
 		}
 	}
-	// SearchBots rescue list, last: what a stop list names is stopped, on the
-	// white list or not ("named crawler the operator also stops" in http.inc's
-	// $final_challenge).  The built-in Googlebot / GPTBot / ... presets were
-	// removed (the crawler-user-agents.json upstream path in classify.IsBot
-	// already covers them); only the operator's own extra patterns remain here.
-	for i, p := range n.SearchBots.Extra {
-		if i < len(n.SearchBots.ExtraDisabled) && n.SearchBots.ExtraDisabled[i] {
-			continue
-		}
-		if matchedRegex(p, ua) {
-			return "extra", "search_ai", ""
+	return "", "", ""
+}
+
+// ownPassUA: a UA one of the operator's own pass rows names, and none of their
+// own stop rows -- nginx's $unmask_ua_own_pass.  The bundled groups do not stop
+// it: a row written for this name says more than a group that knows a library
+// in it (python-requests).
+func ownPassUA(ua string, n settings.Nginx) bool {
+	return matchesEnabled(n.SearchBots.Extra, n.SearchBots.ExtraDisabled, ua) &&
+		!matchesEnabled(n.ChallengeTargets.Extra, n.ChallengeTargets.ExtraDisabled, ua)
+}
+
+// matchesEnabled: ua matches one of rows that is not switched off (off[i]).
+func matchesEnabled(rows []string, off []bool, ua string) bool {
+	for i, p := range rows {
+		if (i >= len(off) || !off[i]) && matchedRegex(p, ua) {
+			return true
 		}
 	}
-	return "", "", ""
+	return false
 }
 
 // anyUADenyConfigured: does ANY UA-list source name "deny"?  String compares
@@ -204,7 +213,7 @@ func hardDenyUA(ua string, n settings.Nginx) bool {
 	// install that denies nothing by UA (most of them) can answer from a
 	// handful of string compares instead.  Mirrors the render side, which
 	// emits no deny plumbing at all in that case.
-	if !anyUADenyConfigured(n) {
+	if !anyUADenyConfigured(n) || ownPassUA(ua, n) {
 		return false
 	}
 	def := strings.TrimSpace(ct.DefaultAction)

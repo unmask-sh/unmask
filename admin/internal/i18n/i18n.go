@@ -2667,14 +2667,14 @@ var dict = map[Lang]map[string]string{
 		"settings.ua.intro": `<strong>ホワイトリスト</strong> と <strong>ブラックリスト</strong> で UA を仕分けます。<br>
 ホワイトリストに一致 → bot signal を無視して素通し (検索 bot / 信頼できる crawler)。<br>
 ブラックリストに一致 → bot signal に関わらず challenge (黒に一致 = PoW 必須)。<br>
-両方に一致する場合は黒が優先します。通したい UA は、ブラックリストの行にも「止める」のグループにも当たらないようにしてください。<br>
+両方に一致する場合は、ブラックリストに自分で足した行、ホワイトリストに自分で足した行、「止める」のグループの順に優先します。<br>
 どちらにも一致しない場合は動作モードの判定に従います (既定は既知ブラウザに透過 PoW)。`,
 		"settings.ua.white_h":                           "ホワイトリスト (一致 → GET・HEAD は challenge なし)",
-		"settings.ua.white_desc":                        "ここの UA に一致する GET・HEAD の要求には challenge を出しません。判断は名乗りだけで、名乗りはどの client でも書けます。罠・deny・保護パス・国 / ネットワーク / カスタムルールとレート制限はそのまま効き、上の「名乗りだけで通す crawler の上限」にも数えます。ブラックリスト (「止める」のグループを含む) にも一致する UA は、そちらが優先されて challenge になります。検索 / AI bot (Googlebot / GPTBot など) は、公開 IP 帯で確かめる上の自動振り分け card で扱うので、ここには独自に通したい UA だけを足します。",
+		"settings.ua.white_desc":                        "ここの UA に一致する GET・HEAD の要求には challenge を出しません。判断は名乗りだけで、名乗りはどの client でも書けます。罠・deny・保護パス・国 / ネットワーク / カスタムルールとレート制限はそのまま効き、上の「名乗りだけで通す crawler の上限」にも数えます。ここに足した行は、「止める」のグループ (python-requests など) より優先されます。ブラックリストに自分で足した行にも一致する UA は、その行が優先されて challenge になります。検索 / AI bot (Googlebot / GPTBot など) は、公開 IP 帯で確かめる上の自動振り分け card で扱うので、ここには独自に通したい UA だけを足します。",
 		"settings.ua.white_extra_h":                     "ホワイトリスト — 独自 UA pattern",
 		"settings.ua.white_extra_desc":                  "1 行 1 pattern。case-insensitive な substring として展開します。compile error の行は無視します。<br>各行のパターン欄右端のボタンで <strong>正規表現 / 部分一致 / 完全一致</strong> を切り替えられます (部分一致・完全一致は記号のエスケープ不要)。",
 		"settings.ua.black_h":                           "ブラックリスト (一致 + signal → challenge)",
-		"settings.ua.black_desc":                        "ブラックリストに一致した UA は、bot signal に関わらず challenge します (黒に一致 = PoW 必須)。ホワイトリストや、上のプリセットで「通す」になっている crawler にも一致する場合は、こちらが優先されます。名乗りだけで通している検索 bot もあるので、広いパターン (bot/ など) は、通したい bot に当たらないかを確かめてから足してください。公開 IP 帯で確かめる crawler (Googlebot など) と Bypass IPs のアドレスは、ここに一致しても通ります。プリセットの crawler を止めるには、そのグループの「詳細」で「止める」にしてください。",
+		"settings.ua.black_desc":                        "ブラックリストに一致した UA は、bot signal に関わらず challenge します (黒に一致 = PoW 必須)。ここに自分で足した行は、ホワイトリストや、上のプリセットで「通す」になっている crawler にも一致する場合、そちらより優先されます。名乗りだけで通している検索 bot もあるので、広いパターン (bot/ など) は、通したい bot に当たらないかを確かめてから足してください。公開 IP 帯で確かめる crawler (Googlebot など) と Bypass IPs のアドレスは、ここに一致しても通ります。プリセットの crawler を止めるには、そのグループの「詳細」で「止める」にしてください。",
 		"settings.select.unset":                         "(未設定 — 内蔵の既定で動作)",
 		"settings.select.unset_as":                      "(未設定 = %v で動作)",
 		"settings.select.unset_logic_fixed":             "<strong>未設定の挙動</strong>: 内蔵の既定 (= <code>%v</code>) に任せます。将来のバージョンで既定が調整されると自動で追従します。値を明示すると固定され、既定変更の影響を受けません。",
@@ -6023,14 +6023,14 @@ Excluded: clients passed CAPTCHA in last 3 days / search bot UA / bypass IPs.`,
 		"settings.ua.intro": `<strong>White list</strong> and <strong>black list</strong> classify UAs.<br>
 White-list match → ignore bot signals and pass through (search bots / trusted crawlers).<br>
 Black-list match → challenge regardless of bot signal (a black-list match must clear PoW).<br>
-If both match, black wins: keep a UA you want to pass clear of the black-list rows and of the groups set to Stop.<br>
+If both match, the order is: a black-list row of your own, a white-list row of your own, a group set to Stop.<br>
 If neither matches, the Operating mode tab decides (default: a transparent PoW for known browsers).`,
 		"settings.ua.white_h":                           "White list (match → no challenge on GET / HEAD)",
-		"settings.ua.white_desc":                        "A GET or HEAD whose User-Agent matches here is not challenged. That is on the name alone, and any client can write the name: traps, deny, protected paths, country / network / custom rules and the rate limits still apply, and the \"Budget for crawlers passed on their name alone\" above counts it. A UA that also matches the black list (a group set to Stop included) is challenged: the black list wins. Search / AI bots (Googlebot / GPTBot etc.) are handled by the auto-rescue card above, which checks their published ranges; add here only UAs of your own.",
+		"settings.ua.white_desc":                        "A GET or HEAD whose User-Agent matches here is not challenged. That is on the name alone, and any client can write the name: traps, deny, protected paths, country / network / custom rules and the rate limits still apply, and the \"Budget for crawlers passed on their name alone\" above counts it. A row here wins over a group set to Stop (python-requests, say). A UA that also matches a black-list row of your own is challenged: that row wins. Search / AI bots (Googlebot / GPTBot etc.) are handled by the auto-rescue card above, which checks their published ranges; add here only UAs of your own.",
 		"settings.ua.white_extra_h":                     "White list — custom UA patterns",
 		"settings.ua.white_extra_desc":                  "One pattern per line. Expanded as a case-insensitive substring. Lines that fail to compile are skipped.<br>The button at the right of each pattern field switches how it is read: <strong>regex / contains / exact</strong> (the literal modes need no escaping).",
 		"settings.ua.black_h":                           "Black list (match + signal → challenge)",
-		"settings.ua.black_desc":                        "A UA that matches the black list is challenged regardless of any bot signal (a black-list match must clear PoW). It wins over the white list and over a crawler set to Pass in the preset card above. Some search bots pass on their name alone, so before adding a broad pattern (bot/, say) check that it does not match one you want to pass. A crawler verified by its published ranges (Googlebot, say) and an address on Bypass IPs pass even when they match here. To stop a preset crawler, set it to Stop in its group's Detail.",
+		"settings.ua.black_desc":                        "A UA that matches the black list is challenged regardless of any bot signal (a black-list match must clear PoW). A row you add here wins over the white list and over a crawler set to Pass in the preset card above. Some search bots pass on their name alone, so before adding a broad pattern (bot/, say) check that it does not match one you want to pass. A crawler verified by its published ranges (Googlebot, say) and an address on Bypass IPs pass even when they match here. To stop a preset crawler, set it to Stop in its group's Detail.",
 		"settings.select.unset":                         "(unset — follows the built-in default)",
 		"settings.select.unset_as":                      "(unset = acts as %v)",
 		"settings.select.unset_logic_fixed":             "<strong>When unset</strong>: follows the built-in default (= <code>%v</code>).  If a future version adjusts the default, this follows automatically; an explicit value stays fixed.",

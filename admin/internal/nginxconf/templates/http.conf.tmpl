@@ -518,7 +518,29 @@ map $ja4_action $ja4_hit_flag {
 # (known_browser_action / unknown_ua_action) decide whether it is challenged
 # anyway.  "Challenge every access" is therefore expressed on the Operating
 # mode tab, not by this list.
+{{- if .OwnPassUAPatterns }}
+#
+# $unmask_ua_own_pass: a UA one of the operator's own pass rows names, and none
+# of their own stop rows.  It is on none of the three lists made here (this
+# one, the CAPTCHA grade, deny): the bundled groups do not stop a name that was
+# passed on purpose.
+map $http_user_agent $unmask_ua_own_pass {
+    default 0;
+{{- range .OwnStopUAPatterns }}
+    "~*{{ uarx . }}" 0;
+{{- end }}
+{{- range .OwnPassUAPatterns }}
+    "~*{{ uarx . }}" 1;
+{{- end }}
+}
+map "$unmask_ua_own_pass:$unmask_ua_listed" $is_challenge_target {
+    default 0;
+    "0:1"   1;
+}
+map $http_user_agent $unmask_ua_listed {
+{{- else }}
 map $http_user_agent $is_challenge_target {
+{{- end }}
     default 0;
 {{- range .ChallengeTargetPatterns }}
     "~*{{ uarx . }}" 1;
@@ -601,7 +623,15 @@ map $unmask_bv_kind $bv_any_valid     { default 1;  ""        0; }
 # second cookie verification.  (Reading $bv_captcha_valid here instead would
 # have made the plugin verify the cookie twice: its variables are
 # non-cacheable, so each one that touches it pays the HMAC again.)
+{{- if .OwnPassUAPatterns }}
+map "$unmask_ua_own_pass:$unmask_ua_listed_captcha" $unmask_ua_needs_captcha {
+    default 0;
+    "0:1"   1;
+}
+map $http_user_agent $unmask_ua_listed_captcha {
+{{- else }}
 map $http_user_agent $unmask_ua_needs_captcha {
+{{- end }}
     default 0;
 {{- range .CaptchaGradeUAPatterns }}
     "~*{{ uarx . }}" 1;
@@ -1290,7 +1320,21 @@ map "$geo_challenge_eff:$asn_challenge_eff:$unmask_cr_challenge" $is_net_challen
 # $unmask_deny_now would newly cost the rescue lookups per request to answer a
 # question that has only one possible answer.  So: nothing to deny,
 # nothing rendered, nothing to pay.
+{{- if .OwnPassUAPatterns }}
+# Read on every request of the vhost: the operator's own rows are asked only
+# where a deny row names the UA.  A pattern that matches takes the site's $1.
+map $unmask_ua_listed_deny $unmask_ua_deny {
+    default 0;
+    "1"     $unmask_ua_not_own_pass;
+}
+map $unmask_ua_own_pass $unmask_ua_not_own_pass {
+    default 1;
+    "1"     0;
+}
+map $http_user_agent $unmask_ua_listed_deny {
+{{- else }}
 map $http_user_agent $unmask_ua_deny {
+{{- end }}
     default 0;
 {{- range .HardDenyUAPatterns }}
     "~*{{ uarx . }}" 1;

@@ -52,29 +52,40 @@ func TestUARowActionOverridesTheListDefault(t *testing.T) {
 	}
 }
 
-// A name on both lists is stopped, as http.inc's decision map has it ("named
-// crawler the operator also stops").  The daemon read the white list first: it
-// logged such a visitor as one no rule had named, and the hunt told of a
-// genuine crawler, stopped by the operator's own row, that it had failed the
-// check of its addresses.
-func TestAStoppedNameIsStoppedOnTheWhiteListToo(t *testing.T) {
+// A name on both lists: the operator's own row decides, and of two of their
+// own the one that stops.  A bundled group that knows a library in the name
+// does not stop a client passed on purpose; a stop row does, and the hunt does
+// not tell of a genuine crawler it stopped that it had failed the check of its
+// addresses.
+func TestTheOperatorsOwnRowDecidesForANameOnBothLists(t *testing.T) {
 	var cfg settings.Settings
 	n := &cfg.Nginx
 	n.SearchBots.Extra = []string{"partner-sync"}
 	n.ChallengeTargets.DefaultAction = settings.RateChallengeCaptchaOnly
 	const both = "partner-sync/1.2 python-requests/2.31.0" // the shipped http-library group stops the second
+	for _, ua := range []string{both, "partner-sync/1.2"} {
+		if listed, cat, _ := lookupUAListed(ua, *n); listed != "extra" || cat != "search_ai" {
+			t.Errorf("%q: %q/%q, want the pass row", ua, listed, cat)
+		}
+		if uaRequiresCaptchaGrade(ua, cfg) || uaListedEntry(ua, *n) != "" {
+			t.Errorf("%q: held to the stop list's CAPTCHA, or named as stopped by %q", ua, uaListedEntry(ua, *n))
+		}
+	}
+	n.ChallengeTargets.Extra = []string{"partner-sync/1\\."}
 	if listed, cat, _ := lookupUAListed(both, *n); cat != "challenge" {
-		t.Errorf("%q: %q/%q, want the group that stops it", both, listed, cat)
+		t.Errorf("%q, on a stop row as well: %q/%q, want it stopped", both, listed, cat)
 	}
 	if !uaRequiresCaptchaGrade(both, cfg) {
 		t.Errorf("%q: the list's chain ends in a CAPTCHA, and nginx asks for one", both)
 	}
-	if got := uaListedEntry(both, *n); !strings.HasPrefix(got, "crawler:") || !strings.Contains(got, "python-requests") {
-		t.Errorf("%q: the event names %q as what stopped it, want python-requests", both, got)
+	if got := uaListedEntry("partner-sync/1.2", *n); got != "own:partner-sync/1\\." {
+		t.Errorf("the event names %q as what stopped it, want the row", got)
 	}
-	if listed, cat, _ := lookupUAListed("partner-sync/1.2", *n); listed != "extra" || cat != "search_ai" {
-		t.Errorf("the white-listed name alone: %q/%q, want the white row", listed, cat)
+	n.ChallengeTargets.Extra, n.ChallengeTargets.DefaultAction = nil, settings.RateChallengeDeny
+	if hardDenyUA(both, *n) || !hardDenyUA("python-requests/2.31.0", *n) {
+		t.Error("a list set to deny: the passed name is denied with the library in it, or the library is not")
 	}
+	n.ChallengeTargets.DefaultAction = settings.RateChallengeCaptchaOnly
 
 	const yandex = "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
 	if got := crawlerBadgeNote(yandex, "search-engine", *n); got != botNoteListed {

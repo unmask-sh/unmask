@@ -1108,6 +1108,14 @@ type renderData struct {
 	AsnExemptPathsGlobal    []string
 	AsnExemptPathsPerHost   []BypassPathHostMaps
 	ChallengeTargetPatterns []string // OR list of UA patterns for $is_challenge_target
+	// OwnPassUAPatterns / OwnStopUAPatterns: the UA filter rows the operator
+	// wrote, enabled ones only.  They make $unmask_ua_own_pass, which takes a
+	// UA out of the three lists above and below: a name the operator passes on
+	// purpose is not stopped by a bundled group it also falls under
+	// (python-requests in an in-house tool's name).  Their own stop rows come
+	// first.  Nothing is rendered for an install without a pass row.
+	OwnPassUAPatterns []string
+	OwnStopUAPatterns []string
 	// HardDenyActive: any axis on this install can resolve to "deny".  When it
 	// cannot -- which is most installs -- none of the deny plumbing is emitted
 	// at all, and that is a performance decision, not tidiness.
@@ -1990,15 +1998,9 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// crawler-user-agents.json upstream path (see classify), and keeping a
 	// second, UI-hidden source meant turning a category off in the UI did not
 	// actually stop the rescue.
-	for i, p := range s.Nginx.SearchBots.Extra {
-		// ExtraDisabled[i]=true means temporarily OFF.  Don't emit into rendered conf.
-		if i < len(s.Nginx.SearchBots.ExtraDisabled) && s.Nginx.SearchBots.ExtraDisabled[i] {
-			continue
-		}
-		if p = trimPattern(p); p != "" {
-			d.SearchBotPatterns = append(d.SearchBotPatterns, p)
-		}
-	}
+	d.OwnPassUAPatterns = enabledPatterns(s.Nginx.SearchBots.Extra, s.Nginx.SearchBots.ExtraDisabled)
+	d.OwnStopUAPatterns = enabledPatterns(s.Nginx.ChallengeTargets.Extra, s.Nginx.ChallengeTargets.ExtraDisabled)
+	d.SearchBotPatterns = append(d.SearchBotPatterns, d.OwnPassUAPatterns...)
 
 	// Upstream rescue groups (= crawler-user-agents.json categories).  Each
 	// crawler resolves to "white" / "black" / "none" -- its group's mode, or
@@ -2095,11 +2097,8 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 				}
 			}
 		}
-		for i, p := range s.Nginx.ChallengeTargets.Extra {
-			if i < len(s.Nginx.ChallengeTargets.ExtraDisabled) && s.Nginx.ChallengeTargets.ExtraDisabled[i] {
-				continue
-			}
-			if p = trimPattern(p); p != "" && !seen[p] {
+		for _, p := range d.OwnStopUAPatterns {
+			if !seen[p] {
 				seen[p] = true
 				d.ChallengeTargetPatterns = append(d.ChallengeTargetPatterns, p)
 			}
@@ -3324,6 +3323,21 @@ func toSet(xs []string) map[string]bool {
 		m[x] = true
 	}
 	return m
+}
+
+// enabledPatterns: the operator's own rows of one list, without the ones
+// switched off (off[i], "temporarily OFF") and the empty ones.
+func enabledPatterns(rows []string, off []bool) []string {
+	var out []string
+	for i, p := range rows {
+		if i < len(off) && off[i] {
+			continue
+		}
+		if p = trimPattern(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // hardDenyUAPatterns: the UA black-list patterns whose resolved action is

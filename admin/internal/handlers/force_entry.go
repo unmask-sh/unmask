@@ -174,10 +174,10 @@ func (h *Handler) knownProtectedPattern(p, site string) bool {
 
 // uaListedEntry: the UA filter row lookupUAListed's "challenge" verdict
 // came from -- the same branches in the same order, so the two never
-// disagree on which row fired.  "" when none of them lists the UA; one that
-// the white list has as well is stopped all the same.
+// disagree on which row fired.  "" when none of them lists the UA, or a pass
+// row of the operator's own takes it off them.
 func uaListedEntry(ua string, n settings.Nginx) string {
-	if ua == "" {
+	if ua == "" || ownPassUA(ua, n) {
 		return ""
 	}
 	disabledCT := map[string]bool{}
