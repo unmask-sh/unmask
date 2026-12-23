@@ -62,3 +62,29 @@ func TestForgotPasswordStillTakesAnAddress(t *testing.T) {
 		t.Error("no link was issued for the account the address belongs to")
 	}
 }
+
+// A suspended account sets no password through a link: none is issued, and no
+// mail says that it could.
+func TestForgotPasswordIssuesNothingForASuspendedAccount(t *testing.T) {
+	h, _ := newInviteTestHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
+	ctx := context.Background()
+	dave, err := h.UserRepo.CreateWithProfile(ctx, "dave", "test-password-dave1", "admin", "dave@example.com", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.UserRepo.SetDisabled(ctx, dave.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	forgotPost(t, h, "dave", "en")
+	if hasResetToken(t, h, dave.ID) {
+		t.Error("a link was issued for a suspended account")
+	}
+	if err := h.UserRepo.SetDisabled(ctx, dave.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	forgotPost(t, h, "dave", "en")
+	if !hasResetToken(t, h, dave.ID) {
+		t.Error("no link was issued after the account was put back")
+	}
+}
