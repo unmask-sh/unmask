@@ -20,9 +20,51 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- (2026-12-23) **`unmask doctor` fails where unmask does not work.**  It ended with 0 on a host whose `nginx -t` refuses the configuration, whose daemon does not answer, or none of whose sites includes unmask's files, as after a hosting panel wrote them anew.  Each is an error now, with exit code 1.  What doctor could not look at is marked `[SKIP]`, with the command that shows it, instead of a warning.
+
+- (2026-12-23) **`unmask backup` takes the keys along and looks for room first.**  Where `bv_secret` and `admin_secret` are kept in files of their own instead of in config.yml, the archive did not have them: after a restore every visitor was challenged again and every operator signed out.  It holds them now.  A backup the disk has no room for is refused before it begins, unless `-skip-space-check` is given.
+
+- (2026-12-23) **`unmask render-nginx -dry-run` leaves the signing key out.**  What it prints is made for reading, and gets pasted into questions; it held `unmask_bv_secret`, with which anyone can sign a pass.  `-out-dir` writes the files whole, as before.
+
+- (2026-12-23) **The commands no longer open with a note on the cookie's signature.**  On an install made since 0.1.58, each `unmask` command, and the output of every package update, began with the nginx module that `secret.sig_hash` needs, though nothing was to be done.  The daemon's log says it once, at the start, and `unmask doctor` checks the module.
+
 - (2026-12-23) **A BAN button beside an IPv6 address bans its /64.**  An IPv6 visitor can use any address of its /64, so a ban on the one address in the list ended at the next one.  The dialog now offers both, with the /64 chosen, as automatic bans have it.  An address many people share, such as an exit of iCloud Private Relay, is banned alone, and IPv4 is unchanged.
 
 ### Fixed
+
+- (2026-12-23) **`unmask doctor` no longer repeats a request's text as nginx's words.**  The address a visitor asked for could put a line into nginx's error log that looked like nginx's own, and doctor quoted it, to the AI advisor and `unmask mcp` too; a `[crit]` in an address counted as a failure.  It now reads the severity where nginx writes it, counts, and gives the command that shows the lines.
+
+- (2026-12-23) **`unmask doctor` names the lines that keep `protect.inc` from running.**  A `break`, or a `rewrite` with `last` or `break`, that stands in a server block above unmask's include ends nginx's rewrite step for the requests it matches: nobody there was challenged, and above `server.inc` no ban applied, without a word anywhere.  doctor now lists those lines and says where the include belongs.
+
+- (2026-12-23) **`unmask doctor` gives advice that holds on its host.**  In the container it took config.yml itself for a leak of the admin's key, and asked for a new key.  It named systemctl on Alpine and a `chown -R` that gave root's plugin files away; called a table missing that had only been slow to answer; and counted rows that are switched off in the admin's lists.  These are put right.
+
+- (2026-12-23) **A command refuses words it does not know.**  `unmask migrate status` applied the updates it was meant to list, and `unmask db-prune rebuild -config copy.yml` worked on the live database: from the first stray word on, everything was left unread.  Every command now stops with exit code 2 and names the word, or the flag it looks like.  A mistyped `db.sqlite_path` no longer leaves an empty database behind.
+
+- (2026-12-23) **`unmask doctor` asks for query statistics when they help.**  It advised `unmask db-analyze` from the day of the install on, and statistics of a new database's few events slow it down later: SQLite then reads whole indexes, for the list of the latest CAPTCHA passes and in the hourly clean-up.  It asks for them from 100,000 events on now, also where the ones there are date from the first days.
+
+- (2026-12-23) **A second `unmask serve` no longer takes nginx's log from the first.**  Started by hand with a configuration that names another database, it took over the running daemon's log socket: the counts, the honeypot's bans and the check of the configuration stopped until that daemon was restarted.  It now refuses to start and names the process that holds the socket.
+
+- (2026-12-23) **A GeoIP file replaced on disk is used without a restart.**  When `unmask install-ipgeo` ran from cron, or another updater put a new file in place, the daemon went on with the one it had opened: the country and ASN rules, and the countries on the pages, stayed on the old ranges.  It now takes the file up within about a minute and renders nginx's configuration from it.
+
+- (2026-12-23) **`unmask stats` keeps a visitor's text in its column.**  A tab in a User-Agent moved what follows it one column on, so a visitor could set the number a script reads from `-tsv`.  A tab or another control character is printed as a space now.  A `-limit` over 200, which gave 30 rows without a word, is refused.
+
+- (2026-12-23) **On MariaDB, the daemon's start no longer waits for the user table.**  Every start ran an `ALTER TABLE` that changed nothing and needed the table to itself, so a running dump or an open transaction kept the daemon from listening, with nothing in its log.  It now looks at the column first.  A step of the start that takes more than a few seconds is named in the log.
+
+- (2026-12-23) **The admin says when a database change it needs is missing.**  A change the daemon could not make when it started, for want of a right or of room on the disk, was named by the log and `unmask doctor` alone, while pages failed over it.  It now stands at the top of every page, with the button that applies it and, when that fails, the reason.
+
+- (2026-12-23) **A container with your own config.yml can be set up.**  The setup page asks for a token, and the entrypoint wrote one only beside a config.yml it had made itself: with one that was there already, and a new data volume, there was none.  The daemon now makes it while no account exists, and its log names the file.  The image's health check waits for nginx too.
+
+- (2026-12-23) **A container keeps its name through an update.**  Events are recorded under the hostname, and a container has a new one each time it is made anew: every update of the image began another host in the host filter and split the history.  The first start now writes the name into `config.yml`.  An existing install is named once, under Settings > Sites / Hosts, as `unmask doctor` says.
+
+- (2026-12-23) **An image with unmask in it starts the daemon.**  systemd does not run while an image is built, or in a chroot, and the package left its unit disabled there: what booted from the image had nginx with the module and no daemon, so every request passed.  The unit is enabled now, and the output says that every host booted from the image shares the secrets made in it.
+
+- (2026-12-23) **The plugin's fail-safe brings nginx back in more cases.**  With the module taken out, nginx still did not start where a file of the operator's own loaded it from the modules directory, where a line of theirs read `$unmask_bv_pow_valid` or `$unmask_bv_captcha_valid`, or where the disk was full and the line stood in `nginx.conf` itself.  It now starts in each of them.
+
+- (2026-12-23) **Removing the package keeps what you set for its unit.**  The removal deleted the whole directory of the unit's overrides, one made with `systemctl edit unmask` among them, and turned an `nginx.conf` that is a symbolic link into a file.  It now takes the packages' own files alone.  On Enterprise Linux 7 to 9, the SELinux rule for `/run/unmask` is made in the form the policy accepts.
+
+- (2026-12-23) **A host that has apk-tools beside rpm or dpkg keeps its daemon through an upgrade.**  The package scripts took the directory `/lib/apk` for Alpine, so on such a host every upgrade counted as a removal: the daemon was stopped and its unit disabled.  They now go by what the package manager hands them.
+
+- (2026-12-23) **An upgrade with apt no longer says that the protection is off when it is not.**  Where `unmask-web-nginx` was set up before the plugin and the new configuration needed the new module, its check met it with the old one, took that out and said that nothing was protected, until the plugin's own script put the new one in.  The check now places the new module first.
 
 - (2026-12-23) **The daemon, too, asks for a restart with a command your host has.**  `unmask render-nginx`, `unmask doctor` and the admin's notice on an outdated module named systemctl or `service` whatever the host runs.  They now name `rc-service` on OpenRC (Alpine), `service` where the service has an init script, and ask in words where there is neither (a container).  An update in an rpm-based container no longer ends in "System has not been booted with systemd as init system".
 

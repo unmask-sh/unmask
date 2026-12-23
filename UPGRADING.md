@@ -182,11 +182,42 @@ render.
   An invitation or a reset link ends when the account's password is set
   another way, its address changes, or it is disabled; send the setup link
   again where the person still needs one.
-- **Commands.**  `unmask config-init -out FILE` fails when `FILE` exists: a
-  script that runs it has to look first.  `unmask doctor` exits with 1 while
-  a database change this version needs is not applied (`sudo unmask migrate`
-  applies it), and on MariaDB it may warn that events older than your
-  retention are still there, which it could not see before.
+- **`unmask doctor` exits with 1 in more cases:** where `nginx -t` refuses the
+  configuration, where the daemon does not answer, where no site includes
+  unmask's files, and while a database change this version needs is not
+  applied (`sudo unmask migrate` applies it).  A script that goes by the exit
+  code hears of them now.  A line marked `[SKIP]` is a check doctor could not
+  make, with the command to look yourself; it is no fault.  doctor also warns
+  of a `break` or `rewrite` of your own above `protect.inc`, and on MariaDB of
+  events older than your retention, neither of which it could see before.
+- **Commands: look over what cron and your scripts run.**
+  - A word a command does not know ends it with exit code 2 and nothing done.
+    Until now it went on without that word and all that came after it.
+  - `unmask config-init -out FILE` fails when `FILE` exists: a script that
+    runs it has to look first.
+  - `unmask backup` refuses to start where the disk has no room for the copy
+    (`-skip-space-check` goes on).  Its archive also holds the keys that are
+    kept beside the database: look after it as you do after config.yml.
+  - `unmask stats -limit` takes 1 to 200; a higher number used to give 30
+    rows.  `unmask install-ipgeo -kind all` no longer takes `-path`.
+  - `unmask render-nginx -dry-run` prints the configuration without the
+    signing key: to put the files elsewhere, use `-out-dir`.
+  - A second `unmask serve` does not start on the log socket of a running
+    one: give it an `nginx_log.socket_path` of its own.
+- **An image, or a chroot, with unmask in it.**  The package enables the
+  daemon's unit there now, so the daemon starts when the image boots.  The
+  config.yml and the setup token made in the image are the same on every host
+  that boots from it, and whoever has the image has them.  Where each host is
+  to have its own, put its `config.yml` in place and run `unmask render-nginx`
+  before nginx starts there.
+- **A container whose config volume was kept and whose data volume is new**
+  asks for the setup token, as a new one does, and its log names the file the
+  token is in.  Until now there was none to be had.
+- **A container set up before 0.1.64: give it a name, once.**  Its events are
+  recorded under the container's hostname, a new one with every update of the
+  image, and the host filter lists each as a host of its own.  Settings >
+  Sites / Hosts > "Set a specific id", save, and restart the container.  One
+  set up from now on writes down the name it has at its first start.
 - **Only where `nginx -t` says `"map_hash_bucket_size" directive is
   duplicate`** (or `map_hash_max_size`), which a line of your own in `conf.d`
   could bring about since 0.1.57: the upgrade brings nginx back.  Where nginx
@@ -296,8 +327,7 @@ render.
   configuration.  Move off forward-auth, before the upgrade where you can:
   - nginx: install `unmask-plugin-nginx` and put the module's two includes
     where the forward-auth lines stand, as in the install guide
-    (<https://unmask.sh/install/>), then `nginx -t` and restart nginx (a
-    reload does not load a new module).
+    (<https://unmask.sh/install/>), then `nginx -t` and reload nginx.
   - Apache, or an nginx that cannot load a module: put the gateway
     container in front of the server
     (<https://unmask.sh/install/#gateway>), then remove the
