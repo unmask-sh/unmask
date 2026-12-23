@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"cmp"
+	"reflect"
 	"regexp"
 
 	"gopkg.in/yaml.v3"
@@ -126,25 +128,20 @@ func pruneRedundantChallengeSites(s *Settings) {
 	}
 }
 
-// challengeValuesEqual compares two records field by field.  Written out rather
-// than reflect.DeepEqual so that adding a field to ChallengeValues without
-// considering it here is a compile error, not a silently weaker comparison that
-// would start deleting overrides it no longer understands.
+// challengeValuesEqual: is the site's record a a copy of Default (b)?  Whole
+// records are compared, so a field that is added counts at once: written out
+// field by field, the comparison lacked the seven that came later, and a copy
+// with one of those changed was dropped at every load.  A record from before
+// the move does not have those seven; what it leaves out is no difference.
 func challengeValuesEqual(a, b ChallengeValues) bool {
-	if a.PowCookieValidSeconds != b.PowCookieValidSeconds ||
-		a.CaptchaCookieValidSeconds != b.CaptchaCookieValidSeconds ||
-		a.DebugRateLimitPer5Min != b.DebugRateLimitPer5Min ||
-		a.ChallengeHTMLPath != b.ChallengeHTMLPath ||
-		!boolEq(a.PublicTestPages, b.PublicTestPages) ||
-		a.PublicTestPagesPassword != b.PublicTestPagesPassword ||
-		!boolEq(a.PublicTestPagesSitePicker, b.PublicTestPagesSitePicker) ||
-		a.PowDifficulty != b.PowDifficulty ||
-		!boolEq(a.ObserveOnly, b.ObserveOnly) ||
-		a.Disabled != b.Disabled ||
-		a.CaptchaProvider != b.CaptchaProvider {
-		return false
-	}
-	return true
+	a.ChallengeJSPath = cmp.Or(a.ChallengeJSPath, b.ChallengeJSPath)
+	a.ChallengeJSInline = cmp.Or(a.ChallengeJSInline, b.ChallengeJSInline)
+	a.ChallengePageGzip = cmp.Or(a.ChallengePageGzip, b.ChallengePageGzip)
+	a.DisplayStyle = cmp.Or(a.DisplayStyle, b.DisplayStyle)
+	a.MinDisplayMS = cmp.Or(a.MinDisplayMS, b.MinDisplayMS)
+	a.InvisibleRevealMS = cmp.Or(a.InvisibleRevealMS, b.InvisibleRevealMS)
+	a.RevealFadeMS = cmp.Or(a.RevealFadeMS, b.RevealFadeMS)
+	return reflect.DeepEqual(a, b)
 }
 
 // relocatedKeyRE matches the strict-probe complaint about a key this file

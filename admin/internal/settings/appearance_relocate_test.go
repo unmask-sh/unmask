@@ -240,3 +240,30 @@ func TestRelocatedKeysDoNotWarn(t *testing.T) {
 		t.Errorf("a relocated key survived the filter:\n%s", got)
 	}
 }
+
+// A site's record written as a copy of Default with one field changed stays,
+// whichever field it is; a plain copy says nothing and goes, with the fields
+// that came later or without.
+func TestACopiedSiteRecordKeepsItsOneChange(t *testing.T) {
+	const block = `pow_cookie_valid_seconds: 604800, captcha_cookie_valid_seconds: 1209600, debug_rate_limit_per_5min: 20, challenge_html_path: "", captcha: {provider: builtin, builtin_score_threshold: 0.5, recaptcha_min_score: 0.5}`
+	const later = `, display_style: visible, min_display_ms: 700, invisible_reveal_ms: 4000, reveal_fade_ms: 200, challenge_js_inline: false, challenge_page_gzip: true, challenge_js_path: /srv/a.js`
+	kept := func(def, site string) bool {
+		t.Helper()
+		s, err := LoadFromYAML("challenge:\n  default: {" + def + "}\n  sites:\n    shop.example: {" + site + "}\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := s.Challenge.Sites["shop.example"]
+		return ok
+	}
+	for _, change := range []string{"pow_difficulty: 20", "observe_only: true", "display_style: invisible", "min_display_ms: 0", "invisible_reveal_ms: 3000", "reveal_fade_ms: 0", "challenge_js_inline: true", "challenge_page_gzip: false", "challenge_js_path: /srv/challenge.js"} {
+		if !kept(block, block+", "+change) {
+			t.Errorf("%s: the site's record is gone after the load", change)
+		}
+	}
+	for name, site := range map[string]string{"a copy": block + later, "a copy from before the later fields": block} {
+		if kept(block+later, site) {
+			t.Errorf("%s of Default is still a record of its own", name)
+		}
+	}
+}
