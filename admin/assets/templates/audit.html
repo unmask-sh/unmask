@@ -32,7 +32,11 @@ table.audit td.at{font-family:ui-monospace,Menlo,monospace;color:#475569;white-s
 table.audit td.action{font-family:ui-monospace,Menlo,monospace;color:#0f172a;font-weight:600;white-space:nowrap}
 table.audit td.username{font-weight:600}
 table.audit td.target{font-family:ui-monospace,Menlo,monospace;color:#475569}
-table.audit td.detail{font-family:ui-monospace,Menlo,monospace;color:#64748b;font-size:.8rem;max-width:30rem;overflow-wrap:break-word}
+/* The detail may shrink below its longest word, as nothing else in the row
+   can; a long one scrolls in its cell, from the middle of its sixth line. */
+table.audit th.detail{width:26rem}
+table.audit td.detail{font-family:ui-monospace,Menlo,monospace;color:#64748b;font-size:.8rem;max-width:30rem;overflow-wrap:anywhere}
+.audit-detail{max-height:6.6rem;overflow:auto}
 .muted{color:#94a3b8}
 /* pager styles via partial_pager_styles below. */
 .action-pill{display:inline-block;padding:.05rem .45rem;border-radius:.25rem;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-family:ui-monospace,Menlo,monospace}
@@ -129,7 +133,7 @@ table.audit td.detail{font-family:ui-monospace,Menlo,monospace;color:#64748b;fon
         <th>{{ t .Lang "audit.col.ip" }}</th>
         <th>{{ t .Lang "audit.col.action" }}</th>
         <th>{{ t .Lang "audit.col.target" }}</th>
-        <th>{{ t .Lang "audit.col.detail" }}</th>
+        <th class="detail">{{ t .Lang "audit.col.detail" }}</th>
       </tr>
     </thead>
     <tbody>
@@ -157,13 +161,14 @@ table.audit td.detail{font-family:ui-monospace,Menlo,monospace;color:#64748b;fon
             {{ else }}
               <span class="muted">{{ t $.Lang "audit.no_diff" }}</span>
             {{ end }}
+          {{ else if .Detail }}<div class="audit-detail">{{ .Detail }}</div>
           {{ else }}
             <span class="muted">-</span>
           {{ end }}
         </td>
       </tr>
       {{ else }}
-      <tr><td colspan="5" class="muted" style="text-align:center;padding:1rem">{{ t .Lang "audit.empty" }}</td></tr>
+      <tr><td colspan="6" class="muted" style="text-align:center;padding:1rem">{{ t .Lang "audit.empty" }}</td></tr>
       {{ end }}
     </tbody>
   </table>

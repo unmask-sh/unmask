@@ -66,6 +66,79 @@ type auditEnriched struct {
 	Section   string // settings_save only
 	Diff      string
 	HasBefore bool
+	Detail    string // every other row's (auditDetailText)
+}
+
+// auditDetailText is a row's detail as the page shows it: the fields of a JSON
+// object as "name: value" in the order they were written, a field that has its
+// old value under "before" as "name: old → new", and any other text as it is.
+// addresses says whether an account's address may be shown.
+func auditDetailText(detail string, addresses bool) string {
+	type field struct {
+		name  string
+		value json.RawMessage
+	}
+	dec := json.NewDecoder(strings.NewReader(detail))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return detail
+	}
+	var fields []field
+	var before map[string]json.RawMessage
+	for dec.More() {
+		name, err := dec.Token()
+		if err != nil {
+			return detail
+		}
+		f := field{name: fmt.Sprint(name)}
+		if err := dec.Decode(&f.value); err != nil {
+			return detail
+		}
+		if f.name == "before" && json.Unmarshal(f.value, &before) == nil {
+			continue
+		}
+		fields = append(fields, f)
+	}
+	show := func(name string, v json.RawMessage) string {
+		if name == "email" && !addresses {
+			return "***"
+		}
+		return auditValue(v)
+	}
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		text := show(f.name, f.value)
+		if was, ok := before[f.name]; ok {
+			text = show(f.name, was) + " → " + text
+		}
+		out = append(out, f.name+": "+text)
+	}
+	return strings.Join(out, ", ")
+}
+
+// auditValue is a field's value as a person reads it: a text without its
+// quotes, a list with a space between its entries, and of a migration
+// ("schema_update" lists every one it ran, a new install's all of them) the
+// name and how long it took.
+func auditValue(v json.RawMessage) string {
+	var text string
+	var list []json.RawMessage
+	var ran struct {
+		Name    string
+		Seconds *float64
+	}
+	switch {
+	case json.Unmarshal(v, &text) == nil && text != "":
+		return text
+	case json.Unmarshal(v, &list) == nil && list != nil:
+		out := make([]string, 0, len(list))
+		for _, e := range list {
+			out = append(out, auditValue(e))
+		}
+		return "[" + strings.Join(out, ", ") + "]"
+	case json.Unmarshal(v, &ran) == nil && ran.Name != "" && ran.Seconds != nil:
+		return fmt.Sprintf("%s (%g s)", ran.Name, *ran.Seconds)
+	}
+	return string(v)
 }
 
 func (h *Handler) AdminAuditIndex(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +164,9 @@ func (h *Handler) AdminAuditIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the audit log could not be read", http.StatusInternalServerError)
 		return
 	}
+	// An account's address is on the users page, which a superadmin opens.
+	pay := SessionFromContext(r)
+	addresses := pay != nil && pay.Role == user.RoleSuperadmin
 	enriched := make([]auditEnriched, 0, len(entries))
 	for _, e := range entries {
 		row := auditEnriched{
@@ -115,6 +191,8 @@ func (h *Handler) AdminAuditIndex(w http.ResponseWriter, r *http.Request) {
 				row.Diff = d.Diff
 				row.HasBefore = d.Before != ""
 			}
+		} else if e.Detail.Valid {
+			row.Detail = auditDetailText(e.Detail.String, addresses)
 		}
 		enriched = append(enriched, row)
 	}
