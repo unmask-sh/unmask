@@ -59,3 +59,24 @@ func TestPerformanceTabFigures(t *testing.T) {
 		}
 	}
 }
+
+// The terms of the shared bans changed: agreeing to them is ticking the box.
+// It was drawn ticked, and any save of the tab recorded the consent.
+func TestNewTermsAreAcceptedByTickingTheBox(t *testing.T) {
+	h := networkTabHandler(t, func(s *settings.Settings) {
+		c := &s.CommunityBans
+		c.SubmitEnabled, c.TermsAcceptedAt, c.TermsAcceptedVersion = true, 1_700_000_000, settings.CurrentCommunityBansTermsVersion-1
+	})
+	_, s := saveTab(t, h, "community-bans", "community-bans", untouched)
+	if c := s.CommunityBans; c.TermsAcceptedVersion != settings.CurrentCommunityBansTermsVersion-1 || c.TermsAcceptedAt != 1_700_000_000 || c.SubmitActive() {
+		t.Errorf("a save of another field recorded the consent: version %d at %d", c.TermsAcceptedVersion, c.TermsAcceptedAt)
+	}
+	_, s = saveTab(t, h, "community-bans", "community-bans", func(f url.Values) { f.Set("report_enabled", "1") })
+	if c := s.CommunityBans; !c.SubmitActive() || c.TermsAcceptedAt == 1_700_000_000 {
+		t.Errorf("the box was ticked, and the consent is version %d at %d", c.TermsAcceptedVersion, c.TermsAcceptedAt)
+	}
+	// Agreed to: the box stays ticked from then on.
+	if _, s = saveTab(t, h, "community-bans", "community-bans", untouched); !s.CommunityBans.SubmitActive() {
+		t.Error("the next save took the consent back")
+	}
+}

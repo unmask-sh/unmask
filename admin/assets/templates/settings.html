@@ -8066,7 +8066,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
 
     <div class="field" style="margin-top:1rem">
       <label style="display:flex;align-items:flex-start;gap:.5rem">
-        <input type="checkbox" name="report_enabled" value="1" {{ if .CommunityBans.SubmitEnabled }}checked{{ end }} style="margin-top:.25rem">
+        <input type="checkbox" name="report_enabled" value="1" {{ if .CommunityBans.SubmitActive }}checked{{ end }} style="margin-top:.25rem">
         <span>
           <strong>{{ t .Lang "settings.community_bans.report_label" }}</strong><br>
           <span class="note">{{ safeHTML (t .Lang "settings.community_bans.report_desc") }}</span>
