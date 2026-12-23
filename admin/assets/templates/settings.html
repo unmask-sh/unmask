@@ -4613,6 +4613,7 @@ function secToHuman(s){
          data-url="{{ .BasePath }}/admin/settings/geo/preview-impact"
          data-loading="{{ t .Lang "settings.geo.preview_impact_loading" }}"
          data-none="{{ t .Lang "settings.geo.preview_impact_none" }}"
+         data-unknown="{{ t .Lang "settings.geo.preview_impact_unknown" }}"
          data-some="{{ t .Lang "settings.geo.preview_impact_some" }}"
          data-unit="{{ t .Lang "settings.geo.preview_impact_unit" }}"
          data-verified="{{ t .Lang "settings.geo.preview_impact_verified" }}"
@@ -4835,13 +4836,20 @@ function secToHuman(s){
       '&rule_default=' + encodeURIComponent(rd ? rd.value : '') +
       '&rules=' + encodeURIComponent(rules.join(','));
   }
+  // No answer -- the numbers could not be read, the session ended, the daemon
+  // starts over -- is not "nothing would stop", nor the last rules' answer.
   function render(j){
     var text;
+    if (!j || (j.unknown && !(j.rows && j.rows.length))) {
+      box.textContent = box.dataset.unknown;
+      return;
+    }
     if (!j.rows || !j.rows.length) {
       text = box.dataset.none;
     } else {
       var parts = j.rows.map(function(r){ return box.dataset.unit.replace('%s', r.crawler).replace('%d', String(r.requests)); });
       text = box.dataset.some.replace('%s', parts.join(' / '));
+      if (j.unknown) text += ' ' + box.dataset.unknown;
     }
     if (j.asn_mmdb) {
       if (j.verified && j.verified.length) text += ' ' + box.dataset.verified.replace('%s', j.verified.join(' / '));

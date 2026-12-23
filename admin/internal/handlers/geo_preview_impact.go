@@ -45,6 +45,9 @@ type previewImpact struct {
 	Rows        []previewImpactRow `json:"rows"`     // fetchers the rules would stop, most first
 	Verified    []string           `json:"verified"` // fetchers the pair clears, left out of Rows
 	ASNMMDB     bool               `json:"asn_mmdb"` // an ASN mmdb is configured to verify by
+	// Unknown: the window could not be read, whole or in part.  An empty Rows
+	// says that nothing would stop, which is not known then.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // AdminGeoPreviewImpact: GET /admin/settings/geo/preview-impact
@@ -123,6 +126,7 @@ func (h *Handler) previewImpact(ctx context.Context, s settings.Settings, def st
 		`SELECT crawler, country, SUM(cnt) FROM unmask_crawler_named_hourly WHERE bucket_hour >= ? GROUP BY crawler, country`, since)
 	if err != nil {
 		log.Printf("country tab: preview impact: %v", err)
+		out.Unknown = true
 		return out
 	}
 	defer rows.Close()
@@ -131,6 +135,7 @@ func (h *Handler) previewImpact(ctx context.Context, s settings.Settings, def st
 		var crawler, cc string
 		var n int64
 		if err := rows.Scan(&crawler, &cc, &n); err != nil {
+			out.Unknown = true
 			continue
 		}
 		if !social[crawler] || verified[crawler] {
@@ -147,6 +152,10 @@ func (h *Handler) previewImpact(ctx context.Context, s settings.Settings, def st
 			continue
 		}
 		hit[crawler] += n
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("country tab: preview impact: %v", err)
+		out.Unknown = true
 	}
 	for name, n := range hit {
 		out.Rows = append(out.Rows, previewImpactRow{Crawler: name, Requests: n})

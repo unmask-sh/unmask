@@ -149,3 +149,20 @@ func TestPreviewVerifyRendersOnTheTabs(t *testing.T) {
 		t.Error("the UA filter lacks the fetchers' network badges")
 	}
 }
+
+// TestGeoPreviewImpactSaysWhenItCouldNotCount: the box under the country rules
+// is there to be read before a save.  With the numbers unreadable it said that
+// nothing would be stopped.
+func TestGeoPreviewImpactSaysWhenItCouldNotCount(t *testing.T) {
+	h := newTestHandler(t)
+	if err := h.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := h.previewImpact(context.Background(), h.snapshotSettings(), settings.RateChallengePoWThenCaptcha, nil)
+	if !out.Unknown || len(out.Rows) != 0 {
+		t.Errorf("the database does not answer: %+v", out)
+	}
+	if page := draftPage(t, newTestHandler(t), "geo", nil); !strings.Contains(page, `data-unknown="`) || strings.Contains(page, `data-unknown=""`) {
+		t.Error("the country tab has no words for it")
+	}
+}
