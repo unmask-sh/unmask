@@ -67,6 +67,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/unmask-sh/unmask/admin/internal/privacypass"
 	"gopkg.in/yaml.v3"
@@ -3996,7 +3997,7 @@ type Notifications struct {
 	// SMTP transport, so muting alerts cannot lock an operator out.
 	WebhookDisabled bool `yaml:"webhook_disabled,omitempty"`
 	MailDisabled    bool `yaml:"mail_disabled,omitempty"`
-	// MailTo: explicit alert-mail recipients (comma-separated).  When set it
+	// MailTo: explicit alert-mail recipients (MailToResolved).  When set it
 	// IS the recipient list; when empty, alerts fall back to the admin users'
 	// emails — so the account contact and the alert destination can be
 	// separated (a mailing list, a shared alerts@ box) without registering a
@@ -4054,16 +4055,12 @@ func (n Notifications) CriticalFormatResolved() string {
 	return "slack"
 }
 
-// MailToResolved splits MailTo into clean addresses (comma-separated, blanks
-// dropped).  Empty means "fall back to the admin users' emails".
+// MailToResolved splits MailTo into addresses: at a comma, a semicolon or
+// white space, as mail programs take a list.  Split at commas alone,
+// "a@example.com; b@example.com" was one recipient no relay takes.  Empty
+// means "fall back to the admin users' emails".
 func (n Notifications) MailToResolved() []string {
-	var out []string
-	for _, p := range strings.Split(n.MailTo, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
+	return strings.FieldsFunc(n.MailTo, func(r rune) bool { return r == ',' || r == ';' || unicode.IsSpace(r) })
 }
 
 // HostPlaceholder in notifications.site_label and smtp.from_name expands to

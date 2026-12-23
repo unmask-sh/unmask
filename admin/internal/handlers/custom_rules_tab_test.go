@@ -84,7 +84,7 @@ func TestCustomRulesTabRoundTrip(t *testing.T) {
 		"cr_id": {"crold", ""}, "cr_key": {"crold", "new1"}, "cr_created_at": {"1700000000", ""},
 		"cr_label": {"old edited", " Scraper "}, "cr_enabled": {"1", "0"},
 		"cc_crold_kind": {"ip"}, "cc_crold_values": {"192.0.2.0/24, 198.51.100.7"}, "cc_crold_memo": {"why"},
-		"cc_new1_kind": {"ja4", "asn", "ua", "ip"}, "cc_new1_values": {"T13D1516H2_8daaf6152771_b0da82dd1658, t13d*", "AS4134, 16509", "python-requests|scrapy", ""}, "cc_new1_memo": {" seen in the hunt ", "", "", ""},
+		"cc_new1_kind": {"ja4", "asn", "ua"}, "cc_new1_values": {"T13D1516H2_8daaf6152771_b0da82dd1658, t13d*", "AS4134, 16509", "python-requests|scrapy"}, "cc_new1_memo": {" seen in the hunt ", "", ""},
 		"cr_action": {"deny", "captcha_only"}, "cr_rate": {"", "30"}, "cr_rate_action": {"deny", "deny"},
 	})
 	if code >= 400 || strings.Contains(loc, "err=") {
@@ -124,6 +124,12 @@ func TestCustomRulesTabRoundTrip(t *testing.T) {
 	code, loc = post(url.Values{"cr_id": {"crold"}, "cr_key": {"crold"}, "cr_label": {"old"}, "cr_enabled": {"1"}, "cc_crold_kind": {"ip", "ja4"}, "cc_crold_values": {"203.0.113.9", "not a ja4!"}, "cr_action": {"deny"}})
 	if code >= 500 || !strings.Contains(loc, "err=") || !strings.Contains(loc, "rule 1 (old): condition 2 (ja4)") {
 		t.Errorf("a bad line must be refused, naming the rule and the line: %d %s", code, loc)
+	}
+	// So is a line without a value beside another one: left out, the rule
+	// stood for more than the page showed.
+	code, loc = post(url.Values{"cr_id": {"crold"}, "cr_key": {"crold"}, "cr_label": {"old"}, "cr_enabled": {"1"}, "cc_crold_kind": {"ip", "path"}, "cc_crold_values": {"203.0.113.9", ""}, "cr_action": {"deny"}})
+	if code >= 500 || !strings.Contains(loc, "rule 1 (old): condition 2 (path) has no value") {
+		t.Errorf("a line without a value must be refused, naming the rule and the line: %d %s", code, loc)
 	}
 	// A rule whose lines are all empty is refused.
 	code, loc = post(url.Values{"cr_id": {"crold"}, "cr_key": {"crold"}, "cr_label": {""}, "cr_enabled": {"1"}, "cc_crold_kind": {"ip"}, "cc_crold_values": {""}, "cr_action": {"deny"}})

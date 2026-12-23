@@ -96,7 +96,9 @@ func TestNotificationsMailLanguage(t *testing.T) {
 			t.Fatal(err)
 		}
 		var n settings.Notifications
-		applyNotificationsForm(&n, req)
+		if err := applyNotificationsForm(&n, req, i18n.LangEN); err != nil {
+			t.Fatal(err)
+		}
 		if n.Lang != c.want {
 			t.Errorf("mail_lang=%q saved as %q, want %q", c.in, n.Lang, c.want)
 		}

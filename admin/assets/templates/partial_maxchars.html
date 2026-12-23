@@ -76,9 +76,18 @@ input[data-maxchars]:invalid,textarea[data-maxchars]:invalid,input[data-invalid-
     var row = e.target.closest && e.target.closest('.rule-row.editing');
     if (row) row.querySelectorAll(SEL).forEach(check);
   });
+  // A field the browser stops a save for, out of sight: its row is opened, so
+  // the browser can point at it.  One that no row holds (a card that is not
+  // the one picked) is named in a dialog; without either, the button did
+  // nothing at all.
+  var told = false;
   document.addEventListener('invalid', function(e){
-    var row = e.target.closest && e.target.closest('.rule-row');
+    var el = e.target, row = el.closest && el.closest('.rule-row, .zone-row, .cr-rule');
     if (row) row.classList.add('editing');
+    if (told || el.getClientRects().length || !window.unmaskDialog) return;
+    told = true;
+    var label = el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent.trim()) || el.name;
+    unmaskDialog.error(label + ': ' + el.validationMessage).then(function(){ told = false; });
   }, true);
   document.addEventListener('DOMContentLoaded', function(){
     document.querySelectorAll(SEL).forEach(function(el){

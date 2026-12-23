@@ -248,6 +248,15 @@ func applyCustomRulesForm(dst *[]settings.CustomRule, r *http.Request) error {
 			}
 			rule.Conditions = append(rule.Conditions, c)
 		}
+		// A line without a value beside others is one that was not finished.
+		// Left out, it left a rule that matches more than what is on the page:
+		// "country CN and path <nothing>" was saved as all of CN.  A rule's only
+		// line is the one a new card starts with.
+		for j, c := range rule.Conditions {
+			if len(c.Values) == 0 && len(rule.Conditions) > 1 {
+				return refuse(fmt.Errorf("condition %d (%s) has no value: fill it in, or remove the line", j+1, c.Kind))
+			}
+		}
 		if v := strings.TrimSpace(at("cr_rate", i)); v != "" {
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {

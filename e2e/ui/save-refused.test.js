@@ -101,6 +101,35 @@ const ok = (c, m) => { if (!c) fails.push(m); };
   await refused('rate_limit');
   ok(await page.evaluate(() => { const all = document.querySelectorAll('#zones-tbody tr.zone-row'); return all[all.length - 1].classList.contains('editing'); }), 'the zone at fault is not open');
 
+  // A figure out of range in a folded row: the browser stops the save, and
+  // has to have a field to point at.  It did nothing at all.
+  await open('rate-limit');
+  await page.evaluate(() => {
+    window.rlAddZone();
+    const all = document.querySelectorAll('#zones-tbody tr.zone-row'), tr = all[all.length - 1];
+    const set = (s, v) => { tr.querySelector('[name$="_' + s + '"]').value = v; };
+    set('name', 'zerozone'); set('paths', '^/api/'); set('rpm', '0'); set('burst', '2');
+    tr.querySelector('.z-ok').click();
+  });
+  await page.evaluate(sel => { const b = document.querySelectorAll(sel); b[b.length - 1].click(); }, saveBtn('rate_limit'));
+  const zero = await page.evaluate(() => { const all = document.querySelectorAll('#zones-tbody tr.zone-row'), tr = all[all.length - 1]; return { open: tr.classList.contains('editing'), at: (document.activeElement || {}).name || '', dialog: !!document.querySelector('dialog[open]') }; });
+  ok(zero.open && /_rpm$/.test(zero.at) && !zero.dialog, 'a zone with 0 requests a minute, folded: ' + JSON.stringify(zero));
+
+  // The same in a card that is not the one picked: the field is named.
+  await open('performance');
+  const cache = await page.evaluate(() => {
+    const pick = v => { const r = Array.from(document.querySelectorAll('input[name="perf_profile"]')).find(v); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); };
+    const c = document.getElementById('perf-cache');
+    pick(r => { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); return c.getClientRects().length > 0; });
+    c.value = '999999';
+    pick(r => { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); return c.getClientRects().length === 0; });
+    return c.getClientRects().length;
+  });
+  if (cache === 0) {
+    const said = await refused('performance');
+    ok(/2048/.test(said), 'the field out of range is not named: ' + said);
+  } else ok(false, 'the custom card does not fold its fields away: the check has nothing to look at');
+
   // 3) A pattern's field shows the pattern, not what was sent for it.  The
   // chip says "contains", the row before it cannot be saved.
   await open('ua-filter');

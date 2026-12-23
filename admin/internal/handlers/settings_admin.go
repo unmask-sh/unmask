@@ -24,6 +24,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	netmail "net/mail"
 	"net/url"
 	"os"
 	"os/user"
@@ -1988,7 +1989,10 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 					return errSettingsAnswered
 				}
 			}
-			applyNotificationsForm(&cur.Notifications, r)
+			if err := applyNotificationsForm(&cur.Notifications, r, lang); err != nil {
+				refuse(nil, err)
+				return errSettingsAnswered
+			}
 			if applySMTPForm(&cur.SMTP, r) {
 				credentialCleared = "smtp_password"
 			}
@@ -2479,8 +2483,10 @@ func applyNetworkForm(n *settings.Nginx, r *http.Request, lang i18n.Lang, curIP,
 // formListWithNotesEnabled sanitizes the per-row values of a structured list
 // field (= the value-rule-list UI) together with each row's note and enabled
 // flag ("<name>_enabled" hidden inputs, "0" = off): trim, drop empty, dedup,
-// reject control chars / quotes (an nginx-config-injection guard), order
-// preserved.  The three slices ride the same index, so a dropped value must
+// order preserved.  The values are the caller's to check, every one: a value
+// with a quote or a backslash was left out here, before that check could
+// refuse it, and a list of that one row was saved as an empty one, which
+// admits everybody.  The three slices ride the same index, so a dropped value must
 // drop its note and flag too -- filtering them independently would slide
 // every toggle onto the wrong row, and a toggle (or note) on the wrong
 // address is worse than none.  Notes are stripped of the characters that
@@ -3269,9 +3275,6 @@ func formListWithNotesEnabled(vals, notes, enabled, created, updated []string) (
 	for i, v := range vals {
 		v = strings.TrimSpace(v)
 		if v == "" || seen[v] {
-			continue
-		}
-		if strings.ContainsAny(v, "\"\\\x00\r\n") {
 			continue
 		}
 		seen[v] = true
@@ -5428,14 +5431,13 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 	} else {
 		c.Key = pr.kind
 	}
+	// A field left empty shows the seed as its placeholder, and is that.  It
+	// kept the figure from before the save where the axis was the same one.
 	setDef := func(dst *int, posted, seed int) {
-		if posted >= 0 {
-			*dst = posted
-		} else if primaryChanged {
-			// Enabled fresh with the field on its placeholder: adopt the seed
-			// rather than dragging the previous axis's threshold along.
-			*dst = seed
+		if posted < 0 {
+			posted = seed
 		}
+		*dst = posted
 	}
 	setDef(&c.Default.RequestsPerMin, pr.rpm, settings.AxisSeedRPM(pr.kind))
 	setDef(&c.Default.Burst, pr.bur, settings.AxisSeedBurst(pr.kind))
@@ -5484,23 +5486,30 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 
 	// zones[]: zone_<i>_name / zone_<i>_paths (newline-sep) / zone_<i>_rpm /
 	// Read zone_<i>_burst / zone_<i>_chmode in order.
-	// After delete, JS keeps indices contiguous, so loop 0..N-1. Skip empty name.
+	// After delete, JS keeps indices contiguous, so the first number the form
+	// has no name field for is the end.
 	const maxZones = 100
-	zones := make([]settings.RateZone, 0, maxZones)
+	zones := []settings.RateZone{}
 	zoneNamesSeen := map[string]bool{}
-	for i := 0; i < maxZones; i++ {
+	for i := 0; ; i++ {
 		prefix := fmt.Sprintf("zone_%d_", i)
+		if _, sent := r.Form[prefix+"name"]; !sent {
+			break
+		}
 		refuse := func(format string, args ...any) error {
 			return &listFieldError{Field: prefix + "name", Row: 1, Msg: fmt.Sprintf(format, args...)}
 		}
 		name := strings.TrimSpace(r.FormValue(prefix + "name"))
 		if name == "" {
-			// JS guarantees contiguous indices (= no gaps arrive).
-			// Scan up to the max anyway, but break on a run of absences for efficiency.
-			if r.FormValue(prefix+"rpm") == "" && r.FormValue(prefix+"paths") == "" {
-				break
+			// A row added and left alone is none.  One with paths in it lacks
+			// its name: it was left out of a save that said it was made.
+			if strings.TrimSpace(r.FormValue(prefix+"paths")) != "" {
+				return refuse("rate-limit: zone %d has no name (letters, digits and '_')", i+1)
 			}
 			continue
+		}
+		if len(zones) == maxZones {
+			return refuse("zone %s: %d zones at most", name, maxZones)
 		}
 		if zoneNamesSeen[name] {
 			return refuse("zone name %q is duplicated", name)
@@ -6156,7 +6165,7 @@ func applyAsnForm(c *settings.AsnConfig, r *http.Request, lang i18n.Lang) error 
 }
 
 // applyNotificationsForm: receive the webhook notifications tab form.
-func applyNotificationsForm(c *settings.Notifications, r *http.Request) {
+func applyNotificationsForm(c *settings.Notifications, r *http.Request, lang i18n.Lang) error {
 	c.Disabled = r.FormValue("disabled") == "1"
 	c.URL = strings.TrimSpace(r.FormValue("url"))
 	c.CriticalURL = strings.TrimSpace(r.FormValue("critical_url"))
@@ -6190,13 +6199,21 @@ func applyNotificationsForm(c *settings.Notifications, r *http.Request) {
 	}
 	c.WebhookDisabled = r.FormValue("webhook_disabled") == "1"
 	c.MailDisabled = r.FormValue("mail_disabled") == "1"
+	// Every address has to be one: while the field holds anything the alerts
+	// go there and nowhere else, and a relay's refusal is only in the log.
 	c.MailTo = strings.TrimSpace(r.FormValue("mail_to"))
+	for _, a := range c.MailToResolved() {
+		if p, err := netmail.ParseAddress(a); err != nil || p.Address != a {
+			return errors.New(i18n.Tf(lang, "err.mail_to_invalid", a))
+		}
+	}
 	// English is the default and is stored as no value, so a save that
 	// changes nothing writes nothing.
 	c.Lang = ""
 	if r.FormValue("mail_lang") == "ja" {
 		c.Lang = "ja"
 	}
+	return nil
 }
 
 // AdminNotifyTest: POST {base}/admin/api/notify/test — send a test event.
