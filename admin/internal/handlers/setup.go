@@ -1205,10 +1205,14 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 			// ships nothing held (only LATER additions wait for review), and an unset
 			// policy defaults to "review" so a growing operator base is not surprised
 			// by a tightened ruleset on a later `dnf upgrade`.  An operator who set
-			// "apply" in config.yml is left as-is.
-			cur.Nginx.EnforcementReviewedVersion = v
-			if cur.Nginx.UpgradeReviewPolicy == "" {
-				cur.Nginx.UpgradeReviewPolicy = settings.UpgradeReviewReview
+			// "apply" in config.yml is left as-is.  Not in a reconfigure: what an
+			// update added is held until the overview page is told otherwise, and
+			// another database or one more admin says nothing about it.
+			if !reconfigure {
+				cur.Nginx.EnforcementReviewedVersion = v
+				if cur.Nginx.UpgradeReviewPolicy == "" {
+					cur.Nginx.UpgradeReviewPolicy = settings.UpgradeReviewReview
+				}
 			}
 		}
 		return nil
