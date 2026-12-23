@@ -332,7 +332,7 @@ func TestDBWaitingStillServesTheChallenge(t *testing.T) {
 	}
 	// The beacon and the verification answer for themselves (a refusal of
 	// this request's content), not with a handler that broke.
-	for _, path := range []string{base + "/api/debug", base + "/api/verify", base + "/api/bvj"} {
+	for _, path := range []string{base + "/api/debug", base + "/api/verify", base + "/api/bvj", base + "/api/bv-clear"} {
 		if rec := get(http.MethodPost, path, `{"phase":"load","flags":0}`); rec.Code >= 500 {
 			t.Errorf("POST %s: %d", path, rec.Code)
 		}

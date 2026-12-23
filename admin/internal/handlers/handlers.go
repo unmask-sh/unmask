@@ -2960,8 +2960,8 @@ func (h *Handler) ServeFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 // pagePOST refuses, before anything is counted or written, a POST to one of
-// the challenge page's own endpoints (/api/verify, /api/debug, /api/bvj)
-// that the page did not send.  The page always names its body
+// the challenge page's own endpoints (/api/verify, /api/debug, /api/bvj,
+// /api/bv-clear) that the page did not send.  The page always names its body
 // application/json -- sendBeacon with a typed Blob, fetch with the header --
 // and a body of that type is one another site's page cannot have a browser
 // send without a CORS preflight, which the daemon never answers.  A form-safe

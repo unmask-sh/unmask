@@ -2434,9 +2434,26 @@
       if (_bvP[_k] && _bvP[_k] !== tok) { _bvList += '~' + _bvP[_k]; _bvN++; }
     }
   }
-  document.cookie='_bv='+_bvList+';path=/;expires='+exp2.toUTCString()+';SameSite=Lax'+_bvSecure;
-  // After PoW completion + cookie set (read back immediately to verify the set succeeded)
-  var _bv_set_ok = /(?:^|;\s*)_bv=/.test(document.cookie);
+  // PoW completion + cookie set (read back immediately to verify the set succeeded)
+  var _bvSet=function(){
+    document.cookie='_bv='+_bvList+';path=/;expires='+exp2.toUTCString()+';SameSite=Lax'+_bvSecure;
+    return /(?:^|;\s*)_bv=/.test(document.cookie);
+  };
+  var _bv_set_ok = _bvSet();
+  if (!_bv_set_ok) {
+    // The jar took a cookie at load, so what stands in the way may be a _bv
+    // the daemon set (a solved CAPTCHA, a pass carried to a new address) and
+    // a proxy or load balancer before the site marked HttpOnly, as some do
+    // with every cookie: no script may replace such a one, for the year it
+    // lives.  The daemon may, and takes it away when asked.
+    try {
+      await Promise.race([
+        fetch(API_BASE + '/bv-clear', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }),
+        new Promise(function(r){ setTimeout(r, 5000); })
+      ]);
+    } catch (_) {}
+    _bv_set_ok = _bvSet();
+  }
   _bcDebug('bv_pow_only', { pow_iterations: target, pow_elapsed_ms: elapsed, cookie_set_ok: _bv_set_ok, token_flags: flags });
   // Fetch the roaming-rebind credential (_bvj) for this solve.  The server
   // gates it on the _bv we just set, so this must run after the cookie write.
@@ -2463,7 +2480,8 @@
   // ordinary visitor _bv is the session's first cookie write, so there was no
   // such evidence, and every failure measured under it turned out to be a jar
   // that had never worked.  The load probe now covers that case, which is
-  // what makes the question here a genuinely narrow one.
+  // what makes the question here a genuinely narrow one.  (A fourth, a _bv no
+  // script may replace, was out of the way before the second write above.)
   if (!_bv_set_ok) {
     var _ctlOK = null, _jarLen = null;
     try {

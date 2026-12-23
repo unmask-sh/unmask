@@ -68,6 +68,11 @@ func DetoursReadable() bool {
 	return code == 0 || code >= detoursNginxCode
 }
 
+// cookieFlagsNginxCode is the first nginx with proxy_cookie_flags, 1.19.3.  An
+// older one has no such line of the site's to turn off, and one nobody could
+// ask is not given a directive it may not know.
+const cookieFlagsNginxCode = 1_019_003
+
 // What @unmask_daemon_down has to tell a daemon nginx could not reach from
 // one that was reached and gave it nothing to pass on.  nginx answers 502 for
 // both, and only the first is a daemon that is down.

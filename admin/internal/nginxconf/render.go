@@ -1229,6 +1229,9 @@ type renderData struct {
 	// ProxyCache: the host's nginx has its HTTP cache, which server.inc turns
 	// off in unmask's own locations.  One built without it refuses the line.
 	ProxyCache bool
+	// CookieFlags: the host's nginx has proxy_cookie_flags, which server.inc
+	// turns off next to the site's other words on cookies.
+	CookieFlags bool
 
 	// AuthRequest: the host's nginx has auth_request, which server.inc turns
 	// off for the challenge (withAuthRequest).
@@ -2417,6 +2420,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// gap is surfaced as a startup / doctor warning, HasDenyRateZone && !capable).
 	d.ComposeMode = ComposeCapable(s)
 	d.ProxyCache = !nginxpath.WithoutHTTPCache()
+	d.CookieFlags = nginxCode.Load() >= cookieFlagsNginxCode
 	d.AuthRequest = withAuthRequest()
 	d.DaemonDownTest = DaemonDownTest(s)
 	axisRows := s.RateLimit.DefaultAxisRows()
