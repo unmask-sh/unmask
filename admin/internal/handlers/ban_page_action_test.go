@@ -45,7 +45,8 @@ func TestABansActionPicksThePageItShows(t *testing.T) {
 	}
 	for _, tc := range []struct{ ip, source, action, want string }{
 		{"203.0.113.11", ban.SourceManual, "captcha_only", "captcha_only"},
-		{"203.0.113.12", ban.SourceManual, "pow_only", "pow_only"},
+		// The proof of work alone would solve and reload for good.
+		{"203.0.113.12", ban.SourceManual, "pow_only", "pow_then_captcha"},
 		{"203.0.113.13", ban.SourceManual, "pow_then_captcha", "pow_then_captcha"},
 		{"203.0.113.14", ban.SourceHoneypot, "", "captcha_only"}, // no action of its own: its source's
 	} {
@@ -53,6 +54,12 @@ func TestABansActionPicksThePageItShows(t *testing.T) {
 		if got := page(tc.ip, "/"); got != tc.want {
 			t.Errorf("a %s ban with the action %q shows %s, want %s", tc.source, tc.action, got, tc.want)
 		}
+	}
+	// The admin, which nginx keeps open to a banned client behind its own
+	// protected path: the page of that one, whose pass lets them in.
+	h.BanMgr.AddWithSourceAction(context.Background(), "203.0.113.16", ja4, ban.SourceManual, "test", "op", "captcha_only")
+	if got := page("203.0.113.16", "/unmask/admin/"); got != "pow_then_captcha" {
+		t.Errorf("a banned client is shown %s for the admin, want the protected path's pow_then_captcha", got)
 	}
 	// nginx still has a ban the daemon does not know any more: the page the
 	// request would get without one, and no error.

@@ -43,7 +43,7 @@ type serveChainInputs struct {
 //  5. a custom rule's action (never softening a deny, never a deny itself);
 //  6. the action of a ban on the client, in place of all of that but a deny;
 //  7. the backstop: a request the gate will ask a CAPTCHA-grade pass of gets
-//     a chain that ends in a CAPTCHA (a banned client is asked for none);
+//     a chain that ends in a CAPTCHA;
 //  8. ?_force= on a test route, which wins over all of it.
 //
 // It reads the request and the settings and writes nothing.
@@ -248,11 +248,8 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// else the request matched -- a protected path, a listed User-Agent.  It
 	// was the page of those, or the rate limit's, and the action picked on the
 	// bans page changed nothing.  A rule that denies still does.
-	//
-	// The backstop below is not asked: no pass lets a banned client through,
-	// so there is no gate for its chain to satisfy.
 	if in.banAction != "" && chMode != settings.RateChallengeDeny {
-		return forcedChain(forceQuery, in.banAction)
+		chMode = in.banAction
 	}
 	// Never serve a chain that cannot mint what the gate will demand.
 	//
@@ -299,17 +296,29 @@ func forcedChain(forceQuery, chMode string) string {
 // own action, or its source's default.  "" when nginx sent no ban, when the
 // daemon knows of none (it ran out, or was lifted, since nginx read the
 // file), and for a deny, which nginx answers without asking for this page.
+//
+// And "" for unmask's own pages, which a ban does not cover (http.inc,
+// $unmask_banned_effective): there the client is here for a rule of its own,
+// the protected path of the admin, and gets in with the pass that one asks
+// for.  Shown the ban's page, an operator who had banned their own address
+// solved a proof of work the gate then refused, over and over.
 func (h *Handler) banPageAction(r *http.Request, ja4 string) string {
-	if h.BanMgr == nil || r.Header.Get("X-Banned") != "1" {
+	if h.BanMgr == nil || r.Header.Get("X-Banned") != "1" || strings.HasPrefix(r.Header.Get("X-Original-URI"), "/unmask/") {
 		return ""
 	}
 	action, source, ok := h.BanMgr.IsBannedActionSource(r.Context(), clientIP(r), ja4)
 	if !ok {
 		return ""
 	}
-	action = h.BanMgr.EffectiveAction(action, source)
-	if action == settings.RateChallengeDeny || !settings.IsValidRateChallengeMode(action) {
+	switch action = h.BanMgr.EffectiveAction(action, source); {
+	case action == settings.RateChallengeDeny || !settings.IsValidRateChallengeMode(action):
 		return ""
+	case !chainEndsInCaptcha(action):
+		// The proof of work alone needs nobody: solved, the page opens the
+		// address, the ban sends the browser back here, and it solves again,
+		// for as long as the tab is open.  Behind it, the CAPTCHA waits for a
+		// person.
+		return settings.RateChallengePoWThenCaptcha
 	}
 	return action
 }
