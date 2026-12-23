@@ -82,10 +82,10 @@ type standingBan struct {
 // it is the newer, and the file carries it ahead of the row -- then the
 // mirror's.  A row lifted during a hold is not one.
 func (m *Manager) onKey(ip, ja4, scope string, now int64) (standingBan, bool) {
-	scope = effectiveScope(ip, ja4, scope)
+	scope = EffectiveScope(ip, ja4, scope)
 	m.mu.Lock()
 	for _, h := range m.held {
-		if h.ip == ip && h.ja4 == ja4 && effectiveScope(h.ip, h.ja4, h.scope) == scope && (h.expiresAt == 0 || h.expiresAt > now) {
+		if h.ip == ip && h.ja4 == ja4 && EffectiveScope(h.ip, h.ja4, h.scope) == scope && (h.expiresAt == 0 || h.expiresAt > now) {
 			m.mu.Unlock()
 			return standingBan{e: mirrorEntry{ip: h.ip, ja4: h.ja4, scope: scope, source: h.source, action: h.action,
 				bannedBy: h.bannedBy, bannedAt: h.bannedAt, expiresAt: h.expiresAt}, reason: h.reason, haveReason: true}, true

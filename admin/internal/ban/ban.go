@@ -1216,7 +1216,7 @@ func heldMatches(h heldBan, ip, ja4 string) bool {
 	if ja4 == "" {
 		return onAddress()
 	}
-	switch effectiveScope(h.ip, h.ja4, h.scope) {
+	switch EffectiveScope(h.ip, h.ja4, h.scope) {
 	case ScopeJA4Only:
 		return h.ja4 == ja4
 	case ScopeIPOnly:

@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/unmask-sh/unmask/admin/internal/advisor"
+	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
@@ -330,14 +331,20 @@ func (h *Handler) advisorExclusions(ctx context.Context) (advisor.Exclusions, er
 		firstErr = err
 	}
 	for _, b := range bans {
+		// A fingerprint is banned by a ban on it alone.  One on an address
+		// and a fingerprint -- a trap's -- leaves every other address that
+		// shows it, and the list must go on naming it: with the fingerprint
+		// taken for banned, one address of a herd in a trap hid the herd for
+		// a day.
+		if ban.EffectiveScope(b.IP, b.JA4, b.Scope) == ban.ScopeJA4Only {
+			excl.BannedJA4s[b.JA4] = true
+			continue
+		}
 		if b.IP != "" {
 			excl.BannedIPs[b.IP] = true
 			if p, err := netip.ParsePrefix(b.IP); err == nil {
 				excl.BannedNets = append(excl.BannedNets, p)
 			}
-		}
-		if b.JA4 != "" {
-			excl.BannedJA4s[b.JA4] = true
 		}
 	}
 	var dis []db.AdvisorDismiss

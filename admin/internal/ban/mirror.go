@@ -17,7 +17,7 @@ import (
 type mirrorEntry struct {
 	id        int64 // the row's; 0 for a ban written since the last load
 	ip, ja4   string
-	scope     string // the scope the ban enforces under (effectiveScope)
+	scope     string // the scope the ban enforces under (EffectiveScope)
 	source    string
 	action    string
 	bannedBy  string
@@ -131,11 +131,11 @@ func (mr *mirror) count(e mirrorEntry, prefix bool, d int) {
 	}
 }
 
-// effectiveScope is the scope a row enforces under, from its columns: the
+// EffectiveScope is the scope a row enforces under, from its columns: the
 // stored scope when its key field is there, else the one the key fields
 // imply (a legacy row without a scope; an ip_ja4 row missing one side, whose
 // file line has the shape of the other scope anyway).
-func effectiveScope(ip, ja4, scope string) string {
+func EffectiveScope(ip, ja4, scope string) string {
 	switch scope {
 	case ScopeJA4Only:
 		if ja4 != "" {
@@ -153,7 +153,7 @@ func effectiveScope(ip, ja4, scope string) string {
 // handle: "<ip>|<ja4>" for the tuple, "|<ja4>" for a fingerprint alone,
 // "<ip>|" for an address or a prefix alone.
 func banKey(ip, ja4, scope string) string {
-	switch effectiveScope(ip, ja4, scope) {
+	switch EffectiveScope(ip, ja4, scope) {
 	case ScopeJA4Only:
 		return "|" + ja4
 	case ScopeIPOnly:
@@ -430,7 +430,7 @@ func (m *Manager) loadMirror() ([]mirrorEntry, uint64, error) {
 		// A row written before the spelling was fixed at the door (Start
 		// rewrites those once) still matches the request's spelling.
 		e.ip = normalizeIP(e.ip)
-		e.scope = effectiveScope(e.ip, e.ja4, e.scope)
+		e.scope = EffectiveScope(e.ip, e.ja4, e.scope)
 		mr.add(e)
 		all = append(all, e)
 	})
@@ -468,7 +468,7 @@ func (m *Manager) ensureMirror() bool {
 // one instead: the table has the row.
 func (m *Manager) mirrorPut(e mirrorEntry) {
 	e.ip = normalizeIP(e.ip)
-	e.scope = effectiveScope(e.ip, e.ja4, e.scope)
+	e.scope = EffectiveScope(e.ip, e.ja4, e.scope)
 	m.mirrorMu.Lock()
 	if m.mirror == nil {
 		m.mirrorMu.Unlock()
@@ -553,7 +553,7 @@ func (m *Manager) recentlyPlaced(ip, ja4, source, action string, now int64) bool
 	}
 	m.mu.Lock()
 	for _, h := range m.held {
-		if fresh(mirrorEntry{ip: h.ip, ja4: h.ja4, scope: effectiveScope(h.ip, h.ja4, h.scope), source: h.source,
+		if fresh(mirrorEntry{ip: h.ip, ja4: h.ja4, scope: EffectiveScope(h.ip, h.ja4, h.scope), source: h.source,
 			action: h.action, bannedBy: h.bannedBy, bannedAt: h.bannedAt, expiresAt: h.expiresAt}) {
 			m.mu.Unlock()
 			return true
