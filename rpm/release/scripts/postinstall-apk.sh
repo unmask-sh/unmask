@@ -13,16 +13,22 @@
 #
 # To prevent duplicate appends, branch on the result of `grep -Fxq` via a
 # variable (= avoids `if !`).
+#
+# It runs after an upgrade as well, with the version before as $2.  A line
+# that is not in the file by then is one the operator took out, and stays out:
+# what an upgrade does is to replace the note this package used to write.
 
 REPO_FILE=/etc/apk/repositories
+upgrade=0
+[ -n "${2:-}" ] && upgrade=1
 LINE="https://unmask.sh/dl/apk/main"
 
 mkdir -p "$(dirname "$REPO_FILE")" 2>/dev/null || true
-[ -e "$REPO_FILE" ] || : > "$REPO_FILE"
+[ -e "$REPO_FILE" ] || ( : > "$REPO_FILE" )
 
 already=0
 grep -Fxq "$LINE" "$REPO_FILE" 2>/dev/null && already=1
-if [ "$already" = 0 ]; then
+if [ "$already" = 0 ] && [ "$upgrade" = 0 ]; then
     echo "$LINE" >> "$REPO_FILE"
 fi
 
@@ -46,13 +52,15 @@ NOTE="# unmask pre-release builds are NOT enabled here -- to try one: apk upgrad
 # The note this package used to write.  Replace it rather than add beside it:
 # the old command is the one that does nothing on an existing install.
 OLD_NOTE="# unmask pre-release builds are NOT enabled here -- to try one: apk add --repository https://unmask.sh/dl/testing/apk/main unmask"
+replaced=0
 if grep -Fxq "$OLD_NOTE" "$REPO_FILE" 2>/dev/null; then
+    replaced=1
     grep -vFx "$OLD_NOTE" "$REPO_FILE" > "$REPO_FILE.unmask.$$" && cat "$REPO_FILE.unmask.$$" > "$REPO_FILE"
     rm -f "$REPO_FILE.unmask.$$"
 fi
 noted=0
 grep -Fxq "$NOTE" "$REPO_FILE" 2>/dev/null && noted=1
-if [ "$noted" = 0 ]; then
+if [ "$noted" = 0 ] && { [ "$upgrade" = 0 ] || [ "$replaced" = 1 ]; }; then
     echo "$NOTE" >> "$REPO_FILE"
 fi
 

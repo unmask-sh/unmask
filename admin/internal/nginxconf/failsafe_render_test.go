@@ -25,7 +25,53 @@ var moduleDirectives = []string{
 // on one is an nginx that does not start ("unknown variable").
 var moduleVariables = []string{
 	"client_ja4", "unmask_bv_kind", "unmask_bv_id", "unmask_module_id", "unmask_banned", "unmask_ban_action", "unmask_has_signed_agent",
-	"unmask_client_net",
+	"unmask_client_net", "unmask_bv_pow_valid", "unmask_bv_captcha_valid",
+}
+
+// The module gives nginx its variables, and a site may name any of them: in a
+// log_format, a map or a server block of its own.  Without the module each has
+// to be there all the same.  A name nothing defines is an nginx that does not
+// start, over a line of the operator's, once the fail-safe has taken the module
+// out -- and nginx says it without naming a file of unmask's.  Read from the C
+// source, so that a variable added there is asked for here.
+func TestEveryVariableOfTheModuleIsDefinedWithoutIt(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "nginx-module", "src", "ngx_http_unmask_module.c"))
+	if err != nil {
+		t.Skipf("no module source beside this tree: %v", err)
+	}
+	_, table, ok := strings.Cut(string(src), "static ngx_http_variable_t ngx_http_unmask_vars[] = {")
+	table, _, ok2 := strings.Cut(table, "ngx_http_null_variable")
+	if !ok || !ok2 {
+		t.Fatal("the module's table of variables is not where this test looks for it")
+	}
+	var names []string
+	for _, m := range regexp.MustCompile(`\{ ngx_string\("([a-z0-9_]+)"\)`).FindAllStringSubmatch(table, -1) {
+		names = append(names, m[1])
+	}
+	if len(names) < 15 {
+		t.Fatalf("read %d variables from the module's table: %v", len(names), names)
+	}
+	defines := func(conf, name string) bool {
+		return regexp.MustCompile(`(?m)^(map|geo)\s[^{]*\$` + name + `\s*\{`).MatchString(conf)
+	}
+	_, degraded := renderFiles(t, true, withLogAndBans)
+	inertDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(inertDir, FailsafeMarker), []byte("native wiring stripped by place-module fail-safe\nreason: test\ninert: nginx does not read unmask's http directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	renderInto(t, inertDir, "test", withLogAndBans)
+	inert, err := os.ReadFile(filepath.Join(inertDir, "http.inc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if !defines(degraded["http.inc"], name) {
+			t.Errorf("the configuration without the module does not define $%s", name)
+		}
+		if !defines(string(inert), name) {
+			t.Errorf("the inert configuration does not define $%s", name)
+		}
+	}
 }
 
 // renderFiles renders s into a scratch dir -- carrying the fail-safe marker

@@ -28,8 +28,14 @@ depends:
 
 # nginx is named, not required (rpm and deb): these packages never install
 # an nginx.  The reasons are in plugin-nginx-fat-body.yaml.in.
+#
+# unmask-plugin-nginx for the order of an upgrade: rpm (4.14 on) runs the
+# script of a suggested package ahead of the one that suggests it, so the check
+# this package's script ends with finds the new module beside the new
+# configuration.  (dpkg gives no such order: place-module.sh --verify.)
 suggests:
   - nginx
+  - unmask-plugin-nginx
 
 contents:
   # The nginx reload timer -- OPT-IN.  unmask never reloads a running nginx on

@@ -26,16 +26,12 @@
 # snippet that was still there.
 do_cleanup=0
 do_report=0
-if [ -d /lib/apk ]; then
-    # apk hosts: post-deinstall is uninstall-only by spec.
-    do_cleanup=1
-    do_report=1
-else
-    case "${1:-}" in
-        0|remove) do_cleanup=1; do_report=1 ;;
-        purge)    do_cleanup=1 ;;
-    esac
-fi
+case "${1:-}" in
+    0|remove) do_cleanup=1; do_report=1 ;;
+    purge)    do_cleanup=1 ;;
+    # apk's post-deinstall is uninstall-only by spec.
+    [0-9]*.*) [ ! -d /lib/apk ] || { do_cleanup=1; do_report=1; } ;;
+esac
 
 # >>> nginx-layout >>>
 # Whose nginx this is, and where unmask's part of its configuration lives.
@@ -133,15 +129,27 @@ nginx_pid_path() {
 # with SELinux that file has the type of what a package's script makes in
 # /run.  The nginx service may not open it, and the next start of nginx fails
 # on its own pid file (13: Permission denied) until somebody removes it.
+#
+# A directory in /run that the pid file is kept in -- Alpine's /run/nginx --
+# is made by the service as it starts: before the first start there is none,
+# and the test fails on a configuration with nothing wrong.  It is made for
+# the test, and goes with the pid file.  _NL_RUN_DIR is what a test points
+# elsewhere.
+_NL_RUN_DIR=/run
 nginx_test() {
-    _nl_made=$(nginx_pid_path)
+    _nl_made=$(nginx_pid_path) _nl_dir=""
     if [ -e "$_nl_made" ] || [ -L "$_nl_made" ]; then _nl_made=""; fi
+    case "$_nl_made" in
+        "$_NL_RUN_DIR"/*/*|/var/run/*/*) [ -d "${_nl_made%/*}" ] || _nl_dir=${_nl_made%/*} ;;
+    esac
+    [ -z "$_nl_dir" ] || mkdir "$_nl_dir" 2>/dev/null || _nl_dir=""
     nginx "$@"
     _nl_rc=$?
     # One with something in it is that of an nginx started meanwhile.
     if [ -n "$_nl_made" ] && [ -f "$_nl_made" ] && [ ! -L "$_nl_made" ] && [ ! -s "$_nl_made" ]; then
         rm -f "$_nl_made" 2>/dev/null
     fi
+    [ -z "$_nl_dir" ] || rmdir "$_nl_dir" 2>/dev/null
     return "$_nl_rc"
 }
 
@@ -206,7 +214,8 @@ own_includes_say() {
         ;;
     esac
     echo ""
-    echo "  then  nginx -t  and restart nginx (a reload does not load a module)."
+    echo "  then  nginx -t  and reload nginx.  (One that runs with an unmask module already has to be"
+    echo "  restarted for a new one: a reload keeps the module it has.)"
     echo "  Both lines can stay when unmask is removed: nginx reads them as nothing then."
 }
 # service_restart_cmd <service>: the command that restarts <service> on this
@@ -304,9 +313,6 @@ unmask_include_lines() {
 # nginx_t_report <package>: run nginx -t and say what it answered; 0 when it
 # passes.  nginx itself is left alone, neither reloaded nor restarted.
 nginx_t_report() {
-    # Alpine keeps nginx's pid file in /run/nginx, a directory its service
-    # makes when it starts; without it nginx -t fails on a valid configuration.
-    [ -d /run/nginx ] || mkdir -p /run/nginx 2>/dev/null || true
     if _nt_out=$(nginx_test -t 2>&1); then
         echo "$1: 'nginx -t' passes."
         return 0
@@ -323,7 +329,6 @@ HAD_HTTP_INC=0
 
 if [ "$do_cleanup" = 1 ]; then
     rm -f /etc/nginx/conf.d/00-unmask-maphash.conf /etc/nginx/http.d/00-unmask-maphash.conf
-    sed -i '/unmask-maphash/d' /etc/nginx/nginx.conf 2>/dev/null || true
     for link in /etc/nginx/conf.d/00-unmask.conf \
                 /etc/nginx/conf.d/00-unmask-upstream.conf \
                 /etc/nginx/conf.d/zz-unmask-fa-lbtrust.conf \
@@ -364,6 +369,15 @@ if [ "$do_cleanup" = 1 ]; then
         rm -f "$UNMASK_SELINUX_DROPIN"
         rmdir /etc/systemd/system/unmask.service.d 2>/dev/null || true
         systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+    # The file-context rule postinstall makes where there is semanage, in the
+    # spelling this host's policy took.
+    if command -v semanage >/dev/null 2>&1; then
+        for rule in '/run/unmask(/.*)?' '/var/run/unmask(/.*)?'; do
+            awk -v rule="$rule" '$1 == rule { n = 1 } END { exit !n }' \
+                /etc/selinux/*/contexts/files/file_contexts.local 2>/dev/null &&
+                semanage fcontext -d "$rule" >/dev/null 2>&1
+        done
     fi
 fi
 

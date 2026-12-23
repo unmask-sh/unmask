@@ -5,16 +5,15 @@
 #   dpkg: $1 = "remove" on removal, "upgrade" on upgrade
 #   apk:  $1 = the package version string.  nfpm wires this script as apk's
 #         pre-deinstall hook, which by spec runs on uninstall only (= upgrades
-#         use a separate pre-upgrade hook), so on Alpine this is always a real
-#         removal.  Detect Alpine via /lib/apk (= same idiom as postremove.sh).
+#         use a separate pre-upgrade hook), so from apk this is always a real
+#         removal.  The version string is what tells apk.  /lib/apk alone is
+#         also there where apk-tools is installed on another distribution, and
+#         every upgrade of such a host stopped the daemon and disabled it.
 do_remove=0
-if [ -d /lib/apk ]; then
-    do_remove=1
-else
-    case "${1:-}" in
-        0|remove) do_remove=1 ;;
-    esac
-fi
+case "${1:-}" in
+    0|remove) do_remove=1 ;;
+    [0-9]*.*) [ ! -d /lib/apk ] || do_remove=1 ;;
+esac
 
 if [ "$do_remove" = 1 ]; then
     if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
@@ -29,8 +28,14 @@ if [ "$do_remove" = 1 ]; then
         # drop-in directory: root's, kept by a remove, gone with a purge.
         # rpm needs none: its reinstall is a fresh install.
         if [ "${1:-}" = "remove" ] && [ -d /etc/systemd/system/unmask.service.d ]; then
-            : > /etc/systemd/system/unmask.service.d/.disabled-by-remove 2>/dev/null || true
+            # In a shell of its own: sh ends where the redirection of a
+            # special built-in fails, and the removal would fail with it.
+            ( : > /etc/systemd/system/unmask.service.d/.disabled-by-remove ) 2>/dev/null || true
         fi
+    elif command -v systemctl >/dev/null 2>&1 && [ -L /etc/systemd/system/multi-user.target.wants/unmask.service ]; then
+        # systemd does not run here (an image being built, a chroot), where the
+        # install enabled the unit for the first boot: the link goes.
+        systemctl disable unmask.service || true
     elif command -v rc-service >/dev/null 2>&1 || [ -x /sbin/openrc-run ]; then
         # OpenRC (= Alpine).  stop + rc-update del + delete the symlink.
         rc-service unmask stop 2>/dev/null || true

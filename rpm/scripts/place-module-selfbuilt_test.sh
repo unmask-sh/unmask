@@ -718,7 +718,7 @@ check "23 the marker is the fail-safe's, and says why" "inert yes" "$(marker) $(
 check "23 the module stays out for the build" "none yes" "$(module) $(watch_says "runs WITHOUT unmask for now")"
 build_ends
 check "23 the build over, everything is back on disk" "ended MODULE-1.26.3 none full" "$(watch_ends) $(module) $(marker) $(rendered)"
-check "23 and it says that nginx has to load it" yes "$(watch_says "reload it (nginx -t, then systemctl reload nginx)")"
+check "23 and it says that nginx has to load it" yes "$(watch_says "reload it (nginx -t, then nginx -s reload)")"
 
 # The nginx that runs has no module to begin with: not started again since
 # the install, or the fail-safe has it out.  Out of the new build's way all
@@ -738,7 +738,7 @@ for why in "not started again" "the fail-safe"; do
     check "23 and it does not say that nginx keeps the module ($why)" "no yes" "$(watch_says "keeps the module") $(watch_says "has no unmask module loaded")"
     check "23 the new build's test passes ($why)" "nginx: configuration file $PREFIX/conf/nginx.conf test is successful" "$(new_build_t)"
     build_ends
-    check "23 afterwards everything is on disk, for nginx to load ($why)" "ended MODULE-1.26.3 none full yes" "$(watch_ends) $(module) $(marker) $(rendered) $(watch_says "reload it (nginx -t, then systemctl reload nginx)")"
+    check "23 afterwards everything is on disk, for nginx to load ($why)" "ended MODULE-1.26.3 none full yes" "$(watch_ends) $(module) $(marker) $(rendered) $(watch_says "reload it (nginx -t, then nginx -s reload)")"
 done
 # Loaded by a line of the operator's, from a file of another name: that is
 # the module too.

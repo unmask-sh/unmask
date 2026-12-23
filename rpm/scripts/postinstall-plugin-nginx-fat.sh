@@ -63,6 +63,10 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
         systemctl enable unmask-nginx-build.path >/dev/null 2>&1 || true
         systemctl restart unmask-nginx-build.path 2>/dev/null || true
     fi
+elif command -v systemctl >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; then
+    # An image that is being built, or a chroot: systemd reads the drop-in when
+    # it boots, and nothing is left to do.
+    :
 else
     # Non-systemd hosts have no nginx unit to order a re-pick before
     # (Alpine ships no nginx OpenRC service at all; SysV nginx scripts are

@@ -24,11 +24,17 @@ check() { # <desc> <expected> <actual>
 }
 
 # run_case <drop-in dir there: 0|1> <args...>
+#   IMAGE=1 in the environment: systemd does not run (an image being built)
+#   APK=1 in the environment: apk's directory is there
+#   NOMARK=1 in the environment: the mark cannot be written (its name is a directory)
 run_case() {
     local dropin="$1"; shift
     T=$(mktemp -d)
-    mkdir -p "$T/stub" "$T/tools" "$T/run/systemd/system" "$T/etc/systemd/system"
-    [ "$dropin" = 1 ] && mkdir -p "$T/etc/systemd/system/unmask.service.d"
+    mkdir -p "$T/stub" "$T/tools" "$T/etc/systemd/system/multi-user.target.wants"
+    ln -s /usr/lib/systemd/system/unmask.service "$T/etc/systemd/system/multi-user.target.wants/unmask.service"
+    [ -n "${IMAGE:-}" ] || mkdir -p "$T/run/systemd/system"
+    [ -z "${APK:-}" ] || mkdir -p "$T/lib/apk"
+    [ "$dropin" = 1 ] && mkdir -p "$T/etc/systemd/system/unmask.service.d${NOMARK:+/.disabled-by-remove}"
     : > "$T/calls.log"
     printf '#!/bin/sh\necho "systemctl $*" >> "%s/calls.log"\nexit 0\n' "$T" > "$T/stub/systemctl"
     chmod +x "$T/stub/systemctl"
@@ -52,6 +58,13 @@ check "deb remove: the unit is stopped and disabled" 1 "$(called '^systemctl dis
 check "deb remove: the mark is left for the next install" yes "$(mark)"
 rm -rf "$T"
 
+# A read-only /etc, say.  sh ends at a special built-in whose redirection
+# fails, `|| true` or not: dpkg then said that the script had failed, and kept
+# the package.
+NOMARK=1 run_case 1 remove
+check "deb remove, the mark cannot be written: the removal goes on" "0 1" "$RC $(called '^systemctl disable --now unmask.service$')"
+rm -rf "$T"
+
 run_case 1 upgrade 0.1.57-1
 check "deb upgrade: the unit is left alone" 0 "$(called '^systemctl ')"
 check "deb upgrade: no mark" no "$(mark)"
@@ -65,6 +78,27 @@ rm -rf "$T"
 run_case 1 1
 check "rpm upgrade: the unit is left alone" 0 "$(called '^systemctl ')"
 check "rpm upgrade: no mark" no "$(mark)"
+rm -rf "$T"
+
+# apk hands the script a version string, and is Alpine's.  apk-tools can be
+# installed elsewhere too: /lib/apk is there then, and an upgrade is one.
+APK=1 run_case 1 0.1.48-r1
+check "apk del: the unit is stopped and disabled" 1 "$(called '^systemctl disable --now unmask.service$')"
+rm -rf "$T"
+APK=1 run_case 1 1
+check "rpm upgrade on a host with apk-tools: the unit is left alone" 0 "$(called '^systemctl ')"
+rm -rf "$T"
+APK=1 run_case 1 upgrade 0.1.57-1
+check "deb upgrade on a host with apk-tools: the unit is left alone" 0 "$(called '^systemctl ')"
+rm -rf "$T"
+
+# An image that is being built: the install enabled the unit there for the
+# first boot, and a removal takes that back.
+IMAGE=1 run_case 1 0
+check "an image, rpm erase: the unit is disabled, and nothing is asked of a running systemd" "1 1" "$(called '^systemctl disable unmask.service$') $(called '^systemctl ')"
+rm -rf "$T"
+IMAGE=1 run_case 1 1
+check "an image, rpm upgrade: the unit is left alone" 0 "$(called '^systemctl ')"
 rm -rf "$T"
 
 run_case 0 remove

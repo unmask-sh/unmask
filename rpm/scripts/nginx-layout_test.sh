@@ -163,7 +163,8 @@ check "says whose nginx it is" yes "$(has 'unmask-plugin-nginx: this nginx was n
 check "names the file" yes "$(has 'Add to /www/server/nginx/conf/nginx.conf, once:')"
 check "names the module include, and where" yes "$(has 'include /usr/share/unmask/nginx/modules-enabled/*.conf;     <- as the first line of the file')"
 check "names the http include, and where" yes "$(has 'include /usr/share/unmask/nginx/conf.d/*.conf;     <- as the first line inside http { }')"
-check "says a restart is what loads a module" yes "$(has 'restart nginx (a reload does not load a module)')"
+check "says a reload is what brings them in" yes "$(has 'then  nginx -t  and reload nginx.')"
+check "... and a restart what replaces a module nginx has" yes "$(has 'restarted for a new one: a reload keeps the module it has.')"
 dump 'include /usr/share/unmask/nginx/modules-enabled/*.conf;
 http { }'
 out=$(own_includes_say unmask-web-nginx)
@@ -250,6 +251,22 @@ rm -f "$PIDF"; ln -s "$T/pf/elsewhere" "$PIDF"; nginx_test -t >/dev/null 2>&1
 check "nginx_test: a link in its place stays" link "$(pid_file)"
 rm -f "$PIDF"; STARTS=4712; nginx_test -t >/dev/null 2>&1
 check "nginx_test: the pid file of an nginx started meanwhile stays" 4712 "$(pid_file)"
+
+# The directory of its own that Alpine's nginx has in /run: made by the service
+# as it starts.  nginx stops at a pid file it cannot open.
+STARTS=""
+PIDF=$T/run/nginx/nginx.pid
+mkdir -p "$T/run"
+pid_conf "pid $PIDF;\nevents { }\n"
+nginx() { ( : >> "$PIDF" ) 2>/dev/null || { echo "open() \"$PIDF\" failed (2: No such file or directory)"; return 1; }; [ -z "$STARTS" ] || echo "$STARTS" > "$PIDF"; echo passes; }
+run_dir() { if [ -d "$T/run/nginx" ]; then echo there; else echo none; fi; }
+check "nginx_test: a pid directory that is nowhere under /run: nginx's own answer" "open() \"$PIDF\" failed (2: No such file or directory) none" "$(nginx_test -t) $(run_dir)"
+_NL_RUN_DIR=$T/run
+check "nginx_test: one in /run that the service makes: there for the test, and gone after it" "passes none" "$(nginx_test -t) $(run_dir)"
+STARTS=4713; nginx_test -t >/dev/null
+check "nginx_test: with the pid file of an nginx started meanwhile, it stays" "there 4713" "$(run_dir) $(cat "$PIDF")"
+rm -f "$PIDF"; STARTS=""
+check "nginx_test: one that was there stays" "passes there" "$(nginx_test -t) $(run_dir)"
 nginx() { :; }
 
 # service_restart_cmd: the command a line that asks for a restart names, by
@@ -281,6 +298,7 @@ check "restart: no init system at all: no command is named" "" "$(restart_cmd ba
 init_host dir-only service
 check "restart: systemd's directory without a systemctl: service" "service nginx restart" "$(restart_cmd dir-only "$T/run-systemd")"
 check "restart: the block's own default is systemd's directory" /run/systemd/system "$_NL_SYSTEMD_DIR"
+check "nginx_test: the block's own default is /run" 1 "$(block "$DIR/place-module.sh" | grep -cx '_NL_RUN_DIR=/run')"
 
 echo "----"
 [ "$fails" -eq 0 ] && echo "nginx-layout_test: all passed" || echo "nginx-layout_test: $fails FAILED"

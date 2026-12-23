@@ -36,6 +36,7 @@ check() { # <desc> <expected> <actual>
 #     never    it outlasts both (the wait must give up)
 #   SYSTEMD=0 in the environment: systemd is not running (a chroot, an image build)
 #   NOBIN=1 in the environment: no binary on disk (the package was removed)
+#   OVERRIDE=1 in the environment: the operator has a drop-in of their own
 run_case() {
     local handles="$1" state="$2" had="$3" store="$4"; shift 4
     T=$(mktemp -d)
@@ -46,6 +47,7 @@ run_case() {
     echo "$had" > "$T/store"
     printf '[Service]\nSupplementaryGroups=nginx\n' > "$T/etc/systemd/system/unmask.service.d/10-group.conf"
     printf '[Service]\nFileDescriptorStoreMax=1\nEnvironment=UNMASK_LOG_HANDOVER=1\n' > "$D"
+    [ "${OVERRIDE:-0}" = 1 ] && printf '[Service]\nReadWritePaths=/srv/unmask\n' > "$T/etc/systemd/system/unmask.service.d/override.conf"
     # The binary on disk is the incoming version's (none after a removal).
     if [ "${NOBIN:-0}" = 1 ]; then
         :
@@ -78,7 +80,7 @@ exit 0
 STUB
     printf '#!/bin/sh\necho "sleep $*" >> "%s/calls.log"\n' "$T" > "$T/stub/sleep"
     chmod +x "$T/stub/systemctl" "$T/stub/sleep"
-    for c in rm grep cat; do
+    for c in rm rmdir grep cat; do
         ln -s "$(command -v $c)" "$T/tools/$c"
     done
     sed -e "s|/etc/systemd/system|$T/etc/systemd/system|g" \
@@ -169,12 +171,19 @@ check "deb remove: the store is not asked about" 0 "$(called 'NFileDescriptorSto
 rm -rf "$T"
 
 NOBIN=1 run_case 0 inactive 0 reload purge
-check "deb purge: the whole drop-in directory goes" no "$([ -d "$T/etc/systemd/system/unmask.service.d" ] && echo yes || echo no)"
+check "deb purge: the packages' drop-ins go, and their directory" no "$([ -d "$T/etc/systemd/system/unmask.service.d" ] && echo yes || echo no)"
 check "deb purge: no stop and start from here" "" "$(cycle)"
 rm -rf "$T"
 
+# `systemctl edit unmask` writes beside them: a proxy the daemon needs, a path
+# it may write to.  It went with the directory, and the reinstalled daemon ran
+# without it.
+OVERRIDE=1 NOBIN=1 run_case 0 inactive 0 reload purge
+check "deb purge: the operator's own drop-in stays, alone" override.conf "$(ls -A "$T/etc/systemd/system/unmask.service.d")"
+rm -rf "$T"
+
 run_case 0 active 1 reload 0
-check "rpm erase: the whole drop-in directory goes" no "$([ -d "$T/etc/systemd/system/unmask.service.d" ] && echo yes || echo no)"
+check "rpm erase: the packages' drop-ins go, and their directory" no "$([ -d "$T/etc/systemd/system/unmask.service.d" ] && echo yes || echo no)"
 check "rpm erase: no stop and start from here (preremove stopped it)" "" "$(cycle)"
 rm -rf "$T"
 

@@ -111,15 +111,27 @@ nginx_pid_path() {
 # with SELinux that file has the type of what a package's script makes in
 # /run.  The nginx service may not open it, and the next start of nginx fails
 # on its own pid file (13: Permission denied) until somebody removes it.
+#
+# A directory in /run that the pid file is kept in -- Alpine's /run/nginx --
+# is made by the service as it starts: before the first start there is none,
+# and the test fails on a configuration with nothing wrong.  It is made for
+# the test, and goes with the pid file.  _NL_RUN_DIR is what a test points
+# elsewhere.
+_NL_RUN_DIR=/run
 nginx_test() {
-    _nl_made=$(nginx_pid_path)
+    _nl_made=$(nginx_pid_path) _nl_dir=""
     if [ -e "$_nl_made" ] || [ -L "$_nl_made" ]; then _nl_made=""; fi
+    case "$_nl_made" in
+        "$_NL_RUN_DIR"/*/*|/var/run/*/*) [ -d "${_nl_made%/*}" ] || _nl_dir=${_nl_made%/*} ;;
+    esac
+    [ -z "$_nl_dir" ] || mkdir "$_nl_dir" 2>/dev/null || _nl_dir=""
     nginx "$@"
     _nl_rc=$?
     # One with something in it is that of an nginx started meanwhile.
     if [ -n "$_nl_made" ] && [ -f "$_nl_made" ] && [ ! -L "$_nl_made" ] && [ ! -s "$_nl_made" ]; then
         rm -f "$_nl_made" 2>/dev/null
     fi
+    [ -z "$_nl_dir" ] || rmdir "$_nl_dir" 2>/dev/null
     return "$_nl_rc"
 }
 
@@ -184,7 +196,8 @@ own_includes_say() {
         ;;
     esac
     echo ""
-    echo "  then  nginx -t  and restart nginx (a reload does not load a module)."
+    echo "  then  nginx -t  and reload nginx.  (One that runs with an unmask module already has to be"
+    echo "  restarted for a new one: a reload keeps the module it has.)"
     echo "  Both lines can stay when unmask is removed: nginx reads them as nothing then."
 }
 # service_restart_cmd <service>: the command that restarts <service> on this
@@ -281,9 +294,6 @@ unmask_include_lines() {
 # nginx_t_report <package>: run nginx -t and say what it answered; 0 when it
 # passes.  nginx itself is left alone, neither reloaded nor restarted.
 nginx_t_report() {
-    # Alpine keeps nginx's pid file in /run/nginx, a directory its service
-    # makes when it starts; without it nginx -t fails on a valid configuration.
-    [ -d /run/nginx ] || mkdir -p /run/nginx 2>/dev/null || true
     if _nt_out=$(nginx_test -t 2>&1); then
         echo "$1: 'nginx -t' passes."
         return 0
@@ -582,14 +592,31 @@ fi
 # covers each start after it.  A restart here used to follow the unmask
 # package's own in the same transaction, killing that start (and any schema
 # update it was applying) part way.
+#
+# The rule has two spellings, and a policy takes one of them.  RHEL 7 to 9 hold
+# /run to be another name of /var/run and refuse a rule for /run; Fedora and
+# RHEL 10 have it the other way round.  With the first alone the rule was
+# refused on every RHEL host, and what followed said semanage was missing.
 UNMASK_SELINUX_DROPIN=/etc/systemd/system/unmask.service.d/10-unmask-selinux-runtime.conf
+run_label_rule() {
+    command -v restorecon >/dev/null 2>&1 || return 1
+    # There since an earlier install: each change rebuilds the policy store,
+    # which takes seconds.
+    grep -qs '^\(/var\)\{0,1\}/run/unmask(/[.][*])?[[:space:]].*:httpd_var_run_t:' \
+        /etc/selinux/*/contexts/files/file_contexts.local && return 0
+    command -v semanage >/dev/null 2>&1 || return 1
+    for _lr in '/run/unmask(/.*)?' '/var/run/unmask(/.*)?'; do
+        semanage fcontext -a -t httpd_var_run_t "$_lr" 2>/dev/null ||
+            semanage fcontext -m -t httpd_var_run_t "$_lr" 2>/dev/null || continue
+        return 0
+    done
+    return 1
+}
 if [ -z "${UNMASK_SKIP_SETSEBOOL:-}" ] &&
    command -v getenforce >/dev/null 2>&1 &&
    [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
 
-    if command -v semanage >/dev/null 2>&1 && command -v restorecon >/dev/null 2>&1 &&
-       { semanage fcontext -a -t httpd_var_run_t '/run/unmask(/.*)?' 2>/dev/null ||
-         semanage fcontext -m -t httpd_var_run_t '/run/unmask(/.*)?' 2>/dev/null; }; then
+    if run_label_rule; then
         [ -d /run/unmask ] && restorecon -RF /run/unmask 2>/dev/null || true
         # The rule makes the chcon drop-in of an earlier install redundant:
         # systemd labels the runtime directory from the policy when it
@@ -602,7 +629,13 @@ if [ -z "${UNMASK_SKIP_SETSEBOOL:-}" ] &&
 
     elif command -v chcon >/dev/null 2>&1; then
         [ -d /run/unmask ] && chcon -R -t httpd_var_run_t /run/unmask 2>/dev/null || true
-        echo "unmask-web-nginx: SELinux -- semanage absent; labelled /run/unmask httpd_var_run_t with chcon"
+        if command -v semanage >/dev/null 2>&1; then
+            HAS_SEMANAGE=1
+            echo "unmask-web-nginx: SELinux -- semanage takes no rule for /run/unmask; labelled it httpd_var_run_t with chcon"
+        else
+            HAS_SEMANAGE=""
+            echo "unmask-web-nginx: SELinux -- semanage absent; labelled /run/unmask httpd_var_run_t with chcon"
+        fi
         # ExecStartPost=+ (run as root) needs systemd 231+.  Older systemd (= RHEL 7)
         # cannot express it, so there the label is applied now but lost on reboot.
         SYSTEMD_VER=$(systemctl --version 2>/dev/null | awk 'NR==1{print $2}')
@@ -628,26 +661,27 @@ DROPIN
                 chmod 0644 "$UNMASK_SELINUX_DROPIN"
                 systemctl daemon-reload >/dev/null 2>&1 || true
             fi
-            echo "  (a unmask.service drop-in re-applies it on every start.  For the permanent rule instead:"
-            echo "   sudo dnf install -y policycoreutils-python-utils && sudo dnf reinstall -y unmask-web-nginx)"
+            if [ -n "$HAS_SEMANAGE" ]; then
+                echo "  (a unmask.service drop-in re-applies it on every start)"
+            else
+                echo "  (a unmask.service drop-in re-applies it on every start.  For the permanent rule instead:"
+                echo "   sudo dnf install -y policycoreutils-python-utils && sudo dnf reinstall -y unmask-web-nginx)"
+            fi
         else
             echo "  WARNING -- systemd is too old for the drop-in, so the label is lost when the daemon restarts or the host reboots."
-            echo "  -> install semanage: sudo yum install -y policycoreutils-python && sudo yum reinstall -y unmask-web-nginx"
+            [ -n "$HAS_SEMANAGE" ] ||
+                echo "  -> install semanage: sudo yum install -y policycoreutils-python && sudo yum reinstall -y unmask-web-nginx"
         fi
 
     else
         echo "unmask-web-nginx: WARNING -- SELinux is Enforcing but neither semanage nor chcon is available."
         echo "  nginx cannot write /run/unmask/log.sock, so native mode will record ZERO events."
-        echo "  -> run: sudo semanage fcontext -a -t httpd_var_run_t '/run/unmask(/.*)?' && sudo restorecon -RF /run/unmask"
+        echo "  -> install semanage and this package again:"
+        echo "     sudo dnf install -y policycoreutils-python-utils && sudo dnf reinstall -y unmask-web-nginx"
     fi
 fi
 
 if command -v nginx >/dev/null 2>&1; then
-    # Alpine creates the /run/nginx pid dir in the openrc service's start_pre,
-    # so on a fresh box where nginx has never been started the validation
-    # `nginx -t` below fails on open(/run/nginx/nginx.pid) even though the
-    # config is valid -- producing a misleading warning.  Create it first.
-    [ -d /run/nginx ] || mkdir -p /run/nginx 2>/dev/null || true
     # Native mode: after (re)wiring http.inc above, let the picker re-test and
     # fail-safe-disable the unmask wiring if *unmask* (not a pre-existing host
     # error) breaks `nginx -t`, so a bad render never blocks reload/start.  This

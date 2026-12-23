@@ -162,15 +162,27 @@ nginx_pid_path() {
 # with SELinux that file has the type of what a package's script makes in
 # /run.  The nginx service may not open it, and the next start of nginx fails
 # on its own pid file (13: Permission denied) until somebody removes it.
+#
+# A directory in /run that the pid file is kept in -- Alpine's /run/nginx --
+# is made by the service as it starts: before the first start there is none,
+# and the test fails on a configuration with nothing wrong.  It is made for
+# the test, and goes with the pid file.  _NL_RUN_DIR is what a test points
+# elsewhere.
+_NL_RUN_DIR=/run
 nginx_test() {
-    _nl_made=$(nginx_pid_path)
+    _nl_made=$(nginx_pid_path) _nl_dir=""
     if [ -e "$_nl_made" ] || [ -L "$_nl_made" ]; then _nl_made=""; fi
+    case "$_nl_made" in
+        "$_NL_RUN_DIR"/*/*|/var/run/*/*) [ -d "${_nl_made%/*}" ] || _nl_dir=${_nl_made%/*} ;;
+    esac
+    [ -z "$_nl_dir" ] || mkdir "$_nl_dir" 2>/dev/null || _nl_dir=""
     nginx "$@"
     _nl_rc=$?
     # One with something in it is that of an nginx started meanwhile.
     if [ -n "$_nl_made" ] && [ -f "$_nl_made" ] && [ ! -L "$_nl_made" ] && [ ! -s "$_nl_made" ]; then
         rm -f "$_nl_made" 2>/dev/null
     fi
+    [ -z "$_nl_dir" ] || rmdir "$_nl_dir" 2>/dev/null
     return "$_nl_rc"
 }
 
@@ -235,7 +247,8 @@ own_includes_say() {
         ;;
     esac
     echo ""
-    echo "  then  nginx -t  and restart nginx (a reload does not load a module)."
+    echo "  then  nginx -t  and reload nginx.  (One that runs with an unmask module already has to be"
+    echo "  restarted for a new one: a reload keeps the module it has.)"
     echo "  Both lines can stay when unmask is removed: nginx reads them as nothing then."
 }
 # service_restart_cmd <service>: the command that restarts <service> on this
@@ -874,7 +887,7 @@ build_watch() {
         nginx_runs_module "$_nb_bin"
         if [ $? = 1 ]; then
             echo "unmask-plugin-nginx: the nginx that runs has loaded its configuration without the module:"
-            echo "  reload it (nginx -t, then systemctl reload nginx), or it goes on WITHOUT unmask."
+            echo "  reload it (nginx -t, then nginx -s reload), or it goes on WITHOUT unmask."
         fi
     fi
     return 0
@@ -1139,6 +1152,23 @@ conf_rewrite() {
     return 1
 }
 
+# conf_mask <file> <re>: make a comment of the load_module on every line of
+# <file> that matches <re>, by one byte: "#" for its "l".  For a file that
+# cannot be written anew: on a full disk there is no room for the new one, and a
+# byte that is there already needs none.  With the line left as it was, nginx
+# stops at a module that is gone.  1 when there is no such line, or still one.
+conf_mask() {
+    _cm_all=$(grep -n "$2" "$1" 2>/dev/null | sed 's/:.*//')
+    [ -n "$_cm_all" ] || return 1
+    for _cm_n in $_cm_all; do
+        _cm_l=$(sed -n "${_cm_n}p" "$1")
+        _cm_at=$(head -n "$((_cm_n - 1))" "$1" | wc -c)
+        _cm_in=$(printf '%s' "${_cm_l%%load_module*}" | wc -c)
+        printf '#' | dd of="$1" bs=1 seek="$((_cm_at + _cm_in))" conv=notrunc 2>/dev/null || return 1
+    done
+    ! grep -q "$2" "$1" 2>/dev/null
+}
+
 # _uw_rm <path>: remove one file the package put there and, on a removal, say so.
 _uw_rm() {
     [ -f "$1" ] || [ -L "$1" ] || return 0
@@ -1157,7 +1187,9 @@ _uw_rm() {
 #           line in nginx.conf goes whoever wrote it, as it always has: this
 #           runs with nobody at the console, ahead of an nginx start that the
 #           line would stop.  One that is commented out stops nothing, and
-#           stays.
+#           stays.  A line in a conf of the operator's, in the directory the
+#           package's own goes into, is commented out: the file may hold more
+#           than that.  $UNWIRE_OFF names those ("file:line", one a line).
 #   remove  the package's removal.  Says what it removed.  Only what the
 #           package put there goes: a load_module the operator wrote is
 #           theirs, so it stays and is handed back in $UNWIRE_FOREIGN
@@ -1168,6 +1200,7 @@ _uw_rm() {
 unwire_module() {
     _uw_mode=$1
     UNWIRE_FOREIGN=""
+    UNWIRE_OFF=""
     UNWIRE_REMOVED=0
 
     # What the placer noted.  The note lives in the unmask user's tree, so it
@@ -1206,9 +1239,10 @@ unwire_module() {
     # emptied above), and its file is not edited, by the fail-safe either -- a
     # load_module the operator wrote there is named below, on a removal.  A
     # removal goes by the tag alone: the line it is on is the package's, live
-    # or commented out.
+    # or commented out (conf_mask's way too).
     _uw_re=$LOAD_LIVE
-    [ "$_uw_mode" = remove ] && _uw_re="load_module.*ngx_http_unmask_module.*$LOAD_TAG"
+    _uw_live=$LOAD_LIVE
+    [ "$_uw_mode" = remove ] && _uw_re="[l#]oad_module.*ngx_http_unmask_module.*$LOAD_TAG" _uw_live="$LOAD_LIVE.*$LOAD_TAG"
     if [ "${SELFBUILT_NGINX:-0}" != 1 ] && [ -w "$NGINX_CONF" ] && grep -q "$_uw_re" "$NGINX_CONF" 2>/dev/null; then
         _uw_t="$NGINX_CONF.unmask-unwire.$$"
         if sed "/$_uw_re/d" "$NGINX_CONF" > "$_uw_t" 2>/dev/null && conf_rewrite "$NGINX_CONF" "$_uw_t"; then
@@ -1216,7 +1250,33 @@ unwire_module() {
             [ "$_uw_mode" = remove ] && echo "unmask-plugin-nginx: removed the load_module line from $NGINX_CONF"
         else
             rm -f "$_uw_t" 2>/dev/null
+            if conf_mask "$NGINX_CONF" "$_uw_live"; then
+                UNWIRE_REMOVED=1
+                [ "$_uw_mode" = remove ] && echo "unmask-plugin-nginx: commented out the load_module line in $NGINX_CONF (the file could not be written anew)"
+            fi
         fi
+    fi
+
+    # The operator's own conf beside the package's.  With the .so gone, nginx
+    # stops at that line as it does at one in nginx.conf.  The module is wired
+    # through the package's conf when it comes back.
+    if [ "$_uw_mode" = strip ] && [ "${SELFBUILT_NGINX:-0}" != 1 ]; then
+        for _uw_d in "$_uw_dir" $LOAD_CONF_DIRS; do
+            [ -d "$_uw_d" ] || continue
+            for _uw_f in "$_uw_d"/*.conf; do
+                [ -f "$_uw_f" ] && grep -q "$LOAD_LIVE" "$_uw_f" 2>/dev/null || continue
+                _uw_n=$(grep -n "$LOAD_LIVE" "$_uw_f" | sed "s|^\([0-9]*\):.*|$_uw_f:\1|")
+                _uw_t="$_uw_f.unmask-unwire.$$"
+                if { sed "/$LOAD_LIVE/s/^/# /" "$_uw_f" > "$_uw_t" 2>/dev/null && conf_rewrite "$_uw_f" "$_uw_t"; } ||
+                   conf_mask "$_uw_f" "$LOAD_LIVE"; then
+                    UNWIRE_REMOVED=1
+                    UNWIRE_OFF="$UNWIRE_OFF$_uw_n
+"
+                else
+                    rm -f "$_uw_t" 2>/dev/null
+                fi
+            done
+        done
     fi
 
     # What is still there after that is not this package's: name it.
@@ -1242,6 +1302,25 @@ unwire_module() {
     return 0
 }
 # <<< unwire <<<
+
+# conf_drop <file> <line>: a conf of this package's that holds that one line,
+# written whole or not at all -- nginx reads the directory at any time -- and
+# left alone where it says so already.  This runs before every start of nginx:
+# written over in place each time, the conf was left empty once the disk had no
+# room for it, and nginx did not start without the module it loads.
+conf_drop() {
+    [ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 0
+    _cd_t="$1.new.$$"
+    if { echo "$2" > "$_cd_t"; } 2>/dev/null && [ "$(cat "$_cd_t" 2>/dev/null)" = "$2" ] &&
+       chmod 0644 "$_cd_t" 2>/dev/null && mv -f "$_cd_t" "$1" 2>/dev/null; then
+        # SELinux: a file made by this script can land in the include dir with
+        # the wrong type; relabel it so that nginx (httpd_t) can read it.
+        command -v restorecon >/dev/null 2>&1 && restorecon -F "$1" 2>/dev/null
+        return 0
+    fi
+    rm -f "$_cd_t" 2>/dev/null
+    return 1
+}
 
 # wired_record <so path> [<conf path>]: note where the module and the conf
 # that loads it were put, so that unwire_module looks there first, whatever
@@ -1273,10 +1352,12 @@ conf $2"
 # shipping it), the broad match stripped a perfectly healthy native module.  Stripping can never fix those errors anyway
 # (we don't touch operator vhosts), so leave them to the operator / the rest of
 # the transaction.
-# One error is unmask's doing without naming it: _pm_map_hash_ours.
+# A variable nginx does not know it names without the file it is read in: one of
+# the module's own is unmask's.  One error is unmask's doing without naming it
+# at all: _pm_map_hash_ours.
 unmask_error() {
     _PM_MAP_HASH=""
-    printf '%s\n' "$1" | grep -qiE 'ngx_http_unmask|00-unmask|50-mod-unmask|/var/lib/unmask/nginx/' || _pm_map_hash_ours "$1"
+    printf '%s\n' "$1" | grep -qiE 'ngx_http_unmask|00-unmask|50-mod-unmask|/var/lib/unmask/nginx/|unknown "(unmask_|client_ja4)[a-z0-9_]*" variable' || _pm_map_hash_ours "$1"
 }
 
 # _pm_map_hash_ours <nginx -t output>: 0 when nginx refuses a map_hash
@@ -1385,6 +1466,11 @@ _pm_empty_files() {
 }
 disable_unmask_module() {
     _pm_strip_module
+    if [ -n "${UNWIRE_OFF:-}" ]; then
+        echo "  switched off, with a # in front: the load_module line in a file of yours.  It names the module that is taken"
+        echo "  out here, and nginx would not start with it.  Once the module is back, this package's own conf loads it."
+        printf '%s' "$UNWIRE_OFF" | sed 's/^/       /'
+    fi
     _dm_inert=${_PM_MAP_HASH:+refused}
     _pm_http_included || _dm_inert=inert
     _pm_marker "${1:-}" "$_dm_inert"
@@ -1500,6 +1586,8 @@ _pm_full_again() {
 #
 # An argument is why the module in place may not be the one for this nginx
 # (place_none).  The marker then gives that, ahead of nginx's words.
+VERIFY_FIRST=""
+VERIFY_REFUSED=""
 verify_or_disable() {
     command -v nginx >/dev/null 2>&1 || return 0
     if err=$(_pm_nginx_t); then
@@ -1534,6 +1622,11 @@ verify_or_disable() {
         return 0
     fi
     if unmask_error "$err"; then
+        # (--verify, below: the whole run comes first, and then this again.)
+        if [ -n "$VERIFY_FIRST" ]; then
+            VERIFY_REFUSED=1
+            return 0
+        fi
         _vd_hash=$_PM_MAP_HASH
         if [ -n "$_vd_hash" ]; then
             echo "  !! nginx -t failed over a line that unmask's maps leave no room for -- disabling the module (fail-safe) so nginx still starts:"
@@ -1653,14 +1746,28 @@ fi
 STILL_WITHOUT=0
 _pm_left_without() { [ -e "$FAILSAFE_MARKER" ] && { [ "$STILL_WITHOUT" = 1 ] || ! _pm_module_wired; }; }
 
-# --verify: only re-test the already-placed wiring and fail-safe-disable it if
-# *unmask* breaks `nginx -t` (no re-pick).  The web-nginx postinstall calls this
-# after it (re)wires http.inc, so whichever package wires last runs the final
-# check and a bad render never leaves nginx unable to start.
+# --verify: re-test the wiring in place, and take it out if *unmask* breaks
+# `nginx -t`.  The web-nginx postinstall calls this after it (re)wires http.inc,
+# so whichever package wires last runs the final check and a bad render never
+# leaves nginx unable to start.
+#
+# The module is not picked again as long as the test passes.  In an upgrade the
+# web package's script may run ahead of this package's: the configuration is
+# the new version's then, and the module in place the one before it, which may
+# not know a directive of it.  dpkg has unpacked the new bundle by that time.
+# So a refusal that is unmask's is answered by a whole run, which places the
+# module of the bundle and ends in the same check; it used to take the module
+# out and say that the protection was off, for the plugin's own script to put
+# it back a moment later.  (rpm has not: unmask-web-nginx suggests
+# unmask-plugin-nginx, which rpm then runs first.)
 if [ "${1:-}" = "--verify" ]; then
+    VERIFY_FIRST=1
     verify_or_disable
-    ! _pm_left_without || exit 1
-    exit 0
+    VERIFY_FIRST=""
+    if [ -z "$VERIFY_REFUSED" ]; then
+        ! _pm_left_without || exit 1
+        exit 0
+    fi
 fi
 
 # Detect musl libc (= Alpine / similar).  The bundled .so files are built
@@ -2208,16 +2315,20 @@ if [ -r "$NGINX_CONF" ] || [ "$SELFBUILT_NGINX" = 1 ]; then
                 echo "  note: that line names a file no upgrade keeps current.  In its place,"
                 echo "        include $OWN_MAIN_DIR/*.conf;   follows every upgrade of unmask and of nginx."
             fi
-        else
-            echo "$LOAD_LINE" > "$DROP"
-            chmod 0644 "$DROP"
-            # SELinux: a file created by this script in the include dir can land
-            # with the wrong type; relabel it so nginx (httpd_t) can read it.
-            command -v restorecon >/dev/null 2>&1 && restorecon -F "$DROP" 2>/dev/null || true
+            LOAD_DROPPED=1
+        elif conf_drop "$DROP" "$LOAD_LINE"; then
             echo "  load_module conf: $DROP"
             DROP_PLACED=$DROP
+            LOAD_DROPPED=1
+        elif [ -e "$DROP" ]; then
+            # The one there says something else and cannot be replaced.  A line
+            # beside it would have nginx load the module twice; nginx -t, below,
+            # says whether that one still does.
+            echo "  WARNING: could not bring $DROP up to date (no room on the disk, or read-only)."
+            LOAD_DROPPED=1
         fi
-        LOAD_DROPPED=1
+        # (Neither: a directory that cannot be written to, /usr on a host that
+        # keeps it read-only.  The line goes into nginx.conf, below.)
     fi
 fi
 
@@ -2242,9 +2353,10 @@ if [ -z "$LOAD_DROPPED" ] && [ "$SELFBUILT_NGINX" != 1 ] && { [ -w "$NGINX_CONF"
         # SIGKILL / power loss between truncate and write doesn't leave
         # nginx.conf empty or half-written (= next `nginx -t` would die).
         # conf_rewrite keeps the file's mode and owner, and writes the file a
-        # symlink names.
+        # symlink names.  What conf_mask left of a line of ours goes.
         tmp="$NGINX_CONF.tmp.$$"
-        if { echo "$LOAD_LINE" && cat "$NGINX_CONF"; } > "$tmp" 2>/dev/null && conf_rewrite "$NGINX_CONF" "$tmp"; then
+        if { echo "$LOAD_LINE" && sed "/#oad_module[[:space:]].*$LOAD_TAG/d" "$NGINX_CONF"; } > "$tmp" 2>/dev/null &&
+           conf_rewrite "$NGINX_CONF" "$tmp"; then
             echo "  load_module added to: $NGINX_CONF (= at the top of main scope)"
             LOAD_DROPPED=1
         else

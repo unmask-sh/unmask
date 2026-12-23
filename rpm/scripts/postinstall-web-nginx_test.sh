@@ -81,6 +81,7 @@ new_root() {
             -e "s|/run/unmask|$T/run/unmask|g" \
             -e "s|/run/nginx|$T/run/nginx|g" \
             -e "s|/run/systemd/system|$T/run/systemd/system|g" \
+            -e "s|/etc/selinux|$T/etc/selinux|g" \
             -e "s|/usr/share/unmask|$T/usr/share/unmask|g" \
             -e "s|/lib/apk|$T/lib/apk|g" \
             -e "s|:/usr/local/sbin:/usr/local/bin|:$T/usr/local/sbin:$T/usr/local/bin|" \
@@ -164,6 +165,38 @@ check "semanage: systemd is told the drop-in went" 1 "$(reloads)"
 check "semanage: the daemon is not restarted" 0 "$(restarts)"
 post 2
 check "semanage, again: nothing to tell systemd" 0 "$(reloads)"
+rm -rf "$T"
+
+# RHEL 7 to 9 take no rule for /run (their policy holds it to be /var/run), and
+# one for /var/run.  The refusal was thrown away, and the run said that semanage
+# was missing -- on a host whose operator had just installed it, as told.
+RULES='$T/etc/selinux/targeted/contexts/files/file_contexts.local'
+new_root Enforcing chcon 219
+stub semanage 'case "$*" in *" /var"*) ;; *) echo "ValueError: File spec conflicts with equivalency rule" >&2; exit 1 ;; esac
+[ "$2" = -a ] && printf "%s    system_u:object_r:httpd_var_run_t:s0\n" "$5" >> '"$(eval echo "$RULES")"'
+exit 0'
+mkdir -p "$(dirname "$(eval echo "$RULES")")"
+post 1
+check "a policy that takes no rule for /run: the one for /var/run is made" 1 "$(called '^semanage fcontext -a -t httpd_var_run_t /var')"
+check "... and the directory labelled from it, without chcon" "1 0" "$(called "^restorecon -RF $T/run/unmask\$") $(called '^chcon ')"
+check "... which the run says, and nothing of a missing semanage" "1 0" "$(grep -c 'SELinux fcontext httpd_var_run_t set' "$T/out") $(grep -c 'semanage' "$T/out")"
+post 2
+check "... an upgrade finds the rule, and leaves the policy alone" "0 1" "$(called '^semanage ') $(called "^restorecon -RF $T/run/unmask\$")"
+postrm 1
+check "... the old package's postremove leaves it" 0 "$(called '^semanage ')"
+postrm 0
+check "... an erase takes it out, in the spelling it has" "1 1" "$(called '^semanage ') $(called '^semanage fcontext -d /var')"
+rm -rf "$T"
+
+# One that takes neither: labelled by hand, and nobody is sent to install what
+# is there.
+new_root Enforcing chcon 252
+stub semanage 'exit 1'
+post 1
+check "a policy that takes no rule at all: chcon and the drop-in" "1 yes" "$(called '^chcon -R -t httpd_var_run_t ') $(has_dropin)"
+check "... which says so, and does not ask for semanage" "1 0" "$(grep -c 'semanage takes no rule for' "$T/out") $(grep -c 'policycoreutils' "$T/out")"
+postrm 0
+check "... with no rule made, an erase asks semanage nothing" 0 "$(called '^semanage ')"
 rm -rf "$T"
 
 # --- systemd too old for ExecStartPost=+ (RHEL 7) --------------------------------

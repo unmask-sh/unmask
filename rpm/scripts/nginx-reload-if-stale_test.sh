@@ -123,7 +123,9 @@ check "replaced library: nginx -t not run" 0 "$(called '^nginx -t')"
 check "replaced library: one journal line" 1 "$(called '^logger')"
 check "replaced library: the line names the render" 1 "$(grep -c '0123456789ab' "$T/calls.log")"
 check "replaced library: the line names the library, once" 1 "$(grep -c 'libbrotlienc.so.1.0.9' "$T/calls.log")"
-check "replaced library: the line asks for a restart" 1 "$(grep -c 'systemctl restart nginx' "$T/calls.log")"
+check "replaced library: the line asks for a restart" 1 "$(grep -c 'restart nginx instead' "$T/calls.log")"
+if [ -d /run/systemd/system ]; then named=1; else named=0; fi
+check "replaced library: ... with systemctl where systemd runs the host, and only there" "$named" "$(grep -c 'systemctl restart nginx' "$T/calls.log")"
 check "replaced library: the flag is left for the daemon" 1 "$([ -f "$T/nginx/.reload-needed" ] && echo 1 || echo 0)"
 rm -rf "$T"
 

@@ -115,15 +115,27 @@ nginx_pid_path() {
 # with SELinux that file has the type of what a package's script makes in
 # /run.  The nginx service may not open it, and the next start of nginx fails
 # on its own pid file (13: Permission denied) until somebody removes it.
+#
+# A directory in /run that the pid file is kept in -- Alpine's /run/nginx --
+# is made by the service as it starts: before the first start there is none,
+# and the test fails on a configuration with nothing wrong.  It is made for
+# the test, and goes with the pid file.  _NL_RUN_DIR is what a test points
+# elsewhere.
+_NL_RUN_DIR=/run
 nginx_test() {
-    _nl_made=$(nginx_pid_path)
+    _nl_made=$(nginx_pid_path) _nl_dir=""
     if [ -e "$_nl_made" ] || [ -L "$_nl_made" ]; then _nl_made=""; fi
+    case "$_nl_made" in
+        "$_NL_RUN_DIR"/*/*|/var/run/*/*) [ -d "${_nl_made%/*}" ] || _nl_dir=${_nl_made%/*} ;;
+    esac
+    [ -z "$_nl_dir" ] || mkdir "$_nl_dir" 2>/dev/null || _nl_dir=""
     nginx "$@"
     _nl_rc=$?
     # One with something in it is that of an nginx started meanwhile.
     if [ -n "$_nl_made" ] && [ -f "$_nl_made" ] && [ ! -L "$_nl_made" ] && [ ! -s "$_nl_made" ]; then
         rm -f "$_nl_made" 2>/dev/null
     fi
+    [ -z "$_nl_dir" ] || rmdir "$_nl_dir" 2>/dev/null
     return "$_nl_rc"
 }
 
@@ -188,7 +200,8 @@ own_includes_say() {
         ;;
     esac
     echo ""
-    echo "  then  nginx -t  and restart nginx (a reload does not load a module)."
+    echo "  then  nginx -t  and reload nginx.  (One that runs with an unmask module already has to be"
+    echo "  restarted for a new one: a reload keeps the module it has.)"
     echo "  Both lines can stay when unmask is removed: nginx reads them as nothing then."
 }
 # service_restart_cmd <service>: the command that restarts <service> on this
@@ -247,6 +260,7 @@ nginx_worker_group() {
 chown -h -R unmask:unmask "$CONFIG_DIR" 2>/dev/null || true
 chmod 0755 "$CONFIG_DIR" 2>/dev/null || true
 
+CONFIG_MADE=""
 # The directory is the unmask user's (above), so config.yml there may be a
 # symbolic link that user made: root does not follow one.  chown and chmod
 # act on a link's target, so a link to a file of root's had this script hand
@@ -257,7 +271,7 @@ else
     if [ ! -f "$CONFIG" ]; then
         /usr/sbin/unmask config-init -out "$CONFIG" || \
             echo "unmask: WARNING: config-init failed (= run sudo /usr/sbin/unmask config-init -out $CONFIG manually later)"
-        [ -f "$CONFIG" ] && echo "unmask: generated $CONFIG with random secrets"
+        [ -f "$CONFIG" ] && CONFIG_MADE=1 && echo "unmask: generated $CONFIG with random secrets"
     fi
     chown -h unmask:unmask "$CONFIG" 2>/dev/null || true
     chmod 0640 "$CONFIG" 2>/dev/null || true
@@ -287,7 +301,14 @@ TOKEN_FILE=/var/lib/unmask/.setup-token
 # been set up -- the setup deletes the token -- minted a new one, printed the
 # wizard's banner and the steps below, and unmask-web-nginx its own banner
 # after them.
-if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || { [ -d /lib/apk ] && [ -z "${2:-}" ]; }; then
+#
+# What tells apk is the version string.  /lib/apk alone is also there where
+# apk-tools is installed on another distribution.
+APK=""
+case "${1:-}" in
+    [0-9]*.*) [ ! -d /lib/apk ] || APK=1 ;;
+esac
+if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || { [ -n "$APK" ] && [ -z "${2:-}" ]; }; then
     if [ ! -f "$TOKEN_FILE" ]; then
         token=$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')
         # Written to a new file beside it (mktemp: 0600 from the start, so
@@ -315,7 +336,7 @@ if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || {
         # The command of the package manager that is running this script: the
         # line read "sudo dnf install" on Debian, Ubuntu and Alpine too, and
         # on an rpm host that has only yum.
-        if [ -d /lib/apk ]; then
+        if [ -n "$APK" ]; then
             pm_install="apk add"
         elif [ "${1:-}" = "configure" ]; then
             pm_install="apt install"
@@ -483,7 +504,22 @@ join_worker_group() {
     return 0
 }
 
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+# Whether systemd runs this host ("running"), or will ("later"): in an image
+# that is being built, or a chroot, it is installed and does not run.  Its
+# units are enabled there all the same -- `systemctl enable` makes a link -- or
+# what boots from the image has an nginx with the module and no daemon: every
+# request passes, and nothing is there to say so.  (Not on Alpine or with
+# OpenRC, which have their own branch.)
+SYSTEMD_HOST=""
+if command -v systemctl >/dev/null 2>&1; then
+    if [ -d /run/systemd/system ]; then
+        SYSTEMD_HOST=running
+    elif [ -z "$APK" ] && ! command -v rc-service >/dev/null 2>&1 && [ ! -x /sbin/openrc-run ]; then
+        SYSTEMD_HOST=later
+    fi
+fi
+
+if [ -n "$SYSTEMD_HOST" ]; then
     # systemd environment (= RHEL 7+ / Ubuntu 16.04+ / Debian 8+ / Arch / etc.)
     #
     # The unit file's `SupplementaryGroups=nginx` works on rpm/Arch but on
@@ -537,12 +573,12 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
         rm -f "$DROP_IN/20-log-handover.conf"
     fi
 
-    systemctl daemon-reload || true
+    [ "$SYSTEMD_HOST" = later ] || systemctl daemon-reload || true
     # The mark preremove.sh leaves when a deb removal disabled the unit: the
     # install after it is called like an upgrade (`configure <version>`), and
     # is one more case of a fresh install.
     REMOVED_MARK="$DROP_IN/.disabled-by-remove"
-    if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [ -d /lib/apk ] || [ -f "$REMOVED_MARK" ]; then
+    if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [ -n "$APK" ] || [ -f "$REMOVED_MARK" ]; then
         # Enable for boot on a fresh install: rpm $1=1, or deb "configure" with
         # an empty $2 (deb "configure" ALSO fires on upgrades, which carry the
         # previous version in $2) or after a removal (the mark).  apk passes
@@ -552,8 +588,12 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
         systemctl enable unmask.service || true
     fi
     rm -f "$REMOVED_MARK"
-    systemctl restart unmask.service 2>/dev/null || systemctl start unmask.service 2>/dev/null || true
-    INIT_KIND=systemd
+    if [ "$SYSTEMD_HOST" = running ]; then
+        systemctl restart unmask.service 2>/dev/null || systemctl start unmask.service 2>/dev/null || true
+        INIT_KIND=systemd
+    else
+        INIT_KIND="systemd, which does not run here"
+    fi
 elif command -v rc-service >/dev/null 2>&1 || [ -x /sbin/openrc-run ]; then
     # OpenRC (= Alpine 3.x / Gentoo).  symlink the OpenRC variant to /etc/init.d/unmask.
     ln -sf /usr/share/unmask/init/unmask.openrc /etc/init.d/unmask
@@ -620,6 +660,18 @@ if [ "${UNMASK_AUTO_INSTALL_MMDB:-0}" = "1" ]; then
 fi
 
 echo "unmask: install complete (init: ${INIT_KIND:-unknown})."
+if [ "$SYSTEMD_HOST" = later ]; then
+    if systemctl is-enabled unmask.service >/dev/null 2>&1; then
+        echo "  The daemon was not started.  Its unit is enabled: it starts when what is being set up here boots (an image, a chroot)."
+    else
+        echo "  The daemon was not started, and its unit is not enabled:   systemctl enable unmask.service"
+    fi
+    echo "  Where no systemd is going to run, start it yourself, as the unmask user:   /usr/sbin/unmask serve"
+    if [ "$CONFIG_MADE" = 1 ]; then
+        echo "  $CONFIG and the setup token were made here: every host that boots from the image has the same"
+        echo "  secrets, and whoever gets the image knows them."
+    fi
+fi
 # The steps for the nginx side are for an install that is still being set up
 # (SETUP_PENDING: the same test unmask-web-nginx's banner goes by).  They used
 # to follow every upgrade too: "4. nginx -t && systemctl reload nginx", a few
@@ -636,7 +688,9 @@ if [ "$SETUP_PENDING" = 1 ]; then
         echo "          $OWN_HTTP_DIR, which nginx.conf includes once -- that package names the line)"
     fi
     echo "    3. add 'include /var/lib/unmask/nginx/server.inc;'  inside protected server {} blocks"
-    if [ "$INIT_KIND" = "systemd" ]; then
+    if [ "$SYSTEMD_HOST" = later ]; then
+        echo "    4. nginx -t"
+    elif [ "$INIT_KIND" = "systemd" ]; then
         echo "    4. nginx -t && systemctl reload nginx"
     elif [ "$INIT_KIND" = "sysvinit" ]; then
         echo "    4. nginx -t && service nginx reload"
@@ -645,7 +699,7 @@ if [ "$SETUP_PENDING" = 1 ]; then
     fi
     echo ""
     echo "  edit configuration from the web UI:  https://<your-host>/unmask/admin/settings/"
-    if [ "$INIT_KIND" = "systemd" ]; then
+    if [ -n "$SYSTEMD_HOST" ]; then
         echo "  after saving, run  systemctl reload nginx  to apply (= unmask itself does not need a restart)."
     elif [ "$INIT_KIND" = "sysvinit" ]; then
         echo "  after saving, run  service nginx reload  to apply (= unmask itself does not need a restart)."

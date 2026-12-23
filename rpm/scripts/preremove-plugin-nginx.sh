@@ -11,18 +11,15 @@
 
 # Only on a genuine removal.  rpm: $1="0"; dpkg: $1="remove".  apk passes the
 # package version string as $1, and nfpm wires this as apk's pre-deinstall hook
-# (= uninstall-only by spec, upgrades use a separate pre-upgrade hook), so on
-# Alpine this is always a removal -- detect it via /lib/apk (= same idiom as
-# postremove.sh).  Without this, `apk del unmask-plugin-nginx` would leave the
-# .so and the load_module .conf behind.
+# (= uninstall-only by spec, upgrades use a separate pre-upgrade hook), so from
+# apk this is always a removal (= same idiom as postremove.sh).  Without this,
+# `apk del unmask-plugin-nginx` would leave the .so and the load_module .conf
+# behind.
 do_remove=0
-if [ -d /lib/apk ]; then
-    do_remove=1
-else
-    case "${1:-0}" in
-        0|remove) do_remove=1 ;;
-    esac
-fi
+case "${1:-0}" in
+    0|remove) do_remove=1 ;;
+    [0-9]*.*) [ ! -d /lib/apk ] || do_remove=1 ;;
+esac
 [ "$do_remove" = 1 ] || exit 0
 
 SO_NAME=ngx_http_unmask_module.so
@@ -125,15 +122,27 @@ nginx_pid_path() {
 # with SELinux that file has the type of what a package's script makes in
 # /run.  The nginx service may not open it, and the next start of nginx fails
 # on its own pid file (13: Permission denied) until somebody removes it.
+#
+# A directory in /run that the pid file is kept in -- Alpine's /run/nginx --
+# is made by the service as it starts: before the first start there is none,
+# and the test fails on a configuration with nothing wrong.  It is made for
+# the test, and goes with the pid file.  _NL_RUN_DIR is what a test points
+# elsewhere.
+_NL_RUN_DIR=/run
 nginx_test() {
-    _nl_made=$(nginx_pid_path)
+    _nl_made=$(nginx_pid_path) _nl_dir=""
     if [ -e "$_nl_made" ] || [ -L "$_nl_made" ]; then _nl_made=""; fi
+    case "$_nl_made" in
+        "$_NL_RUN_DIR"/*/*|/var/run/*/*) [ -d "${_nl_made%/*}" ] || _nl_dir=${_nl_made%/*} ;;
+    esac
+    [ -z "$_nl_dir" ] || mkdir "$_nl_dir" 2>/dev/null || _nl_dir=""
     nginx "$@"
     _nl_rc=$?
     # One with something in it is that of an nginx started meanwhile.
     if [ -n "$_nl_made" ] && [ -f "$_nl_made" ] && [ ! -L "$_nl_made" ] && [ ! -s "$_nl_made" ]; then
         rm -f "$_nl_made" 2>/dev/null
     fi
+    [ -z "$_nl_dir" ] || rmdir "$_nl_dir" 2>/dev/null
     return "$_nl_rc"
 }
 
@@ -198,7 +207,8 @@ own_includes_say() {
         ;;
     esac
     echo ""
-    echo "  then  nginx -t  and restart nginx (a reload does not load a module)."
+    echo "  then  nginx -t  and reload nginx.  (One that runs with an unmask module already has to be"
+    echo "  restarted for a new one: a reload keeps the module it has.)"
     echo "  Both lines can stay when unmask is removed: nginx reads them as nothing then."
 }
 # service_restart_cmd <service>: the command that restarts <service> on this
@@ -326,6 +336,23 @@ conf_rewrite() {
     return 1
 }
 
+# conf_mask <file> <re>: make a comment of the load_module on every line of
+# <file> that matches <re>, by one byte: "#" for its "l".  For a file that
+# cannot be written anew: on a full disk there is no room for the new one, and a
+# byte that is there already needs none.  With the line left as it was, nginx
+# stops at a module that is gone.  1 when there is no such line, or still one.
+conf_mask() {
+    _cm_all=$(grep -n "$2" "$1" 2>/dev/null | sed 's/:.*//')
+    [ -n "$_cm_all" ] || return 1
+    for _cm_n in $_cm_all; do
+        _cm_l=$(sed -n "${_cm_n}p" "$1")
+        _cm_at=$(head -n "$((_cm_n - 1))" "$1" | wc -c)
+        _cm_in=$(printf '%s' "${_cm_l%%load_module*}" | wc -c)
+        printf '#' | dd of="$1" bs=1 seek="$((_cm_at + _cm_in))" conv=notrunc 2>/dev/null || return 1
+    done
+    ! grep -q "$2" "$1" 2>/dev/null
+}
+
 # _uw_rm <path>: remove one file the package put there and, on a removal, say so.
 _uw_rm() {
     [ -f "$1" ] || [ -L "$1" ] || return 0
@@ -344,7 +371,9 @@ _uw_rm() {
 #           line in nginx.conf goes whoever wrote it, as it always has: this
 #           runs with nobody at the console, ahead of an nginx start that the
 #           line would stop.  One that is commented out stops nothing, and
-#           stays.
+#           stays.  A line in a conf of the operator's, in the directory the
+#           package's own goes into, is commented out: the file may hold more
+#           than that.  $UNWIRE_OFF names those ("file:line", one a line).
 #   remove  the package's removal.  Says what it removed.  Only what the
 #           package put there goes: a load_module the operator wrote is
 #           theirs, so it stays and is handed back in $UNWIRE_FOREIGN
@@ -355,6 +384,7 @@ _uw_rm() {
 unwire_module() {
     _uw_mode=$1
     UNWIRE_FOREIGN=""
+    UNWIRE_OFF=""
     UNWIRE_REMOVED=0
 
     # What the placer noted.  The note lives in the unmask user's tree, so it
@@ -393,9 +423,10 @@ unwire_module() {
     # emptied above), and its file is not edited, by the fail-safe either -- a
     # load_module the operator wrote there is named below, on a removal.  A
     # removal goes by the tag alone: the line it is on is the package's, live
-    # or commented out.
+    # or commented out (conf_mask's way too).
     _uw_re=$LOAD_LIVE
-    [ "$_uw_mode" = remove ] && _uw_re="load_module.*ngx_http_unmask_module.*$LOAD_TAG"
+    _uw_live=$LOAD_LIVE
+    [ "$_uw_mode" = remove ] && _uw_re="[l#]oad_module.*ngx_http_unmask_module.*$LOAD_TAG" _uw_live="$LOAD_LIVE.*$LOAD_TAG"
     if [ "${SELFBUILT_NGINX:-0}" != 1 ] && [ -w "$NGINX_CONF" ] && grep -q "$_uw_re" "$NGINX_CONF" 2>/dev/null; then
         _uw_t="$NGINX_CONF.unmask-unwire.$$"
         if sed "/$_uw_re/d" "$NGINX_CONF" > "$_uw_t" 2>/dev/null && conf_rewrite "$NGINX_CONF" "$_uw_t"; then
@@ -403,7 +434,33 @@ unwire_module() {
             [ "$_uw_mode" = remove ] && echo "unmask-plugin-nginx: removed the load_module line from $NGINX_CONF"
         else
             rm -f "$_uw_t" 2>/dev/null
+            if conf_mask "$NGINX_CONF" "$_uw_live"; then
+                UNWIRE_REMOVED=1
+                [ "$_uw_mode" = remove ] && echo "unmask-plugin-nginx: commented out the load_module line in $NGINX_CONF (the file could not be written anew)"
+            fi
         fi
+    fi
+
+    # The operator's own conf beside the package's.  With the .so gone, nginx
+    # stops at that line as it does at one in nginx.conf.  The module is wired
+    # through the package's conf when it comes back.
+    if [ "$_uw_mode" = strip ] && [ "${SELFBUILT_NGINX:-0}" != 1 ]; then
+        for _uw_d in "$_uw_dir" $LOAD_CONF_DIRS; do
+            [ -d "$_uw_d" ] || continue
+            for _uw_f in "$_uw_d"/*.conf; do
+                [ -f "$_uw_f" ] && grep -q "$LOAD_LIVE" "$_uw_f" 2>/dev/null || continue
+                _uw_n=$(grep -n "$LOAD_LIVE" "$_uw_f" | sed "s|^\([0-9]*\):.*|$_uw_f:\1|")
+                _uw_t="$_uw_f.unmask-unwire.$$"
+                if { sed "/$LOAD_LIVE/s/^/# /" "$_uw_f" > "$_uw_t" 2>/dev/null && conf_rewrite "$_uw_f" "$_uw_t"; } ||
+                   conf_mask "$_uw_f" "$LOAD_LIVE"; then
+                    UNWIRE_REMOVED=1
+                    UNWIRE_OFF="$UNWIRE_OFF$_uw_n
+"
+                else
+                    rm -f "$_uw_t" 2>/dev/null
+                fi
+            done
+        done
     fi
 
     # What is still there after that is not this package's: name it.
@@ -502,9 +559,6 @@ unmask_include_lines() {
 # nginx_t_report <package>: run nginx -t and say what it answered; 0 when it
 # passes.  nginx itself is left alone, neither reloaded nor restarted.
 nginx_t_report() {
-    # Alpine keeps nginx's pid file in /run/nginx, a directory its service
-    # makes when it starts; without it nginx -t fails on a valid configuration.
-    [ -d /run/nginx ] || mkdir -p /run/nginx 2>/dev/null || true
     if _nt_out=$(nginx_test -t 2>&1); then
         echo "$1: 'nginx -t' passes."
         return 0

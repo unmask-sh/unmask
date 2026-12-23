@@ -103,9 +103,14 @@ overrides:
   deb:
     scripts:
       postinstall: ./release/scripts/postinstall-deb.sh
+  # apk runs no post-install script in an upgrade: postupgrade is the one that
+  # brings the note this package keeps in /etc/apk/repositories up to date.
   apk:
     scripts:
       postinstall: ./release/scripts/postinstall-apk.sh
+    apk:
+      scripts:
+        postupgrade: ./release/scripts/postinstall-apk.sh
 
 # apk packager signing: top-level apk: block (= in nfpm v2, APKConfig carries
 # signature but not scripts.  scripts go through overrides.apk.scripts.)

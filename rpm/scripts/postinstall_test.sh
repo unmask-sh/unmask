@@ -155,9 +155,44 @@ check "systemd, deb reinstall after a remove: started once" 1 "$(starts)"
 check "systemd, deb reinstall after a remove: the mark is taken away" no "$([ -e "$T/etc/systemd/system/unmask.service.d/.disabled-by-remove" ] && echo yes || echo no)"
 rm -rf "$T"
 
+# Into an image that is being built, or a chroot: systemctl is there and
+# systemd does not run.  The unit was left as it came, and what booted from
+# the image had an nginx with the module and no daemon behind it.
+IMAGE='rm -rf "$T/run/systemd"'
+for how in "rpm 1" "deb configure"; do
+    set -- $how; kind=$1; shift
+    PRE_HOOK="$IMAGE" STUB_SYSTEMD_VER=252 run_case systemd 0 "" "$@"
+    check "an image, $kind: the unit is enabled for the first boot" 1 "$(called '^systemctl enable unmask.service$')"
+    check "an image, $kind: nothing is started, and no systemd is told anything" "0 0" "$(starts) $(called '^systemctl daemon-reload')"
+    check "an image, $kind: the drop-ins are written, the group of the unit file reset in them" "1 yes" \
+        "$(grep -cx 'SupplementaryGroups=' "$T/etc/systemd/system/unmask.service.d/10-group.conf") $([ -f "$T/etc/systemd/system/unmask.service.d/20-log-handover.conf" ] && echo yes || echo no)"
+    check "an image, $kind: it says when the daemon starts" 1 "$(grep -c 'Its unit is enabled: it starts when what is being set up here boots' "$T/out")"
+    rm -rf "$T"
+done
+PRE_HOOK="$IMAGE" run_case systemd 0 "" 2
+check "an image, an upgrade: not re-enabled" 0 "$(called '^systemctl enable')"
+rm -rf "$T"
+PRE_HOOK="$IMAGE"'; rm -f "$T/etc/unmask/config.yml"; sed -i "s|^case|case \"\$1\" in config-init) : > $T/etc/unmask/config.yml ;; esac\ncase|" "$T/bin/unmask"' run_case systemd 0 "" 1
+check "an image: it says whose secrets are in it" 1 "$(grep -c 'every host that boots from the image has the same' "$T/out")"
+rm -rf "$T"
+# RHEL 7 and 8 have chkconfig beside systemd: in a chroot they were taken for a
+# SysVinit host, and the two files put there for one stayed after the removal.
+PRE_HOOK="$IMAGE"'; mkdir -p "$T/etc/rc.d/init.d"; cp "$T/stub/systemctl" "$T/stub/chkconfig"; cp "$T/stub/systemctl" "$T/stub/service"' run_case systemd 0 "" 1
+check "an image with chkconfig in it: systemd's, all the same" "1 no no" \
+    "$(called '^systemctl enable unmask.service$') $([ -e "$T/etc/rc.d/init.d/unmask" ] && echo yes || echo no) $([ -e "$T/etc/logrotate.d/unmask" ] && echo yes || echo no)"
+rm -rf "$T"
+
 run_case systemd 1 "" 0.1.48-r1
 check "systemd on Alpine: started once" 1 "$(starts)"
 check "systemd on Alpine: enabled (on every run there)" 1 "$(called '^systemctl enable unmask.service$')"
+rm -rf "$T"
+
+# apk-tools on another distribution: apk's directory is there, and it is rpm
+# that runs the script.  An upgrade enabled the unit again and made a new setup
+# token.
+run_case systemd 1 "" 2
+check "rpm upgrade on a host with apk-tools: not re-enabled, no new setup token" "0 no" \
+    "$(called '^systemctl enable') $([ -e "$T/var/lib/unmask/.setup-token" ] && echo yes || echo no)"
 rm -rf "$T"
 
 run_case openrc 1 "" 0.1.48-r1
@@ -454,6 +489,35 @@ check "the setup token replaces the link with a file" "file" "$([ -f "$T/var/lib
 check "the setup token is the token" 1 "$(grep -cE '^[0-9a-f]{36}$' "$T/var/lib/unmask/.setup-token")"
 check "a linked http.inc is not chmodded" 0 "$(called "^chmod .*$T/var/lib/unmask/nginx/http.inc$")"
 check "the render dir is chowned without following links" 1 "$(called "^chown -h -R unmask:unmask $T/var/lib/unmask/nginx$")"
+rm -rf "$T"
+
+# --- unmask-release on Alpine: its lines in /etc/apk/repositories ------------
+# apk ran the package's script at the install alone, so the note it had written
+# there -- with a command that does nothing on an install that is there already
+# -- was never replaced.  An upgrade replaces the note, and adds nothing the
+# operator has taken out.
+T=$(mktemp -d)
+repos() { # <args...>: run the script on $T/etc/apk/repositories
+    sed "s|/etc/apk|$T/etc/apk|g" "$DIR/../release/scripts/postinstall-apk.sh" > "$T/release.sh"
+    sh "$T/release.sh" "$@" > "$T/out" 2>&1
+}
+ours() { # what the file has of unmask's: "<lines> <notes> <old notes>"
+    echo "$(grep -c '^https://unmask.sh/dl/apk/main$' "$T/etc/apk/repositories") $(grep -c 'to try one: apk upgrade' "$T/etc/apk/repositories") $(grep -c 'to try one: apk add' "$T/etc/apk/repositories")"
+}
+mkdir -p "$T/etc/apk"
+echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/main" > "$T/etc/apk/repositories"
+repos 0.1.64-r1
+check "unmask-release, apk add: the repository and the note" "1 1 0" "$(ours)"
+repos 0.1.64-r1
+check "unmask-release, apk add once more: nothing twice" "1 1 0" "$(ours)"
+sed 's/apk upgrade --repository \(.*\)$/apk add --repository \1 unmask/' "$T/etc/apk/repositories" > "$T/old" && cat "$T/old" > "$T/etc/apk/repositories"
+check "(the file with the note from before)" "1 0 1" "$(ours)"
+repos 0.1.65-r1 0.1.64-r1
+check "unmask-release, apk upgrade: the old note is replaced" "1 1 0" "$(ours)"
+echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/main" > "$T/etc/apk/repositories"
+repos 0.1.65-r1 0.1.64-r1
+check "unmask-release, apk upgrade: what the operator took out stays out" "0 0 0" "$(ours)"
+check "unmask-release: the distribution's own line is kept" 1 "$(grep -c alpinelinux "$T/etc/apk/repositories")"
 rm -rf "$T"
 
 echo

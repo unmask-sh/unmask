@@ -137,7 +137,7 @@ case "${1:-}" in
 esac
 # nginx -t, for what matters here.  Read nginx.conf and what it includes in
 # order, and stop at the first thing nginx would stop at.
-loaded=0; blocks=0; logfmts=" "; upstreams=" "; vars=" "; need_up=""; need_var=""
+loaded=0; module=""; blocks=0; logfmts=" "; upstreams=" "; vars=" "; need_up=""; need_var=""
 die() {
     echo "nginx: [emerg] $1" >&2
     echo "nginx: configuration file $conf test failed" >&2
@@ -157,7 +157,7 @@ stmt() { # <file> <line> <one directive>
             esac
             case "$p" in *ngx_http_unmask_module*)
                 [ "$loaded" = 0 ] || die "module \"ngx_http_unmask_module\" is already loaded in $f:$n"
-                loaded=1 ;;
+                loaded=1; module=$m ;;
             esac ;;
         "include "*)
             p=$(printf '%s' "${s#include }" | tr -d "\"' ")
@@ -169,6 +169,9 @@ stmt() { # <file> <line> <one directive>
             esac ;;
         unmask_bv_secret*)
             [ "$loaded" = 1 ] || die "unknown directive \"unmask_bv_secret\" in $f:$n" ;;
+        unmask_from_the_future*)
+            # The next version's module knows it.
+            case "$module" in *-NEXT) ;; *) die "unknown directive \"${s%% *}\" in $f:$n" ;; esac ;;
         unmask_*)
             die "unknown directive \"${s%% *}\" in $f:$n" ;;
         "log_format "*) w=${s#log_format }; logfmts="$logfmts${w%% *} " ;;
@@ -274,7 +277,7 @@ STUB
     # What the scripts need from the system, and nothing else: no real nginx,
     # systemctl or restorecon may be reachable from here.  `sh` is the shell
     # under test, for the scripts that start another.
-    for c in awk sed grep cat cp mv rm rmdir mkdir mktemp chmod ln readlink cmp tr head sort ls dirname basename date; do
+    for c in awk sed grep cat cp mv rm rmdir mkdir mktemp chmod ln readlink cmp tr head sort ls dirname basename date dd wc; do
         p=$(command -v "$c") && ln -s "$p" "$T/tools/$c"
     done
     ln -s "$SH" "$T/tools/sh"
@@ -291,6 +294,7 @@ STUB
         printf 's|\\\\/etc\\\\/nginx\\\\/http\\\\.d\\\\/|%s\\\\/etc\\\\/nginx\\\\/http\\\\.d\\\\/|g\n' "$TE"
         # The processes the placer looks at: none, but what `running` puts there.
         printf 's|^PROC_DIR=/proc$|PROC_DIR=%s/proc|\n' "$T"
+        printf 's|^_NL_RUN_DIR=/run$|_NL_RUN_DIR=%s/run|\n' "$T"
     } > "$T/paths.sed"
     for s in place-module.sh postinstall-plugin-nginx-fat.sh postinstall-plugin-nginx.sh \
              preremove-plugin-nginx.sh postinstall-web-nginx.sh postremove-web-nginx.sh; do
@@ -957,12 +961,14 @@ STUB
 }
 # run_full <script> <args...>: run, on a disk with no room at all.  A file can
 # be made there, renamed and removed, and nothing can be written into it: a
-# limit of 0 on the size of a file.
+# limit of 0 on the size of a file.  A byte that is in a file already can be
+# overwritten on such a disk and not under that limit: ROOM=1 allows as much as
+# the first block of a file (512 bytes or 1024), for a file that is longer.
 run_full() {
     _s=$1; shift
     (
         trap '' XFSZ
-        ulimit -f 0
+        ulimit -f "${ROOM:-0}"
         PATH="$T/stub:$T/tools" "$SH" "$T/pkg/$_s" "$@" 2>&1
         echo "ended with $?"
     ) | cat > "$T/out"
@@ -1023,6 +1029,125 @@ check "a full disk: ... the same before the next start" "1 no $OUT empty" "$RC $
 check "with room again, the next render brings the admin UI" "ok degraded" "$(ngx_t) $(conf_is)"
 run place-module.sh
 check "... and the next start the module, and the full configuration" "0 conf there $ON full" "$RC $(state) $(conf_is)"
+rm -rf "$T"
+
+# Where the line that loads the module is in nginx.conf itself, that file cannot
+# be written anew without room.  The line stayed, for a module that was gone, and
+# nginx did not start.  One byte of it is overwritten instead: a comment.
+longer() {      # nginx.conf, longer than what run_full with ROOM=1 can write
+    { echo "worker_processes 1;"; cat "$1"; printf '# %01200d\n' 0; } > "$1.longer" && cat "$1.longer" > "$1" && rm -f "$1.longer"
+}
+new_root none
+longer "$N/nginx.conf"
+cp -p "$N/nginx.conf" "$T/nginx.conf.orig"
+install_all
+bundle 1.30.9
+upgrade_nginx 1.30.9
+no_room_for_a_module
+ROOM=1 run_full place-module.sh
+check "a full disk, the line in nginx.conf: it is commented out where it stands, and nginx starts" "1 no $OUT" "$RC $(state)"
+check "... by one byte" "#oad_module \"$MP/$SO\";  $TAG, removed on uninstall" "$(head -1 "$N/nginx.conf")"
+check "... the rest of nginx.conf as it was" same "$(sed 1d "$N/nginx.conf" > "$T/rest"; same "$T/rest" "$T/nginx.conf.orig")"
+check "... and no scratch file beside it" "" "$(ls -A "$N" | grep -E 'unmask-|\.tmp\.' | tr '\n' ' ')"
+rm -f "$T/stub/cp"
+run place-module.sh
+check "with room again: the module, its line once, and the full configuration" "0 line there $ON full 1" "$RC $(state) $(conf_is) $(grep -c "$TAG" "$N/nginx.conf")"
+site_without_includes
+ROOM=1 run_full preremove-plugin-nginx.sh remove
+check "the package removed on a full disk: the same" "0 no gone ok" "$RC $(wired) $(there "$MP/$SO") $(ngx_t)"
+check "... and it says so" 1 "$(says "commented out the load_module line in $N/nginx.conf (the file could not be written anew)")"
+plugin_prerm remove
+check "... with room again, a removal takes what is left of the line" same "$(same "$N/nginx.conf" "$T/nginx.conf.orig")"
+rm -rf "$T"
+# One of the operator's own is theirs on a removal, whatever the disk.
+new_root none
+longer "$N/nginx.conf"
+{ echo "load_module \"$MP/$SO\";"; cat "$N/nginx.conf"; } > "$T/mine" && cat "$T/mine" > "$N/nginx.conf"
+cp -p "$N/nginx.conf" "$T/nginx.conf.orig"
+install_all
+ROOM=1 run_full preremove-plugin-nginx.sh remove
+check "a full disk, the operator's own line: a removal leaves it, and names it" "same 1" "$(same "$N/nginx.conf" "$T/nginx.conf.orig") $(grep -c "nginx.conf:1: load_module" "$T/out")"
+rm -rf "$T"
+
+# An upgrade to a version that renders a directive the module before it does not
+# know, with the web package's script ahead of the plugin's.  Its check took the
+# old module out and said that the protection was off -- in an ordinary upgrade
+# with nothing wrong, and with a reload meanwhile it would have been.
+new_root debian
+install_all
+printf 'MODULE-FOR-1.26.3-NEXT' > "$PLUG/openssl3/ngx_http_unmask_module-1.26.3.so"
+: > "$T/render-broken"; "$T/usr/sbin/unmask" render-nginx
+run postinstall-web-nginx.sh configure 0.1.56-1
+check "the web package first, the new bundle unpacked: its module is placed" "conf there $ON full MODULE-FOR-1.26.3-NEXT" "$(state) $(conf_is) $(cat "$MP/$SO")"
+check "... nothing is taken out on the way" "0 0" "$(says 'protection is OFF') $(says 'fail-safe')"
+check "... and the restart for the new module is asked for" 1 "$(says 'The module file changed: restart nginx')"
+run postinstall-plugin-nginx-fat.sh configure 0.1.56-1
+check "... the plugin's own script finds nothing left to do" "0 conf there $ON full 1" "$RC $(state) $(conf_is) $(says 'module unchanged')"
+rm -rf "$T"
+# The same with the bundle of the version before (rpm unpacks a package when
+# its turn comes): out, and back with the plugin's script.
+new_root rhel
+install_all
+: > "$T/render-broken"; "$T/usr/sbin/unmask" render-nginx
+run postinstall-web-nginx.sh 2
+check "the web package first, the bundle still the old one: the module goes, and nginx loads" "no $OUT" "$(state)"
+printf 'MODULE-FOR-1.26.3-NEXT' > "$PLUG/openssl3/ngx_http_unmask_module-1.26.3.so"
+run postinstall-plugin-nginx-fat.sh 2
+check "... the plugin's script brings the new one and the full configuration" "0 conf there $ON full" "$RC $(state) $(conf_is)"
+rm -rf "$T"
+
+# The placer before a start of nginx where nothing changed: the conf that loads
+# the module is right as it is, and is not written.  It was written over in
+# place at every start, and left empty where there was no room for the line:
+# nginx then stopped at http.inc, whose directives nothing had loaded.
+new_root rhel
+install_all
+ino=$(inode "$MODDIR/$CONF")
+run_full place-module.sh
+check "a full disk and nothing to do: the module stays, and what loads it" "0 conf there $ON full" "$RC $(state) $(conf_is)"
+run place-module.sh
+check "... nor is it written where there is room" "$ino" "$(inode "$MODDIR/$CONF")"
+# One that does have to change is written beside it first.
+echo "load_module /somewhere/else/$SO;  $TAG, removed on uninstall" > "$MODDIR/$CONF"
+run_full place-module.sh
+check "a conf that names another path, and no room for the right one: said" 1 "$(says "could not bring $MODDIR/$CONF up to date")"
+check "... the module is out, for nginx stops at the line that is there" "1 no $OUT" "$RC $(state)"
+check "... and nothing is left beside it" "" "$(ls -A "$MODDIR")"
+rm -rf "$T"
+
+# A directory the conf cannot be put into, on a host that keeps /usr read-only:
+# the line goes into nginx.conf, as where there is no directory.
+if [ "$(id -u)" != 0 ]; then
+    new_root rhel
+    chmod 0555 "$MODDIR"
+    install_all
+    check "a directory that cannot be written to: the line is put into nginx.conf itself" "line there $ON" "$(state)"
+    run place-module.sh
+    check "... and is there once after the next start" "line there $ON 1" "$(state) $(grep -c "^load_module .*$TAG" "$N/nginx.conf")"
+    chmod 0755 "$MODDIR"
+    rm -rf "$T"
+fi
+
+# A conf of the operator's that loads the module, in the directory the package's
+# own goes into.  The placer leaves the loading to it.  When nginx is upgraded
+# to a version there is no module for, that line stops nginx as one in
+# nginx.conf does; it stayed there, naming a file that was gone.
+new_root rhel
+MINE=$MODDIR/90-my-modules.conf
+{ echo "# what this host loads"; echo "load_module $MP/$SO;"; echo "load_module $T/opt/geoip.so;"; } > "$MINE"
+mkdir -p "$T/opt"; echo 'MODULE-FOR-1.26.3 MODULE-FOR-1.99.0' > "$T/opt/geoip.so"
+sed -i 's/^MODULE-FOR-1.26.3 .*/GEOIP/' "$T/opt/geoip.so"
+install_all
+check "a conf of the operator's loads the module: no other is put beside it" "gone ok" "$(there "$MODDIR/$CONF") $(ngx_t)"
+upgrade_nginx 1.99.0
+run place-module.sh
+check "... nginx is upgraded, and there is no module for it: it starts" "gone there ok" "$(there "$MP/$SO") $(there "$RD/.native-failsafe") $(ngx_t)"
+check "... the line is switched off, and the rest of the file is as it was" "# what this host loads|# load_module $MP/$SO;|load_module $T/opt/geoip.so;|" "$(tr '\n' '|' < "$MINE")"
+check "... which the run says, naming the line" "1 1" "$(says 'the load_module line in a file of yours') $(says "       $MINE:2")"
+bundle 1.99.0
+run place-module.sh
+check "... a module for it: this package's own conf loads it now" "0 conf there $ON" "$RC $(state)"
+check "... the operator's line stays off" 1 "$(grep -c "^# load_module $MP/$SO;" "$MINE")"
 rm -rf "$T"
 
 # The same nginx, and a newer build of the module there is no room for: the one

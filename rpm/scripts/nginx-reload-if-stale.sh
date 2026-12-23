@@ -118,6 +118,18 @@ only_nginx_has_it() {
     [ "$(nginx_maps | grep -c '/ngx_http_unmask_module')" -gt 0 ]
 }
 
+# restart_with: the command that restarts nginx on this host, for the line that
+# asks for it: this script also runs from cron, where there is no systemd.
+restart_with() {
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        echo " (systemctl restart nginx)"
+    elif command -v rc-service >/dev/null 2>&1; then
+        echo " (rc-service nginx restart)"
+    elif command -v service >/dev/null 2>&1; then
+        echo " (service nginx restart)"
+    fi
+}
+
 [ -f "$FLAG" ] || exit 0
 render_id=$(head -n 1 "$FLAG" 2>/dev/null | tr -cd '0-9a-f')
 
@@ -156,7 +168,7 @@ libs=$(replaced_libraries)
 if [ -n "$libs" ]; then
     n=$(printf '%s\n' "$libs" | wc -l | tr -d ' ')
     named=$(printf '%s\n' "$libs" | head -n 3 | tr '\n' ' ' | sed 's/ $//')
-    say "render $render_id is waiting but nginx's master still maps $n shared library file(s) replaced on disk ($named): a reload would fork workers onto the old copies -- restart nginx instead (systemctl restart nginx)"
+    say "render $render_id is waiting but nginx's master still maps $n shared library file(s) replaced on disk ($named): a reload would fork workers onto the old copies -- restart nginx instead$(restart_with)"
     exit 1
 fi
 if ! nginx -t >/dev/null 2>&1; then

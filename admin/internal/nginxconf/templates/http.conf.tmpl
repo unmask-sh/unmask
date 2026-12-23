@@ -67,11 +67,15 @@ variables_hash_bucket_size 128;
 # out, and the variables only it computes are defined here as constants -- the
 # empty fingerprint, no pass cookie, not banned, no signed agent, an empty
 # rate key (a zone keyed on "" counts nothing), no compose flow -- so every map
-# below that reads them resolves, and nothing they decide fires.  The
+# below that reads them resolves, and nothing they decide fires.  The two
+# nothing below reads, $unmask_bv_pow_valid and $unmask_bv_captcha_valid, are
+# for a log_format or a server block of the site's own that names them.  The
 # `map "" $x` form is what lets the undefined-variable guard read this file.
 map "" $client_ja4              { default ""; }
 map "" $unmask_bv_kind          { default ""; }
 map "" $unmask_bv_id            { default ""; }
+map "" $unmask_bv_pow_valid     { default "0"; }
+map "" $unmask_bv_captcha_valid { default "0"; }
 map "" $unmask_module_id        { default ""; }
 map "" $unmask_banned           { default "0"; }
 map "" $unmask_ban_action       { default ""; }

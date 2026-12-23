@@ -18,9 +18,14 @@
 # take it) from carrying a failed unit; nginx starts either way, it wants
 # this unit and does not require it.  The timeout is for a script that
 # hangs: nginx then starts without waiting any longer.
+#
+# After= what nginx.service itself waits for: the script tests nginx's
+# configuration, and one with an upstream by name fails that test until names
+# resolve.
 [Unit]
 Description=unmask: the nginx module for the nginx about to start
 Documentation=https://github.com/unmask-sh/unmask
+After=network-online.target remote-fs.target nss-lookup.target
 
 [Service]
 Type=oneshot
