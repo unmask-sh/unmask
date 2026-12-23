@@ -1490,7 +1490,11 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 // cookies are cleared on their path and on "/", where they lived until
 // 0.1.53, so an upgrade's leftover stops riding to the site.
 func (h *Handler) AdminLogout(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	// A tab closed right after the button is pressed takes the connection
+	// with it: the sign-out stands all the same.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	if c, err := r.Cookie(sessionCookieName); err == nil && h.UserRepo != nil {
 		if pay := verifySessionCookie(h.adminSecret(), c.Value); pay != nil {
 			// Only a session the account still holds ends its sessions --

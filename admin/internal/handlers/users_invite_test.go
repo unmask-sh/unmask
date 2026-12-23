@@ -106,7 +106,7 @@ func (s *inviteSMTPStub) waitMessage(t *testing.T) string {
 func newInviteTestHandler(t *testing.T) (*Handler, *inviteSMTPStub) {
 	t.Helper()
 	h := newTestHandler(t)
-	conn, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "users.sqlite")})
+	conn, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: filepath.Join(dbTempDir(t), "users.sqlite")})
 	if err != nil {
 		t.Fatal(err)
 	}

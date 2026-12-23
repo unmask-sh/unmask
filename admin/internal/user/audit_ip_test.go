@@ -95,3 +95,24 @@ func TestClientIPContextRoundTrip(t *testing.T) {
 		t.Errorf("nil context yielded %q", got)
 	}
 }
+
+// A row is of something that has happened: it is written although the client
+// that asked for it has gone, with the name the caller could not look up any
+// more.
+func TestAuditRowOutlivesItsRequest(t *testing.T) {
+	r := auditRepo(t)
+	u, err := r.CreateWithProfile(context.Background(), "alice", "test-password-alice", "admin", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, hangUp := context.WithCancel(WithClientIP(context.Background(), "203.0.113.9"))
+	hangUp()
+	r.Record(ctx, u.ID, "", "settings_save", "general", "{}")
+	got, err := r.ListAudit(context.Background(), 10, 0, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Username != "alice" || got[0].Action != "settings_save" || got[0].IP.String != "203.0.113.9" {
+		t.Errorf("the rows after a request that had ended: %+v, want one by alice from 203.0.113.9", got)
+	}
+}

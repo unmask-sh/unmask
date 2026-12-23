@@ -1244,6 +1244,17 @@ func (h *Handler) acceptCommunityTermsFrom(r *http.Request, userID int64, userna
 	}
 }
 
+// renderHuntRule renders nginx's configuration for a rule hunt has just added.
+// The rule is saved and has its row in the audit log by then: a render that
+// fails on its own (a full disk, the output directory) used to return ahead of
+// the row, and said nothing of the rule being in force, so it was added twice.
+func (h *Handler) renderHuntRule(cur settings.Settings, tab string) error {
+	if err := nginxconf.RenderFor(cur, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderBySettings, Detail: tab}); err != nil {
+		return fmt.Errorf("the rule is saved, but nginx's configuration could not be rendered: %w", err)
+	}
+	return nil
+}
+
 // appendASNRule: add an exact-ASN rule to Nginx.Asn.Rules.  Mirrors
 // appendUABlacklist -- load, append, save, render -- and takes the same shape
 // the settings tab writes so a rule added here is indistinguishable from one
@@ -1275,14 +1286,11 @@ func (h *Handler) appendASNRule(r *http.Request, asn uint, label, action, userna
 	if err != nil {
 		return err
 	}
-	if err := nginxconf.RenderFor(cur, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderBySettings, Detail: "asn"}); err != nil {
-		return err
-	}
 	if h.UserRepo != nil {
 		h.UserRepo.Record(r.Context(), userID, username, "hunt_asn_rule",
 			fmt.Sprintf("AS%d", asn), fmt.Sprintf(`{"label":%q,"action":%q}`, label, action))
 	}
-	return nil
+	return h.renderHuntRule(cur, "asn")
 }
 
 // fitColumn makes a parallel column of a rule list n entries long: the zero
@@ -1340,14 +1348,11 @@ func (h *Handler) appendUABlacklist(r *http.Request, pattern, title, action, use
 	if err != nil {
 		return err
 	}
-	if err := nginxconf.RenderFor(cur, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderBySettings, Detail: "ua-filter"}); err != nil {
-		return err
-	}
 	if h.UserRepo != nil {
 		h.UserRepo.Record(r.Context(), userID, username, "hunt_ua_blacklist",
 			pattern, fmt.Sprintf(`{"title":%q,"action":%q}`, t, action))
 	}
-	return nil
+	return h.renderHuntRule(cur, "ua-filter")
 }
 
 // appendJA4Bot: add to JA4Verdicts.Extra with action=bot.
@@ -1397,14 +1402,11 @@ func (h *Handler) appendJA4Bot(r *http.Request, pattern, title, username string,
 	if err != nil {
 		return err
 	}
-	if err := nginxconf.RenderFor(cur, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderBySettings, Detail: "ja4-verdicts"}); err != nil {
-		return err
-	}
 	if h.UserRepo != nil {
 		h.UserRepo.Record(r.Context(), userID, username, "hunt_ja4_bot",
 			pattern, fmt.Sprintf(`{"title":%q,"verdict":%q}`, t, verdict))
 	}
-	return nil
+	return h.renderHuntRule(cur, "ja4-verdicts")
 }
 
 // nowUnix: standalone helper (= a thin wrapper around time.Now().Unix() so

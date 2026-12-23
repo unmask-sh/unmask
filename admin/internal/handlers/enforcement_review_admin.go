@@ -57,11 +57,6 @@ func (h *Handler) AdminUpgradeReviewApply(w http.ResponseWriter, r *http.Request
 	// it) -- without that the in-memory snapshot stays stale, so the banner
 	// would persist and the daemon's own matchers would keep holding the
 	// presets until a restart.
-	if err := nginxconf.RenderFor(cur, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByReview}); err != nil {
-		setFlash(w, r, base, "err", "saved, but nginx render failed: "+err.Error())
-		http.Redirect(w, r, dash, http.StatusFound)
-		return
-	}
 
 	if pay := SessionFromContext(r); pay != nil && h.UserRepo != nil {
 		username := ""
@@ -78,6 +73,14 @@ func (h *Handler) AdminUpgradeReviewApply(w http.ResponseWriter, r *http.Request
 		})
 		h.UserRepo.Record(r.Context(), pay.UserID, username, "upgrade_review_apply",
 			cur.Nginx.EnforcementReviewedVersion, string(blob))
+	}
+
+	// After its row in the audit log: the render can fail on its own, with the
+	// presets in force in the daemon already.
+	if err := nginxconf.RenderFor(cur, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByReview}); err != nil {
+		setFlash(w, r, base, "err", "saved, but nginx render failed: "+err.Error())
+		http.Redirect(w, r, dash, http.StatusFound)
+		return
 	}
 
 	dst := dash + "?upgrade_applied=1"

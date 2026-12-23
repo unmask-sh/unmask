@@ -34,7 +34,16 @@ type AuditEntry struct {
 	At       string         // ISO8601-ish.  Driver-dependent (= easy to scan as string).
 }
 
-// Record: append one audit entry.  Best-effort: the caller continues even on failure.
+// auditWriteWait bounds the write of a row (Record).
+const auditWriteWait = 10 * time.Second
+
+// Record: append one audit entry.  Best-effort: the caller continues even on
+// failure, which the daemon's log then says.
+//
+// The row is of something that has happened, so it does not depend on the
+// client staying for the answer.  Written on the request's own context, a
+// save whose connection was closed at once was made and left no row -- by
+// accident, or by an admin who meant it.
 //
 // userID == 0 is anonymous (= login failure / bootstrap etc.).
 func (r *Repository) Record(ctx context.Context, userID int64, username, action, target, detailJSON string) {
@@ -58,6 +67,15 @@ func (r *Repository) Record(ctx context.Context, userID int64, username, action,
 	if ip := ClientIPFromContext(ctx); ip != "" {
 		row.IP = &ip
 	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditWriteWait)
+	defer cancel()
+	if row.Username == "" && userID > 0 {
+		// The callers look the name up on the request's context, which may
+		// have ended by then.
+		if u, err := r.GetByID(wctx, userID); err == nil {
+			row.Username = auditField(u.Username, 64)
+		}
+	}
 	// While a schema update holds the write lock the row waits in memory,
 	// with its time, and is written when the lock is free (held.go).
 	if r.holdAudit(row) {
@@ -65,19 +83,14 @@ func (r *Repository) Record(ctx context.Context, userID int64, username, action,
 	}
 	// Omit At from the insert so the DB's CURRENT_TIMESTAMP default fires --
 	// but we still set it above for safety; either way is fine.
-	if err := r.DB.Gorm.WithContext(ctx).Create(&row).Error; err != nil {
+	if err := r.DB.Gorm.WithContext(wctx).Create(&row).Error; err != nil {
 		// Refused as held: the hold went up between the check above and the
 		// write (a run this daemon has just started).  Kept like the rest.
 		if errors.Is(err, db.ErrWritesHeld) {
 			r.keepAudit(row)
 			return
 		}
-		// A canceled request context (the admin client disconnected before the
-		// audit row landed, or the daemon is stopping) is expected, not a fault
-		// -- match the unmask_event insert and only log a live-context failure.
-		if ctx.Err() == nil {
-			log.Printf("audit insert failed: %v", err)
-		}
+		log.Printf("audit: the row of %q by %q was not written: %v", row.Action, row.Username, err)
 	}
 }
 
