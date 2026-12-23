@@ -987,7 +987,7 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		}
 		// The manual bans that defer to the default are enforced with
 		// the new one now: the file is written at once.
-		h.BanMgr.ActionsChanged()
+		h.BanMgr.SettingsChanged()
 		if h.UserRepo != nil {
 			h.UserRepo.Record(r.Context(), pay.UserID, meUsername, "bans_save_defaults",
 				"", fmt.Sprintf(`{"manual":%q}`, manualAct))

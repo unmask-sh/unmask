@@ -527,6 +527,13 @@ func cmdServe(args []string) error {
 	// prefix of an nginx built from source.
 	sockperm.WorkerGroup = func() string { return banfile.WorkerGroup(s.Nginx.ConfPath) }
 
+	// The CDN egress list (cdn package): the copy the sync keeps, over the
+	// list built into the binary.  The ban manager's first ban file and the
+	// CloudFront preset's ranges read it.
+	if err := cdn.LoadDir(nginxconf.SyncDefaultDir); err != nil {
+		log.Printf("cdn list: %v", err)
+	}
+
 	var nlog *nginxlog.Reader
 	var banMgr *ban.Manager
 	if conn == nil {
@@ -543,24 +550,7 @@ func cmdServe(args []string) error {
 		}
 		nlog = nginxlog.StartWith(nlogSock, conn, sockperm.Spec{Mode: s.NginxLog.SocketMode, Group: s.NginxLog.SocketGroup})
 		defer nlog.Close()
-		// Honeypot ban duration is per-site in v2; the ban manager is a
-		// single shared writer so we seed it with the install-wide default.
-		// Per-site BanDurationSec was considered and dropped: BAN list is
-		// keyed on IP+JA4, not on the visited host.
-		banDur := time.Duration(s.Nginx.Honeypot.ResolvedBanDurationSec()) * time.Second
-		banMgr = ban.New(conn, s.Nginx.Honeypot.BanFilePath, banDur)
-		// Seed the per-source action resolver from the BOOT settings *before*
-		// Start(), because Start() writes the ban file immediately (initial
-		// flush) and flush() resolves every row whose action column is empty
-		// through EffectiveAction.  With no resolver installed that falls back
-		// to "deny", so every restart used to rewrite honeypot/manual bans as a
-		// hard deny -- ignoring the operator's configured captcha_only /
-		// pow_then_captcha until some later add re-flushed the file.  The live
-		// resolver (below, once the Handler exists) replaces this one so
-		// settings changes still apply without a restart.
-		bootSettings := s
-		banMgr.SetActionResolver(bootSettings.BanAction)
-		banMgr.Start()
+		banMgr = startBans(conn, s)
 		defer banMgr.Close()
 		// The bans (and lifts) the last stop carried over from a hold: in the
 		// ban file at once, in the table once writes are free.
@@ -711,12 +701,6 @@ func cmdServe(args []string) error {
 	if err := relay.LoadDir(nginxconf.SyncDefaultDir); err != nil {
 		log.Printf("relay list: %v", err)
 	}
-	// The CDN egress list (cdn package): the copy the sync keeps, over the
-	// list built into the binary.  The CloudFront preset's ranges and the
-	// ban manager's exemption read it.
-	if err := cdn.LoadDir(nginxconf.SyncDefaultDir); err != nil {
-		log.Printf("cdn list: %v", err)
-	}
 	// The AI providers' prices and default efforts (aicatalog package): the
 	// copy the sync keeps, over the catalog built into the binary.
 	if err := aicatalog.LoadDir(nginxconf.SyncDefaultDir); err != nil {
@@ -847,13 +831,7 @@ func cmdServe(args []string) error {
 		// behind the CDN loses its own images and scripts when it is banned.
 		// Read live, so the switch and the ranges in settings > Network
 		// apply without a restart.
-		banMgr.SetEgress(func(ip string) (string, bool) {
-			n := h.SnapshotSettings().Nginx
-			if n.CDNEgressBan {
-				return "", false
-			}
-			return cdn.Match(ip, cdn.ParsePrefixes(n.CDNEgressExtra))
-		})
+		banMgr.SetEgress(banEgress(func() settings.Nginx { return h.SnapshotSettings().Nginx }))
 		// A relay's exit (iCloud Private Relay, a secure web gateway) is
 		// shared by everyone the relay sends out through it: no automatic
 		// ban there either.  The relay list, read live (its switch in

@@ -354,6 +354,16 @@ func (m *Manager) SetEgress(fn func(ip string) (string, bool)) {
 	m.wlMu.Unlock()
 }
 
+// leftOut reports whether the ban is in the table and not in force: an
+// automatic one on an address that is a CDN's.
+func (m *Manager) leftOut(e *mirrorEntry) bool {
+	if e.bannedBy != "" || e.ip == "" {
+		return false
+	}
+	_, ok := m.isEgress(e.ip)
+	return ok
+}
+
 // isEgress: the CDN ip is the egress of, if any.
 func (m *Manager) isEgress(ip string) (string, bool) {
 	if m == nil || ip == "" {
@@ -1418,14 +1428,30 @@ func (m *Manager) rowsChangedSinceWrite() bool {
 	return mark != m.rowsWritten
 }
 
-// ActionsChanged: a default action was just changed in the settings; the
-// file is written with it now, not at the next tick.
-func (m *Manager) ActionsChanged() {
-	if m == nil {
+// SettingsChanged: the settings were saved, or read anew.  Where they make
+// another file -- a default action, the CDN ranges -- it is written now, not
+// at the next tick.
+func (m *Manager) SettingsChanged() {
+	if m == nil || m.filePath == "" || !m.outdated() {
 		return
 	}
 	m.markDirty()
 	m.requestFlush()
+}
+
+// outdated reports whether the file would be another one if it were written
+// now, for a reason that does not mark it itself:
+//   - a default action changed in the settings, which the rows that defer to
+//     it are written with.  Only a ban added or lifted marked the file before,
+//     so a changed default waited for the next one, however long.
+//   - the table's rows are others than the file was written from: a node on the
+//     same database placed, edited or lifted a ban, or one ran out that this
+//     node did not take out itself -- another did, or a hold kept it from doing
+//     so.
+//   - a CDN has a range it did not have, or lost one: the automatic bans in it
+//     are not in the file.
+func (m *Manager) outdated() bool {
+	return m.actionsChangedSinceWrite() || m.rowsChangedSinceWrite()
 }
 
 // upsert: update on conflict by the unique key (ip + ja4).  clause.OnConflict
@@ -1848,20 +1874,10 @@ func (m *Manager) minute() {
 			m.markDirty()
 		}
 	}
-	// A default action changed in the settings: the rows that defer to it are
-	// written with the new one.  Only a ban added or lifted marked the file
-	// before, so a changed default waited for the next one, however long.
-	if m.actionsChangedSinceWrite() {
-		m.markDirty()
-	}
 	if m.filePath == "" {
 		return
 	}
-	// The table's rows are others than the file was written from: a node on
-	// the same database placed, edited or lifted a ban, or one ran out that
-	// this node did not take out itself -- another did, or a hold kept it from
-	// doing so.
-	if m.rowsChangedSinceWrite() {
+	if m.outdated() {
 		m.markDirty()
 	}
 	if m.shouldFlush() {
@@ -2080,19 +2096,15 @@ func (m *Manager) flush() (err error) {
 	// the address is every customer's.  An operator's own ban on such an
 	// address holds -- it is their call.
 	skipped := 0
-	if m.egressFn != nil {
-		filtered := keys[:0]
-		for _, e := range keys {
-			if e.bannedBy == "" && e.ip != "" {
-				if _, ok := m.isEgress(e.ip); ok {
-					skipped++
-					continue
-				}
-			}
-			filtered = append(filtered, e)
+	filtered := keys[:0]
+	for _, e := range keys {
+		if m.leftOut(&e) {
+			skipped++
+			continue
 		}
-		keys = filtered
+		filtered = append(filtered, e)
 	}
+	keys = filtered
 	m.mu.Lock()
 	m.egressSkipped = skipped
 	m.mu.Unlock()

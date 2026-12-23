@@ -221,4 +221,7 @@ func (h *Handler) applyLiveSettings(cur settings.Settings) {
 	dashboard.SetDisabledHosts(cur.Hosts.Disabled)
 	// how many events are written at a time, and how often
 	events.GlobalFlusherSetConfig(cur.EventsBatchSize, cur.EventsBatchIntervalMs)
+	// nginx's ban file: the default actions, the CDN ranges whose bans are
+	// left out of it
+	h.BanMgr.SettingsChanged()
 }

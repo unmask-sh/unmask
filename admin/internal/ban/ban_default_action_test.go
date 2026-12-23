@@ -68,13 +68,13 @@ func TestChangedDefaultActionRewritesTheFile(t *testing.T) {
 		t.Fatal("a changed default action goes unnoticed by the tick")
 	}
 	time.Sleep(flushDebounce) // past the debounce of the write above
-	mgr.ActionsChanged()
+	mgr.SettingsChanged()
 	deadline := time.Now().Add(2 * time.Second)
 	for strings.Contains(file(), "captcha_only") && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if got := file(); strings.Contains(got, "captcha_only") || !strings.Contains(got, "deny") {
-		t.Errorf("the file keeps the old action after ActionsChanged:\n%s", got)
+		t.Errorf("the file keeps the old action after SettingsChanged:\n%s", got)
 	}
 	if mgr.actionsChangedSinceWrite() {
 		t.Error("the write did not record the actions it wrote")

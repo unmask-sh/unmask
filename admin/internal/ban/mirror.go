@@ -474,7 +474,8 @@ var rowSeed = maphash.MakeSeed()
 
 // liveRows hands the table's live rows to fn as they are stored, in order (an
 // ORDER BY clause, or "" for none), and returns a mark of them: the same rows
-// give the same mark in any order, and any difference in one of them another.
+// give the same mark in any order, and any difference in one of them another --
+// as does a CDN's range that is new, or gone, where a row is in it (leftOut).
 func (m *Manager) liveRows(order string, fn func(mirrorEntry)) (mark uint64, err error) {
 	rows, err := m.DB.QueryContext(context.Background(),
 		`SELECT id, ip, ja4, source, action, scope, COALESCE(banned_by,''), banned_at, expires_at FROM unmask_ban
@@ -488,7 +489,10 @@ func (m *Manager) liveRows(order string, fn func(mirrorEntry)) (mark uint64, err
 		if err := rows.Scan(&e.id, &e.ip, &e.ja4, &e.source, &e.action, &e.scope, &e.bannedBy, &e.bannedAt, &e.expiresAt); err != nil {
 			return 0, err
 		}
-		mark += maphash.Comparable(rowSeed, e)
+		mark += maphash.Comparable(rowSeed, struct {
+			row mirrorEntry
+			out bool
+		}{e, m.leftOut(&e)})
 		if fn != nil {
 			fn(e)
 		}
@@ -597,15 +601,7 @@ func (m *Manager) mirrorMatch(ip, ja4 string) (e mirrorEntry, found, loaded bool
 func (m *Manager) matchSkip() func(*mirrorEntry) bool {
 	lifted := m.liftedIDs()
 	return func(e *mirrorEntry) bool {
-		if lifted != nil && e.id != 0 && lifted[e.id] {
-			return true
-		}
-		if e.bannedBy == "" && e.ip != "" {
-			if _, ok := m.isEgress(e.ip); ok {
-				return true
-			}
-		}
-		return false
+		return lifted != nil && e.id != 0 && lifted[e.id] || m.leftOut(e)
 	}
 }
 
