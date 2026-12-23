@@ -272,6 +272,12 @@ fi
 if [ "${1:-}" = "serve" ]; then
     /usr/local/bin/unmask migrate -startup -config "$CFG" \
         || echo "entrypoint: migrate did not complete (above); the daemon starts on the schema it has" >&2
-    /usr/local/bin/unmask render-nginx -config "$CFG"
+    # Nor does a render that is refused -- a value written into config.yml that
+    # no nginx takes, a volume that cannot be written: on a host the daemon
+    # starts and nginx keeps the files of the last render, and the admin is
+    # where the value is put right.  It ended this script too, and the gateway
+    # took the site down with it.
+    /usr/local/bin/unmask render-nginx -config "$CFG" \
+        || echo "entrypoint: render-nginx did not complete (above); nginx starts on the files of the last render, if there are any" >&2
 fi
 exec /usr/local/bin/unmask "$@"
