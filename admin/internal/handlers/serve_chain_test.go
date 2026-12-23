@@ -139,6 +139,30 @@ func TestServeChainOrder(t *testing.T) {
 			ua:     chainTestChrome,
 			in:     serveChainInputs{forceReason: "honeypot", forceQuery: "pow"}, want: pow,
 		},
+		{
+			name:   "a ban shows the page its action names, not the rate limit's",
+			mutate: func(s *settings.Settings) { s.RateLimit.Default.ChallengeMode = deny },
+			ua:     chainTestChrome, in: serveChainInputs{forceReason: "banned", banAction: pow}, want: pow,
+		},
+		{
+			name: "whatever else the client matched",
+			ua:   chainTestChrome, in: serveChainInputs{forceReason: "protected", ppMode: "pow", banAction: captcha}, want: captcha,
+		},
+		{
+			name:    "or the gate would have asked of a visitor",
+			ua:      chainTestChrome,
+			headers: map[string]string{"X-Unmask-Needs-Captcha": "1"},
+			in:      serveChainInputs{forceReason: "banned", banAction: pow}, want: pow,
+		},
+		{
+			name:   "but a rule that denies the client",
+			mutate: func(s *settings.Settings) { s.Nginx.ChallengeTargets.DefaultAction = deny },
+			ua:     chainTestChrome, in: serveChainInputs{forceReason: "banned", uaListed: true, banAction: captcha}, want: deny,
+		},
+		{
+			name: "and a test route shows what it asks for",
+			ua:   chainTestChrome, in: serveChainInputs{forceReason: "banned", forceQuery: "captcha", banAction: pow}, want: captcha,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var s settings.Settings

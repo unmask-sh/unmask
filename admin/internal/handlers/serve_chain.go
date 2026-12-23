@@ -21,6 +21,7 @@ type serveChainInputs struct {
 	uaListed    bool   // the User-Agent matched a challenge target
 	uaRowAction string // that row's own chain, when it pinned one
 	cbHitKind   string // the community list the client is on; "" when on none
+	banAction   string // the page the ban on the client asks for (banPageAction); "" without one
 }
 
 // serveChain picks the chain a challenge serve shows: pow_only, captcha_only,
@@ -40,9 +41,10 @@ type serveChainInputs struct {
 //  4. the stale-browser, header-integrity and UA-TLS tiers, none of which
 //     softens a deny;
 //  5. a custom rule's action (never softening a deny, never a deny itself);
-//  6. the backstop: a request the gate will ask a CAPTCHA-grade pass of gets
-//     a chain that ends in a CAPTCHA;
-//  7. ?_force= on a test route, which wins over all of it.
+//  6. the action of a ban on the client, in place of all of that but a deny;
+//  7. the backstop: a request the gate will ask a CAPTCHA-grade pass of gets
+//     a chain that ends in a CAPTCHA (a banned client is asked for none);
+//  8. ?_force= on a test route, which wins over all of it.
 //
 // It reads the request and the settings and writes nothing.
 func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
@@ -51,6 +53,11 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	uaListed, uaRowAction, cbHitKind := in.uaListed, in.uaRowAction, in.cbHitKind
 
 	chMode := h.cfg().RateLimit.Default.ResolvedChallengeMode()
+	if in.banAction != "" {
+		// Not the fallback for a banned client: one set to deny is no rule
+		// this request matched, and would outrank the ban's own page below.
+		chMode = in.banAction
+	}
 	if forceReason == "none" {
 		// "no-match" path: split the chain by whether the UA looks like
 		// a real browser.  Empty (= fresh install, never touched the
@@ -236,6 +243,17 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	if a := strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")); a != "" && chMode != settings.RateChallengeDeny && settings.IsValidRateChallengeMode(a) && a != settings.RateChallengeDeny {
 		chMode = a
 	}
+	// A ban.  nginx judges it before any other rule and sends the client here
+	// for it alone, so the page is the one the ban's action names, whatever
+	// else the request matched -- a protected path, a listed User-Agent.  It
+	// was the page of those, or the rate limit's, and the action picked on the
+	// bans page changed nothing.  A rule that denies still does.
+	//
+	// The backstop below is not asked: no pass lets a banned client through,
+	// so there is no gate for its chain to satisfy.
+	if in.banAction != "" && chMode != settings.RateChallengeDeny {
+		return forcedChain(forceQuery, in.banAction)
+	}
 	// Never serve a chain that cannot mint what the gate will demand.
 	//
 	// The requirement (a CAPTCHA-grade pass) and the screen (this chain) are
@@ -261,13 +279,37 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 			chMode = settings.RateChallengePoWThenCaptcha
 		}
 	}
+	return forcedChain(forceQuery, chMode)
+}
+
+// forcedChain is the chain a test route's ?_force= asks for, else chMode.
+func forcedChain(forceQuery, chMode string) string {
 	switch forceQuery {
 	case "pow":
-		chMode = settings.RateChallengePoWOnly
+		return settings.RateChallengePoWOnly
 	case "captcha":
-		chMode = settings.RateChallengeCaptchaOnly
+		return settings.RateChallengeCaptchaOnly
 	case "pow_then_captcha":
-		chMode = settings.RateChallengePoWThenCaptcha
+		return settings.RateChallengePoWThenCaptcha
 	}
 	return chMode
+}
+
+// banPageAction is the chain the ban on this request's client asks for: its
+// own action, or its source's default.  "" when nginx sent no ban, when the
+// daemon knows of none (it ran out, or was lifted, since nginx read the
+// file), and for a deny, which nginx answers without asking for this page.
+func (h *Handler) banPageAction(r *http.Request, ja4 string) string {
+	if h.BanMgr == nil || r.Header.Get("X-Banned") != "1" {
+		return ""
+	}
+	action, source, ok := h.BanMgr.IsBannedActionSource(r.Context(), clientIP(r), ja4)
+	if !ok {
+		return ""
+	}
+	action = h.BanMgr.EffectiveAction(action, source)
+	if action == settings.RateChallengeDeny || !settings.IsValidRateChallengeMode(action) {
+		return ""
+	}
+	return action
 }

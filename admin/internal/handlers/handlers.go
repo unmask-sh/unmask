@@ -1937,6 +1937,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		forceReason: forceReason, forceQuery: forceQuery,
 		ppMode: ppMode, netChMode: netChMode, verdict: verdict,
 		uaListed: uaListed, uaRowAction: uaRowAction, cbHitKind: cbHitKind,
+		banAction: h.banPageAction(r, ja4),
 	})
 	body = bytes.ReplaceAll(body, []byte(chmodePlaceholder),
 		[]byte(`/*__CHMODE__*/"`+chMode+`"`))
