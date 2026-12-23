@@ -2340,19 +2340,21 @@ map "$is_bypass_ip:$unmask_country" {{ .KeyVar }} {
 {{- end }}
 limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}r/m;
 {{- end }}
-# Custom-rule throttles: a zone per throttling rule, counted per client
-# address while the rule matches; bypass addresses (a vendor-verified crawler
-# among them) are never counted.
+# Custom-rule throttles: a zone per throttling rule, counted per client while
+# the rule matches -- an address, or an IPv6 one's /64, as every other zone
+# counts ($unmask_client_net); by the address alone a rule's limit started
+# over with each of the many a line has.  Bypass addresses (a vendor-verified
+# crawler among them) are never counted.
 {{- range .CustomRuleRateZones }}
 {{- if $.MonitorMode }}
 map "$unmask_observe:$is_bypass_ip:{{ .Var }}" {{ .KeyVar }} {
     default "";
-    "0:0:1" $binary_remote_addr;
+    "0:0:1" $unmask_client_net;
 }
 {{- else }}
 map "$is_bypass_ip:{{ .Var }}" {{ .KeyVar }} {
     default "";
-    "0:1" $binary_remote_addr;
+    "0:1" $unmask_client_net;
 }
 {{- end }}
 limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}r/m;
