@@ -136,18 +136,40 @@ func (s Settings) PatternIssues() []PatternIssue {
 			}
 		}
 	}
-	// A rate zone's path is a regex with no marker: compiled as written.
+	// A regex with no marker -- a rate zone's path, a custom rule's -- compiled
+	// as written.
+	plain := func(key, p, flags string) {
+		if p = strings.TrimSpace(p); p == "" {
+			return
+		}
+		if strings.ContainsAny(p, "\x00\r\n") {
+			add(key, p, "holds a line break or a NUL")
+			return
+		}
+		compiles(key, p, flags+p)
+	}
 	for _, z := range s.RateLimit.Zones {
-		key := "rate_limit.zones[" + z.Name + "].path_patterns"
 		for _, p := range z.PathPatterns {
-			if p = strings.TrimSpace(p); p == "" {
+			plain("rate_limit.zones["+z.Name+"].path_patterns", p, "")
+		}
+	}
+	for i, r := range n.CustomRules {
+		read, _, err := r.Readable()
+		if !r.Enabled || err != nil {
+			continue
+		}
+		for _, c := range read.Conditions {
+			flags := ""
+			switch c.Kind {
+			case CustomCondUA:
+				flags = "(?i)" // as the renderer writes it
+			case CustomCondPath:
+			default:
 				continue
 			}
-			if strings.ContainsAny(p, "\x00\r\n") {
-				add(key, p, "holds a line break or a NUL")
-				continue
+			for _, v := range c.Values {
+				plain(customRuleKey(i, r), v, flags)
 			}
-			compiles(key, p, p)
 		}
 	}
 	return append(out, s.unappliedRows()...)

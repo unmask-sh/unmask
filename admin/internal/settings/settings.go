@@ -1669,10 +1669,10 @@ func (r CustomRule) IsCaptcha() bool {
 func (r CustomRule) IsDeny() bool { return r.Action == GeoActionDeny }
 
 var (
-	customRuleIDRE   = regexp.MustCompile(`^[a-z0-9]{2,24}$`)
+	customRuleIDRE   = regexp.MustCompile(`^[a-z0-9_-]{2,24}$`)
 	customRuleJA4RE  = regexp.MustCompile(`^[0-9a-z_]{1,64}\*?$`)
 	customRuleCCRE   = regexp.MustCompile(`^[A-Z]{2}$`)
-	customRuleHostRE = regexp.MustCompile(`^[a-z0-9.-]{1,253}$`)
+	customRuleHostRE = regexp.MustCompile(`^(?:[a-z0-9._-]{1,253}|\[[0-9a-f:.]+\])$`) // as $host has it
 )
 
 // NormalizeCustomCondition trims and validates one line for its kind.  A
@@ -1681,7 +1681,7 @@ var (
 func NormalizeCustomCondition(c *CustomCondition) error {
 	c.Kind = strings.ToLower(strings.TrimSpace(c.Kind))
 	if !IsValidCustomConditionKind(c.Kind) {
-		return fmt.Errorf("kind %q is not one of %s", c.Kind, strings.Join(CustomConditionKinds, ", "))
+		return errCustomConditionKind(c.Kind)
 	}
 	c.Memo = strings.TrimSpace(c.Memo)
 	if n := len([]rune(c.Memo)); n > 300 {
@@ -1689,54 +1689,12 @@ func NormalizeCustomCondition(c *CustomCondition) error {
 	}
 	vals := c.Values[:0]
 	for _, v := range c.Values {
-		v = strings.TrimSpace(v)
-		if v == "" {
+		if v = strings.TrimSpace(v); v == "" {
 			continue
 		}
-		switch c.Kind {
-		case CustomCondIP:
-			if !strings.Contains(v, "/") {
-				if net.ParseIP(v) == nil {
-					return fmt.Errorf("%q is not an address or CIDR", v)
-				}
-			} else if _, _, err := net.ParseCIDR(v); err != nil {
-				return fmt.Errorf("%q is not an address or CIDR", v)
-			}
-		case CustomCondJA4:
-			v = strings.ToLower(v)
-			if !customRuleJA4RE.MatchString(v) {
-				return fmt.Errorf("%q is not a JA4 fingerprint (a trailing * matches a prefix)", v)
-			}
-		case CustomCondCountry:
-			v = strings.ToUpper(v)
-			if !customRuleCCRE.MatchString(v) {
-				return fmt.Errorf("%q is not a two-letter country code", v)
-			}
-		case CustomCondASN:
-			n, err := strconv.ParseUint(strings.TrimPrefix(strings.ToUpper(v), "AS"), 10, 32)
-			if err != nil || n == 0 {
-				return fmt.Errorf("%q is not an AS number", v)
-			}
-			v = strconv.FormatUint(n, 10)
-		case CustomCondUA:
-			if err := CheckRegex("(?i)" + v); err != nil {
-				return fmt.Errorf("user-agent pattern %q: %v", v, err)
-			}
-		case CustomCondPath:
-			if err := CheckRegex(v); err != nil {
-				return fmt.Errorf("path pattern %q: %v", v, err)
-			}
-		case CustomCondHost:
-			v = strings.ToLower(v)
-			if !customRuleHostRE.MatchString(v) {
-				return fmt.Errorf("%q is not a host name", v)
-			}
-			// The scope picker calls the default scope "default", so the
-			// word is easy to type here -- where it would only ever match a
-			// request whose Host is literally that.
-			if mapReservedWords[v] {
-				return fmt.Errorf("%q is not a host name: name the site's host (a rule with no host line applies to every site)", v)
-			}
+		v, err := customCondValue(c.Kind, v)
+		if err != nil {
+			return err
 		}
 		vals = append(vals, v)
 	}
@@ -1747,20 +1705,89 @@ func NormalizeCustomCondition(c *CustomCondition) error {
 	return nil
 }
 
+func errCustomConditionKind(kind string) error {
+	return fmt.Errorf("kind %q is not one of %s", kind, strings.Join(CustomConditionKinds, ", "))
+}
+
+// customCondValue is one value of a condition of this kind as nginx and the
+// page have it, or what is wrong with it.
+func customCondValue(kind, v string) (string, error) {
+	switch kind {
+	case CustomCondIP:
+		if !strings.Contains(v, "/") {
+			if net.ParseIP(v) == nil {
+				return "", fmt.Errorf("%q is not an address or CIDR", v)
+			}
+		} else if _, _, err := net.ParseCIDR(v); err != nil {
+			return "", fmt.Errorf("%q is not an address or CIDR", v)
+		}
+	case CustomCondJA4:
+		v = strings.ToLower(v)
+		if !customRuleJA4RE.MatchString(v) {
+			return "", fmt.Errorf("%q is not a JA4 fingerprint (a trailing * matches a prefix)", v)
+		}
+	case CustomCondCountry:
+		v = strings.ToUpper(v)
+		if !customRuleCCRE.MatchString(v) {
+			return "", fmt.Errorf("%q is not a two-letter country code", v)
+		}
+	case CustomCondASN:
+		n, err := strconv.ParseUint(strings.TrimPrefix(strings.ToUpper(v), "AS"), 10, 32)
+		if err != nil || n == 0 {
+			return "", fmt.Errorf("%q is not an AS number", v)
+		}
+		v = strconv.FormatUint(n, 10)
+	case CustomCondUA:
+		if err := CheckRegex("(?i)" + v); err != nil {
+			return "", fmt.Errorf("user-agent pattern %q: %v", v, err)
+		}
+	case CustomCondPath:
+		if err := CheckRegex(v); err != nil {
+			return "", fmt.Errorf("path pattern %q: %v", v, err)
+		}
+	case CustomCondHost:
+		v = strings.ToLower(v)
+		if !customRuleHostRE.MatchString(v) {
+			return "", fmt.Errorf("%q is not a host name", v)
+		}
+		// The scope picker calls the default scope "default", so the word is
+		// easy to type here -- where it would only ever match a request whose
+		// Host is literally that.
+		if mapReservedWords[v] {
+			return "", fmt.Errorf("%q is not a host name: name the site's host (a rule with no host line applies to every site)", v)
+		}
+	}
+	return v, nil
+}
+
 // ErrEmptyCondition: a condition line with no values; the caller drops it.
 var ErrEmptyCondition = errors.New("empty condition")
 
-// NormalizeCustomRule trims and validates a rule in place; the error names
-// the field (the caller names the rule).  Empty condition lines are dropped;
-// a rule needs at least one.
 // CustomRuleLabelMax is the rule name's limit in characters; the save refuses
 // a longer one rather than cutting it, and drafts stay within it.
 const CustomRuleLabelMax = 80
 
+// customRuleRateMax is the most requests a minute a rule's rate limit takes.
+const customRuleRateMax = 1_000_000
+
+var errCustomRuleNoCondition = errors.New("at least one condition is needed")
+
+func errCustomRuleAction(a string) error {
+	return fmt.Errorf("action %q is not one of monitor, pow_only, captcha_only, pow_then_captcha, deny", a)
+}
+
+func errCustomRuleRateAction(a string) error {
+	return fmt.Errorf("the answer over the rate limit %q is not one of pow_only, captcha_only, pow_then_captcha, deny (or empty for the rate limit's own mode)", a)
+}
+
+// NormalizeCustomRule trims and validates a rule in place, as the page saves
+// it; the error names the field (the caller names the rule).  Empty condition
+// lines are dropped; a rule needs at least one.  Readable is the same for a
+// rule of a config.yml.
 func NormalizeCustomRule(r *CustomRule) error {
 	r.ID = strings.ToLower(strings.TrimSpace(r.ID))
 	if r.ID != "" && !customRuleIDRE.MatchString(r.ID) {
-		return fmt.Errorf("rule id %q: letters and digits only", r.ID)
+		return fmt.Errorf("rule id %q: 2 to 24 letters, digits, - and _", r.ID)
 	}
 	r.Label = strings.TrimSpace(r.Label)
 	if n := len([]rune(r.Label)); n > CustomRuleLabelMax {
@@ -1768,19 +1795,14 @@ func NormalizeCustomRule(r *CustomRule) error {
 	}
 	r.Action = strings.TrimSpace(r.Action)
 	if !IsValidCustomRuleAction(r.Action) {
-		return fmt.Errorf("action %q is not one of monitor, pow_only, captcha_only, pow_then_captcha, deny", r.Action)
+		return errCustomRuleAction(r.Action)
 	}
 	// The rate limit sits beside the action; its own answer means nothing
 	// without a rate.
-	if r.RatePerMin < 0 {
-		r.RatePerMin = 0
-	}
-	if r.RatePerMin > 1_000_000 {
-		r.RatePerMin = 1_000_000
-	}
+	r.RatePerMin = min(max(r.RatePerMin, 0), customRuleRateMax)
 	r.RateAction = strings.TrimSpace(r.RateAction)
 	if !IsValidCustomRuleRateAction(r.RateAction) {
-		return fmt.Errorf("the answer over the rate limit %q is not one of pow_only, captcha_only, pow_then_captcha, deny (or empty for the rate limit's own mode)", r.RateAction)
+		return errCustomRuleRateAction(r.RateAction)
 	}
 	if r.RatePerMin == 0 {
 		r.RateAction = ""
@@ -1798,13 +1820,13 @@ func NormalizeCustomRule(r *CustomRule) error {
 	}
 	r.Conditions = conds
 	if len(conds) == 0 {
-		return errors.New("at least one condition is needed")
+		return errCustomRuleNoCondition
 	}
 	// A rule has to do something: an answer on a match, a rate limit, or
 	// both.  Neither would only count, which the form's two ticks cannot
 	// express; the save refuses it.
 	if r.Action == CustomRuleMonitor && r.RatePerMin == 0 {
-		return errCustomRuleIdle
+		return errors.New("nothing to do: tick an answer on a match or a rate limit")
 	}
 	return nil
 }
@@ -1897,9 +1919,15 @@ const (
 // lower-cased and trimmed, and one that is no action is taken as none, which
 // leaves the row what it inherits.  "block" and "Deny" used to be rendered as
 // skip, so the rule was listed as enabled and did nothing.  PatternIssues
-// names them.
+// names them.  The words for letting a client be, most of them those of
+// another list ("pass" is the operating mode's, "none" a crawler's, "monitor"
+// a custom rule's), say what skip does: read as no action, they would have
+// the country challenged that the operator let be.
 func netAction(word, inherited string) string {
-	if w := strings.ToLower(strings.TrimSpace(word)); w != "" && IsValidGeoAction(w) {
+	switch w := strings.ToLower(strings.TrimSpace(word)); {
+	case w == "pass" || w == "allow" || w == "none" || w == "off" || w == "monitor":
+		return GeoActionSkip
+	case w != "" && IsValidGeoAction(w):
 		return w
 	}
 	return inherited

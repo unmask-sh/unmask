@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -152,6 +153,110 @@ func TestACustomRuleThatCannotBeReadIsNotApplied(t *testing.T) {
 	}
 }
 
+// TestWhatThePageAloneRefusesIsStillApplied: a rule of a config.yml was given
+// to nginx as it stood.  Read as the page saves one, a deny whose path began
+// with a lookahead, or whose list was longer than the page's field takes, or
+// whose name was a sentence, was not applied at all: what it refused got in.
+func TestWhatThePageAloneRefusesIsStillApplied(t *testing.T) {
+	var long []string
+	for i := range 90 {
+		long = append(long, fmt.Sprintf("^/retired-section-%02d/", i))
+	}
+	s := fromYAML(t, `nginx:
+  custom_rules:
+    - {id: cr1, enabled: true, action: deny, conditions: [{kind: path, values: ["^/admin/(?!login)", "^/old/"]}]}
+    - {id: cr2, enabled: true, action: deny, conditions: [{kind: path, values: ["`+strings.Join(long, `", "`)+`"]}]}
+    - {id: cr3, label: `+strings.Repeat("name ", 20)+`, enabled: true, action: deny, conditions: [{kind: ip, values: [203.0.113.7], memo: `+strings.Repeat("why ", 90)+`}]}
+    - {id: cr4, enabled: true, action: monitor, rate_per_min: 5, rate_action: block, conditions: [{kind: ua, values: ["(a+)+$"]}]}
+    - {id: cr5, enabled: true, action: deny, conditions: [{kind: host, values: [My_Shop.example.com, "[2001:db8::7]"]}]}
+`)
+	rules := s.Nginx.EnabledCustomRules()
+	if len(rules) != 5 {
+		t.Fatalf("%d of the 5 rules are applied: %+v", len(rules), rules)
+	}
+	// As they are written: a row for each, where one expression for all of
+	// them is one the page's field would not take.
+	if got := rules[0].Conditions[0].Values; !reflect.DeepEqual(got, []string{"^/admin/(?!login)", "^/old/"}) {
+		t.Errorf("the patterns of the first rule: %q", got)
+	}
+	if got := rules[1].Conditions[0].Values; !reflect.DeepEqual(got, long) {
+		t.Errorf("%d patterns of a long list, want its %d", len(got), len(long))
+	}
+	if got := rules[4].Conditions[0].Values; !reflect.DeepEqual(got, []string{"my_shop.example.com", "[2001:db8::7]"}) {
+		t.Errorf("the hosts of the last rule: %q", got)
+	}
+	if rules[3].RatePerMin != 5 || rules[3].RateAction != "" {
+		t.Errorf("an answer over the limit that is none: %+v", rules[3])
+	}
+	// Named where nginx may see it otherwise than it is meant.
+	var said []string
+	for _, is := range s.PatternIssues() {
+		said = append(said, is.String())
+	}
+	for i, want := range []string{
+		"nginx.custom_rules[0]: the pattern \"^/admin/(?!login)\" is refused: ",
+		"nginx.custom_rules[3]: the pattern \"(a+)+$\" is refused: ",
+		"nginx.custom_rules[3]: the answer over the rate limit \"block\" is not one of ",
+	} {
+		if i >= len(said) || !strings.HasPrefix(said[i], want) {
+			t.Errorf("line %d does not say %s: %q", i, want, said)
+		}
+	}
+	if len(said) != 3 {
+		t.Errorf("%d lines, want 3: %q", len(said), said)
+	}
+	// The page still refuses the one and the other.
+	for _, i := range []int{0, 2} {
+		if r := rules[i]; NormalizeCustomRule(&r) == nil {
+			t.Errorf("rule %d would be saved from the page", i)
+		}
+	}
+}
+
+// TestAnIDWrittenByHandStays: the access log and the events name a rule by its
+// id.  One with a hyphen was exchanged for a made one, and one that cannot be
+// an id for one made from the rule, a new one with every edit.
+func TestAnIDWrittenByHandStays(t *testing.T) {
+	ids := func(action string) []string {
+		var out []string
+		for _, r := range fromYAML(t, `nginx:
+  custom_rules:
+    - {id: Block-Admin_2, enabled: true, action: `+action+`, conditions: [{kind: path, values: [^/admin/]}]}
+    - {id: "the shop, abroad", enabled: true, action: `+action+`, conditions: [{kind: path, values: [^/shop/]}]}
+    - {id: "the shop, abroad", enabled: true, action: `+action+`, conditions: [{kind: path, values: [^/cart/]}]}
+`).Nginx.EnabledCustomRules() {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	was, is := ids("deny"), ids("captcha_only")
+	if len(was) != 3 || was[0] != "block-admin_2" || was[1] != is[1] || was[1] == was[2] || !customRuleIDRE.MatchString(was[1]) {
+		t.Errorf("the ids are %q, and %q with another action", was, is)
+	}
+}
+
+// TestPassIsSkip: "pass" is the operating mode's word for what skip does, and
+// "monitor" a custom rule's.  Read as no action, they had a country challenged
+// that the operator let be.
+func TestPassIsSkip(t *testing.T) {
+	s := fromYAML(t, `nginx:
+  geo: {default_rule_action: pass, rules: [{country: FR, action: Pass, enabled: true}, {country: DE, action: allow, enabled: true}, {country: BR, enabled: true},
+    {country: IT, action: monitor, enabled: true}, {country: ES, action: none, enabled: true}, {country: PT, action: "off", enabled: true}]}
+  asn: {rules: [{asn: 64500, action: pass, enabled: true}]}
+`)
+	for _, r := range s.Nginx.Geo.Rules {
+		if got := s.Nginx.Geo.RuleAction(r.Action); got != GeoActionSkip {
+			t.Errorf("%s (%q): %s", r.Country, r.Action, got)
+		}
+	}
+	if got, _ := s.Nginx.Asn.ResolveAction(64500, ""); got != GeoActionSkip {
+		t.Errorf("AS64500: %s", got)
+	}
+	if is := s.PatternIssues(); len(is) != 0 {
+		t.Errorf("named as not applied: %v", is)
+	}
+}
+
 // TestRowsNotAppliedAsWrittenAreNamed: one line for each, with what is done
 // instead, and none for a file that says what it means.
 func TestRowsNotAppliedAsWrittenAreNamed(t *testing.T) {
@@ -159,7 +264,7 @@ func TestRowsNotAppliedAsWrittenAreNamed(t *testing.T) {
   bypass_ips: [203.0.113.0/33, 198.51.100.7, 2001:db8::/32]
   stats_exclude_ips: [localhost]
   geo:
-    default_action: pass
+    default_action: stop
     rules: [{country: KP, action: block, enabled: true}, {country: CN, action: Deny, enabled: true}, {country: FR, action: block, enabled: false}]
   asn: {rules: [{asn: 64500, action: block, enabled: true}], providers: [{id: ovh, action: stop, enabled: true}]}
   honeypot: {default_action: Deny, urls: [{path: /trap, action: ban}, {path: /old, action: ban, disabled: true}]}
@@ -178,7 +283,7 @@ rate_limit:
 	}
 	const net, chain = "is not one of skip, pow_only, captcha_only, pow_then_captcha, deny", "is not one of pow_only, captcha_only, pow_then_captcha, deny"
 	want := map[string]string{
-		`nginx.geo.default_action "pass" ` + net:                                              "skip is used",
+		`nginx.geo.default_action "stop" ` + net:                                              "skip is used",
 		`nginx.geo.rules[KP].action "block" ` + net:                                           "the rule does what one without an action does (pow_then_captcha)",
 		`nginx.asn.rules[AS64500].action "block" ` + net:                                      "the rule does what one without an action does (pow_then_captcha)",
 		`nginx.asn.providers[ovh].action "stop" ` + net:                                       "the rule does what one without an action does (pow_then_captcha)",

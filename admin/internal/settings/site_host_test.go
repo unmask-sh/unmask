@@ -69,7 +69,7 @@ nginx:
   protected_paths: {paths: [{path: ^/office/, site: Shop.Example.com}]}
   honeypot: {urls: [{path: ^/old-admin, site: Shop.Example.com}]}
   geo: {exempt_paths: [{path: ^/feed, site: Shop.Example.com}]}
-  asn: {exempt_paths: [{path: ^/feed, site: Shop.Example.com}, {path: ^/rss}]}
+  asn: {exempt_paths: [{path: ^/feed, site: Shop.Example.com}, {path: ^/rss}, {path: ^/all, site: .}]}
 rate_limit:
   zones: [{name: login, requests_per_min: 5, burst: 1, path_patterns: [^/login], site: Shop.Example.com}]
 `
@@ -100,6 +100,9 @@ rate_limit:
 		}
 		if n.Asn.ExemptPaths[1].Site != "" {
 			t.Errorf("%s: a row of every site became one of %q", name, n.Asn.ExemptPaths[1].Site)
+		}
+		if n.Asn.ExemptPaths[2].Site == "" {
+			t.Errorf("%s: a row whose site names nothing became one of every site", name)
 		}
 		if s.Challenge.Sites["shop.example.com"].PowDifficulty != 18 || s.Branding.Sites["shop.example.com"].SiteName != "Shop" {
 			t.Errorf("%s: the shop's own records are not found: %v, %v", name, s.Challenge.Sites, s.Branding.Sites)

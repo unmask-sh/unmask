@@ -18,6 +18,7 @@ func TestRulesWrittenByHandReachNginx(t *testing.T) {
     - {label: no id, enabled: true, action: deny, conditions: [{kind: path, values: ["^/secret-area", "^/other-area"]}]}
     - {id: cr2, enabled: true, action: deny, conditions: [{kind: path, values: ["^/whole-api/"]}, {kind: method, values: [DELETE]}]}
     - {id: cr3, enabled: true, action: deny, conditions: [{kind: ip, values: [203.0.113.0/99]}]}
+    - {id: block-admin, enabled: true, action: deny, conditions: [{kind: path, values: ["^/office/(?!login)", "^/back-office/"]}]}
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +26,9 @@ func TestRulesWrittenByHandReachNginx(t *testing.T) {
 	inc := renderHTTPInc(t, func(c *settings.Settings) {
 		c.Nginx.Geo, c.Nginx.CustomRules = s.Nginx.Geo, s.Nginx.CustomRules
 	})
-	for _, want := range []string{`"KP" "pow_then_captcha";`, `"CN" "deny";`, `"~^/secret-area|^/other-area" 1;`} {
+	for _, want := range []string{`"KP" "pow_then_captcha";`, `"CN" "deny";`, `"~^/secret-area|^/other-area" 1;`,
+		// A lookahead is nginx's to read, not Go's.
+		`"~^/office/(?!login)" 1;`, `"~^/back-office/" 1;`, `"block-admin" "deny";`} {
 		if !strings.Contains(inc, want) {
 			t.Errorf("http.inc does not hold %s", want)
 		}

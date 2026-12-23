@@ -46,21 +46,29 @@ func SiteName(site string) string {
 // written "Shop.Example.com" was in force there and unknown here: over the
 // limit of a zone whose answer is deny the client was offered a challenge,
 // and a trap's own action was not found.
+//
+// One that names nothing (".") stays as it is written, and matches no request:
+// "" is every site.
 func normalizeSiteNames(s *Settings) {
+	one := func(site *string) {
+		if name := SiteName(*site); name != "" {
+			*site = name
+		}
+	}
 	n := &s.Nginx
 	for _, rows := range [][]BypassPath{n.BypassPaths.Paths, n.Geo.ExemptPaths, n.Asn.ExemptPaths} {
 		for i := range rows {
-			rows[i].Site = SiteName(rows[i].Site)
+			one(&rows[i].Site)
 		}
 	}
 	for i := range n.ProtectedPaths.Paths {
-		n.ProtectedPaths.Paths[i].Site = SiteName(n.ProtectedPaths.Paths[i].Site)
+		one(&n.ProtectedPaths.Paths[i].Site)
 	}
 	for i := range n.Honeypot.URLs {
-		n.Honeypot.URLs[i].Site = SiteName(n.Honeypot.URLs[i].Site)
+		one(&n.Honeypot.URLs[i].Site)
 	}
 	for i := range s.RateLimit.Zones {
-		s.RateLimit.Zones[i].Site = SiteName(s.RateLimit.Zones[i].Site)
+		one(&s.RateLimit.Zones[i].Site)
 	}
 	siteKeys(s.Challenge.Sites)
 	siteKeys(s.Branding.Sites)
@@ -71,7 +79,7 @@ func normalizeSiteNames(s *Settings) {
 func siteKeys[V any](m map[string]V) {
 	for k, v := range m {
 		name := SiteName(k)
-		if name == k {
+		if name == k || name == "" {
 			continue
 		}
 		delete(m, k)

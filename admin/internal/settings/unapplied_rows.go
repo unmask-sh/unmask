@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"net"
 	"slices"
 	"strconv"
@@ -17,32 +18,58 @@ import (
 // country's `action: block` was rendered as skip while the tab listed the rule
 // as enabled and `unmask doctor` found nothing wrong.
 
-// errCustomRuleIdle: the rule counts what it matches and does nothing else.
-// The page does not save one; a config.yml may hold one.
-var errCustomRuleIdle = errors.New("nothing to do: tick an answer on a match or a rate limit")
-
-// Readable returns the rule as the custom-rules page would have saved it, or
-// why it cannot be applied.  A value that cannot be read is left out where its
-// line has others -- any of them is enough, so the rule matches no more than it
-// says -- and named in left.  A line of its own is not left out: all of them
-// have to hold, and what remained matched more than the rule says.  "path
-// ^/api/ and method DELETE" with a deny answered 403 to all of /api/.
+// Readable returns the rule as nginx is given it, or why it is given none.
+//
+// A value that cannot be read is left out where its line has others -- any of
+// them is enough, so the rule matches no more than it says -- and named in
+// left.  A line of its own is not left out: all of them have to hold, and what
+// remained matched more than the rule says.  "path ^/api/ and method DELETE"
+// with a deny answered 403 to all of /api/.
+//
+// What the page refuses for its own form's sake is no reason to drop a rule: a
+// long name, a list of patterns longer than the page's field takes.  Nor is a
+// pattern Go cannot compile: nginx, whose engine takes more, gets it as it is
+// written, as it does those of the other lists (PatternIssues names it).  A
+// deny whose path began with a lookahead was gone with the update.
 func (r CustomRule) Readable() (read CustomRule, left []string, err error) {
+	r.Label = strings.TrimSpace(r.Label)
+	if r.Action = strings.TrimSpace(r.Action); !IsValidCustomRuleAction(r.Action) {
+		return r, nil, errCustomRuleAction(r.Action)
+	}
+	r.RatePerMin = min(max(r.RatePerMin, 0), customRuleRateMax)
+	r.RateAction = strings.TrimSpace(r.RateAction)
+	if r.RatePerMin > 0 && !IsValidCustomRuleRateAction(r.RateAction) {
+		left = append(left, errCustomRuleRateAction(r.RateAction).Error())
+	}
+	if r.RatePerMin == 0 || !IsValidCustomRuleRateAction(r.RateAction) {
+		r.RateAction = ""
+	}
+	if len(r.Conditions) == 0 {
+		return r, nil, errCustomRuleNoCondition
+	}
 	conds := make([]CustomCondition, len(r.Conditions))
 	for i, c := range r.Conditions {
 		line := fmt.Sprintf("condition %d (%s)", i+1, c.Kind)
+		c.Kind, c.Memo = strings.ToLower(strings.TrimSpace(c.Kind)), strings.TrimSpace(c.Memo)
+		if !IsValidCustomConditionKind(c.Kind) {
+			return r, nil, fmt.Errorf("%s: %w", line, errCustomConditionKind(c.Kind))
+		}
 		var known []string
 		var why error
 		for _, v := range c.Values {
-			one := CustomCondition{Kind: c.Kind, Values: []string{v}}
-			switch err := NormalizeCustomCondition(&one); {
-			case errors.Is(err, ErrEmptyCondition):
-			case err != nil:
-				why = err
-				left = append(left, line+": "+err.Error())
-			default:
-				known = append(known, one.Values...)
+			if v = strings.TrimSpace(v); v == "" {
+				continue
 			}
+			if !CustomCondIsRegex(c.Kind) {
+				read, err := customCondValue(c.Kind, v)
+				if err != nil {
+					why = err
+					left = append(left, line+": "+err.Error())
+					continue
+				}
+				v = read
+			}
+			known = append(known, v)
 		}
 		if len(known) == 0 && why != nil {
 			return r, nil, fmt.Errorf("%s: %w", line, why)
@@ -50,16 +77,17 @@ func (r CustomRule) Readable() (read CustomRule, left []string, err error) {
 		if len(known) == 0 {
 			return r, nil, errors.New(line + " has no value")
 		}
-		if CustomCondIsRegex(strings.ToLower(strings.TrimSpace(c.Kind))) && len(known) > 1 {
-			known = []string{joinRegexes(known)}
+		if CustomCondIsRegex(c.Kind) && len(known) > 1 {
+			// Not into one the page would refuse: its field would show it as
+			// the operator's, and nginx reads no parameter over 4 KB.
+			if one := joinRegexes(known); CheckRegex(one) == nil {
+				known = []string{one}
+			}
 		}
 		c.Values = known
 		conds[i] = c
 	}
 	r.Conditions = conds
-	if err := NormalizeCustomRule(&r); err != nil && !errors.Is(err, errCustomRuleIdle) {
-		return r, nil, err
-	}
 	return r, left, nil
 }
 
@@ -81,12 +109,12 @@ func joinRegexes(values []string) string {
 
 // readCustomRules brings the rules of a config.yml into the form the page
 // saves, in place, so that the renderer, the daemon and the page read the same
-// rule.  A rule without an id, or with one that is not of the id's form or is
-// another rule's, gets one made from what the rule says: the same in every
-// process that loads the file, since the access log names the rule by it.  A
-// rule with none was listed as enabled and never rendered.  A rule with a part
-// that cannot be read stays as it is written, for the page to show;
-// unappliedRows says what is wrong with it.
+// rule.  A rule without an id, or with one that is another rule's, gets one
+// made from what the rule says, and one whose id is not of the form an id made
+// from that: the same in every process that loads the file, since the access
+// log names the rule by it.  A rule with none was listed as enabled and never
+// rendered.  A rule with a part that cannot be read stays as it is written,
+// for the page to show; unappliedRows says what is wrong with it.
 func readCustomRules(rules []CustomRule) {
 	taken := map[string]bool{}
 	for i := range rules {
@@ -94,7 +122,11 @@ func readCustomRules(rules []CustomRule) {
 		id := strings.ToLower(strings.TrimSpace(r.ID))
 		if !customRuleIDRE.MatchString(id) || taken[id] {
 			h := fnv.New64a()
-			fmt.Fprintf(h, "%q %q %d %q %+v", r.Label, r.Action, r.RatePerMin, r.RateAction, r.Conditions)
+			if id != "" && !taken[id] {
+				_, _ = io.WriteString(h, id)
+			} else {
+				fmt.Fprintf(h, "%q %q %d %q %+v", r.Label, r.Action, r.RatePerMin, r.RateAction, r.Conditions)
+			}
 			made := "cr" + strconv.FormatUint(h.Sum64(), 36)
 			id = made
 			for n := int64(1); taken[id]; n++ {
@@ -106,6 +138,15 @@ func readCustomRules(rules []CustomRule) {
 			*r = read
 		}
 	}
+}
+
+// customRuleKey names rule i of nginx.custom_rules for the log and the doctor.
+func customRuleKey(i int, r CustomRule) string {
+	key := fmt.Sprintf("nginx.custom_rules[%d]", i)
+	if r.Label != "" {
+		key += " (" + r.Label + ")"
+	}
+	return key
 }
 
 // unappliedRows lists the enabled rows that are not used as they are written:
@@ -129,7 +170,9 @@ func (s Settings) unappliedRows() []PatternIssue {
 
 	// The country and the network rules: netAction reads these in any case.
 	axis := func(key, got, instead string) {
-		word(key, strings.ToLower(got), instead, GeoActionSkip, GeoActionPoWOnly, GeoActionCaptchaOnly, GeoActionPoWThenCaptcha, GeoActionDeny)
+		if strings.TrimSpace(got) != "" && netAction(got, "") == "" {
+			word(key, strings.ToLower(got), instead, GeoActionSkip, GeoActionPoWOnly, GeoActionCaptchaOnly, GeoActionPoWThenCaptcha, GeoActionDeny)
+		}
 	}
 	asNone := func(inherited string) string {
 		return "the rule does what one without an action does (" + inherited + ")"
@@ -162,10 +205,7 @@ func (s Settings) unappliedRows() []PatternIssue {
 		if !r.Enabled {
 			continue
 		}
-		key := fmt.Sprintf("nginx.custom_rules[%d]", i)
-		if r.Label != "" {
-			key += " (" + r.Label + ")"
-		}
+		key := customRuleKey(i, r)
 		_, left, err := r.Readable()
 		if err != nil {
 			say(key, err.Error(), "the rule is not applied")
