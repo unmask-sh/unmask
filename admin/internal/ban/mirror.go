@@ -496,8 +496,11 @@ type keptOps struct {
 }
 
 // keptOperators is the operator's of the kept bans in force, nil without one.
-func (m *Manager) keptOperators(now int64) (kept *keptOps) {
-	for _, e := range m.liveHeld(now) {
+func (m *Manager) keptOperators(now int64) *keptOps { return m.operatorsOf(m.liveHeld(now)) }
+
+// operatorsOf is the operator's of the live kept bans held, nil without one.
+func (m *Manager) operatorsOf(held []mirrorEntry) (kept *keptOps) {
+	for _, e := range held {
 		if e.automatic() {
 			continue
 		}
@@ -559,7 +562,8 @@ func (m *Manager) nearer(a, b *mirrorEntry, ja4 string) bool {
 func (m *Manager) inForce(ip, ja4 string) (b standingBan, found, loaded bool) {
 	loaded = m.ensureMirror()
 	now := time.Now().Unix()
-	ops, kept, lifted := m.keptOperators(now), m.heldOn(ip, ja4, now), m.skipLifted()
+	held, kept := m.heldNow(ip, ja4, now)
+	ops, lifted := m.operatorsOf(held), m.skipLifted()
 	out := m.notInFile(ops, now)
 	m.mirrorMu.RLock()
 	defer m.mirrorMu.RUnlock()

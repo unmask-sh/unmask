@@ -1381,17 +1381,25 @@ func (m *Manager) liveHeld(now int64) (out []mirrorEntry) {
 	return out
 }
 
-// heldOn is the kept bans in force that hold on (ip, ja4), by the shape their
-// scope gives them as in the mirror; with ja4 == "" any ban naming the address.
-func (m *Manager) heldOn(ip, ja4 string, now int64) (on []heldBan) {
+// heldNow is the kept bans in force (liveHeld), and those of them that hold on
+// (ip, ja4), by the shape their scope gives them as in the mirror; with ja4 == ""
+// any ban naming the address.  Both of one moment: a ban that is written between
+// two looks stands in the first as the one in place of its row, and is gone from
+// the second.
+func (m *Manager) heldNow(ip, ja4 string, now int64) (all []mirrorEntry, on []heldBan) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, h := range m.held {
-		if (h.expiresAt == 0 || h.expiresAt > now) && heldMatches(h, ip, ja4) {
+		e := h.entry()
+		if !e.live(now) {
+			continue
+		}
+		all = append(all, e)
+		if heldMatches(h, ip, ja4) {
 			on = append(on, h)
 		}
 	}
-	return on
+	return all, on
 }
 
 // heldMatches: whether the kept ban h holds on a request from (ip, ja4).
@@ -1439,6 +1447,9 @@ func (m *Manager) writeHeld() {
 		m.placeMu.Unlock()
 		if err != nil {
 			log.Printf("ban delete (lifted during the schema update; what was kept waits with it): %v", err)
+			if deleted > 0 {
+				m.reloadMirror() // the chunks before it are deleted, and lifted no more
+			}
 			return
 		}
 		deleted += len(chunk)

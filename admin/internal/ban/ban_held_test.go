@@ -248,6 +248,37 @@ func TestKeptBansAreWrittenOnce(t *testing.T) {
 	}
 }
 
+// A check finds an operator's ban while it goes from the kept ones into the
+// table: read one after the other, the kept bans that stand in place of a row
+// and the ones that hold on the client could be from either side of it.
+func TestAnOperatorsBanHoldsWhileItIsWritten(t *testing.T) {
+	d, mgr, _ := openHeldTest(t)
+	ctx := context.Background()
+	for i := 0; i < 40; i++ {
+		ip := fmt.Sprintf("203.0.113.%d", i+1)
+		d.HoldWrites(true)
+		if err := mgr.AddManual(ctx, ip, "", "by hand", "op", "deny", 0); err != nil {
+			t.Fatal(err)
+		}
+		d.HoldWrites(false)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			mgr.writeHeld()
+		}()
+		for writing := true; writing; {
+			select {
+			case <-done:
+				writing = false
+			default:
+			}
+			if _, _, banned := mgr.IsBannedActionSource(ctx, ip, fingerprintN(1)); !banned {
+				t.Fatalf("%s is not banned while its ban is written", ip)
+			}
+		}
+	}
+}
+
 // openHeldTest: a migrated SQLite and a manager with a ban file, for the
 // tests of what an operator does during a hold.
 func openHeldTest(t *testing.T) (*db.DB, *Manager, string) {
