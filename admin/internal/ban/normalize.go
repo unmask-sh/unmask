@@ -2,6 +2,7 @@ package ban
 
 import (
 	"net/netip"
+	"regexp"
 	"strings"
 )
 
@@ -31,6 +32,34 @@ func normalizeIP(s string) string {
 		return s
 	}
 	return a.String()
+}
+
+// wholeJA4RE is the fingerprint of a connection as the module writes it: the
+// hashes in small letters, the ALPN's two characters as they are.
+var wholeJA4RE = regexp.MustCompile(`^[a-z][0-9a-z]{2}[a-z][0-9]{4}[0-9A-Za-z]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)
+
+// TypedKey reads what an operator typed as a ban's address and fingerprint.
+// addrBad and ja4Bad: the field, which the scope matches on, names nobody --
+// an address with its port or with a "*", two of them, a host name, a part of
+// a fingerprint.  Such a row went into the list as a ban in force and held for
+// no request.  A fingerprint typed in capitals is taken in small letters.
+func TypedKey(ip, ja4, scope string) (typedIP, typedJA4 string, addrBad, ja4Bad bool) {
+	ip, ja4 = normalizeIP(ip), strings.TrimSpace(ja4)
+	if low := strings.ToLower(ja4); !wholeJA4RE.MatchString(ja4) && wholeJA4RE.MatchString(low) {
+		ja4 = low
+	}
+	if scope == "" {
+		scope = DeriveScope(ip, ja4)
+	}
+	scope = ValidateScope(scope)
+	if ip != "" && scope != ScopeJA4Only {
+		if _, ok := parsePrefixKey(ip); !ok {
+			a, err := netip.ParseAddr(ip)
+			addrBad = err != nil || a.Zone() != ""
+		}
+	}
+	ja4Bad = ja4 != "" && scope != ScopeIPOnly && !wholeJA4RE.MatchString(ja4)
+	return ip, ja4, addrBad, ja4Bad
 }
 
 // altSpelling is the other text an IPv4 address reaches a ban in:

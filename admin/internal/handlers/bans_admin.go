@@ -764,12 +764,27 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		meUsername = me.Username
 	}
 
+	// typed is the ban's key as the form gave it, or why it bans nobody.
+	typed := func() (ip, ja4, scope, bad string) {
+		scope = strings.TrimSpace(r.FormValue("scope"))
+		ip, ja4, addrBad, ja4Bad := ban.TypedKey(r.FormValue("ip"), r.FormValue("ja4"), scope)
+		switch lang := i18n.Resolve(r); {
+		case addrBad:
+			bad = i18n.Tf(lang, "bans.err.ip", clip(ip, 80))
+		case ja4Bad:
+			bad = i18n.Tf(lang, "bans.err.ja4", clip(ja4, 80))
+		}
+		return ip, ja4, scope, bad
+	}
+
 	op := r.FormValue("op")
 	switch op {
 	case "add":
-		ip := strings.TrimSpace(r.FormValue("ip"))
-		ja4 := strings.TrimSpace(r.FormValue("ja4"))
-		scope := strings.TrimSpace(r.FormValue("scope"))
+		ip, ja4, scope, bad := typed()
+		if bad != "" {
+			redir(bad)
+			return
+		}
 		reason := strings.TrimSpace(r.FormValue("reason"))
 		durSec, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("duration_sec")), 10, 64)
 		// Per-row action override.  Empty / unknown drops back to
@@ -871,9 +886,11 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 			redir("invalid id")
 			return
 		}
-		ip := strings.TrimSpace(r.FormValue("ip"))
-		ja4 := strings.TrimSpace(r.FormValue("ja4"))
-		scope := strings.TrimSpace(r.FormValue("scope"))
+		ip, ja4, scope, bad := typed()
+		if bad != "" {
+			redir(bad)
+			return
+		}
 		reason := strings.TrimSpace(r.FormValue("reason"))
 		// The dialog opens with the duration empty: the ban's end stays
 		// where it is unless the operator writes one, 0 for none.  What is
