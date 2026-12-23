@@ -2430,6 +2430,8 @@ var dict = map[Lang]map[string]string{
 		"settings.saved_banner_smtp_pw_cleared":      "SMTP の host が変わったため、保存済みの password は削除しました。新しい host の password を入力して、もう一度保存してください。",
 		"settings.saved_banner_ai_key_cleared":       "AI の接続先 (provider またはエンドポイントのホスト) が変わったため、保存済みの API キーは削除しました。新しい接続先のキーを入力して、もう一度保存してください。",
 		"settings.error_prefix":                      "エラー: ",
+		"settings.save_signed_out":                   "ログインの期限が切れたため、保存していません。別のタブでログインしてから、もう一度保存してください。入力した内容は、この画面に残っています。",
+		"settings.save_failed":                       "保存できませんでした (%s)。入力した内容は、この画面に残っています。",
 		"settings.foot_msg":                          "編集対象は <code>config.yml</code> 1 つだけです。保存すると <code>/etc/unmask/*.inc</code> も自動で再生成され、<code class=\"cmd\">sudo nginx -t &amp;&amp; sudo nginx -s reload</code> で反映できます (unmask 自身の restart は不要)。<br><br>config.yml の bootstrap 値 (<code>db</code> / <code>secret</code> / <code>server</code> / <code>nginx_log</code>) は web では編集できません。変更したいときは <code>%s</code> を直接編集して unmask を再起動してください。",
 
 		"settings.bypass_ips.intro":                      "signal が立っても challenge を撃たない IP を管理するタブです。<br>2 系統を OR で評価します:<br>・ <b>公式 IP range preset</b>: Googlebot / Bingbot / OpenAI などが公開している crawler の IP range。unmask binary に組み込まれた snapshot です。<br>・ <b>独自登録 IP</b>: 信頼できる crawler / 監視ツール / 社内 LB / 定期チェックなどの出口 IP を CIDR で追加します。<br>preset を全 OFF にすると、UA だけで crawler を見分けるしかなくなります。公式 crawler でも UA が一般のユーザーと区別つかないもの (Google の user-triggered fetcher や ChatGPT-User など) は、CAPTCHA を踏むようになります。",
@@ -5725,6 +5727,8 @@ Excluded: clients passed CAPTCHA in last 3 days / search bot UA / bypass IPs.`,
 		"settings.saved_banner_smtp_pw_cleared":      "The SMTP host changed, so the saved password was dropped.  Enter the password for the new host and save again.",
 		"settings.saved_banner_ai_key_cleared":       "The AI destination (provider or endpoint host) changed, so the saved API key was dropped.  Enter the key for the new destination and save again.",
 		"settings.error_prefix":                      "Error: ",
+		"settings.save_signed_out":                   "Not saved: your session has ended.  Sign in in another tab, then save again.  What you entered is still on this page.",
+		"settings.save_failed":                       "Not saved (%s).  What you entered is still on this page.",
 		"settings.foot_msg":                          "Only <code>config.yml</code> is user-editable. On save, <code>/etc/unmask/*.inc</code> is regenerated automatically; run <code class=\"cmd\">sudo nginx -t &amp;&amp; sudo nginx -s reload</code> to apply (unmask itself does not need a restart).<br><br>Bootstrap values in config.yml (<code>db</code> / <code>secret</code> / <code>server</code> / <code>nginx_log</code>) are not editable from the web. Edit <code>%s</code> directly and restart unmask.",
 
 		"settings.bypass_ips.intro":                      "Manage IPs that always bypass unmask -- no challenge fires even when other signals would trigger.<br>Two sources are OR-combined:<br>&bull; <b>Official IP range presets</b>: crawler IP ranges published by Googlebot / Bingbot / OpenAI etc., shipped as embedded snapshots inside the unmask binary.<br>&bull; <b>Custom bypass IPs</b>: CIDRs of trusted crawlers / monitoring tools / internal load balancers / scheduled checks.<br>Disabling every preset leaves only UA-based crawler detection. Legitimate crawlers whose UA looks like a regular browser (e.g., Google's user-triggered fetcher, ChatGPT-User) will then start getting CAPTCHA'd.",

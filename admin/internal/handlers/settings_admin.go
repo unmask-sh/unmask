@@ -1581,6 +1581,12 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 	// list's own, answered in JSON for the page's script (a plain post
 	// lands on the tab like any other save).
 	jsonAnswer := section == "custom-rules-add" && wantsJSON(r)
+	// inPage: the settings page sent the form with fetch and stays open
+	// behind it.  A form that cannot be saved is answered there (refuse), so
+	// everything typed into it is still in its fields; any other end is an
+	// address for the browser to go to, the one a plain post is redirected
+	// to.
+	inPage := wantsJSON(r) && !jsonAnswer
 	// addedRule: the rule custom-rules-add put on the list, which the answer
 	// names so the page's button can open it.
 	var addedRule *settings.CustomRule
@@ -1616,27 +1622,39 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// (= avoids long, URL-encoded messages cluttering the address bar).
 			setFlash(w, r, base, "err", msg)
 		}
+		if inPage {
+			writeJSON(w, http.StatusOK, map[string]any{"to": dst})
+			return
+		}
 		http.Redirect(w, r, dst, http.StatusFound)
 	}
-	// sectionErr is the shared rejected-save handler for a rule-list section:
-	// stash the submitted rows (so the input survives), record which rows were
-	// changed (so only those open) and where the error is (so it highlights),
-	// then redirect back.  Returns true when it handled an error, so the caller
-	// returns.  stored maps each list's value field to its pre-save values.
-	sectionErr := func(section string, stored map[string][]string, err error) bool {
-		if err == nil {
-			return false
+	// refuse answers a form that cannot be saved as it is: the page that sent
+	// it with what is wrong and the row at fault; a plain post by way of the
+	// draft, which carries the rows of the section's lists, those to open
+	// (focus: the ones that were changed) and where the error is.
+	refuse := func(focus []string, err error) {
+		if inPage {
+			writeJSON(w, http.StatusUnprocessableEntity, refusedForm(r.Form, err))
+			return
 		}
-		var lfe *listFieldError
 		field, value := "", ""
+		var lfe *listFieldError
 		if errors.As(err, &lfe) {
 			field, value = lfe.Field, lfe.Value
 		}
-		setSectionDraft(w, r, base, section, r.Form, changedListValues(stored, r.Form), field, value, err.Error())
+		setSectionDraft(w, r, base, section, r.Form, focus, field, value, err.Error())
 		redirBack(err.Error())
+	}
+	// sectionErr is refuse for a section of rule-lists: true when it handled
+	// an error, so the caller returns.  stored maps each list's value field to
+	// its pre-save values.
+	sectionErr := func(stored map[string][]string, err error) bool {
+		if err == nil {
+			return false
+		}
+		refuse(changedListValues(stored, r.Form), err)
 		return true
 	}
-	_ = sectionErr
 
 	// The whole read-modify-write runs under the settings lock
 	// (mutateSettings): a save that overlapped another writer's -- the hub's
@@ -1697,17 +1715,6 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				"metrics_allow_from":  cur.Nginx.MetricsAllowFrom,
 			}, r.Form)
 			netFocus = append(netFocus, changedLBRows(cur.Nginx.TrustedLBExtra, r.Form)...)
-			netErr := func(err error) {
-				// A typed field error points the UI at the exact row; anything else
-				// (listen/ipgeo/redirect validation) still shows in the top banner.
-				var lfe *listFieldError
-				field, value := "", ""
-				if errors.As(err, &lfe) {
-					field, value = lfe.Field, lfe.Value
-				}
-				setSectionDraft(w, r, base, "network", r.Form, netFocus, field, value, err.Error())
-				redirBack(err.Error())
-			}
 			// The address and the host this request arrived under, read the way
 			// the /admin/* gate reads them.  The raw Host is not that: behind a
 			// proxy that rewrites it (Apache's ProxyPass) the gate takes the
@@ -1715,29 +1722,29 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// the operator's own name while accepting the one that locks them out.
 			gateCfg := h.snapshotSettings()
 			if err := applyNetworkForm(&cur.Nginx, r, lang, adminClientIP(r, gateCfg), adminClientHost(r, gateCfg)); err != nil {
-				netErr(err)
+				refuse(netFocus, err)
 				return errSettingsAnswered
 			}
 			if err := applyServerListenForm(&cur.Server, r, lang); err != nil {
-				netErr(err)
+				refuse(netFocus, err)
 				return errSettingsAnswered
 			}
 			if err := applyIPGeoForm(&cur.IPGeo, r, lang); err != nil {
-				netErr(err)
+				refuse(netFocus, err)
 				return errSettingsAnswered
 			}
 			if err := applyTrustedLBForm(&cur.Nginx, r, lang); err != nil {
-				netErr(err)
+				refuse(netFocus, err)
 				return errSettingsAnswered
 			}
 			if err := applyCDNEgressForm(&cur.Nginx, r, lang); err != nil {
-				netErr(err)
+				refuse(netFocus, err)
 				return errSettingsAnswered
 			}
 			// HTTP->HTTPS redirect toggle (emitted at the top of server.inc).
 			cur.Nginx.HTTPSRedirect = r.FormValue("https_redirect") == "1"
 			if err := applyRedirectExemptForm(&cur.Nginx, r, lang); err != nil {
-				netErr(err)
+				refuse(netFocus, err)
 				return errSettingsAnswered
 			}
 		case "ua-filter":
@@ -1746,13 +1753,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				"black_extra": cur.Nginx.ChallengeTargets.Extra,
 			}, r.Form)
 			if err := applyUAFilterForm(&cur.Nginx, r, lang); err != nil {
-				var lfe *listFieldError
-				field, value := "", ""
-				if errors.As(err, &lfe) {
-					field, value = lfe.Field, lfe.Value
-				}
-				setSectionDraft(w, r, base, "ua-filter", r.Form, uaFocus, field, value, err.Error())
-				redirBack(err.Error())
+				refuse(uaFocus, err)
 				return errSettingsAnswered
 			}
 			// Stale-browser tier (lives on the UA-filter tab: it is a UA-string rule
@@ -1821,11 +1822,11 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			for i, e := range cur.Nginx.JA4Verdicts.Extra {
 				ja4Patterns[i] = e.Pattern
 			}
-			if sectionErr("ja4-verdicts", map[string][]string{"ja4_extra_pat": ja4Patterns}, applyJA4VerdictsForm(&cur.Nginx, r, lang)) {
+			if sectionErr(map[string][]string{"ja4_extra_pat": ja4Patterns}, applyJA4VerdictsForm(&cur.Nginx, r, lang)) {
 				return errSettingsAnswered
 			}
 		case "honeypot":
-			if sectionErr("honeypot", map[string][]string{"honeypot_url_path": pathsOfHoneypot(cur.Nginx.Honeypot.URLs)}, applyHoneypotForm(&cur.Nginx, r, lang)) {
+			if sectionErr(map[string][]string{"honeypot_url_path": pathsOfHoneypot(cur.Nginx.Honeypot.URLs)}, applyHoneypotForm(&cur.Nginx, r, lang)) {
 				return errSettingsAnswered
 			}
 		case "bypass-ips":
@@ -1834,21 +1835,15 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				"stats_exclude_ips": cur.Nginx.StatsExcludeIPs,
 			}, r.Form)
 			if err := applyBypassIPsForm(&cur.Nginx, r, lang); err != nil {
-				var lfe *listFieldError
-				field, value := "", ""
-				if errors.As(err, &lfe) {
-					field, value = lfe.Field, lfe.Value
-				}
-				setSectionDraft(w, r, base, "bypass-ips", r.Form, bypFocus, field, value, err.Error())
-				redirBack(err.Error())
+				refuse(bypFocus, err)
 				return errSettingsAnswered
 			}
 		case "protected":
-			if sectionErr("protected", map[string][]string{"protected_path": pathsOfProtected(cur.Nginx.ProtectedPaths.Paths)}, applyProtectedForm(&cur.Nginx, r, lang)) {
+			if sectionErr(map[string][]string{"protected_path": pathsOfProtected(cur.Nginx.ProtectedPaths.Paths)}, applyProtectedForm(&cur.Nginx, r, lang)) {
 				return errSettingsAnswered
 			}
 		case "bypass-paths":
-			if sectionErr("bypass-paths", map[string][]string{"bp_path": pathsOfBypass(cur.Nginx.BypassPaths.Paths)}, applyBypassPathsForm(&cur.Nginx, r, lang)) {
+			if sectionErr(map[string][]string{"bp_path": pathsOfBypass(cur.Nginx.BypassPaths.Paths)}, applyBypassPathsForm(&cur.Nginx, r, lang)) {
 				return errSettingsAnswered
 			}
 		case "captcha":
@@ -1856,14 +1851,14 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// overrides ride the per-site card endpoints (see add/edit/delete
 			// routes below).
 			if err := applyCaptchaForm(&cur.Challenge.Default.CaptchaProvider, r, lang); err != nil {
-				redirBack(err.Error())
+				refuse(nil, err)
 				return errSettingsAnswered
 			}
 		case "challenge":
 			// Challenge tab save: applyChallengeFormV2 updates Default + Sites
 			// from the same form payload (= one click writes both blocks).
 			if err := applyChallengeFormV2(&cur.Challenge, r); err != nil {
-				redirBack(err.Error())
+				refuse(nil, err)
 				return errSettingsAnswered
 			}
 			// Roaming: how many networks one _bv pass cookie stays valid on, and the
@@ -1884,7 +1879,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			}
 		case "rate_limit":
 			if err := applyRateLimitForm(&cur.RateLimit, r); err != nil {
-				redirBack(err.Error())
+				refuse(nil, err)
 				return errSettingsAnswered
 			}
 		case "gateway":
@@ -1893,12 +1888,12 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// here, before the config is saved, so a bad paste leaves both the
 			// files and the config as they were.
 			if err := applyGatewayForm(&cur.Gateway, r, nginxOutDir(*cur)); err != nil {
-				redirBack(err.Error())
+				refuse(nil, err)
 				return errSettingsAnswered
 			}
 		case "custom-rules":
 			if err := applyCustomRulesForm(&cur.Nginx.CustomRules, r); err != nil {
-				redirBack(err.Error())
+				refuse(nil, err)
 				return errSettingsAnswered
 			}
 		case "custom-rules-add":
@@ -1921,11 +1916,11 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				"geo_country": countriesOfGeo(cur.Nginx.Geo.Rules),
 				"gx_path":     pathsOfBypass(cur.Nginx.Geo.ExemptPaths),
 			}
-			if sectionErr("geo", geoStored, applyGeoForm(&cur.Nginx.Geo, r)) {
+			if sectionErr(geoStored, applyGeoForm(&cur.Nginx.Geo, r)) {
 				return errSettingsAnswered
 			}
 			// Country-axis exempt paths (RSS feeds etc.) live on the geo tab.
-			if sectionErr("geo", geoStored, applyExemptPathsForm(&cur.Nginx.Geo.ExemptPaths, "gx", r, lang)) {
+			if sectionErr(geoStored, applyExemptPathsForm(&cur.Nginx.Geo.ExemptPaths, "gx", r, lang)) {
 				return errSettingsAnswered
 			}
 		case "asn":
@@ -1933,11 +1928,11 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				"asn_number": valuesOfAsn(cur.Nginx.Asn.Rules),
 				"ax_path":    pathsOfBypass(cur.Nginx.Asn.ExemptPaths),
 			}
-			if sectionErr("asn", asnStored, applyAsnForm(&cur.Nginx.Asn, r, lang)) {
+			if sectionErr(asnStored, applyAsnForm(&cur.Nginx.Asn, r, lang)) {
 				return errSettingsAnswered
 			}
 			// ASN-axis exempt paths (RSS feeds etc.) live on the ASN tab.
-			if sectionErr("asn", asnStored, applyExemptPathsForm(&cur.Nginx.Asn.ExemptPaths, "ax", r, lang)) {
+			if sectionErr(asnStored, applyExemptPathsForm(&cur.Nginx.Asn.ExemptPaths, "ax", r, lang)) {
 				return errSettingsAnswered
 			}
 		case "theme":
@@ -1956,7 +1951,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// from the same form payload.  See settings.Branding for the data
 			// shape and handlers.go ServeBrandingLogo for the logo serve path.
 			if err := applyBrandingFormV2(&cur.Branding, r); err != nil {
-				redirBack(err.Error())
+				refuse(nil, err)
 				return errSettingsAnswered
 			}
 		case "appearance":
@@ -1966,7 +1961,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// dispatches them all from one button press.  All operate on the
 			// Default record.
 			if err := applyBrandingFormV2(&cur.Branding, r); err != nil {
-				redirBack(err.Error())
+				refuse(nil, err)
 				return errSettingsAnswered
 			}
 			t := strings.TrimSpace(r.FormValue("theme"))
@@ -1989,7 +1984,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// superadmin changes where the mail goes (smtpRelayChange); the
 			// sender fields and the channels stay open to an admin.
 			if !isSuperadmin(r) && smtpRelayChange(cur.SMTP, r) {
-				if sectionErr("notifications", nil, errors.New(i18n.T(lang, "err.smtp_superadmin"))) {
+				if sectionErr(nil, errors.New(i18n.T(lang, "err.smtp_superadmin"))) {
 					return errSettingsAnswered
 				}
 			}
@@ -2012,7 +2007,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// an immediate pull below instead of waiting up to an hour for the
 			// next periodic tick.
 			wasSubscribing := cur.CommunityBans.SubscribeActive()
-			if sectionErr("community-bans", map[string][]string{}, applyCommunityBansForm(&cur.CommunityBans, r, lang)) {
+			if sectionErr(map[string][]string{}, applyCommunityBansForm(&cur.CommunityBans, r, lang)) {
 				return errSettingsAnswered
 			}
 			communityPullNeeded = !wasSubscribing && cur.CommunityBans.SubscribeActive()
@@ -2025,7 +2020,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// The Sites / Hosts tab is one form: site acceptance + this host's id.
 			// A row that is not a bare hostname is refused by name (kept in the
 			// form, highlighted) rather than folded by normalizeSite.
-			if sectionErr("sites", map[string][]string{"site_defined": cur.Sites.Defined}, siteDefinedFormError(r, lang)) {
+			if sectionErr(map[string][]string{"site_defined": cur.Sites.Defined}, siteDefinedFormError(r, lang)) {
 				return errSettingsAnswered
 			}
 			applySitesForm(&cur.Sites, r)
@@ -2033,7 +2028,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			// map blocks for one variable and nginx would refuse the whole
 			// config; refuse the form instead, naming both.
 			if a, b, seg, clash := nginxconf.SiteVarNameClash(cur.Sites.Defined); clash {
-				redirBack(fmt.Sprintf("sites %s and %s would share the nginx variable name %s -- rename one of them", a, b, seg))
+				refuse(nil, fmt.Errorf("sites %s and %s would share the nginx variable name %s -- rename one of them", a, b, seg))
 				return errSettingsAnswered
 			}
 			// host id: "hostname" mode clears it so the OS hostname fallback
@@ -2042,7 +2037,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			if r.FormValue("host_id_mode") == "custom" {
 				hid := strings.TrimSpace(r.FormValue("host_id"))
 				if hid != "" && !hostIDRE.MatchString(hid) {
-					redirBack("invalid host id (allowed: letters, digits, dot, underscore, hyphen)")
+					refuse(nil, errors.New("invalid host id (allowed: letters, digits, dot, underscore, hyphen)"))
 					return errSettingsAnswered
 				}
 				cur.Server.HostID = hid
@@ -2080,6 +2075,8 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		// page from before this, a script) is applied as it always was.
 		if pageVer := strings.TrimSpace(r.FormValue("_base")); pageVer != "" && theirsErr == nil && pageVer != settings.Version(theirsYAML) {
 			if err := h.mergeStaleSave(cur, pageVer, theirsYAML); err != nil {
+				// Not refuse: the page has to be drawn anew, over the
+				// settings as they are now.
 				msg := staleSaveMessage(lang, err)
 				setSectionDraft(w, r, base, section, r.Form, nil, "", "", msg)
 				redirBack(msg)
@@ -2098,9 +2095,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		// and the merge, so no section and no page opened earlier gets around
 		// it.
 		if !isSuperadmin(r) && adminLinkBase(cur.Nginx) != beforeLinkBase {
-			msg := i18n.T(lang, "err.admin_link_superadmin")
-			setSectionDraft(w, r, base, section, r.Form, nil, "", "", msg)
-			redirBack(msg)
+			refuse(nil, errors.New(i18n.T(lang, "err.admin_link_superadmin")))
 			return errSettingsAnswered
 		}
 
@@ -2135,7 +2130,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if !errors.Is(err, errSettingsAnswered) {
-			redirBack(err.Error())
+			refuse(nil, err) // config.yml could not be written
 		}
 		return
 	}
@@ -2500,6 +2495,7 @@ func applyNetworkForm(n *settings.Nginx, r *http.Request, lang i18n.Lang, curIP,
 type listFieldError struct {
 	Field string // form field name (admin_allowed_hosts / admin_allowed_ips / metrics_allow_from)
 	Value string // offending row value; "" when the whole field is at fault
+	Row   int    // the row's number (from 1), for a form whose rows no value tells apart
 	Msg   string
 }
 
@@ -3079,6 +3075,9 @@ func changedListValues(stored map[string][]string, form url.Values) []string {
 // for a cookie -- the draft is a convenience, and its absence just falls back
 // to reload-from-stored rather than breaking the redirect.
 func setSectionDraft(w http.ResponseWriter, r *http.Request, base, section string, form url.Values, focus []string, errField, errValue, errMsg string) {
+	if len(ruleListRegistry[section]) == 0 {
+		return
+	}
 	d := sectionListDraft{
 		Section:  section,
 		Lists:    map[string]listRows{},
@@ -3118,6 +3117,40 @@ func setSectionDraft(w http.ResponseWriter, r *http.Request, base, section strin
 	if v := draftFlashValue(string(b)); v != "" {
 		setFlash(w, r, base, netListDraftFlash, v)
 	}
+}
+
+// refusedForm is what the page that sent a form is told when it cannot be
+// saved: what is wrong and, for a list, the row at fault by its place among
+// the rows that were sent.  An error of a whole list names no row.
+func refusedForm(form url.Values, err error) map[string]any {
+	out := map[string]any{"error": err.Error()}
+	var lfe *listFieldError
+	if !errors.As(err, &lfe) {
+		return out
+	}
+	if lfe.Row > 0 {
+		out["field"], out["row"] = lfe.Field, lfe.Row-1
+		return out
+	}
+	if lfe.Value == "" {
+		return out
+	}
+	cidrs := form["lb_extra_cidrs"]
+	for i, v := range form[lfe.Field] {
+		key := strings.TrimSpace(v)
+		if lfe.Field == "lb_extra_id" { // the one list whose rows are not named by one field
+			c := ""
+			if i < len(cidrs) {
+				c = strings.TrimSpace(cidrs[i])
+			}
+			key = lbRowKey(key, c)
+		}
+		if key == lfe.Value {
+			out["field"], out["row"] = lfe.Field, i
+			break
+		}
+	}
+	return out
 }
 
 // netDraftView is what the render needs from a restored draft: which rows to
@@ -5457,6 +5490,9 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 	zoneNamesSeen := map[string]bool{}
 	for i := 0; i < maxZones; i++ {
 		prefix := fmt.Sprintf("zone_%d_", i)
+		refuse := func(format string, args ...any) error {
+			return &listFieldError{Field: prefix + "name", Row: 1, Msg: fmt.Sprintf(format, args...)}
+		}
 		name := strings.TrimSpace(r.FormValue(prefix + "name"))
 		if name == "" {
 			// JS guarantees contiguous indices (= no gaps arrive).
@@ -5467,27 +5503,27 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			continue
 		}
 		if zoneNamesSeen[name] {
-			return fmt.Errorf("zone name %q is duplicated", name)
+			return refuse("zone name %q is duplicated", name)
 		}
 		zoneNamesSeen[name] = true
 		if name == c.Default.Name || settings.RateZoneNameTaken(name) {
-			return fmt.Errorf("zone name %q is reserved", name)
+			return refuse("zone name %q is reserved", name)
 		}
 		// validation: alnum + "_" only.
 		if !rateZoneNameRE.MatchString(name) {
-			return fmt.Errorf("zone name %q: alnum and '_' only (= nginx limit_req_zone name syntax)", name)
+			return refuse("zone name %q: alnum and '_' only (= nginx limit_req_zone name syntax)", name)
 		}
 		rpm, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "rpm")))
 		if err != nil || rpm < 1 || rpm > 100000 {
-			return fmt.Errorf("zone %s: requests_per_min must be in 1-100000 (got %q)", name, r.FormValue(prefix+"rpm"))
+			return refuse("zone %s: requests_per_min must be in 1-100000 (got %q)", name, r.FormValue(prefix+"rpm"))
 		}
 		burst, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "burst")))
 		if err != nil || burst < 1 || burst > 100000 {
-			return fmt.Errorf("zone %s: burst must be in 1-100000 (got %q)", name, r.FormValue(prefix+"burst"))
+			return refuse("zone %s: burst must be in 1-100000 (got %q)", name, r.FormValue(prefix+"burst"))
 		}
 		chmode := strings.TrimSpace(r.FormValue(prefix + "chmode"))
 		if chmode != "" && !settings.IsValidRateChallengeMode(chmode) {
-			return fmt.Errorf("zone %s: challenge_mode invalid (got %q)", name, chmode)
+			return refuse("zone %s: challenge_mode invalid (got %q)", name, chmode)
 		}
 		// paths: textarea newline-separated → list. Skip empty / duplicate lines.
 		paths := []string{}
@@ -5500,14 +5536,14 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			// The pattern lands inside an nginx map key, so a quote / brace /
 			// semicolon would break out of it into an arbitrary directive.
 			if strings.ContainsAny(line, " \t{}#;\"\\\r\x00") {
-				return fmt.Errorf("zone %s: path %q contains invalid characters", name, line)
+				return refuse("zone %s: path %q contains invalid characters", name, line)
 			}
 			// Same contract as the other path lists: a pattern that does not
 			// compile is refused HERE, so nothing unparsable can reach the
 			// render (where it would fail `nginx -t` and disable the module)
 			// or MatchPath (where it would silently never match).
 			if err := settings.CheckRegex(line); err != nil {
-				return fmt.Errorf("zone %s: path %q is not a valid regular expression: %v", name, line, err)
+				return refuse("zone %s: path %q is not a valid regular expression: %v", name, line, err)
 			}
 			seen[line] = true
 			paths = append(paths, line)
@@ -5519,14 +5555,14 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 		// supplied to .Sites already comes from the canonical observed pool.
 		site := strings.TrimSpace(r.FormValue(prefix + "site"))
 		if site != "" && !settings.ValidSiteHost(site) {
-			return fmt.Errorf("zone %s: site %q is not a host name (letters, digits, '.', '-', '_'; not default / include / hostnames / volatile)", name, site)
+			return refuse("zone %s: site %q is not a host name (letters, digits, '.', '-', '_'; not default / include / hostnames / volatile)", name, site)
 		}
 		// key: per-zone counter-key kind.  Empty = inherit the install-wide
 		// key ("ip" is NOT normalised away here: at zone level it means "pin
 		// to IP even if the global key changes", which is a real choice).
 		zkey := strings.TrimSpace(r.FormValue(prefix + "key"))
 		if zkey != "" && !settings.IsValidRateLimitKey(zkey) {
-			return fmt.Errorf("zone %s: key must be empty (inherit) or one of ip / ja4 / ip+ja4 (got %q)", name, zkey)
+			return refuse("zone %s: key must be empty (inherit) or one of ip / ja4 / ip+ja4 (got %q)", name, zkey)
 		}
 		// The checkbox submits when ON, so its absence is what marks a
 		// disabled row -- carried by an explicit "_on" field rather than
@@ -7481,6 +7517,8 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 	// the old one -- a lower difficulty sent every solve back to the
 	// challenge, and a reload did not help, nothing having been rendered.
 	reload := false
+	// inPage, as in AdminSettingsSave: the page sent the form and stays.
+	inPage := wantsJSON(r)
 	redirBack := func(msg string, scopeHost string) {
 		dst := base + "/admin/settings/" + tab + "/"
 		sep := "?"
@@ -7499,6 +7537,10 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 		} else {
 			setFlash(w, r, base, "err", msg)
 		}
+		if inPage {
+			writeJSON(w, http.StatusOK, map[string]any{"to": dst})
+			return
+		}
 		http.Redirect(w, r, dst, http.StatusFound)
 	}
 	if site == "" {
@@ -7506,6 +7548,7 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 		return
 	}
 	var beforeYAML string
+	stale := false // the page has to be drawn anew, over what is saved now
 	lang := i18n.Resolve(r)
 	saved, err := h.mutateSettings(func(cur *settings.Settings) error {
 		beforeYAML, _ = auditSnapshotYAML(*cur)
@@ -7526,6 +7569,7 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 		// which drops the record whole and touches nothing else.
 		if pageVer := strings.TrimSpace(r.FormValue("_base")); !backToDefault && pageVer != "" && theirsErr == nil && pageVer != settings.Version(theirsYAML) {
 			if err := h.mergeStaleSave(cur, pageVer, theirsYAML); err != nil {
+				stale = true
 				return errors.New(staleSaveMessage(lang, err))
 			}
 		}
@@ -7534,6 +7578,10 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 		return nil
 	})
 	if err != nil {
+		if inPage && !stale {
+			writeJSON(w, http.StatusUnprocessableEntity, refusedForm(r.Form, err))
+			return
+		}
 		redirBack(err.Error(), site)
 		return
 	}

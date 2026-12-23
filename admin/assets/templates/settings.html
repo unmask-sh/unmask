@@ -4605,10 +4605,6 @@ function secToHuman(s){
   if (!list || !tpl || !add || !window.unmaskCustomRule) return;
   var CR = window.unmaskCustomRule;
   list.querySelectorAll('[data-cr]').forEach(function(c){ CR.wire(c, list); });
-  // A refused save names the rule ("rule 3 (...)"): open that one, so the
-  // fields the message is about are in view.
-  var bad = document.querySelector('.banner.bad'), named = bad && /rule (\d+)/.exec(bad.textContent || '');
-  if (named) { var c = list.querySelectorAll('[data-cr]')[parseInt(named[1], 10) - 1]; if (c) { c.classList.add('editing'); c.scrollIntoView({ block: 'center' }); } }
   var draft = document.getElementById('cr-draft');
   if (draft) { draft.scrollIntoView({ block: 'center' }); var lb = draft.querySelector('.cr-label'); if (lb) lb.focus(); }
   add.addEventListener('click', function(){
@@ -8962,6 +8958,79 @@ document.querySelectorAll('form').forEach(function(f){
     var el = e.target;
     if (!el || el.name !== 'challenge_display_style' || !el.checked) return;
     fs.setAttribute('data-style', el.value);
+  });
+})();
+</script>
+
+<script{{ nonceAttr . }}>
+// A save is sent with fetch, so the page is still there when the daemon
+// refuses it: every field keeps what was typed into it, on every tab, and a
+// pasted key does not have to travel back to be kept.  The answer is what is
+// wrong, with the row it is about, or the address to go to -- where a plain
+// post is redirected.
+(function(){
+  if (!window.fetch || !window.FormData || !window.URLSearchParams) return;
+  var ROOT = {{ .BasePath }} + '/admin/settings/';
+  var L = { signedOut: {{ t .Lang "settings.save_signed_out" }}, failed: {{ t .Lang "settings.save_failed" }} };
+  // The address of a form that is a save of the settings, else "" (a button
+  // with an address of its own -- "delete this site's settings" -- is none).
+  function saveOf(e){
+    var f = e.target, sub = e.submitter;
+    if (!f || f.tagName !== 'FORM') return '';
+    var to = (sub && sub.getAttribute('formaction')) || f.getAttribute('action') || '';
+    return to.indexOf(ROOT) === 0 && /save(\?|$)/.test(to) ? to : '';
+  }
+  // The submit handlers fold some fields together for the post (a pattern and
+  // the marker of its reading).  Noted before they run, to show again after.
+  window.addEventListener('submit', function(e){
+    if (!saveOf(e)) return;
+    var shown = [];
+    e.target.querySelectorAll('input[type="text"], textarea').forEach(function(el){ shown.push([el, el.value]); });
+    e.target.__shown = shown;
+  }, true);
+  function clean(f){
+    f.querySelectorAll('.rule-err').forEach(function(n){ n.remove(); });
+    f.querySelectorAll('.rule-row-error').forEach(function(r){ r.classList.remove('rule-row-error'); });
+  }
+  // The row at fault, opened: one of a list with the reason under it, a zone
+  // of the rate limit, a custom rule's card.
+  function point(f, d){
+    if (typeof d.row !== 'number') return;
+    var el = f.querySelectorAll('[name="' + d.field + '"]')[d.row], row = el && el.closest('.rule-row, .zone-row, .cr-rule');
+    if (!row) return;
+    row.classList.add('editing');
+    if (row.matches('.rule-row')) {
+      row.classList.add('rule-row-error');
+      var n = document.createElement('div');
+      n.className = 'rule-err';
+      n.textContent = d.error;
+      row.parentNode.insertBefore(n, row.nextSibling);
+    }
+    row.scrollIntoView({block: 'center'});
+  }
+  document.addEventListener('submit', function(e){
+    var to = saveOf(e);
+    if (!to || e.defaultPrevented) return;
+    e.preventDefault();
+    var f = e.target, sub = e.submitter, data = new FormData(f);
+    if (sub && sub.name && !data.has(sub.name)) data.append(sub.name, sub.value);
+    (f.__shown || []).forEach(function(p){ p[0].value = p[1]; });
+    unmaskBusy.form(f, sub);
+    fetch(to, {
+      method: 'POST', credentials: 'same-origin', headers: {'Accept': 'application/json'},
+      body: f.enctype === 'multipart/form-data' ? data : new URLSearchParams(data)
+    }).then(function(r){
+      if (/^application\/json/.test(r.headers.get('Content-Type') || '')) return r.json();
+      // The login page, or an answer of nginx's own (a logo over its limit).
+      return {error: r.redirected ? L.signedOut : L.failed.replace('%s', 'HTTP ' + r.status)};
+    }).catch(function(err){
+      return {error: L.failed.replace('%s', (err && err.message) || String(err))};
+    }).then(function(d){
+      if (d.to) { location.assign(d.to); return; } // the buttons are held until the next page
+      unmaskBusy.free(f);
+      clean(f);
+      unmaskDialog.error(d.error).then(function(){ point(f, d); });
+    });
   });
 })();
 </script>

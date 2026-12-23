@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -228,6 +229,9 @@ func applyCustomRulesForm(dst *[]settings.CustomRule, r *http.Request) error {
 			Action:     at("cr_action", i),
 			RateAction: at("cr_rate_action", i),
 		}
+		refuse := func(err error) error {
+			return &listFieldError{Field: "cr_id", Row: i + 1, Msg: customRuleRef(i, rule.Label) + ": " + err.Error()}
+		}
 		// The condition lines, keyed by the card.
 		key := strings.TrimSpace(at("cr_key", i))
 		if key == "" {
@@ -247,7 +251,7 @@ func applyCustomRulesForm(dst *[]settings.CustomRule, r *http.Request) error {
 		if v := strings.TrimSpace(at("cr_rate", i)); v != "" {
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {
-				return fmt.Errorf("%s: the rate must be a number of requests per minute", customRuleRef(i, rule.Label))
+				return refuse(errors.New("the rate must be a number of requests per minute"))
 			}
 			rule.RatePerMin = n
 		}
@@ -255,11 +259,11 @@ func applyCustomRulesForm(dst *[]settings.CustomRule, r *http.Request) error {
 			rule.ID = "cr" + strconv.FormatInt(now, 36) + strconv.Itoa(i)
 		}
 		if seen[rule.ID] {
-			return fmt.Errorf("%s: duplicate id %s", customRuleRef(i, rule.Label), rule.ID)
+			return refuse(fmt.Errorf("duplicate id %s", rule.ID))
 		}
 		seen[rule.ID] = true
 		if err := settings.NormalizeCustomRule(&rule); err != nil {
-			return fmt.Errorf("%s: %w", customRuleRef(i, rule.Label), err)
+			return refuse(err)
 		}
 		// The dates: the stored rule's when it is known (an edit stamps
 		// UpdatedAt here, not in the browser), else the ones the form

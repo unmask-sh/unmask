@@ -23,6 +23,9 @@
   and for a form a script held back behind its own dialog:
     unmaskBusy.submit(form)  posts it with form.submit(), which fires no
                              submit event, its button spinning as for a click
+  and for a form a script sends itself with fetch, the page staying:
+    unmaskBusy.form(form, submitter)  as a post that left
+    unmaskBusy.free(form)             gives its buttons back
   A button with nothing but an icon shows the spinner in the icon's place.
 
   Rides on header_tools; the pages without it that post a form (login, setup,
@@ -78,6 +81,10 @@ window.unmaskBusy = window.unmaskBusy || (function(){
     }
     on(sub && sub.tagName === 'BUTTON' ? sub : first);
   }
+  function free(f){
+    for (var i = 0; i < f.elements.length; i++) off(f.elements[i]);
+    f.__uxBusy = false;
+  }
   // form.submit() sends no button's name=value, so holding them first is safe.
   function submit(f){
     mark(f, null);
@@ -108,7 +115,7 @@ window.unmaskBusy = window.unmaskBusy || (function(){
     document.querySelectorAll('.ux-busy').forEach(off);
     for (var i = 0; i < document.forms.length; i++) document.forms[i].__uxBusy = false;
   });
-  return {on: on, off: off, submit: submit};
+  return {on: on, off: off, submit: submit, form: mark, free: free};
 })();
 </script>
 {{ end }}

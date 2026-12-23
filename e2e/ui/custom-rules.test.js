@@ -184,39 +184,49 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     ok(saved.hits.length > 0, 'the hit count cell is empty');
   }
 
+  // refusedSave: a save that is refused is answered in a dialog, the page
+  // staying; what it says.
+  const refusedSave = async () => {
+    await page.click('form[action$="section=custom-rules"] button[type="submit"]');
+    await page.waitForSelector('dialog[open]', { timeout: 10000 });
+    const text = await page.$eval('dialog[open]', d => d.textContent);
+    await page.evaluate(() => { const b = Array.from(document.querySelectorAll('dialog[open] button')).filter(x => x.offsetParent); b[b.length - 1].click(); });
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'), { timeout: 5000 });
+    return text;
+  };
+
   // A rule with neither tick would do nothing, and the save refuses it.
   if (!saved.missing) {
     await page.click('#cr-list [data-cr] .cr-edit');
     await page.click('#cr-list [data-cr] .cr-act-cb');
     await page.click('#cr-list [data-cr] .cr-rate-cb');
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: 'networkidle2' }),
-      page.click('form[action$="section=custom-rules"] button[type="submit"]'),
-    ]);
-    const neither = await page.evaluate(() => ({ rows: document.querySelectorAll('#cr-list [data-cr]').length, banner: ((document.querySelector('.banner.bad') || {}).textContent || '').slice(0, 160), open: document.querySelector('#cr-list [data-cr]').classList.contains('editing') }));
-    ok(neither.rows === 1 && /nothing to do/.test(neither.banner), 'a rule with neither tick was not refused: ' + JSON.stringify(neither));
-    // The refused rule comes back with its form open, since the message is about its fields.
-    ok(neither.open, 'the refused rule did not come back open');
+    await page.click('#cr-list [data-cr] .cr-done');
+    const why = await refusedSave();
+    const neither = await page.evaluate(() => ({ rows: document.querySelectorAll('#cr-list [data-cr]').length, open: document.querySelector('#cr-list [data-cr]').classList.contains('editing') }));
+    ok(neither.rows === 1 && /nothing to do/.test(why), 'a rule with neither tick was not refused: ' + why + ' ' + JSON.stringify(neither));
+    // The rule's form is open again, since the message is about its fields.
+    ok(neither.open, 'the refused rule is not open');
+    await page.click('#cr-list [data-cr] .cr-act-cb');
+    await page.click('#cr-list [data-cr] .cr-rate-cb');
   }
 
-  // A bad line is refused: still one rule, the error names the rule and
-  // the line, the stored values are untouched.
+  // A bad line is refused: the error names the rule and the line, what was
+  // typed is still there, and the stored values are untouched.
   await page.evaluate(() => { document.querySelector('#cr-list [data-cr] [data-cond]:nth-child(1) .cc-values').value = 'not a ja4!'; });
-  await Promise.all([
-    page.waitForNavigation({ waitUntil: 'networkidle2' }),
-    page.click('form[action$="section=custom-rules"] button[type="submit"]'),
-  ]);
-  const refused = await page.evaluate(() => ({
+  const badLine = await refusedSave();
+  const first = () => page.evaluate(() => ({
     rows: document.querySelectorAll('#cr-list [data-cr]').length,
     values: (document.querySelector('#cr-list [data-cr] [data-cond]:nth-child(1) .cc-values') || {}).value,
-    text: document.body.innerText,
-    banner: (document.querySelector('.banner.bad') || {}).textContent || '',
   }));
-  ok(refused.rows === 1, `after a refused save: ${refused.rows} rows`);
-  ok(refused.values === 't13d1516h2_8daaf6152771_b0da82dd1658, t13d*', `a refused save changed the stored rule (${refused.values})`);
+  const typed = await first();
+  ok(typed.rows === 1 && typed.values === 'not a ja4!', 'after a refused save: ' + JSON.stringify(typed));
+  await page.reload({ waitUntil: 'networkidle2' });
+  const stored = await first();
+  ok(stored.rows === 1, `after a refused save: ${stored.rows} rows`);
+  ok(stored.values === 't13d1516h2_8daaf6152771_b0da82dd1658, t13d*', `a refused save changed the stored rule (${stored.values})`);
   // (a list field splits on spaces too, so the value named is the first
   // token that fails: "ja4!")
-  ok(/rule 1 \(ui e2e scraper\): condition 1 \(ja4\)/.test(refused.banner) && /"ja4!" is not a JA4 fingerprint/.test(refused.banner), 'the error does not name the rule, the line and the bad value: ' + JSON.stringify(refused.banner));
+  ok(/rule 1 \(ui e2e scraper\): condition 1 \(ja4\)/.test(badLine) && /"ja4!" is not a JA4 fingerprint/.test(badLine), 'the error does not name the rule, the line and the bad value: ' + JSON.stringify(badLine));
 
   // Removing the card and saving removes the rule.
   await page.click('#cr-list [data-cr] .cr-remove');
