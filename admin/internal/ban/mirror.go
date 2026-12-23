@@ -60,6 +60,9 @@ type mirror struct {
 	// that has run out counts until the next load, which follows every
 	// write of the file.
 	auto, autoPrefix int
+	// before says which of two live entries with one key holds, as the file's
+	// writer picks its line (Manager.holdsBefore); nil takes the first.
+	before func(a, b *mirrorEntry) bool
 }
 
 func newMirror() *mirror {
@@ -147,6 +150,23 @@ func EffectiveScope(ip, ja4, scope string) string {
 		}
 	}
 	return DeriveScope(ip, ja4)
+}
+
+// sameBan reports whether the entry holds on the same requests as a ban on
+// (ip, ja4, scope), the scope an effective one: the two are one line of the
+// ban file (banKey).  A ban on an address is, whatever fingerprint is kept
+// beside it -- the BAN buttons keep the one they were pressed for -- and a
+// ban on a fingerprint, whatever address.
+func (e *mirrorEntry) sameBan(ip, ja4, scope string) bool {
+	switch {
+	case e.scope != scope:
+		return false
+	case scope == ScopeJA4Only:
+		return e.ja4 == ja4
+	case scope == ScopeIPOnly:
+		return e.ip == ip
+	}
+	return e.ip == ip && e.ja4 == ja4
 }
 
 // banKey is the key the ban file carries for a row, the module's bsearch
@@ -267,11 +287,11 @@ func (mr *mirror) cover(ip, ja4, scope string, now int64, skip func(*mirrorEntry
 	p, isPrefix := parsePrefixKey(ip)
 	switch {
 	case scope == ScopeIPJA4 && ja4 != "" && !isPrefix:
-		if e, ok := first(mr.ip[ip], now, skip); ok {
+		if e, ok := mr.first(mr.ip[ip], now, skip); ok {
 			return e, true
 		}
 		if alt := altSpelling(ip); alt != "" {
-			if e, ok := first(mr.ip[alt], now, skip); ok {
+			if e, ok := mr.first(mr.ip[alt], now, skip); ok {
 				return e, true
 			}
 		}
@@ -291,32 +311,58 @@ func (mr *mirror) cover(ip, ja4, scope string, now int64, skip func(*mirrorEntry
 			return mirrorEntry{}, false
 		}
 	}
-	for i := range mr.prefix {
-		mp := &mr.prefix[i]
-		var holds bool
+	return mr.firstPrefix(func(q netip.Prefix) bool {
 		if isPrefix {
-			holds = mp.prefix.Bits() < p.Bits() && mp.prefix.Addr().Is4() == p.Addr().Is4() && mp.prefix.Contains(p.Addr())
-		} else {
-			holds = prefixHolds(mp.prefix, a)
+			return q.Bits() < p.Bits() && q.Addr().Is4() == p.Addr().Is4() && q.Contains(p.Addr())
 		}
-		if holds && mp.e.live(now) && (skip == nil || !skip(&mp.e)) {
-			return mp.e, true
-		}
-	}
-	return mirrorEntry{}, false
+		return prefixHolds(q, a)
+	}, now, skip)
 }
 
-// first returns the first entry of list in force at now that skip does not
-// rule out.
-func first(list []mirrorEntry, now int64, skip func(*mirrorEntry) bool) (mirrorEntry, bool) {
+// first returns the entry of list that holds at now, of those skip does not
+// rule out.  The entries of one list are bans on the same key: two rows of
+// the table can be, an operator's ban on an address with the fingerprint it
+// was placed for beside it and an automatic one without (sameBan), and the
+// one that holds is before's first.
+func (mr *mirror) first(list []mirrorEntry, now int64, skip func(*mirrorEntry) bool) (mirrorEntry, bool) {
+	var best *mirrorEntry
 	for i := range list {
 		e := &list[i]
 		if !e.live(now) || (skip != nil && skip(e)) {
 			continue
 		}
-		return *e, true
+		if best == nil || (mr.before != nil && mr.before(e, best)) {
+			best = e
+		}
 	}
-	return mirrorEntry{}, false
+	if best == nil {
+		return mirrorEntry{}, false
+	}
+	return *best, true
+}
+
+// firstPrefix is first over the prefix rows: the longest prefix that holds,
+// and of the rows on it the one that counts.
+func (mr *mirror) firstPrefix(holds func(netip.Prefix) bool, now int64, skip func(*mirrorEntry) bool) (mirrorEntry, bool) {
+	var best *mirrorPrefix
+	for i := range mr.prefix {
+		mp := &mr.prefix[i]
+		if best != nil && mp.prefix.Bits() < best.prefix.Bits() {
+			break // the rows are in order of length
+		}
+		// Containment first, a few nanoseconds a row; the end and skip (the
+		// lifted rows, the CDN egress lookup) only for a row that holds.
+		if !holds(mp.prefix) || !mp.e.live(now) || (skip != nil && skip(&mp.e)) {
+			continue
+		}
+		if best == nil || (mr.before != nil && mr.before(&mp.e, &best.e)) {
+			best = mp
+		}
+	}
+	if best == nil {
+		return mirrorEntry{}, false
+	}
+	return best.e, true
 }
 
 // match finds the ban in force on a request, in the module's order: the
@@ -329,31 +375,31 @@ func first(list []mirrorEntry, now int64, skip func(*mirrorEntry) bool) (mirrorE
 func (mr *mirror) match(ip, ja4 string, now int64, skip func(*mirrorEntry) bool) (mirrorEntry, bool) {
 	alt := altSpelling(ip)
 	if ja4 != "" {
-		if e, ok := first(mr.tuple[ip+"|"+ja4], now, skip); ok {
+		if e, ok := mr.first(mr.tuple[ip+"|"+ja4], now, skip); ok {
 			return e, true
 		}
 		if alt != "" {
-			if e, ok := first(mr.tuple[alt+"|"+ja4], now, skip); ok {
+			if e, ok := mr.first(mr.tuple[alt+"|"+ja4], now, skip); ok {
 				return e, true
 			}
 		}
-		if e, ok := first(mr.ja4[ja4], now, skip); ok {
+		if e, ok := mr.first(mr.ja4[ja4], now, skip); ok {
 			return e, true
 		}
-		if e, ok := first(mr.ip[ip], now, skip); ok {
+		if e, ok := mr.first(mr.ip[ip], now, skip); ok {
 			return e, true
 		}
 		if alt != "" {
-			if e, ok := first(mr.ip[alt], now, skip); ok {
+			if e, ok := mr.first(mr.ip[alt], now, skip); ok {
 				return e, true
 			}
 		}
 	} else {
-		if e, ok := first(mr.byIP[ip], now, skip); ok {
+		if e, ok := mr.first(mr.byIP[ip], now, skip); ok {
 			return e, true
 		}
 		if alt != "" {
-			if e, ok := first(mr.byIP[alt], now, skip); ok {
+			if e, ok := mr.first(mr.byIP[alt], now, skip); ok {
 				return e, true
 			}
 		}
@@ -363,17 +409,54 @@ func (mr *mirror) match(ip, ja4 string, now int64, skip func(*mirrorEntry) bool)
 		if err != nil {
 			return mirrorEntry{}, false
 		}
-		// Containment first, a few nanoseconds a row; the end and skip (the
-		// lifted rows, the CDN egress lookup) only for a row that holds
-		// the address.
-		for i := range mr.prefix {
-			mp := &mr.prefix[i]
-			if prefixHolds(mp.prefix, a) && mp.e.live(now) && (skip == nil || !skip(&mp.e)) {
-				return mp.e, true
-			}
-		}
+		return mr.firstPrefix(func(q netip.Prefix) bool { return prefixHolds(q, a) }, now, skip)
 	}
 	return mirrorEntry{}, false
+}
+
+// place is where match looks an entry up for a request that shows the
+// fingerprint ja4: 0 the first, a prefix the later the shorter it is.
+func (e *mirrorEntry) place(ja4 string) int {
+	if e.scope == ScopeIPOnly {
+		if p, ok := parsePrefixKey(e.ip); ok {
+			return 3 + 128 - p.Bits()
+		}
+	}
+	switch {
+	case ja4 == "" || e.scope == ScopeIPJA4:
+		return 0
+	case e.scope == ScopeJA4Only:
+		return 1
+	}
+	return 2
+}
+
+// nearer reports whether, of two bans that both hold on a request that shows
+// ja4, a is the one nginx goes by: the one looked up first, else the one that
+// has the line of the file (holdsBefore).
+func (m *Manager) nearer(a, b *mirrorEntry, ja4 string) bool {
+	if p, q := a.place(ja4), b.place(ja4); p != q {
+		return p < q
+	}
+	return m.holdsBefore(a, b)
+}
+
+// inForce finds the ban in force on a request, among the mirror's and the
+// ones kept for the end of a schema update.  loaded is false when there is
+// no mirror to ask.
+func (m *Manager) inForce(ip, ja4 string) (b standingBan, found, loaded bool) {
+	e, found, loaded := m.mirrorMatch(ip, ja4)
+	h, held := m.heldMatch(ip, ja4)
+	if !held {
+		return standingBan{e: e}, found, loaded
+	}
+	kept := h.entry()
+	// An operator's is the row on its key already, as in the file (flush).
+	replaces := !kept.automatic() && kept.ip == e.ip && kept.ja4 == e.ja4 && kept.scope == e.scope
+	if found && !replaces && m.nearer(&e, &kept, ja4) {
+		return standingBan{e: e}, true, loaded
+	}
+	return standingBan{e: kept, reason: h.reason, haveReason: true}, true, loaded
 }
 
 // prefixHolds reports whether p holds the address a, a v4-mapped address
@@ -422,6 +505,7 @@ func (m *Manager) loadMirror() ([]mirrorEntry, uint64, error) {
 	defer m.loadMu.Unlock()
 	lifted := m.liftedIDs()
 	mr := newMirror()
+	mr.before = m.holdsBefore
 	all := []mirrorEntry{}
 	mark, err := m.liveRows("ORDER BY ip, ja4, id", func(e mirrorEntry) {
 		if lifted[e.id] {

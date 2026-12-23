@@ -1122,6 +1122,12 @@ type heldBan struct {
 	announced bool
 }
 
+// entry is the ban as the checks and the file see it.
+func (b *heldBan) entry() mirrorEntry {
+	return mirrorEntry{ip: b.ip, ja4: b.ja4, scope: EffectiveScope(b.ip, b.ja4, b.scope), source: b.source, action: b.action,
+		bannedBy: b.bannedBy, bannedAt: b.bannedAt, expiresAt: b.expiresAt}
+}
+
 // listed is the ban as the list shows it: the row it will be.
 func (b *heldBan) listed() Entry {
 	e := Entry{IP: b.ip, JA4: b.ja4, Source: b.source, Reason: b.reason, BannedAt: time.Unix(b.bannedAt, 0),
@@ -1212,22 +1218,25 @@ func (m *Manager) FlushHeld() {
 	m.writeHeld()
 }
 
-// heldMatch reports a kept ban that matches (ip, ja4) the way the mirror
+// heldMatch finds the kept ban that holds on (ip, ja4) the way the mirror
 // does: by the shape the ban's scope gives it, with ja4 == "" matching any
-// ban naming the address.
-func (m *Manager) heldMatch(ip, ja4 string) (action, source string, ok bool) {
+// ban naming the address; of several, the one nginx takes (nearer).
+func (m *Manager) heldMatch(ip, ja4 string) (b heldBan, found bool) {
 	now := time.Now().Unix()
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var on []heldBan
 	for _, h := range m.held {
-		if h.expiresAt != 0 && h.expiresAt <= now {
-			continue
-		}
-		if heldMatches(h, ip, ja4) {
-			return h.action, h.source, true
+		if (h.expiresAt == 0 || h.expiresAt > now) && heldMatches(h, ip, ja4) {
+			on = append(on, h)
 		}
 	}
-	return "", "", false
+	m.mu.Unlock()
+	for _, h := range on {
+		if e, best := h.entry(), b.entry(); !found || m.nearer(&e, &best, ja4) {
+			b, found = h, true
+		}
+	}
+	return b, found
 }
 
 // heldMatches: whether the kept ban h holds on a request from (ip, ja4).
@@ -1475,16 +1484,11 @@ func (m *Manager) IsBannedActionSource(ctx context.Context, ip, ja4 string) (act
 		return "", "", false
 	}
 	ip = normalizeIP(ip)
-	if action, source, ok := m.heldMatch(ip, ja4); ok {
-		return action, source, true
-	}
-	// The mirror answers; the table is asked only while there is none (it
-	// could not be read), one line at a time as before.
-	if e, found, loaded := m.mirrorMatch(ip, ja4); loaded {
-		if found {
-			return e.action, e.source, true
-		}
-		return "", "", false
+	// The mirror and the kept bans answer; the table is asked only while
+	// there is no mirror (it could not be read), one line at a time as
+	// before.
+	if b, found, loaded := m.inForce(ip, ja4); found || loaded {
+		return b.e.action, b.e.source, found
 	}
 	now := time.Now().Unix()
 	var (
@@ -1922,37 +1926,29 @@ func (m *Manager) flush() (err error) {
 	m.mu.Lock()
 	m.rowsWritten = mark
 	m.mu.Unlock()
-	type k struct{ ip, ja4, source, action, scope, bannedBy string }
-	resolve := func(e k) k {
-		// Per-row action wins; fall back to the source's default action
-		// via the resolver (= settings.Bans.ResolveAction).  Empty after
-		// both lookups means "deny" -- the safest hard ban.
-		if strings.TrimSpace(e.action) == "" && resolver != nil {
-			e.action = resolver(e.source)
-		}
-		if strings.TrimSpace(e.action) == "" {
-			e.action = "deny"
-		}
-		if strings.TrimSpace(e.source) == "" {
-			e.source = "manual"
-		}
-		return e
-	}
 	// The bans kept while a schema update holds the writes: enforced now,
 	// written to the table when the lock is free.  Ahead of the table's
-	// rows, so that a kept ban -- the newer -- wins over the row it will
-	// replace (the file keeps the first line of a key).
-	keys := make([]k, 0, len(rows)+8)
+	// rows, so that of two that ask the same the kept ban -- the newer --
+	// has the line.  An operator's replaces the row on its key whatever that
+	// one asks, as it will in the table.
+	keys := make([]mirrorEntry, 0, len(rows)+8)
+	replaced := map[[3]string]bool{}
 	m.mu.Lock()
 	for _, h := range m.held {
-		if h.expiresAt != 0 && h.expiresAt <= now {
+		e := h.entry()
+		if !e.live(now) {
 			continue
 		}
-		keys = append(keys, resolve(k{ip: h.ip, ja4: h.ja4, source: h.source, action: h.action, scope: h.scope, bannedBy: h.bannedBy}))
+		if !e.automatic() {
+			replaced[[3]string{e.ip, e.ja4, e.scope}] = true
+		}
+		keys = append(keys, e)
 	}
 	m.mu.Unlock()
 	for _, e := range rows {
-		keys = append(keys, resolve(k{ip: e.ip, ja4: e.ja4, source: e.source, action: e.action, scope: e.scope, bannedBy: e.bannedBy}))
+		if len(replaced) == 0 || !replaced[[3]string{e.ip, e.ja4, e.scope}] {
+			keys = append(keys, e)
+		}
 	}
 
 	// An automatic ban on a CDN's origin-facing address is kept in the table
@@ -1988,16 +1984,25 @@ func (m *Manager) flush() (err error) {
 	// An ip_only row on a prefix is "<addr>/<len>||src|act": the plugin keeps
 	// the keys with a '/' before the '|' apart and tries them by prefix after
 	// the exact passes.
-	type line struct{ key, action, source string }
+	type line struct {
+		key string
+		ban *mirrorEntry
+	}
 	lines := make([]line, 0, len(keys))
-	seen := make(map[string]bool, len(keys))
-	for _, e := range keys {
+	at := make(map[string]int, len(keys)) // the key's line
+	for i := range keys {
+		e := &keys[i]
 		key := banKey(e.ip, e.ja4, e.scope)
-		if seen[key] {
-			continue // a kept ban the table already has
+		if n, ok := at[key]; ok {
+			// Two bans on the same requests, and one line for them: the one
+			// the checks go by.
+			if m.holdsBefore(e, lines[n].ban) {
+				lines[n].ban = e
+			}
+			continue
 		}
-		seen[key] = true
-		lines = append(lines, line{key: key, action: e.action, source: e.source})
+		at[key] = len(lines)
+		lines = append(lines, line{key: key, ban: e})
 	}
 
 	// sort by key so the C plugin's bsearch finds entries.  Required for
@@ -2012,12 +2017,18 @@ func (m *Manager) flush() (err error) {
 	buf.WriteString("#         <ip>|<ja4>  (exact tuple),  |<ja4>  (ja4-only),  <ip>|  (ip-only; <addr>/<len>| for a prefix)\n")
 	fmt.Fprintf(&buf, "# count: %d\n", len(lines))
 	fmt.Fprintf(&buf, "# generated_at: %s\n\n", time.Now().UTC().Format(time.RFC3339))
-	for _, e := range lines {
-		buf.WriteString(e.key)
+	for _, l := range lines {
+		// The row's own action, else its source's default (the resolver:
+		// settings.Bans.ResolveAction), else "deny".
+		source := l.ban.source
+		if strings.TrimSpace(source) == "" {
+			source = SourceManual
+		}
+		buf.WriteString(l.key)
 		buf.WriteByte('|')
-		buf.WriteString(e.source)
+		buf.WriteString(source)
 		buf.WriteByte('|')
-		buf.WriteString(e.action)
+		buf.WriteString(ActionOf(l.ban.action, l.ban.source, resolver))
 		buf.WriteByte('\n')
 	}
 	if buf.Len() > banFileMax {

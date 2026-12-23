@@ -57,6 +57,19 @@ func (m *Manager) atLeastAsStrict(action, source, otherAction, otherSource strin
 	return actionRank(m.EffectiveAction(action, source)) >= actionRank(m.EffectiveAction(otherAction, otherSource))
 }
 
+// holdsBefore reports whether, of two bans on the same requests (sameBan), a
+// is the one in force and b not: an operator's before an automatic one, then
+// the stricter.  The checks ask it, and the file's writer picks its line by
+// it: the order of the table used to decide, and an automatic ban without a
+// fingerprint, sorted before an operator's that kept one, stood in the file in
+// place of their deny.
+func (m *Manager) holdsBefore(a, b *mirrorEntry) bool {
+	if auto := a.automatic(); auto != b.automatic() {
+		return !auto
+	}
+	return !m.atLeastAsStrict(b.action, b.source, a.action, a.source)
+}
+
 // laterEnd is the later of two ends, a ban that never ends (0) the latest.
 func laterEnd(a, b int64) int64 {
 	if a == 0 || b == 0 {
@@ -78,25 +91,33 @@ type standingBan struct {
 	haveReason bool // the mirror does not hold the reason; a kept ban does
 }
 
-// onKey finds the live ban on the key (ip, ja4, scope): a kept one first --
-// it is the newer, and the file carries it ahead of the row -- then the
-// mirror's.  A row lifted during a hold is not one.
-func (m *Manager) onKey(ip, ja4, scope string, now int64) (standingBan, bool) {
+// onKey finds the live ban on the requests a ban on (ip, ja4, scope) would be
+// on (sameBan): of the kept ones and the mirror's, the one that holds
+// (holdsBefore), a kept one before a row where neither does -- it is the
+// newer.  A row lifted during a hold is not one.
+func (m *Manager) onKey(ip, ja4, scope string, now int64) (cur standingBan, found bool) {
 	scope = EffectiveScope(ip, ja4, scope)
+	take := func(b standingBan) {
+		if b.e.sameBan(ip, ja4, scope) && b.e.live(now) && (!found || m.holdsBefore(&b.e, &cur.e)) {
+			cur, found = b, true
+		}
+	}
 	m.mu.Lock()
+	var kept []heldBan
 	for _, h := range m.held {
-		if h.ip == ip && h.ja4 == ja4 && EffectiveScope(h.ip, h.ja4, h.scope) == scope && (h.expiresAt == 0 || h.expiresAt > now) {
-			m.mu.Unlock()
-			return standingBan{e: mirrorEntry{ip: h.ip, ja4: h.ja4, scope: scope, source: h.source, action: h.action,
-				bannedBy: h.bannedBy, bannedAt: h.bannedAt, expiresAt: h.expiresAt}, reason: h.reason, haveReason: true}, true
+		if e := h.entry(); e.sameBan(ip, ja4, scope) {
+			kept = append(kept, h)
 		}
 	}
 	m.mu.Unlock()
+	for _, h := range kept {
+		take(standingBan{e: h.entry(), reason: h.reason, haveReason: true})
+	}
 	lifted := m.liftedIDs()
 	m.mirrorMu.RLock()
 	defer m.mirrorMu.RUnlock()
 	if m.mirror == nil {
-		return standingBan{}, false
+		return cur, found
 	}
 	var list []mirrorEntry
 	switch scope {
@@ -105,22 +126,22 @@ func (m *Manager) onKey(ip, ja4, scope string, now int64) (standingBan, bool) {
 	case ScopeIPOnly:
 		if _, ok := parsePrefixKey(ip); ok {
 			for i := range m.mirror.prefix {
-				if e := m.mirror.prefix[i].e; e.ip == ip && e.live(now) && !lifted[e.id] {
-					return standingBan{e: e}, true
+				if e := m.mirror.prefix[i].e; !lifted[e.id] {
+					take(standingBan{e: e})
 				}
 			}
-			return standingBan{}, false
+			return cur, found
 		}
 		list = m.mirror.ip[ip]
 	default:
 		list = m.mirror.tuple[ip+"|"+ja4]
 	}
 	for _, e := range list {
-		if e.ip == ip && e.ja4 == ja4 && e.scope == scope && e.live(now) && !lifted[e.id] {
-			return standingBan{e: e}, true
+		if !lifted[e.id] {
+			take(standingBan{e: e})
 		}
 	}
-	return standingBan{}, false
+	return cur, found
 }
 
 // settleAuto settles the automatic ban b against the live ban on its key,
@@ -184,7 +205,7 @@ func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
 		b.source, b.action = cur.e.source, cur.e.action
 		if cur.haveReason {
 			b.reason = cur.reason
-		} else if r, ok := m.storedReason(b.ip, b.ja4, b.scope); ok {
+		} else if r, ok := m.storedReason(cur.e.ip, cur.e.ja4, cur.e.scope); ok {
 			b.reason = r
 		}
 	}
@@ -194,7 +215,13 @@ func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
 
 // covered handles an automatic ban whose client a wider live row bans
 // already (mirror.cover): an address-wide row for a ban on the address and
-// a fingerprint, a prefix row for a ban on an address in it.  It reports
+// a fingerprint, a prefix row for a ban on an address in it -- and, for a ban
+// on an address and a fingerprint, a row on that fingerprint everywhere, as
+// long as it asks at least as much.  (The checks read the row of the address
+// and the fingerprint first: a trap's challenge there took the place of the
+// 403 an operator had put on the fingerprint.  A stricter one is placed, and
+// holds for its client: a mild ban on a fingerprint many share is no reason
+// to spare the one that trips a trap.)  It reports
 // whether it did, and then b gets no row of its own.  A client that showed a
 // new fingerprint on every connection to a trap URL, or a new address of its
 // /64, added a row a request, past the address-wide ban and the /64 ban the
@@ -213,6 +240,10 @@ func (m *Manager) covered(ctx context.Context, b autoBan, now int64) bool {
 	skip := m.matchSkip()
 	m.mirrorMu.RLock()
 	cov, ok := m.mirror.cover(b.ip, b.ja4, b.scope, now, skip)
+	if !ok && b.scope == ScopeIPJA4 && b.ja4 != "" {
+		cov, ok = m.mirror.first(m.mirror.ja4[b.ja4], now, skip)
+		ok = ok && m.atLeastAsStrict(cov.action, cov.source, b.action, b.source)
+	}
 	m.mirrorMu.RUnlock()
 	if !ok {
 		return false
