@@ -3154,22 +3154,27 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := clientIP(r)
 	site := siteFromRequest(r)
-	// An address that has had its fill of refused calls in this window is
-	// answered so whatever it sends next (api_refusals.go).
-	if h.refusalsOver(ip, site, time.Now()) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
-		return
+	now := time.Now()
+	// refuse answers a call that is refused on a ground no working page gives
+	// the daemon.  It counts against the address, and an address that has had
+	// its fill of them in this window is told 429 and no more
+	// (api_refusals.go).
+	refuse := func(ground string, code int, answer map[string]any) {
+		if h.refusalsOver(ip, site, now) {
+			code, answer = http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"}
+		} else {
+			h.refusedCall(r, site, apiVerify, ground, true)
+		}
+		writeJSON(w, code, answer)
 	}
-	// refused: a refusal on a ground no working page gives the daemon,
-	// counted against the address before it is answered.
-	refused := func(ground string) { h.refusedCall(r, site, apiVerify, ground, true) }
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64*1024))
 	if err != nil {
 		// A body past the size is not the page's: what it collects is
 		// bounded.  A read that broke off is anybody's connection.
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			refused("too_large")
+			refuse("too_large", http.StatusBadRequest, map[string]any{"ok": 0, "error": "read"})
+			return
 		}
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "read"})
 		return
@@ -3198,8 +3203,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		BT string `json:"bt"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		refused("invalid_json")
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid_json"})
+		refuse("invalid_json", http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid_json"})
 		return
 	}
 
@@ -3234,7 +3238,6 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// first, a request with no page behind it spent the address's budget,
 	// and a few such requests kept everyone behind that address from
 	// answering at all.
-	now := time.Now()
 	takeBudget := func() bool {
 		if limit := h.cfg().Challenge.Resolve(site).DebugRateLimitPer5Min; !h.passTrace.takeQuiet("verify|"+limitAddr(ip), limit, now) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
@@ -3267,8 +3270,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// the ones the operator picked a provider to replace.
 	if cc := ch.CaptchaProvider; captchaInjectJSON(cc) != "null" {
 		if payload.ProviderToken == "" {
-			refused("provider_required")
-			writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "provider_required", "provider": cc.Provider})
+			refuse("provider_required", http.StatusForbidden, map[string]any{"ok": 0, "error": "provider_required", "provider": cc.Provider})
 			return
 		}
 		if !takeBudget() {
@@ -3307,8 +3309,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 
 	if payload.Sig != nil {
 		if payload.Token == "" {
-			refused("no_token")
-			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "no_token"})
+			refuse("no_token", http.StatusBadRequest, map[string]any{"ok": 0, "error": "no_token"})
 			return
 		}
 		// Proof-of-load.  The behavioral score is fully client-controlled and
@@ -3320,8 +3321,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		// fetch earns one pass.
 		claims, ok := captcha.VerifyToken(payload.Ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds, bindKey, host, reqJA4)
 		if !ok {
-			refused("stale_challenge")
-			writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
+			refuse("stale_challenge", http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 			return
 		}
 		if !takeBudget() {
@@ -3394,8 +3394,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		ans = strings.TrimSpace(s)
 	}
 	if ans == "" {
-		refused("invalid")
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid"})
+		refuse("invalid", http.StatusBadRequest, map[string]any{"ok": 0, "error": "invalid"})
 		return
 	}
 	// Require the proof-of-load token on the math path too (the behavioral path
@@ -3406,8 +3405,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 	// success, so each fetch of a question earns one pass.
 	claims, ok := captcha.VerifyToken(payload.Ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds, bindKey, host, reqJA4)
 	if !ok {
-		refused("stale_challenge")
-		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
+		refuse("stale_challenge", http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 		return
 	}
 	if !takeBudget() {
@@ -3489,12 +3487,6 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 // questions one address may draw in five minutes.
 func (h *Handler) CaptchaNew(w http.ResponseWriter, r *http.Request) {
 	site := siteFromRequest(r)
-	// The brake on the answer's refused calls closes this endpoint with it
-	// (api_refusals.go).
-	if h.refusalsOver(clientIP(r), site, time.Now()) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
-		return
-	}
 	ct := r.URL.Query().Get("ct")
 	// For this client: the page's token is bound as its pass will be, and a
 	// question is drawn only for the client the page went to.  A refusal
@@ -3502,6 +3494,11 @@ func (h *Handler) CaptchaNew(w http.ResponseWriter, r *http.Request) {
 	// page has a visitor's browser send (api_refusals.go).
 	if _, ok := captcha.VerifyToken(ct, h.cfg().Secret.CaptchaSecretBase, captcha.TokenValidSeconds,
 		bindKeyFor(r), requestHost(r), safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))); !ok {
+		// The brake on the answer's refused calls holds here as well.
+		if h.refusalsOver(clientIP(r), site, time.Now()) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
+			return
+		}
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 		return
 	}

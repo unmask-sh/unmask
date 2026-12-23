@@ -7,9 +7,10 @@
 # the browser says is cross-site.  And /api/verify takes its per-address
 # answer budget only once the request's ct has checked out: answers under no
 # valid ct do not spend it.  They have a count of their own, to the same
-# number: an address that reaches it is answered 429 by the answer's and the
-# question's endpoints, whatever it sends, until the window is over -- and
-# what another site's page can have a browser send is not in that count.
+# number: past it the answer's and the question's endpoints answer such a
+# call from the address 429 until the window is over, and one under a page's
+# own ct as before -- and what another site's page can have a browser send is
+# not in that count.
 #
 #   - text/plain to each of the three          -> 415
 #   - no type at all to /api/bvj               -> 415
@@ -19,7 +20,8 @@
 #   - budget + 10 cross-site posts, and as many GETs and HEADs for a question
 #     under no token (an image on anyone's page), then a page's question -> 200
 #   - budget answers under a stale ct from a third address -> 403 each, then
-#     429 for a stale answer and for a page's own question alike
+#     429 for an answer and for a question under no page's ct, and 200 for a
+#     page's own question
 #   - a fourth address meanwhile               -> its question is answered
 #
 # The client addresses are this scenario's own (192.0.2.40-44); no other
@@ -114,9 +116,10 @@ assert_eq "$((BUDGET + 10))" "$refused_questions" "every question under no token
 assert_eq 200 "$(question "$XSITE_IP" "$xct")" "cross-site posts and questions under no token, past the number, leave the address its question"
 
 # The refusals' own count: at the number, the answer's and the question's
-# endpoints answer the address 429 whatever it sends.  The count is one
-# five-minute window's for every address, so a burst that straddles the
-# window's end is sent once more (the second cannot straddle another).
+# endpoints answer the next one they refuse 429, and a page's own question as
+# before: the address may be an office's.  The count is one five-minute
+# window's for every address, so a burst that straddles the window's end is
+# sent once more (the second cannot straddle another).
 BRAKED_IP=192.0.2.43
 FREE_IP=192.0.2.44
 bct=$(captcha_page_ct "${BASE_URL}/unmask/challenge/" -H "X-Forwarded-For: $BRAKED_IP")
@@ -130,5 +133,6 @@ for attempt in 1 2; do
     log_note "attempt $attempt: $stale refused, $limited limited, the next answered $braked"
 done
 assert_eq 429 "$braked" "past the number of refused answers, a stale answer is answered 429"
-assert_eq 429 "$(question "$BRAKED_IP" "$bct")" "and so is the question of a page the address did load"
+assert_eq 429 "$(question "$BRAKED_IP" not-a-page)" "and so is a question under no page's ct"
+assert_eq 200 "$(question "$BRAKED_IP" "$bct")" "the question of a page the address did load is answered"
 assert_eq 200 "$(question "$FREE_IP" "$fct")" "another address is answered its question as before"

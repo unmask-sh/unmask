@@ -77,8 +77,8 @@ func TestPagePOSTRefusesWhatAnotherSitesPageSends(t *testing.T) {
 // out: a request with no page behind it is refused without spending it.
 // What the budget is for -- answers tried against a page the client did
 // load -- stays bounded (TestVerifyHasAPerAddressBudget), and the refused
-// calls have a count of their own, which this test stays one short of
-// (TestRefusedCallsAreBraked).
+// calls have a count of their own, which does not hold a page's answer back
+// once it is full (TestRefusedCallsAreBraked).
 func TestVerifyBudgetIsNotSpentWithoutAValidCT(t *testing.T) {
 	h := newTestHandler(t)
 	const ip = "203.0.113.61"
@@ -87,7 +87,7 @@ func TestVerifyBudgetIsNotSpentWithoutAValidCT(t *testing.T) {
 		limit = passTraceDefaultLimit
 	}
 	stale := []string{"", "x", agedCT("test-base", "203.0.113.99"), agedCT("other-base", ip)}
-	for i := 0; i < limit-1; i++ {
+	for i := 0; i < limit; i++ {
 		if i%2 == 0 {
 			rr := postSignal(t, h, ip, stale[i%len(stale)], "", nil)
 			if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "stale_challenge") {
@@ -105,7 +105,7 @@ func TestVerifyBudgetIsNotSpentWithoutAValidCT(t *testing.T) {
 	for i := 0; i < limit; i++ {
 		_, out := postMath(t, h, ip, map[string]any{"answer": -1, "token": "t", "ct": agedCT("test-base", ip), "iv": 3, "dt": 2000})
 		if out["error"] == "rate_limit" {
-			t.Fatalf("answer %d under a page's own ct, after %d refused ones, met the budget's end", i+1, limit-1)
+			t.Fatalf("answer %d under a page's own ct, after %d refused ones, met the budget's end", i+1, limit)
 		}
 	}
 	if _, out := postMath(t, h, ip, map[string]any{"answer": -1, "token": "t", "ct": agedCT("test-base", ip), "iv": 3, "dt": 2000}); out["error"] != "rate_limit" {

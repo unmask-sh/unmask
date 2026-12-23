@@ -56,12 +56,13 @@ func pageLimit(h *Handler) int {
 
 // The calls to the answer's endpoint that are refused on a ground no working
 // page gives are counted per address, to the number of the address's budget.
-// From then on that endpoint and the question's answer the address 429
-// whatever it sends, a page's own answer included, until the window is
-// over; another address, the beacon and the credential's endpoint are left
-// alone.  What another site's page can make a visitor's browser send is not
-// counted -- no question asked under no token is, whatever the request says
-// of itself or leaves unsaid -- and neither is what a person gets.
+// From then on that endpoint and the question's answer such a call 429 and
+// say no more, until the window is over; a page's own question and answer
+// from the address, another address, the beacon and the credential's
+// endpoint are left alone.  What another site's page can make a visitor's
+// browser send is not counted -- no question asked under no token is,
+// whatever the request says of itself or leaves unsaid -- and neither is
+// what a person gets.
 func TestRefusedCallsAreBraked(t *testing.T) {
 	h := newTestHandler(t)
 	const ip, other = "203.0.113.70", "203.0.113.71"
@@ -96,29 +97,34 @@ func TestRefusedCallsAreBraked(t *testing.T) {
 		t.Fatal("what a browser can be made to send was counted against the address")
 	}
 
-	// Counted: one short of the number, each answered on its own ground.
+	// Counted, to the number, each answered on its own ground.
 	calls := refusedCalls(h, ip)
-	for i := 0; i < limit-1; i++ {
+	for i := 0; i < limit; i++ {
 		if rr := calls[i%len(calls)](); rr.Code != http.StatusBadRequest && rr.Code != http.StatusForbidden {
 			t.Fatalf("refused call %d (kind %d): %d %s, want its own 400 or 403", i+1, i%len(calls), rr.Code, rr.Body.String())
 		}
 	}
-	if rr := question(ip); rr.Code != http.StatusOK {
-		t.Fatalf("one short of the number, a page's question: %d %s, want 200", rr.Code, rr.Body.String())
-	}
-	if rr := answer(ip); rr.Code != http.StatusOK || bvKindOf(rr) == "" {
-		t.Fatalf("one short of the number, a page's answer: %d %s, want 200 and a _bv", rr.Code, rr.Body.String())
-	}
-	// The number is reached: both endpoints answer 429, whatever is sent.
-	if rr := calls[0](); rr.Code != http.StatusBadRequest {
-		t.Fatalf("the refused call that reaches the number: %d %s, want its own 400", rr.Code, rr.Body.String())
-	}
-	for i, rr := range []*httptest.ResponseRecorder{calls[0](), calls[1](), calls[len(calls)-1](), question(ip), answer(ip),
-		apiCall(h.CaptchaNew, http.MethodGet, "/unmask/api/captcha/new?ct=x", "", ip, nil)} {
-		if rr.Code != http.StatusTooManyRequests || !strings.Contains(rr.Body.String(), "rate_limit") || bvKindOf(rr) != "" {
-			t.Errorf("past the number, call %d: %d %s, want 429 rate_limit", i, rr.Code, rr.Body.String())
+	// The number is reached: both endpoints answer 429 to more of the kind.
+	past := func(when string) {
+		t.Helper()
+		for i, call := range append(calls, func() *httptest.ResponseRecorder {
+			return apiCall(h.CaptchaNew, http.MethodGet, "/unmask/api/captcha/new?ct=x", "", ip, nil)
+		}) {
+			if rr := call(); rr.Code != http.StatusTooManyRequests || !strings.Contains(rr.Body.String(), "rate_limit") || bvKindOf(rr) != "" {
+				t.Errorf("%s, call %d: %d %s, want 429 rate_limit", when, i, rr.Code, rr.Body.String())
+			}
 		}
 	}
+	past("past the number")
+	// A visitor at the address with a page of the daemon's asks and answers
+	// under its token as before, and that takes nothing off the count.
+	if rr := question(ip); rr.Code != http.StatusOK {
+		t.Errorf("past the number, a page's question: %d %s, want 200", rr.Code, rr.Body.String())
+	}
+	if rr := answer(ip); rr.Code != http.StatusOK || bvKindOf(rr) == "" {
+		t.Errorf("past the number, a page's answer: %d %s, want 200 and a _bv", rr.Code, rr.Body.String())
+	}
+	past("after a page's answer")
 	// Another address answers as before.
 	if rr := answer(other); rr.Code != http.StatusOK || bvKindOf(rr) == "" {
 		t.Errorf("another address's answer: %d %s, want 200 and a _bv", rr.Code, rr.Body.String())

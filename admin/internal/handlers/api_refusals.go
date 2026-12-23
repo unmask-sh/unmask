@@ -20,13 +20,18 @@ import (
 //
 // So those refusals are counted on their own, per address, in the same
 // window and to the same number as the budget: past it the answer's and the
-// question's endpoints answer 429 to the address until the window is over,
-// whatever the call (refusalsOver).  A page that works sends none of them,
-// and one answered after its token ran out, or after its visitor's address
-// moved, sends one and starts over, so the count is reached by nobody who
-// is answering a challenge.  The beacon's and the credential's endpoints
-// are left out of the brake: a pass's record and its roaming credential are
-// not to be lost to somebody else's refusals at the address.
+// question's endpoints answer such a call 429, and no longer say what was
+// wrong with it, until the window is over (refusalsOver).  A page that works
+// sends none of them, and one answered after its token ran out, or after its
+// visitor's address moved, sends one and starts over, so the count is
+// reached by nobody who is answering a challenge.
+//
+// A call with a page behind it is not braked: a token that checks out, or a
+// provider's answer, goes on to the budget as it did.  The address may be an
+// office's or a carrier's, and asked before the token the brake let a few
+// calls with no page behind them keep everyone there from answering -- what
+// taking the budget after the token was for.  The beacon's and the
+// credential's endpoints are left out of it for the same reason.
 //
 // And they are told to the automatic bans (autoban.ProbeAPIID), which is
 // where an operator sees who made them -- the rule's list, and a ban when
@@ -60,7 +65,8 @@ func refusedKey(ip string) string { return "refused|" + limitAddr(ip) }
 
 // refusalsOver reports whether the address has had as many calls to the
 // answer's endpoint refused in this window as the site's budget allows it
-// answers: that endpoint and the question's then answer 429.
+// answers: that endpoint and the question's then answer the next one they
+// refuse 429.
 func (h *Handler) refusalsOver(ip, site string, now time.Time) bool {
 	return h.passTrace.over(refusedKey(ip), h.cfg().Challenge.Resolve(site).DebugRateLimitPer5Min, now)
 }
