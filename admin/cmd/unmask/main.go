@@ -298,8 +298,8 @@ func cmdServe(args []string) error {
 		nginxlog.Release()
 		return err
 	}
-	// One serve per database, decided before any socket is touched
-	// (serve_lock.go).
+	// One serve per database and log socket, decided before any socket is
+	// touched (serve_lock.go).
 	releaseLock, err := lockServe(s)
 	if err != nil {
 		return err

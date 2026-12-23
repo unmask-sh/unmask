@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,23 +36,76 @@ func TestLockServeRefusesASecond(t *testing.T) {
 	again()
 }
 
-func TestServeLockPath(t *testing.T) {
+// A trial beside the installed daemon: a database of its own, and the log
+// socket of the config it was copied from.  It took the socket away from the
+// running daemon, which heard nothing of nginx from then on.
+func TestLockServeKeepsTheLogSocketWithTheFirst(t *testing.T) {
+	run := t.TempDir()
+	of := func(db string) (s settings.Settings) {
+		s.DB.SQLitePath = filepath.Join(t.TempDir(), db)
+		s.NginxLog.Enabled, s.NginxLog.SocketPath = true, filepath.Join(run, "unmask", "log.sock")
+		return s
+	}
+	installed, trial := of("unmask.sqlite"), of("trial.sqlite")
+	release, err := lockServe(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockServe(trial); err == nil || !strings.Contains(err.Error(), "receives nginx's access log at "+trial.NginxLog.SocketPath) || !strings.Contains(err.Error(), "nginx_log.socket_path") {
+		t.Errorf("the log socket is taken: %v", err)
+	}
+	// Refused over the socket, it holds nothing of its own database either.
+	elsewhere := trial
+	elsewhere.NginxLog.SocketPath = filepath.Join(run, "trial", "log.sock")
+	for name, s := range map[string]settings.Settings{"a socket of its own": elsewhere, "no access log": func() settings.Settings {
+		s := trial
+		s.NginxLog.Enabled = false
+		return s
+	}()} {
+		r, err := lockServe(s)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		r()
+	}
+	release()
+	if r, err := lockServe(trial); err != nil {
+		t.Errorf("after the first one ended: %v", err)
+	} else {
+		r()
+	}
+}
+
+func TestServeLocks(t *testing.T) {
+	t.Chdir(t.TempDir())
 	var s settings.Settings
-	s.DB.SQLitePath = "/var/lib/unmask/unmask.sqlite"
-	s.NginxLog.SocketPath = "/run/unmask/log.sock"
-	if got := serveLockPath(s); got != "/var/lib/unmask/.serve.lock" {
-		t.Errorf("sqlite: %s", got)
+	paths := func() (got []string) {
+		for _, l := range serveLocks(s) {
+			got = append(got, l.path)
+		}
+		return got
 	}
-	s.DB.Driver = "mysql"
-	if got := serveLockPath(s); got != "/run/unmask/.serve.lock" {
-		t.Errorf("mariadb: %s", got)
-	}
-	s.NginxLog.SocketPath = ""
-	if got := serveLockPath(s); got != "" {
-		t.Errorf("nowhere: %s", got)
+	s.DB.SQLitePath, s.NginxLog.SocketPath = "lib/unmask.sqlite", "run/log.sock"
+	for _, c := range []struct {
+		what, driver, socket string
+		log                  bool
+		want                 []string
+	}{
+		{"sqlite", "", "run/log.sock", true, []string{"lib/.serve.lock", "run/.serve.lock"}},
+		{"sqlite, no access log", "sqlite", "run/log.sock", false, []string{"lib/.serve.lock"}},
+		{"both in one directory", "sqlite", "lib/log.sock", true, []string{"lib/.serve.lock"}},
+		{"mariadb", "mysql", "run/log.sock", true, []string{"run/.serve.lock"}},
+		{"mariadb, no access log", "mysql", "run/log.sock", false, []string{"run/.serve.lock"}},
+		{"nowhere", "mysql", "", true, nil},
+	} {
+		s.DB.Driver, s.NginxLog.SocketPath, s.NginxLog.Enabled = c.driver, c.socket, c.log
+		if got := paths(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.what, got, c.want)
+		}
 	}
 	// A directory that cannot hold the file: serve starts unguarded.
-	s.DB.Driver, s.DB.SQLitePath = "sqlite", "/nonexistent-dir/x/unmask.sqlite"
+	s.DB.Driver, s.DB.SQLitePath, s.NginxLog.SocketPath = "sqlite", "/nonexistent-dir/x/unmask.sqlite", ""
 	if release, err := lockServe(s); err != nil {
 		t.Errorf("an unwritable place refused the start: %v", err)
 	} else {
