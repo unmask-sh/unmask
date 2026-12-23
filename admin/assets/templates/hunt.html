@@ -758,6 +758,9 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
      the pattern, and no mention that the rule is not live until a reload. -->
 <dialog id="ua-dialog" class="ban-dialog rule-dialog">
   <form method="dialog" class="ban-dialog-body">
+    {{/* Enter in a field presses the first submit button: this one, not
+         "cancel" (as in the ban dialog). */}}
+    <button type="submit" value="ok" id="ua-dialog-ok-default" style="display:none" aria-hidden="true" tabindex="-1"></button>
     <h3>{{ t .Lang "hunt.rule.ua_h" }}</h3>
     <div class="rule-dialog-field">
       <label for="ua-dialog-pattern">{{ t .Lang "hunt.rule.pattern" }}</label>
@@ -800,6 +803,7 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
      range, the filters and the fold state with it. -->
 <dialog id="asn-dialog" class="ban-dialog rule-dialog">
   <form method="dialog" class="ban-dialog-body">
+    <button type="submit" value="ok" style="display:none" aria-hidden="true" tabindex="-1"></button>
     <h3>{{ t .Lang "hunt.rule.asn_h" }}</h3>
     <p class="ban-dialog-target"><code id="asn-dialog-target"></code></p>
     <div class="rule-dialog-field">
@@ -1274,6 +1278,7 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
   var errEl = document.getElementById('ua-dialog-err');
   var mchEl = document.getElementById('ua-dialog-match');
   var okBtn = document.getElementById('ua-dialog-ok');
+  var okDefault = document.getElementById('ua-dialog-ok-default');
   var tokLbl = document.getElementById('ua-dialog-token-label');
   var actEl = document.getElementById('ua-dialog-action');
   var choice = document.getElementById('ua-dialog-choice');
@@ -1308,12 +1313,12 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
 
   function validate(){
     var p = patEl.value.trim();
-    var msg = '';
+    var msg = '', re = null;
     if (!p) msg = {{ t .Lang "hunt.rule.err_empty" }};
     else if (/["\\\x00\r\n]/.test(p)) msg = {{ t .Lang "hunt.rule.err_chars" }};
     else {
       try {
-        var re = new RegExp(asRegex(p, curMode()));
+        re = new RegExp(asRegex(p, curMode()));
         // The check that catches a pattern which is valid but wrong.  The
         // rules above reject what nginx would refuse to load; this one rejects
         // what nginx loads happily and then never fires.
@@ -1322,13 +1327,12 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
     }
     errEl.textContent = msg;
     errEl.hidden = !msg;
-    okBtn.disabled = !!msg;
+    okBtn.disabled = okDefault.disabled = !!msg;
     // How many rows of the UA ranking this pattern would take.  Scoped to
     // what is on screen and labelled that way: a count over all traffic
     // would need its own query per keystroke, and the ranking is what the
     // operator is looking at anyway.
     if (msg) { mchEl.textContent = ''; return; }
-    var re; try { re = new RegExp(p, 'i'); } catch(e){ mchEl.textContent = ''; return; }
     var rows = document.querySelectorAll('.rank-card-ua form.js-ua-form');
     var hit = 0;
     rows.forEach(function(f){ if (re.test(f.dataset.ua || '')) hit++; });
@@ -1348,6 +1352,7 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
     setMode(ev.target.value === 'token' ? 'contains' : 'exact');
     validate();
   });
+  document.getElementById('ua-dialog-modes').addEventListener('change', validate);
   dlg.addEventListener('close', function(){
     if (!pending) return;
     var form = pending; pending = null;
@@ -1373,9 +1378,13 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
       choice.hidden = !token;
       if (token) tokLbl.innerHTML = '<code></code>';
       if (token) tokLbl.firstChild.textContent = token;
-      patEl.value = full;
+      // The name where the UA has one, read as contains; else the whole
+      // string, read as it is.  The field, the choice and the reading say
+      // the same, whatever the dialog was left at.
+      patEl.value = token || full;
       var r = choice.querySelector('input[value=' + (token ? 'token' : 'full') + ']');
       if (r) r.checked = true;
+      setMode(token ? 'contains' : 'exact');
       ttlEl.value = (form.querySelector('input[name=title]') || {}).value || '';
       if (actEl) actEl.value = '';
       validate();
