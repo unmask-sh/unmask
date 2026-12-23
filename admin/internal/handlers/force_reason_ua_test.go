@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -124,24 +125,40 @@ func TestHuntOffersTheUATargetReason(t *testing.T) {
 // gate reads "no forced reason", so filling force_reason in before it turned a
 // silent re-bind for a visitor who had merely changed IP into a fresh
 // challenge -- e2e 21 and 42 caught it as expected=200 actual=403.
-func TestUATargetAttributionRunsAfterTheRebindGate(t *testing.T) {
-	b, err := os.ReadFile("handlers.go")
-	if err != nil {
-		t.Fatal(err)
+func TestAListedUAIsReboundAsAnyOther(t *testing.T) {
+	h := passHandler(t)
+	s := *h.cfg()
+	s.Nginx.ChallengeTargets.Extra = []string{regexp.QuoteMeta(hdrTestUA)}
+	s.Nginx.ChallengeTargets.DefaultAction = "pow_only" // the grade of the pass below
+	h.SetSettings(s)
+	page := func() *http.Request {
+		return asked(http.MethodGet, "/unmask/challenge/?_orig="+url.QueryEscape("/cart"), "/cart", "document")
 	}
-	src := string(b)
-	gate := strings.Index(src, "// Silent roaming rebind")
-	attrib := strings.Index(src, `forceReason = "ua_target"`)
-	if gate < 0 || attrib < 0 {
-		t.Fatal("cannot locate the rebind gate or the ua_target attribution")
+	w := httptest.NewRecorder()
+	h.ServeChallenge(w, page())
+	if !strings.Contains(w.Body.String(), `/*__CAPTCHA_FORCE__*/"ua_target"`) {
+		t.Fatal("the UA is on the list and the challenge does not say so; the test's premise is gone")
 	}
-	if attrib < gate {
-		t.Error("ua_target is attributed before the rebind gate, so a roamed visitor is re-challenged instead of re-bound")
+	w = httptest.NewRecorder()
+	h.ServeChallenge(w, withRoamingPass(page(), "listed-ua"))
+	if to := bounceTargetOf(t, w); to != "/cart" {
+		t.Errorf("a visitor with a pass from another address is handed over to %q, want /cart", to)
 	}
-	// And it stays the lowest-priority page-side axis.
-	for _, higher := range []string{`forceReason = "header"`, `forceReason = "stale"`} {
-		if i := strings.Index(src, higher); i > attrib {
-			t.Errorf("%s is attributed after ua_target, so the more specific axis loses", higher)
-		}
+}
+
+// What names itself first keeps the reason: a header or an age that does not
+// fit says more than the operator's own UA row, which is the last asked.
+func TestAMoreSpecificAxisWinsOverAListedUA(t *testing.T) {
+	h := passHandler(t)
+	s := *h.cfg()
+	s.Global.StaleBrowserChallenge = true
+	h.SetSettings(s)
+	r := asked(http.MethodGet, "/unmask/challenge/", "/cart", "document")
+	r.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.0.0 Safari/537.36")
+	if !staleBrowserFiresForServe(r, h.cfg().Global) {
+		t.Fatal("Chrome 60 is no old browser; the test's premise is gone")
+	}
+	if axis, _ := h.axisReason(r, "example.com", true); axis != "stale" {
+		t.Errorf("an old browser with a listed UA is recorded under %q, want stale", axis)
 	}
 }

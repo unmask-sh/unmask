@@ -911,38 +911,19 @@ func challengeRetryAfter(r *http.Request) int {
 //	  "error":         "challenge_required",
 //	  "challenge_url": "/unmask/challenge/?_orig=%2Fapi%2Ffoo",
 //	  "retry_after":   600,  // seconds, as Retry-After (challengeRetryAfter)
-//	  "reason":        "rate_limit" | "reuse_limit" | "ja4_bot" | "honeypot" |
-//	                   "banned" | "protected" | "test" | "none"
+//	  "reason":        "protected"  // recordedReason: serveReason's axes, or
+//	                                // "custom_rule"
 //	}
 //
 // Clients can detect the JSON error and either retry after the
 // Retry-After window, redirect the visitor to challenge_url to obtain a
 // `_bv` cookie, or surface the reason to the operator.
 func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
-	// Mirror the rate-limit path detection in ServeChallenge so the recorded
-	// event carries `rl=1` when this fires off `/unmask/_rl/...`.
 	rl := 0
-	var rlOrigURI string
-	if i := strings.Index(r.URL.Path, "/_rl/"); i >= 0 {
+	if _, ok := rateRouteURI(r); ok {
 		rl = 1
-		rlOrigURI = r.URL.Path[i+len("/_rl"):]
-		if rlOrigURI == "" {
-			rlOrigURI = "/"
-		}
-		if r.URL.RawQuery != "" {
-			rlOrigURI += "?" + r.URL.RawQuery
-		}
 	}
-	origPath := truncateAt(visitorOrigPath(r, h.basePath()), 200)
-	if origPath == "" {
-		origPath = truncateAt(rlOrigURI, 200)
-	}
-	if origPath == "" {
-		origPath = banProbedOrigPath(r, h.basePath()) // native ban-challenge path
-	}
-
-	// Reason: mirror ServeChallenge's force-reason ladder so dashboards / API
-	// clients see the same axis label that the HTML response would carry.
+	origPath := h.recordedOrigPath(r)
 	action := strings.TrimSpace(r.Header.Get("X-JA4-Action"))
 	ja4 := strings.TrimSpace(r.Header.Get("X-Client-JA4"))
 	// Verdict NAME is unmask-derived from the JA4 (display-only label; not read
@@ -953,38 +934,17 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 			action = a
 		}
 	}
-	reason := "none"
-	if action == "bot" {
-		reason = "ja4_bot"
+	// The reason the page would be served under, found by the same functions.
+	// It had a copy of the first half of them, from before the protected
+	// paths' modes had the names they have: a fetch refused on a protected
+	// path, by a custom rule or by any of the axes read "none".
+	site := siteFromRequest(r)
+	axis := h.namedReason(r, action, ja4, site).axis
+	if axis == "none" {
+		_, cat, _ := lookupUAListed(r.Header.Get("User-Agent"), h.cfg().Nginx)
+		axis, _ = h.axisReason(r, site, cat == "challenge")
 	}
-	if r.Header.Get("X-Honeypot-Hit") == "1" {
-		reason = "honeypot"
-	}
-	if r.Header.Get("X-Banned") == "1" {
-		reason = "banned"
-	}
-	switch strings.TrimSpace(r.Header.Get("X-Protected-Mode")) {
-	case "pow", "captcha", "strict":
-		reason = "protected"
-	}
-	// A feed hit, named from the matcher the daemon holds, as ServeChallenge
-	// names it for the HTML page: native nginx says only that the request is
-	// challenged, never why.  Without this a client the shared feed caught
-	// that cannot take the HTML page (a script, a crawler asking for JSON)
-	// was recorded under force_reason=none, and the Community Bans tab, which
-	// counts feed hits by their name, missed it.  Same place in the ladder as
-	// the HTML page's: after protected, before the rate path.
-	if h.CommunityBans != nil && h.cfg().CommunityBans.ApplyActive() {
-		if _, ok := h.CommunityBans.Matcher().Hit(clientIP(r), ja4); ok {
-			reason = "community_bans"
-		}
-	}
-	if rl == 1 {
-		reason = "rate_limit"
-	}
-	if reuseCapped(r) {
-		reason = "reuse_limit"
-	}
+	reason := recordedReason(r, axis)
 
 	// challenge_url the client can redirect the user to.  Default-site form;
 	// per-site challenges still work because the visit reaches the same
@@ -1005,7 +965,6 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 
 	// Event recording so the dashboard funnel still counts this as a serve
 	// (= distinguishable via payload.non_html_client=1).
-	site := siteFromRequest(r)
 	ip := clientIP(r)
 	if pkt := events.PackIP(ip); pkt != nil {
 		payload := map[string]any{
@@ -1013,6 +972,9 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 			"rl":              rl,
 			"non_html_client": 1,
 			"method":          r.Method,
+		}
+		if rule := h.forceEntry(r, reason, verdict, ja4, h.entryURI(r), site); rule != "" {
+			payload["force_rule"] = rule
 		}
 		if namedRescueClaim(r) {
 			payload["named_rescue"] = 1
@@ -1528,105 +1490,17 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 			action = a
 		}
 	}
-	// forceReason: why CAPTCHA is forced (challenge JS uses this for the PoW-skip decision).
-	//
-	//	"none"       : normal PoW (no force)
-	//	"ja4_bot"    : JA4 verdict action=bot
-	//	"honeypot"   : honeypot hit (trap matched)
-	//	"banned"     : persistent BAN list hit
-	//	"protected"  : mode coming from protected path (captcha / strict)
-	//	"rate_limit" : rate-limit redirect (/_rl/...)
-	//	"reuse_limit": the pass-cookie reuse cap's redirect (/_rl/..., a valid
-	//	               pass over its budget; always a CAPTCHA)
-	//	"ua_target"  : the UA matched the black list (ua-filter tab).  Resolved
-	//	               here rather than forwarded: native nginx fires this
-	//	               challenge off $is_challenge_target and sends no header.
-	//	"ua_tls"     : the User-Agent contradicts the TLS fingerprint (the
-	//	               UA-TLS consistency tier; X-UA-TLS-Mismatch names the
-	//	               contradiction, family or version)
-	//	"test"       : debug paths `?_test_ja4=1` / `?_force=captcha`
-	//
-	// Priority is determined by overwrite order (last writer wins).
-	// rate_limit / test are placed later than others to reliably override
-	// debug / RL-via paths.
-	forceReason := "none"
-	// The chain the network axis resolved, kept from the same lookup that
-	// named the axis so the two cannot disagree.  Empty unless a geo / ASN
-	// rule matched.
-	netChMode := ""
-	if action == "bot" {
-		forceReason = "ja4_bot"
-	}
-	if r.Header.Get("X-Honeypot-Hit") == "1" {
-		forceReason = "honeypot"
-	}
-	if r.Header.Get("X-Banned") == "1" {
-		forceReason = "banned"
-	}
-	ppMode := ""
-	switch m := strings.TrimSpace(r.Header.Get("X-Protected-Mode")); m {
-	case nginxconf.ProtectedModePoW, nginxconf.ProtectedModeCaptcha, nginxconf.ProtectedModePoWThenCaptcha:
-		forceReason = "protected"
-		ppMode = m
-	}
-	// No X-Protected-Mode header (nginx's $protected_mode map did not name
-	// this request): resolve the protected rule (and its per-path mode) from
-	// the URI the visitor originally tried, so the screen agrees with the
-	// rule nginx applies to that page.  Gated on forceReason=="none" so a
-	// honeypot / ban / JA4 escalation keeps its own screen.
-	if ppMode == "" && forceReason == "none" {
-		orig := visitorOrigURI(r, h.basePath())
-		if orig == "" {
-			orig = protectedOrigURI(r, h.basePath())
-		}
-		if m := protectedModeForOrig(h.cfg().Nginx,
-			siteFromRequest(r), orig); m != "" {
-			forceReason = "protected"
-			ppMode = m
-		}
-	}
-	// Community feed hit.  Native nginx decides only THAT this request is
-	// challenged (its map lookup has no way to say why); the daemon holds the
-	// same map files in memory, so the reason and the chain are resolved here
-	// from the same bytes nginx matched on.  Before this, a feed hit reached
-	// the visitor as force_reason="none" on an unremarkable default chain: the
-	// operator could not tell a shared-list hit from ordinary traffic, and on
-	// an install whose default chain is pow_only the visitor solved a PoW that
-	// the CAPTCHA-grade requirement then refused, re-challenging forever.
-	//
-	// Listed after protected so a feed hit is the story when both apply: it is
-	// the rarer and more actionable signal.  A deny action never arrives here
-	// (nginx blocks the request outright), so this only ever picks
-	// a challenge chain.
-	cbHitKind := ""
-	if h.CommunityBans != nil && h.cfg().CommunityBans.ApplyActive() {
-		if kind, ok := h.CommunityBans.Matcher().Hit(clientIP(r), ja4); ok {
-			cbHitKind = kind
-			forceReason = "community_bans"
-		}
-	}
-
-	// Rate-limit path detection: "/_rl/" prefix in URL.Path -> rl=1.
-	// Reconstruct the original URI from the path remainder + RawQuery
-	// (concatenated to match the nginx split).
+	// forceReason: why CAPTCHA is forced (challenge JS uses this for the
+	// PoW-skip decision; serveReason has the list, and "test" is one more, for
+	// the debug paths `?_test_ja4=1` / `?_force=captcha`).  Priority is
+	// determined by overwrite order (last writer wins): test is placed later
+	// than the others to reliably override them.
+	why := h.namedReason(r, action, ja4, site)
+	forceReason := why.axis
 	rl := "0"
-	var rlOrigURI string
-	if i := strings.Index(r.URL.Path, "/_rl/"); i >= 0 {
+	rlOrigURI, onRate := rateRouteURI(r)
+	if onRate {
 		rl = "1"
-		forceReason = "rate_limit"
-		// The remainder after /_rl is the original path. (e.g. "/unmask/_rl/foo" -> "/foo")
-		rlOrigURI = r.URL.Path[i+len("/_rl"):]
-		if rlOrigURI == "" {
-			rlOrigURI = "/"
-		}
-		if r.URL.RawQuery != "" {
-			rlOrigURI += "?" + r.URL.RawQuery
-		}
-	}
-	if reuseCapped(r) {
-		// The pass-cookie reuse cap (ServeChallengeOrJSON): the visitor holds
-		// a valid pass and is over its reuse budget.
-		forceReason = "reuse_limit"
 	}
 
 	test := "0"
@@ -1704,81 +1578,20 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Attribute a serve that no coarser signal claimed to the UA / network axes
-	// (header-integrity, stale-browser, ASN / country), so it lands in the
-	// CAPTCHA-force breakdown instead of folding into "none".  Gated on
-	// forceReason=="none" so a stronger reason (ja4_bot / honeypot / banned /
-	// protected / rate_limit) keeps its attribution; among these, ua_tls wins
-	// over header wins over stale wins over the network axis (most-specific
-	// first: a contradiction over an absence over an age).  Placed
+	// (axisReason).  Gated on forceReason=="none" so a stronger reason (ja4_bot /
+	// honeypot / banned / protected / rate_limit) keeps its attribution.  Placed
 	// AFTER the rebind gate (so a roamed _bv holder is still re-bound silently,
-	// not re-challenged) and BEFORE the __CAPTCHA_FORCE__ marker below carries
-	// force_reason into the page.
+	// not re-challenged: the gate reads "no forced reason") and BEFORE the
+	// __CAPTCHA_FORCE__ marker below carries force_reason into the page.
 	if forceReason == "none" {
-		g := h.cfg().Global
-		if uaTLSFiresForServe(r, *h.cfg()) {
-			forceReason = "ua_tls"
-		}
-		if forceReason == "none" && headerAxisFiresForServe(r, g) {
-			forceReason = "header"
-		}
-		if forceReason == "none" && staleBrowserFiresForServe(r, g) {
-			forceReason = "stale"
-		}
-		if forceReason == "none" {
-			// Looked up on the address nginx's geo maps matched the rule on
-			// (clientIP), not the connection's peer: that is nginx itself,
-			// which on another host is not the visitor.  On the peer, nginx's
-			// network decided the chain while the gate asked the visitor's
-			// for a CAPTCHA-grade pass, and a visitor who solved the proof of
-			// work was refused and served it again, for good.
-			if reason, act, _ := h.netChallengeReasonFor(clientIP(r), protectedOrigURI(r, h.basePath()), site, h.cfg()); reason != "" {
-				forceReason = reason
-				netChMode = act
-			}
-		}
-		// The operator's own UA rule, last: nginx fires this challenge off
-		// $is_challenge_target and forwards no header, so without it the rule
-		// shows up as "none".  Lowest priority of the page-side axes, and
-		// deliberately here rather than earlier -- the rebind gate above reads
-		// "no forced reason", so naming the axis sooner re-challenged a visitor
-		// who had merely changed IP.  A serve no pattern matched stays "none":
-		// the Global axis challenging by default is the site's posture, not a
-		// rule hit.
-		if forceReason == "none" && uaListed {
-			forceReason = "ua_target"
-		}
+		forceReason, why.netMode = h.axisReason(r, site, uaListed)
 	}
-	// recordReason is the reason this serve is RECORDED under: the event's
-	// force_reason and the one the page beacons back.  It differs from
-	// forceReason in one case, a custom rule.  The conf decided the request by
-	// one of the operator's rules and names its chain on the internal rewrite
-	// (X-Unmask-Rule-Action) but forwards no axis, so the serve resolved
-	// "none" and the dashboard filed the rule's work under the site's default
-	// posture.  The chain logic below keys on forceReason and keeps seeing
-	// "none" (the rule's chain replaces whatever it picks, further down), so
-	// only the record names the rule.  A reason an axis already gave wins, as
-	// a stronger one does everywhere above.
-	recordReason := forceReason
-	if forceReason == "none" {
-		if a := strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")); a != "" && a != settings.RateChallengeDeny && settings.IsValidRateChallengeMode(a) {
-			recordReason = "custom_rule"
-		}
-	}
+	recordReason := recordedReason(r, forceReason)
 	// recordRule: the entry behind the reason -- the rule, preset, country,
 	// verdict that fired (forceEntry).  The page echoes it on every beacon
 	// the way it echoes force_reason, so the stats page can say which one
 	// raised the challenge, not only which axis.
-	// The URI the visitor asked for, as the honeypot and protected entries
-	// are matched on it: the same lookups the protected block above and the
-	// orig_path below make.
-	entryURI := visitorOrigURI(r, h.basePath())
-	if entryURI == "" {
-		entryURI = protectedOrigURI(r, h.basePath())
-	}
-	if entryURI == "" {
-		entryURI = rlOrigURI
-	}
-	recordRule := h.forceEntry(r, recordReason, verdict, ja4, entryURI, site)
+	recordRule := h.forceEntry(r, recordReason, verdict, ja4, h.entryURI(r), site)
 	// One nonce per serve, for the page's own scripts (see challengeCSP).
 	nonce := cspNonce()
 
@@ -1972,8 +1785,8 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 
 	chMode := h.serveChain(r, serveChainInputs{
 		forceReason: forceReason, forceQuery: forceQuery,
-		ppMode: ppMode, netChMode: netChMode, verdict: verdict,
-		uaListed: uaListed, uaRowAction: uaRowAction, cbHitKind: cbHitKind,
+		ppMode: why.ppMode, netChMode: why.netMode, verdict: verdict,
+		uaListed: uaListed, uaRowAction: uaRowAction, cbHitKind: why.feedKind,
 		banAction: h.banPageAction(r, ja4),
 	})
 	body = bytes.ReplaceAll(body, []byte(chmodePlaceholder),
@@ -2047,35 +1860,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	body = bytes.ReplaceAll(body, []byte(revealFadePH),
 		[]byte(fmt.Sprintf("/*__REVEAL_FADE_MS__*/%d", ch.ResolvedRevealFadeMS())))
 
-	// Original URI (path + query): 3-tier source.
-	//   1. _orig query string (passed by nginx-rendered-protect.inc as a
-	//                          rewrite arg — "the URL the user originally tried")
-	//   2. rlOrigURI         (the legacy path that, when arriving via a
-	//                          rate-limit hit, server.conf's
-	//                          @unmask_rate_challenge location sets into the
-	//                          $rl_orig_uri nginx variable and forwards to
-	//                          the challenge handler)
-	//   3. X-Original-URI    (= nginx $request_uri, set + anti-spoofed by the
-	//                          daemon proxy) for the native BAN-challenge path:
-	//                          server.inc rewrites a banned IP from its probed
-	//                          URI to /unmask/challenge/ WITHOUT an _orig arg (by
-	//                          design — it must not save an original a daemon-down
-	//                          replay could use to bypass the ban).  $request_uri
-	//                          is untouched by that internal rewrite, so the
-	//                          probed URL survives in this header.  Only honor it
-	//                          when it is a real off-/unmask path: a DIRECT
-	//                          challenge request carries /unmask/challenge/... here
-	//                          (the reason this fallback was once dropped), which
-	//                          the guard rejects.  Display-only; the ban still
-	//                          enforces per-request while the daemon is up.
-	// Note: if all are empty, orig_path stays empty (shown as `-` in hunt).
-	origPath := truncateAt(visitorOrigPath(r, h.basePath()), 200)
-	if origPath == "" {
-		origPath = truncateAt(rlOrigURI, 200)
-	}
-	if origPath == "" {
-		origPath = banProbedOrigPath(r, h.basePath())
-	}
+	origPath := h.recordedOrigPath(r)
 	// Embed the original URI into window.UNMASK.orig_path.  challenge.js
 	// includes it in the payload of load/pow/captcha/verify_ok/verify_ng/
 	// error/cookie_err phase reports so the URL column of hunt shows it in
