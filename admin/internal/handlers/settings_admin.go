@@ -191,15 +191,18 @@ func (h *Handler) AdminSettingsIndex(w http.ResponseWriter, r *http.Request) {
 			}
 			done <- out
 		}()
+		hw := headerWriter{header: out.header}
+		// The version these settings are at, for every form on the page to
+		// carry (_base): a save from it after another one landed is merged,
+		// not applied over it (settings_base.go).  Taken before the page's
+		// values: some tabs count events for seconds after reading theirs, and
+		// a save that landed meanwhile gave the older values the newer version.
+		base := h.rememberSettingsBase(h.snapshotSettings())
+		data := h.settingsViewData(hw, r, tab)
+		data["SettingsBase"] = base
 		if hook != nil {
 			hook()
 		}
-		hw := headerWriter{header: out.header}
-		data := h.settingsViewData(hw, r, tab)
-		// The version these settings are at, for every form on the page to
-		// carry (_base): a save from it after another one landed is merged,
-		// not applied over it (settings_base.go).
-		data["SettingsBase"] = h.rememberSettingsBase(h.snapshotSettings())
 		// The retention tab's compaction card shows a run in full; the top
 		// bar's small sign of it (partial_vacuum.html) would only repeat it
 		// there.
@@ -248,8 +251,8 @@ var settingsRenderBudget = 45 * time.Second
 // no build outlives the test that started it.
 var settingsRenderPending sync.WaitGroup
 
-// settingsRenderHook runs at the start of a settings page build; nil but in
-// a test (the budget is tested through it).
+// settingsRenderHook runs in a settings page build, once the page's values are
+// read; nil but in a test (a slow build, a save that lands during one).
 var settingsRenderHook func()
 
 // headerWriter is the ResponseWriter the page build writes its headers to
