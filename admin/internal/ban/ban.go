@@ -181,6 +181,10 @@ type Manager struct {
 	// with what it answers now: a changed default action marks the file
 	// for writing.  Under mu.
 	actionsWritten string
+	// rowsWritten: the mark of the table's live rows the file was last
+	// written from (liveRows).  The tick compares it with the table's: nodes
+	// that share a database each write a file for their own nginx.  Under mu.
+	rowsWritten uint64
 
 	// OnCreated: callback invoked when a ban is successfully added (= so
 	// notifier can stay decoupled).  Nil is fine.  Assigned by the caller
@@ -1352,6 +1356,24 @@ func (m *Manager) actionsChangedSinceWrite() bool {
 	return fp != m.actionsWritten
 }
 
+// rowsChangedSinceWrite reports whether the table's live rows are others than
+// the ones the file was last written from.
+//
+// The file was written for this node's own changes only.  On a database that
+// several nodes share, a ban placed on one was not enforced by the nginx of
+// another, and one lifted there went on being enforced here, until this node
+// had a change of its own or was restarted.
+func (m *Manager) rowsChangedSinceWrite() bool {
+	mark, err := m.liveRows("", nil)
+	if err != nil {
+		log.Printf("ban: looking for changes in the ban list: %v", err)
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return mark != m.rowsWritten
+}
+
 // ActionsChanged: a default action was just changed in the settings; the
 // file is written with it now, not at the next tick.
 func (m *Manager) ActionsChanged() {
@@ -1674,28 +1696,7 @@ func (m *Manager) loop() {
 			if !guard.Ready() {
 				continue
 			}
-			guard.Run(func() {
-				defer m.rearmOnPanic()
-				// Under a hold the table cannot be written, but it can be
-				// read: the file (the table and the kept bans) is still
-				// kept current.
-				if !m.DB.WritesHeld() {
-					m.writeHeld()
-					if pruned := m.prune(); pruned > 0 {
-						m.markDirty()
-					}
-				}
-				// A default action changed in the settings: the rows
-				// that defer to it are written with the new one.  Only
-				// a ban added or lifted marked the file before, so a
-				// changed default waited for the next one, however long.
-				if m.actionsChangedSinceWrite() {
-					m.markDirty()
-				}
-				if m.shouldFlush() && m.filePath != "" {
-					_ = m.flush()
-				}
-			})
+			guard.Run(m.minute)
 		case <-m.wake:
 			if !guard.Ready() {
 				continue // the next tick takes it: the mark is still set
@@ -1712,6 +1713,39 @@ func (m *Manager) loop() {
 				}
 			})
 		}
+	}
+}
+
+// minute is the loop's tick: the kept bans into the table, the expired ones
+// out of it, and the file written when its list is not the table's any more.
+func (m *Manager) minute() {
+	defer m.rearmOnPanic()
+	// Under a hold the table cannot be written, but it can be read: the file
+	// (the table and the kept bans) is still kept current.
+	if !m.DB.WritesHeld() {
+		m.writeHeld()
+		if pruned := m.prune(); pruned > 0 {
+			m.markDirty()
+		}
+	}
+	// A default action changed in the settings: the rows that defer to it are
+	// written with the new one.  Only a ban added or lifted marked the file
+	// before, so a changed default waited for the next one, however long.
+	if m.actionsChangedSinceWrite() {
+		m.markDirty()
+	}
+	if m.filePath == "" {
+		return
+	}
+	// The table's rows are others than the file was written from: a node on
+	// the same database placed, edited or lifted a ban, or one ran out that
+	// this node did not take out itself -- another did, or a hold kept it from
+	// doing so.
+	if m.rowsChangedSinceWrite() {
+		m.markDirty()
+	}
+	if m.shouldFlush() {
+		_ = m.flush()
 	}
 }
 
@@ -1839,10 +1873,13 @@ func (m *Manager) flush() (err error) {
 		}
 	}()
 	now := time.Now().Unix()
-	rows, err := m.loadMirror()
+	rows, mark, err := m.loadMirror()
 	if err != nil {
 		return err
 	}
+	m.mu.Lock()
+	m.rowsWritten = mark
+	m.mu.Unlock()
 	type k struct{ ip, ja4, source, action, scope, bannedBy string }
 	resolve := func(e k) k {
 		// Per-row action wins; fall back to the source's default action

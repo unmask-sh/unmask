@@ -3,6 +3,7 @@ package ban
 import (
 	"context"
 	"fmt"
+	"hash/maphash"
 	"log"
 	"net/netip"
 	"sort"
@@ -385,31 +386,46 @@ func prefixHolds(p netip.Prefix, a netip.Addr) bool {
 	return p.Contains(a)
 }
 
-// loadMirror reads the live rows of the table into a new mirror and installs
-// it, and returns them in the file's order for the writer.  One load at a
-// time, so two cannot install each other's older picture.
-func (m *Manager) loadMirror() ([]mirrorEntry, error) {
-	m.loadMu.Lock()
-	defer m.loadMu.Unlock()
-	now := time.Now().Unix()
+// rowSeed is of the marks of one process (liveRows).
+var rowSeed = maphash.MakeSeed()
+
+// liveRows hands the table's live rows to fn as they are stored, in order (an
+// ORDER BY clause, or "" for none), and returns a mark of them: the same rows
+// give the same mark in any order, and any difference in one of them another.
+func (m *Manager) liveRows(order string, fn func(mirrorEntry)) (mark uint64, err error) {
 	rows, err := m.DB.QueryContext(context.Background(),
 		`SELECT id, ip, ja4, source, action, scope, COALESCE(banned_by,''), banned_at, expires_at FROM unmask_ban
-		 WHERE expires_at = 0 OR expires_at > ?
-		 ORDER BY ip, ja4, id`, now)
+		 WHERE expires_at = 0 OR expires_at > ? `+order, time.Now().Unix())
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer rows.Close()
-	lifted := m.liftedIDs()
-	mr := newMirror()
-	all := []mirrorEntry{}
 	for rows.Next() {
 		var e mirrorEntry
 		if err := rows.Scan(&e.id, &e.ip, &e.ja4, &e.source, &e.action, &e.scope, &e.bannedBy, &e.bannedAt, &e.expiresAt); err != nil {
-			return nil, err
+			return 0, err
 		}
+		mark += maphash.Comparable(rowSeed, e)
+		if fn != nil {
+			fn(e)
+		}
+	}
+	return mark, rows.Err()
+}
+
+// loadMirror reads the live rows of the table into a new mirror and installs
+// it, and returns them in the file's order for the writer, with their mark
+// (liveRows).  One load at a time, so two cannot install each other's older
+// picture.
+func (m *Manager) loadMirror() ([]mirrorEntry, uint64, error) {
+	m.loadMu.Lock()
+	defer m.loadMu.Unlock()
+	lifted := m.liftedIDs()
+	mr := newMirror()
+	all := []mirrorEntry{}
+	mark, err := m.liveRows("ORDER BY ip, ja4, id", func(e mirrorEntry) {
 		if lifted[e.id] {
-			continue // unbanned during a hold: out of the file and the checks from now
+			return // unbanned during a hold: out of the file and the checks from now
 		}
 		// A row written before the spelling was fixed at the door (Start
 		// rewrites those once) still matches the request's spelling.
@@ -417,15 +433,15 @@ func (m *Manager) loadMirror() ([]mirrorEntry, error) {
 		e.scope = effectiveScope(e.ip, e.ja4, e.scope)
 		mr.add(e)
 		all = append(all, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	})
+	if err != nil {
+		return nil, 0, err
 	}
 	mr.sortPrefixes()
 	m.mirrorMu.Lock()
 	m.mirror = mr
 	m.mirrorMu.Unlock()
-	return all, nil
+	return all, mark, nil
 }
 
 // ensureMirror loads the mirror when none is installed yet (a manager
@@ -440,7 +456,7 @@ func (m *Manager) ensureMirror() bool {
 	if m.DB == nil {
 		return false
 	}
-	if _, err := m.loadMirror(); err != nil {
+	if _, _, err := m.loadMirror(); err != nil {
 		log.Printf("ban: loading the ban list into memory: %v", err)
 		return false
 	}
@@ -470,7 +486,7 @@ func (m *Manager) reloadMirror() {
 	if m.DB == nil {
 		return
 	}
-	if _, err := m.loadMirror(); err != nil {
+	if _, _, err := m.loadMirror(); err != nil {
 		log.Printf("ban: reloading the ban list into memory: %v", err)
 	}
 }
