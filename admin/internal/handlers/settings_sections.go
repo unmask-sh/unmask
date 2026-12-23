@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -89,8 +88,6 @@ func applyPerformanceForm(cur *settings.Settings, r *http.Request) {
 		}
 		cur.EventsBatchIntervalMs = v
 	}
-	// Hot-reload the flusher (= runs with the new values from the next cycle).
-	events.GlobalFlusherSetConfig(cur.EventsBatchSize, cur.EventsBatchIntervalMs)
 }
 
 // applyRetentionForm: the retention tab -- how long events, the audit log,

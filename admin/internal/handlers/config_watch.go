@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
+	"github.com/unmask-sh/unmask/admin/internal/dashboard"
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/outbound"
 	"github.com/unmask-sh/unmask/admin/internal/safe"
@@ -194,9 +196,9 @@ func (h *Handler) adoptConfigFile(ctx context.Context, sig string) {
 }
 
 // applyLiveSettings tells the components that keep a copy of some settings
-// about cur: what a settings save does after it has published, and what the
-// config watch does after it has adopted a changed file.  One function, so
-// the two cannot come to apply different things.
+// about cur: what a settings save does after it has published, a restore from
+// the audit log after it has, and the config watch after it has adopted a
+// changed file.  One function, so they cannot come to apply different things.
 func (h *Handler) applyLiveSettings(cur settings.Settings) {
 	// ipgeo hot-swap (= picks up mmdb path changes immediately, no restart)
 	if h.IPGeo != nil {
@@ -215,4 +217,8 @@ func (h *Handler) applyLiveSettings(cur settings.Settings) {
 	if h.Mailer != nil {
 		h.Mailer.SetConfig(MailConfigFrom(cur.SMTP, h.HostID))
 	}
+	// the hosts left out of the statistics
+	dashboard.SetDisabledHosts(cur.Hosts.Disabled)
+	// how many events are written at a time, and how often
+	events.GlobalFlusherSetConfig(cur.EventsBatchSize, cur.EventsBatchIntervalMs)
 }

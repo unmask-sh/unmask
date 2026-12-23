@@ -332,13 +332,11 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		redir(err.Error())
 		return
 	}
-	if err := nginxconf.RenderFor(restored, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByRestore}); err != nil {
-		redir("save ok / render failed: " + err.Error())
-		return
-	}
-	if h.IPGeo != nil {
-		h.IPGeo.Reload(restored.IPGeo.MMDBPath, restored.IPGeo.MMDBASNPath)
-	}
+	// The restore is made: what keeps a copy of some settings takes the
+	// restored ones, as after a save.  The alerts, the mail and the rules for
+	// the daemon's own connections went on with the settings from before the
+	// restore, while the page said it was done.
+	h.applyLiveSettings(restored)
 
 	// New audit row documenting the restore: target = source-row id;
 	// detail = the diff from current state back to the restored snapshot.
@@ -357,6 +355,13 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		blob, _ := json.Marshal(det)
 		h.UserRepo.Record(r.Context(), pay.UserID, username,
 			"settings_save", "_restore:from_audit_"+strconv.FormatInt(id, 10), string(blob))
+	}
+
+	// Last, as in a save: the render can fail on its own, with the restore
+	// made and its row written.
+	if err := nginxconf.RenderFor(restored, "", h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByRestore}); err != nil {
+		redir("save ok / render failed: " + err.Error())
+		return
 	}
 	if len(notRefilled) > 0 {
 		redir(i18n.Tf(i18n.Resolve(r), "audit.restored_without", strings.Join(notRefilled, ", ")))
