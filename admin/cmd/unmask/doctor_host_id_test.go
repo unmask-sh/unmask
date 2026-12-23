@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -17,9 +18,9 @@ import (
 //
 // The check has to stay quiet on the ordinary install -- an unset host_id is
 // the default and most machines are never renamed -- so it is gated on the
-// database already holding more than one name.  These three cases are the whole
+// database already holding more than one name.  Three cases are the whole
 // contract: pinned is fine, one name is fine, more than one with nothing pinned
-// is the warning.
+// is the warning.  The fourth is its length.
 func TestDoctorHostIDCheck(t *testing.T) {
 	open := func(t *testing.T) *db.DB {
 		t.Helper()
@@ -89,6 +90,19 @@ func TestDoctorHostIDCheck(t *testing.T) {
 			if !strings.Contains(warn, want) {
 				t.Errorf("the warning must name %q so the operator can act on it, got: %s", want, warn)
 			}
+		}
+	})
+
+	// A container without a hostname of its own records under a new name after
+	// every update of its image: the line stays one that can be read.
+	t.Run("many names are not all listed", func(t *testing.T) {
+		d := open(t)
+		for i := range 12 {
+			seed(t, d, fmt.Sprintf("c0ffee%02d", i))
+		}
+		_, warn := run(t, settings.Settings{}, d)
+		if !strings.Contains(warn, "holds 12 host ids") || !strings.Contains(warn, "and 7 more)") || strings.Count(warn, "c0ffee") != 5 {
+			t.Errorf("want the number, five of the names and how many more, got: %s", warn)
 		}
 	})
 }

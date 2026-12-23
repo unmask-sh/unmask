@@ -40,6 +40,10 @@ services:
     # also shipped on its own) fail on the missing build context.
     # build: .
     container_name: unmask
+    # The name its events are recorded under, taken over at the first start
+    # (Settings > Sites / Hosts).  Several gateways that write to one database
+    # need one each; left out, it is the first container's id.
+    hostname: unmask
     restart: unless-stopped
     environment:
       TZ: UTC                           # the container's clock, for its logs; set your own zone

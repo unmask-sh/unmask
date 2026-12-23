@@ -148,6 +148,29 @@ func TestDockerEntrypointBindsTheDaemonToTheLoopback(t *testing.T) {
 	}
 }
 
+// Where config.yml names no host, events are recorded under the hostname, and
+// a container has a new one each time it is made anew: every update of the
+// image began another host, and the history was split over them.  The first
+// start writes down the name it has, and what comes after goes on under it.
+func TestDockerEntrypointKeepsTheFirstContainersName(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	root, path := entrypointRoot(t, map[string]string{"uname": "#!/bin/sh\necho \"$CONTAINER\"\n"})
+	for _, container := range []string{"3f2ac9d1e0b7", "77aa10b2c3d4"} {
+		if out, err := entrypointExec(root, path, "UNMASK_GATEWAY=1", "CONTAINER="+container); err != nil {
+			t.Fatalf("container %s: %v\n%s", container, err, out)
+		}
+		s, err := settings.Load(filepath.Join(root, "etc", "unmask", "config.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveHostID(s.Server.HostID); got != "3f2ac9d1e0b7" {
+			t.Errorf("container %s records its events under %q, want the first container's name", container, got)
+		}
+	}
+}
+
 // The config.yml the first start writes holds bv_secret, captcha_secret_base
 // and admin_secret, and a bind mount puts it on the host's file system.  It
 // was written under the default umask and made private by a chmod at the end

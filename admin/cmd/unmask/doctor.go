@@ -1078,12 +1078,17 @@ func checkHostIDPinned(s settings.Settings, conn *db.DB, addOK, addWarn func(t, 
 		addOK("host id", fmt.Sprintf("unset, so this install records as %q (its OS hostname); one name in the database", resolved))
 		return
 	}
-	names := make([]string, 0, len(hosts))
-	for _, h := range hosts {
+	// The latest first (HostInventory's order), and not all of a hundred.
+	const most = 5
+	names := make([]string, 0, most+1)
+	for _, h := range hosts[:min(len(hosts), most)] {
 		names = append(names, h.HostID)
 	}
+	if more := len(hosts) - most; more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
+	}
 	addWarn("host id", fmt.Sprintf(
-		"this database holds %d host ids (%s) and server.host_id is unset here, so this install records under its OS hostname (%s) -- either this machine was renamed and its own history is now split across two of those names, or several nodes share the database; both are settled the same way, by pinning `server.host_id` on each node so a later rename cannot move it",
+		"this database holds %d host ids (%s) and server.host_id is unset here, so this install records under its OS hostname (%s) -- either this machine was renamed, or it is a container, which has a new hostname each time it is made anew, and its own history is now split across those names; or several nodes share the database.  All are settled the same way, by pinning `server.host_id` on each node so a later rename cannot move it",
 		len(hosts), strings.Join(names, ", "), resolved))
 }
 

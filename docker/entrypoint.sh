@@ -118,6 +118,12 @@ challenge:
             builtin_score_threshold: 0.5
 
 server:
+    # The name this install's events are recorded under (Settings > Sites /
+    # Hosts).  A container has a new hostname each time it is made anew, as
+    # an update of the image does, and the history would be split over them
+    # all: this is the first one's.  Several containers that write to one
+    # database need a name each.
+    host_id: $(yaml_str "$(uname -n)")
     # nginx runs in this container and reaches the daemon on the loopback,
     # so nothing else needs this port.  The daemon believes whoever
     # connects to it about the visitor's address, as it believes nginx: a
