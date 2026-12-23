@@ -86,9 +86,9 @@ func TestEditStampingAndCloning(t *testing.T) {
 	// The stamp goes in the edit field.  A rename once pointed it at the add
 	// date instead, which moved the row's creation date on every edit and left
 	// the edit date empty.
-	stamp := tpl[strings.Index(tpl, "Stamp the edit time"):]
-	stamp = stamp[:strings.Index(stamp, "\n        }")]
-	if !strings.Contains(stamp, `name$="_updated_at"`) || strings.Contains(stamp, `name$="_created_at"`) {
+	_, stamp, ok := strings.Cut(tpl, "function stampEdit(row)")
+	stamp, _, _ = strings.Cut(stamp, "\n  }")
+	if !ok || !strings.Contains(stamp, `name$="_updated_at"`) || strings.Contains(stamp, `name$="_created_at"`) {
 		t.Error("the edit stamp is written to the wrong field")
 	}
 

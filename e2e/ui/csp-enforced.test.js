@@ -378,10 +378,13 @@ async function setAdvanced(page, on) {
       await page.goto(`${BASE}/admin/settings/${tab}/?scope=${SCOPE}`, { waitUntil: 'load' });
       sink.length = 0;
       // The toggle: off disables the form's other controls, on gives them back.
+      // The hidden fields stay: the CSRF token is one, and goes with the save.
       const form = async () => page.evaluate(() => {
         const cb = document.querySelector('input.override-toggle'), f = cb.closest('form');
-        const others = Array.from(f.querySelectorAll('input,select,textarea,button')).filter((el) => el !== cb && el.type !== 'submit');
-        return { checked: cb.checked, off: f.classList.contains('override-off'), disabled: others.filter((el) => el.disabled).length, n: others.length };
+        const all = Array.from(f.querySelectorAll('input,select,textarea,button')).filter((el) => el !== cb && el.type !== 'submit');
+        const others = all.filter((el) => el.type !== 'hidden');
+        return { checked: cb.checked, off: f.classList.contains('override-off'), disabled: others.filter((el) => el.disabled).length, n: others.length,
+          hiddenOff: all.filter((el) => el.type === 'hidden' && el.disabled).length };
       });
       const first = await form();
       await page.click('input.override-toggle');
@@ -389,7 +392,7 @@ async function setAdvanced(page, on) {
       await page.click('input.override-toggle');
       const third = await form();
       for (const s of [second, third]) {
-        ok(s.n > 5 && s.off === !s.checked && s.disabled === (s.checked ? 0 : s.n),
+        ok(s.n > 5 && s.off === !s.checked && s.disabled === (s.checked ? 0 : s.n) && s.hiddenOff === 0,
           `${tab}: the override toggle ${s.checked ? 'on' : 'off'} leaves ${JSON.stringify(s)}`);
       }
       ok(second.checked !== first.checked && third.checked === first.checked, `${tab}: the override toggle did not toggle`);

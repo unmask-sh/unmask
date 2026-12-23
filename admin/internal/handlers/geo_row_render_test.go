@@ -29,13 +29,13 @@ func TestGeoRowCarriesNameAndPills(t *testing.T) {
 	}
 	body := rr.Body.String()
 
-	i := strings.Index(body, `data-orig-pat="JP"`)
+	i := strings.Index(body, `name="geo_country" value="JP"`)
 	if i < 0 {
 		t.Fatal("the JP rule row did not render")
 	}
-	// Slice to the end of this row's markup: the next row starts at the next
-	// data-orig-pat, and the list is followed by the add button.
-	row := body[i:]
+	// From where this row starts to the end of the list, which the add button
+	// follows.
+	row := body[strings.LastIndex(body[:i], `class="rule-row`):]
 	if end := strings.Index(row, "rule-add-bottom"); end > 0 {
 		row = row[:end]
 	}

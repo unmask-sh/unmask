@@ -59,7 +59,7 @@
   {{ $cr := 0 }}{{ if $created }}{{ if lt $i (len $created) }}{{ $cr = index $created $i }}{{ end }}{{ end }}
   {{ $up := 0 }}{{ if $updated }}{{ if lt $i (len $updated) }}{{ $up = index $updated $i }}{{ end }}{{ end }}
   {{ $rrs := ruleRowState $v $.Name $.ErrField $.ErrValue $.ErrMsg $.FocusSet }}
-  <div class="rule-row{{ if $d }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ $v }}" data-orig-title="{{ $t }}">
+  <div class="rule-row{{ if $d }} disabled-row{{ end }}{{ $rrs.Class }}">
     <input type="checkbox" class="rule-toggle" {{ if not $d }}checked{{ end }}>
     <input type="hidden" name="{{ $.Name }}_enabled" value="{{ if $d }}0{{ else }}1{{ end }}">
     <input type="hidden" name="{{ $.Name }}_created_at" value="{{ $cr }}">
@@ -76,7 +76,7 @@
   {{ if $rrs.Err }}<div class="rule-err">{{ $.ErrMsg }}</div>{{ end }}
   {{ end }}
   <template class="rule-row-template">
-    <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+    <div class="rule-row editing">
       <input type="checkbox" class="rule-toggle" checked>
       <input type="hidden" name="{{ .Name }}_enabled" value="1">
       <input type="hidden" name="{{ .Name }}_created_at" value="">
@@ -1456,7 +1456,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <div class="rule-list" data-rule-name="lb_extra">
         {{ range .LBExtras }}
         {{ $rrs := ruleRowState .Key "lb_extra_id" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-        <div class="rule-row{{ if .Disabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .ID }}" data-orig-title="{{ .Label }}">
+        <div class="rule-row{{ if .Disabled }} disabled-row{{ end }}{{ $rrs.Class }}">
           <input type="checkbox" class="rule-toggle" {{ if not .Disabled }}checked{{ end }}>
           <input type="hidden" name="lb_extra_enabled" value="{{ if .Disabled }}0{{ else }}1{{ end }}">
           <span class="rule-view">
@@ -1472,7 +1472,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
         {{ end }}
         <template class="rule-row-template">
-          <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+          <div class="rule-row editing">
             <input type="checkbox" class="rule-toggle" checked>
             <input type="hidden" name="lb_extra_enabled" value="1">
             <span class="rule-view">
@@ -1560,7 +1560,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         <script{{ nonceAttr . }} type="text/html" id="re-custom-help">{{ safeHTML (t .Lang "settings.network.redirect_exempt_custom_hint") }}</script>
         <div class="rule-list" data-rule-name="re_pattern">
         {{ range .RedirectExemptRules }}
-        <div class="rule-row{{ if .Disabled }} disabled-row{{ end }}" data-orig-pat="{{ .Pattern }}" data-orig-title="{{ .Title }}">
+        <div class="rule-row{{ if .Disabled }} disabled-row{{ end }}">
           <input type="checkbox" class="rule-toggle" {{ if not .Disabled }}checked{{ end }}>
           <input type="hidden" name="re_enabled" value="{{ if .Disabled }}0{{ else }}1{{ end }}">
           {{/* Round-trip the dates.  These were pinned at "0", so every save of
@@ -1579,7 +1579,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         </div>
         {{ end }}
         <template class="rule-row-template">
-          <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+          <div class="rule-row editing">
             <input type="checkbox" class="rule-toggle" checked>
             <input type="hidden" name="re_enabled" value="1">
             <input type="hidden" name="re_created_at" value="">
@@ -1844,7 +1844,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
     <div class="rule-list" data-rule-name="bypass_ip">
       {{ range .BypassIPsRules }}
       {{ $rrs := ruleRowState .IP "bypass_ip" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .IP }}" data-orig-title="{{ .Title }}">
+      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if .Enabled }}checked{{ end }}>
         <input type="hidden" name="bypass_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="bypass_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="bypass_updated_at" value="{{ .UpdatedAt }}">
@@ -1860,7 +1860,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="bypass_enabled" value="1">
           <input type="hidden" name="bypass_created_at" value=""><input type="hidden" name="bypass_updated_at" value="">
@@ -1911,7 +1911,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         <div class="rule-list" data-rule-name="stats_exclude_ips">
           {{ range .StatsExcludeRules }}
           {{ $rrs := ruleRowState .IP "stats_exclude_ips" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-          <div class="rule-row{{ $rrs.Class }}" data-orig-pat="{{ .IP }}" data-orig-title="{{ .Title }}">
+          <div class="rule-row{{ $rrs.Class }}">
             <span class="rule-view">
               <div class="ttl{{ if not .Title }} empty{{ end }}">{{ if .Title }}{{ .Title }}{{ else }}{{ t $.Lang "settings.ua.empty_title" }}{{ end }}</div>
               <div class="pat{{ if not .IP }} empty{{ end }}" data-empty="{{ t $.Lang "settings.network.empty_ip" }}">{{ if .IP }}{{ .IP }}{{ else }}{{ t $.Lang "settings.network.empty_ip" }}{{ end }}</div>
@@ -1923,7 +1923,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
           {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
           {{ end }}
           <template class="rule-row-template">
-            <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+            <div class="rule-row editing">
               <span class="rule-view">
                 <div class="ttl empty">{{ t .Lang "settings.ua.empty_title" }}</div>
                 <div class="pat empty">{{ t .Lang "settings.network.empty_ip" }}</div>
@@ -2017,7 +2017,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
     <div class="rule-list" data-rule-name="bp_path">
       {{ range .BypassPathsRules }}
       {{ $rrs := ruleRowState .Pattern "bp_path" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .Pattern }}" data-orig-title="{{ .Title }}">
+      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if .Enabled }}checked{{ end }}>
         <input type="hidden" name="bp_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="bp_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="bp_updated_at" value="{{ .UpdatedAt }}">
@@ -2038,7 +2038,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="bp_enabled" value="1">
           <input type="hidden" name="bp_created_at" value=""><input type="hidden" name="bp_updated_at" value="">
@@ -2309,7 +2309,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <div class="rule-list" data-rule-name="white_extra">
       {{ range .SearchBotsRules }}
       {{ $rrs := ruleRowState .Pattern "white_extra" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .Pattern }}" data-orig-title="{{ .Title }}">
+      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if .Enabled }}checked{{ end }}>
         <input type="hidden" name="white_extra_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="white_extra_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="white_extra_updated_at" value="{{ .UpdatedAt }}">
@@ -2326,7 +2326,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       {{ end }}
       <!-- empty row template (= cloned by JS at runtime. inert until cloned) -->
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="white_extra_enabled" value="1">
           <input type="hidden" name="white_extra_created_at" value=""><input type="hidden" name="white_extra_updated_at" value="">
@@ -2419,7 +2419,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <div class="rule-list" data-rule-name="black_extra">
       {{ range .ChallengeRules }}
       {{ $rrs := ruleRowState .Pattern "black_extra" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .Pattern }}" data-orig-title="{{ .Title }}">
+      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if .Enabled }}checked{{ end }}>
         <input type="hidden" name="black_extra_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="black_extra_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="black_extra_updated_at" value="{{ .UpdatedAt }}">
@@ -2444,7 +2444,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="black_extra_enabled" value="1">
           <input type="hidden" name="black_extra_created_at" value=""><input type="hidden" name="black_extra_updated_at" value="">
@@ -3080,7 +3080,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
         {{ range $i, $r := .JA4Rules }}
         {{ $jea := index $.JA4ExtraAction $i }}
         {{ $rrs := ruleRowState $r.Pattern "ja4_extra_pat" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-        <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ $r.Pattern }}" data-orig-title="{{ $r.Title }}">
+        <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
           <input type="checkbox" class="rule-toggle" {{ if $r.Enabled }}checked{{ end }}>
           <input type="hidden" name="ja4_extra_id" value="{{ $r.ID }}">
           <input type="hidden" name="ja4_extra_enabled" value="{{ if $r.Enabled }}1{{ else }}0{{ end }}">
@@ -3110,7 +3110,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
         {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
         {{ end }}
         <template class="rule-row-template">
-          <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+          <div class="rule-row editing">
             <input type="checkbox" class="rule-toggle" checked>
             <input type="hidden" name="ja4_extra_id" value="0">
             <input type="hidden" name="ja4_extra_enabled" value="1">
@@ -3250,7 +3250,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       <div class="rule-list" data-rule-name="honeypot_url_path">
       {{ range $i, $r := .HoneypotRules }}
       {{ $rrs := ruleRowState $r.Pattern "honeypot_url_path" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ $r.Pattern }}" data-orig-title="{{ $r.Title }}">
+      <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if $r.Enabled }}checked{{ end }}>
         <input type="hidden" name="honeypot_url_enabled" value="{{ if $r.Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="honeypot_url_created_at" value="{{ $r.CreatedAt }}"><input type="hidden" name="honeypot_url_updated_at" value="{{ $r.UpdatedAt }}">
@@ -3274,7 +3274,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="honeypot_url_enabled" value="1">
           <input type="hidden" name="honeypot_url_created_at" value=""><input type="hidden" name="honeypot_url_updated_at" value="">
@@ -3396,7 +3396,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       <div class="rule-list" data-rule-name="protected_path">
       {{ range $i, $r := .ProtectedRules }}
       {{ $rrs := ruleRowState $r.Pattern "protected_path" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ $r.Pattern }}" data-orig-title="{{ $r.Title }}">
+      <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if $r.Enabled }}checked{{ end }}>
         <input type="hidden" name="protected_enabled" value="{{ if $r.Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="protected_created_at" value="{{ $r.CreatedAt }}"><input type="hidden" name="protected_updated_at" value="{{ $r.UpdatedAt }}">
@@ -3419,7 +3419,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="protected_enabled" value="1">
           <input type="hidden" name="protected_created_at" value=""><input type="hidden" name="protected_updated_at" value="">
@@ -3658,7 +3658,9 @@ document.getElementById('scope-select-challenge').addEventListener('change', fun
     var form = document.currentScript.closest('form'), cb = form.querySelector('input.override-toggle');
     cb.addEventListener('change', function(){
       form.querySelectorAll('input,select,textarea,button').forEach(function(el){
-        if (el === cb || el.type === 'submit') return;
+        // The page's own fields go with every save: without the CSRF token,
+        // there from a submit that was held, this one was refused.
+        if (el === cb || el.type === 'submit' || el.type === 'hidden') return;
         el.disabled = !cb.checked;
       });
       form.classList.toggle('override-off', !cb.checked);
@@ -4667,7 +4669,7 @@ function secToHuman(s){
       {{ $c := index $.GeoCountryMap $r.Country }}
       {{ $rs := rateStr $r.RatePerMin }}
       {{ $rrs := ruleRowState $r.Country "geo_country" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-            <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ $r.Country }}" data-orig-title="{{ $r.Label }}">
+            <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if $r.Enabled }}checked{{ end }}>
         <input type="hidden" name="geo_enabled" value="{{ if $r.Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="geo_created_at" value="{{ $r.CreatedAt }}"><input type="hidden" name="geo_updated_at" value="{{ $r.UpdatedAt }}">
@@ -4692,7 +4694,7 @@ function secToHuman(s){
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="geo_enabled" value="1">
           <input type="hidden" name="geo_created_at" value=""><input type="hidden" name="geo_updated_at" value="">
@@ -4735,7 +4737,7 @@ function secToHuman(s){
     <div class="rule-list" data-rule-name="gx_path">
       {{ range .GeoExemptRows }}
       {{ $rrs := ruleRowState .Pattern "gx_path" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .Pattern }}" data-orig-title="{{ .Title }}">
+      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if .Enabled }}checked{{ end }}>
         <input type="hidden" name="gx_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="gx_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="gx_updated_at" value="{{ .UpdatedAt }}">
@@ -4752,7 +4754,7 @@ function secToHuman(s){
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="gx_enabled" value="1">
           <input type="hidden" name="gx_created_at" value=""><input type="hidden" name="gx_updated_at" value="">
@@ -5010,7 +5012,7 @@ function secToHuman(s){
       <div class="rule-edit-header" aria-hidden="true"><span class="reh-toggle"></span><span class="reh-title">{{ t .Lang "settings.asn.col_label" }}</span><span class="reh-pat">{{ t .Lang "settings.asn.col_target" }}</span><span class="reh-action">{{ t .Lang "settings.geo.col_action" }}</span><span class="reh-rate">{{ t .Lang "settings.asn.col_rate" }}</span></div>
       {{ range $i, $r := .AsnCustomRules }}
       {{ $rrs := ruleRowState $r.Value "asn_number" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-            <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ $r.Value }}" data-orig-title="{{ $r.Label }}">
+            <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if $r.Enabled }}checked{{ end }}>
         <input type="hidden" name="asn_enabled" value="{{ if $r.Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="asn_created_at" value="{{ $r.CreatedAt }}"><input type="hidden" name="asn_updated_at" value="{{ $r.UpdatedAt }}">
@@ -5035,7 +5037,7 @@ function secToHuman(s){
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="asn_enabled" value="1">
           <input type="hidden" name="asn_created_at" value=""><input type="hidden" name="asn_updated_at" value="">
@@ -5076,7 +5078,7 @@ function secToHuman(s){
     <div class="rule-list" data-rule-name="ax_path">
       {{ range .AsnExemptRows }}
       {{ $rrs := ruleRowState .Pattern "ax_path" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
-      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}" data-orig-pat="{{ .Pattern }}" data-orig-title="{{ .Title }}">
+      <div class="rule-row{{ if not .Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if .Enabled }}checked{{ end }}>
         <input type="hidden" name="ax_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">
         <input type="hidden" name="ax_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="ax_updated_at" value="{{ .UpdatedAt }}">
@@ -5093,7 +5095,7 @@ function secToHuman(s){
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
       {{ end }}
       <template class="rule-row-template">
-        <div class="rule-row editing" data-orig-pat="" data-orig-title="">
+        <div class="rule-row editing">
           <input type="checkbox" class="rule-toggle" checked>
           <input type="hidden" name="ax_enabled" value="1">
           <input type="hidden" name="ax_created_at" value=""><input type="hidden" name="ax_updated_at" value="">
@@ -5411,7 +5413,9 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
     var form = document.currentScript.closest('form'), cb = form.querySelector('input.override-toggle');
     cb.addEventListener('change', function(){
       form.querySelectorAll('input,select,textarea,button').forEach(function(el){
-        if (el === cb || el.type === 'submit') return;
+        // The page's own fields go with every save: without the CSRF token,
+        // there from a submit that was held, this one was refused.
+        if (el === cb || el.type === 'submit' || el.type === 'hidden') return;
         el.disabled = !cb.checked;
       });
       form.classList.toggle('override-off', !cb.checked);
@@ -8303,16 +8307,6 @@ document.addEventListener('DOMContentLoaded', function(){
     return out;
   };
 
-  document.querySelectorAll('.rule-list').forEach(function(list){
-    list.addEventListener('click', function(e){
-  // syncPatValue: put the edited value back into the view cell without
-  // disturbing whatever else lives there.  A row that shows a code + a
-  // human-readable name (geo) keeps the name in step by looking it up in the
-  // datalist the input already uses, so there is no second copy of the table.
-  // syncRowPills: rebuild the pills a row can still change while editing, from
-  // the row's own inputs.  A row added in this session has no pills at all, and
-  // a confirmed row's action or site may have just been edited, so each pill is
-  // created, updated or removed rather than assumed to exist.
   // rowSignature: the row's editable values as one string, used to tell a real
   // edit from a pencil opened and closed again.  Reads whatever named controls
   // the row has, so it needs no per-tab knowledge -- and skips the timestamps
@@ -8327,6 +8321,26 @@ document.addEventListener('DOMContentLoaded', function(){
     return parts.join('\u0001');
   }
 
+  // stampEdit: the edit's time, only where something differs from what the row
+  // held when the pencil was pressed.  The row knows which one was edited, so no
+  // server-side diffing is needed; the day it was added stays as it is.
+  function stampEdit(row) {
+    const edited = row.querySelector('input[type=hidden][name$="_updated_at"]');
+    if (edited && row.dataset.snapshot !== undefined && row.dataset.snapshot !== rowSignature(row)) {
+      edited.value = String(Math.floor(Date.now() / 1000));
+    }
+  }
+
+  document.querySelectorAll('.rule-list').forEach(function(list){
+    list.addEventListener('click', function(e){
+  // syncPatValue: put the edited value back into the view cell without
+  // disturbing whatever else lives there.  A row that shows a code + a
+  // human-readable name (geo) keeps the name in step by looking it up in the
+  // datalist the input already uses, so there is no second copy of the table.
+  // syncRowPills: rebuild the pills a row can still change while editing, from
+  // the row's own inputs.  A row added in this session has no pills at all, and
+  // a confirmed row's action or site may have just been edited, so each pill is
+  // created, updated or removed rather than assumed to exist.
   // laneEnd: the first node of the folded row that is not the value -- the
   // JA4 rows' arrow-and-verdict lane, otherwise the first pill.  Everything
   // before it is the value and gets rewritten on confirm; everything from it
@@ -8556,14 +8570,7 @@ document.addEventListener('DOMContentLoaded', function(){
             syncPatValue(patView, patInput);
           }
         }
-        // Stamp the edit time, but only when something actually differs from
-        // what the row held when the pencil was pressed.  The row knows which
-        // one was edited, so no server-side diffing is needed.
-        const edited = row.querySelector('input[type=hidden][name$="_updated_at"]');
-        if (edited && row.dataset.snapshot !== undefined &&
-            row.dataset.snapshot !== rowSignature(row)) {
-          edited.value = String(Math.floor(Date.now() / 1000));
-        }
+        stampEdit(row);
         delete row.dataset.snapshot;
         row.classList.remove('editing');
         return;
@@ -8612,6 +8619,9 @@ document.addEventListener('DOMContentLoaded', function(){
         // edited handed the new row that row's snapshot -- and confirming it
         // then stamped an edit date on a row that had just been created.
         delete clone.dataset.snapshot;
+        // Its chip is wired anew, and reads as a blank row's does: the copied
+        // mark said "wired already", and a click on the chip did nothing.
+        clone.querySelectorAll('.rule-pat-mode').forEach(function(b){ delete b.dataset.wired; });
         // A new row is new: clearing these lets the server stamp today's date.
         // Left alone, the clone inherited the dates of the row it was copied
         // from and the server kept them (it only fills an absent value), so a
@@ -8659,21 +8669,11 @@ document.addEventListener('DOMContentLoaded', function(){
       row.classList.toggle('disabled-row', !cb.checked);
     });
 
-    // detect title / pattern input changes -> set hidden updated_at to 0
-    // to tell the server "changed; rewrite with now".
-    list.addEventListener('input', function(e){
-      const inp = e.target.closest('input.rule-title, input.rule-pat');
-      if (!inp) return;
-      const row = inp.closest('.rule-row');
-      if (!row) return;
-      const origPat   = row.dataset.origPat || '';
-      const origTitle = row.dataset.origTitle || '';
-      const curPat    = row.querySelector('input.rule-pat')?.value || '';
-      const curTitle  = row.querySelector('input.rule-title')?.value || '';
-      const changed = (curPat !== origPat) || (curTitle !== origTitle);
-      const hidden = row.querySelector('input[type=hidden][name$="_created_at"]');
-      if (hidden && changed) hidden.value = '0';
-    });
+    // Saved with the row still open: the check mark has not stamped it.  First
+    // of the submit's handlers, before the patterns take their marks back.
+    document.addEventListener('submit', function(e){
+      if (e.target.contains(list)) list.querySelectorAll('.rule-row.editing').forEach(stampEdit);
+    }, true);
   });
 
   // "+ Add new" button: clone the empty row from the list's inner template, append + focus.
