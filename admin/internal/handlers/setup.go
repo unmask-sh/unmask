@@ -1036,6 +1036,36 @@ func (h *Handler) AdminSetupSaveUser(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, base+"/admin/setup/", http.StatusFound)
 }
 
+// saveWizard is the wizard's write of config.yml: apply over what the file
+// holds, under its lock.  The config watch does not read it back: the live
+// settings take the wizard's fields when it is finished.
+func (h *Handler) saveWizard(apply func(*settings.Settings) error) (settings.Settings, error) {
+	cur, err := settings.MutateOver(h.ConfigPath, *h.cfg(), apply)
+	if err != nil && errors.Is(err, fs.ErrNotExist) {
+		// No config file yet (genuinely fresh) -- the install flow's
+		// config-init normally writes one (with bv_secret) before the wizard
+		// runs.  No other writer has a file to change meanwhile, so the lock
+		// is not missed.
+		//
+		// The file is started from what an empty file reads as, not from a
+		// bare struct: Save writes a zero wherever the yaml tag has no
+		// omitempty, and a bare struct's zeros are not this install's
+		// settings -- the daemon was started on the defaults and goes on
+		// running on them.  The file said the access log is not read, the
+		// rate limit is 0 a minute and events are kept 0 days, and the next
+		// restart, or the next save of any tab, made that the live settings.
+		cur, err = settings.LoadFromYAML("")
+		if err == nil {
+			_ = apply(&cur)
+			err = settings.Save(cur, h.ConfigPath)
+		}
+	}
+	if err == nil {
+		h.noteConfigWritten()
+	}
+	return cur, err
+}
+
 // AdminSetupInstall: POST {base}/admin/setup/install — atomic commit of
 // everything the wizard collected.  Steps in order: migrate DB, create
 // admin user, apply protection-mode preset, persist config.yml, hot-swap
@@ -1106,6 +1136,18 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 
 	setupMu.Lock()
 	defer setupMu.Unlock()
+
+	// 0. the settings as they are, saved once.  What the wizard was told is
+	// saved last (step 3), after the account is made -- and with an account
+	// there, the wizard is over (SetupGate): a config.yml that cannot be
+	// written, in a directory that is not the daemon's or mounted read-only or
+	// on a full disk, left an install that ran without what the options step
+	// chose -- no contact with unmask.sh, monitor mode -- and never showed the
+	// reason.  Nothing is made before that is known to work.
+	if _, err := h.saveWizard(func(*settings.Settings) error { return nil }); err != nil {
+		redirErr("config.yml: " + err.Error())
+		return
+	}
 
 	// 1. open + migrate DB.  When the wizard keeps the DB the daemon already
 	// booted with (the common SQLite-default path), REUSE the live connection
@@ -1217,26 +1259,7 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
-	cur, err := settings.MutateOver(h.ConfigPath, *h.cfg(), apply)
-	if err != nil && errors.Is(err, fs.ErrNotExist) {
-		// No config file yet (genuinely fresh) -- the install flow's
-		// config-init normally writes one (with bv_secret) before the wizard
-		// runs.  No other writer has a file to change meanwhile, so the lock
-		// is not missed.
-		//
-		// The file is started from what an empty file reads as, not from a
-		// bare struct: Save writes a zero wherever the yaml tag has no
-		// omitempty, and a bare struct's zeros are not this install's
-		// settings -- the daemon was started on the defaults and goes on
-		// running on them.  The file said the access log is not read, the
-		// rate limit is 0 a minute and events are kept 0 days, and the next
-		// restart, or the next save of any tab, made that the live settings.
-		cur, err = settings.LoadFromYAML("")
-		if err == nil {
-			_ = apply(&cur)
-			err = settings.Save(cur, h.ConfigPath)
-		}
-	}
+	cur, err := h.saveWizard(apply)
 	if err != nil {
 		// The file EXISTS but won't load (unreadable / unparseable), or the
 		// save failed.  Do NOT fall back to an empty template: Save() marshals
@@ -1250,9 +1273,6 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 		redirErr("config.yml: " + err.Error())
 		return
 	}
-	// The wizard's own write: the config watch does not read it back (the
-	// live settings take the wizard's fields just below, as they always did).
-	h.noteConfigWritten()
 	// 4. the live settings.  The database handle is not swapped here: every
 	// request goroutine and background worker reads h.DB without a lock, so
 	// a write to it raced them all (and the workers stayed bound to the old
