@@ -3,11 +3,13 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -78,5 +80,56 @@ func TestNewTermsAreAcceptedByTickingTheBox(t *testing.T) {
 	// Agreed to: the box stays ticked from then on.
 	if _, s = saveTab(t, h, "community-bans", "community-bans", untouched); !s.CommunityBans.SubmitActive() {
 		t.Error("the next save took the consent back")
+	}
+}
+
+// The audit log's page after a snapshot, which changes nothing, and after a
+// restore, which may need more than it says it did.
+func TestTheAuditLogSaysWhatWasDone(t *testing.T) {
+	h, cfgPath, uid := auditHandler(t)
+	page := func(query string) string {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		h.AdminAuditIndex(rr, asSuperadmin(httptest.NewRequest(http.MethodGet, "/unmask/admin/audit/?"+query, nil), uid))
+		return rr.Body.String()
+	}
+	queryOf := func(rr *httptest.ResponseRecorder) string {
+		u, err := url.Parse(rr.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.RawQuery
+	}
+	restored, taken := i18n.T(i18n.LangEN, "audit.restored"), i18n.T(i18n.LangEN, "audit.snapshot_taken")
+
+	req := asSuperadmin(httptest.NewRequest(http.MethodPost, "/unmask/admin/settings/snapshot", strings.NewReader("name=before")), uid)
+	req.Header.Set("Content-Type", urlEncoded)
+	rr := httptest.NewRecorder()
+	h.AdminSettingsSnapshot(rr, req)
+	if body := page(queryOf(rr)); !strings.Contains(body, taken) || strings.Contains(body, restored) {
+		t.Errorf("after a snapshot (%s) the page says that a state was restored", queryOf(rr))
+	}
+
+	// The state from before the database and the rate limit were changed.
+	id := restoreRow(t, h, uid, h.snapshotSettings())
+	s := h.snapshotSettings()
+	s.DB.MaxConns, s.RateLimit.Default.RequestsPerMin = 7, 7
+	if err := settings.Save(s, cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	h.SetSettings(s)
+	q := queryOf(restore(h, uid, id))
+	if q != "reload=1&restart=1&saved=1" {
+		t.Errorf("a restore of the database and the rate limit comes back with %q", q)
+	}
+	body := page(q)
+	for _, want := range []string{restored, "nginx -s reload", i18n.T(i18n.LangEN, "audit.restored_restart")} {
+		if !strings.Contains(body, want) {
+			t.Errorf("after the restore the page lacks %q", want)
+		}
+	}
+	// Once more: nothing changes any more.
+	if q := queryOf(restore(h, uid, id)); q != "saved=1" {
+		t.Errorf("a restore that changes nothing comes back with %q", q)
 	}
 }

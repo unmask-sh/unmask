@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -237,6 +238,9 @@ func (h *Handler) AdminAuditIndex(w http.ResponseWriter, r *http.Request) {
 		"HasMore":         hasMore,
 		"HasPrev":         offset > 0,
 		"Saved":           r.URL.Query().Get("saved") != "",
+		"SnapshotTaken":   r.URL.Query().Get("snapshot") != "",
+		"SavedReload":     r.URL.Query().Get("reload") != "",
+		"SavedRestart":    r.URL.Query().Get("restart") != "",
 		"Error":           readFlash(w, r, h.cfg().Server.BasePath, "err"),
 		"Pager":           pager,
 	}
@@ -301,7 +305,7 @@ func (h *Handler) AdminSettingsSnapshot(w http.ResponseWriter, r *http.Request) 
 		h.UserRepo.Record(r.Context(), pay.UserID, username,
 			"settings_snapshot", name, string(blob))
 	}
-	http.Redirect(w, r, h.cfg().Server.BasePath+"/admin/audit/?saved=1", http.StatusFound)
+	http.Redirect(w, r, h.cfg().Server.BasePath+"/admin/audit/?snapshot=1", http.StatusFound)
 }
 
 // AdminSettingsExport: GET {base}/admin/settings/export — sends the current
@@ -354,14 +358,25 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := h.cfg().Server.BasePath
+	// What the restore, once made, needs to take effect, as after a save: the
+	// page said that it was done, and nothing more.  A restore puts the whole
+	// of the settings back, the database among them, and the daemon opened
+	// the one from before at its next start.
+	reload, restart := false, false
 	redir := func(msg string) {
-		dst := base + "/admin/audit/"
+		q := url.Values{}
 		if msg == "" {
-			dst += "?saved=1"
+			q.Set("saved", "1")
 		} else {
 			setFlash(w, r, base, "err", msg)
 		}
-		http.Redirect(w, r, dst, http.StatusFound)
+		if reload {
+			q.Set("reload", "1")
+		}
+		if restart {
+			q.Set("restart", "1")
+		}
+		http.Redirect(w, r, base+"/admin/audit/?"+q.Encode(), http.StatusFound)
 	}
 
 	entry, err := h.UserRepo.GetAuditByID(r.Context(), id)
@@ -399,10 +414,12 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// the site's record deleted since -- comes back empty, and is named.
 	var curBefore, certGone string
 	var notRefilled []string
+	var needsReload, needsRestart bool
 	restored, err = h.mutateSettings(func(live *settings.Settings) error {
 		// Capture current state for the new audit row (= "restore" is itself a save).
 		curBefore, _ = auditSnapshotYAML(*live)
-		certs := live.Gateway.Certificates
+		was, wasErr := nginxconf.RenderSignature(*live, "", h.Version)
+		server, database, certs := live.Server, live.DB, live.Gateway.Certificates
 		*live = restored.WithSecretsFrom(*live)
 		notRefilled = live.SecretsNotRefilled(restored)
 		// A pasted certificate lies in files of its own, which went with its
@@ -411,12 +428,16 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		if certGone = certWithoutFiles(live.Gateway, nginxOutDir(*live)); certGone != "" {
 			live.Gateway.Certificates = certs
 		}
+		now, nowErr := nginxconf.RenderSignature(*live, "", h.Version)
+		needsReload = wasErr != nil || nowErr != nil || now != was
+		needsRestart = live.Server != server || live.DB != database
 		return nil
 	})
 	if err != nil {
 		redir(err.Error())
 		return
 	}
+	reload, restart = needsReload, needsRestart
 	// The restore is made: what keeps a copy of some settings takes the
 	// restored ones, as after a save.  The alerts, the mail and the rules for
 	// the daemon's own connections went on with the settings from before the
