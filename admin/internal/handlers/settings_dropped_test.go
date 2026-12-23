@@ -49,6 +49,14 @@ func TestAnEntryThatCannotBeSavedIsRefused(t *testing.T) {
 		{"a zone without a name", "rate-limit", "rate_limit", func(f url.Values) {
 			zoneRows(f, [2]string{"first", "^/a/"}, [2]string{"", "^/b/"}, [2]string{"third", "^/c/"})
 		}, "zone 2 has no name", "zone_1_name"},
+		{"a zone whose name was cleared", "rate-limit", "rate_limit", func(f url.Values) {
+			zoneRows(f, [2]string{"first", "^/a/"}, [2]string{"", ""})
+			f["zone_1_was"] = []string{"second"}
+		}, "zone 2 has no name", "zone_1_name"},
+		{"a zone with a site and no name", "rate-limit", "rate_limit", func(f url.Values) {
+			zoneRows(f, [2]string{"", ""})
+			f["zone_0_site"] = []string{"shop.example.com"}
+		}, "zone 1 has no name", "zone_0_name"},
 		{"one zone too many", "rate-limit", "rate_limit", func(f url.Values) {
 			rows := make([][2]string, 101)
 			for i := range rows {
@@ -88,11 +96,18 @@ func TestWhatALeftOutFieldMeans(t *testing.T) {
 		return s
 	}
 	// A zone row with nothing in it is passed over, and the ones after it
-	// stay: reading stopped there, and they were gone.  The figures of the
-	// limit for everybody, emptied, are the ones their fields then show.
+	// stay: reading stopped there, and they were gone.  Nothing is what the
+	// button adds, with the figures it has.  The figures of the limit for
+	// everybody, emptied, are the ones their fields then show.
+	page := settingsPage(t, h, "rate-limit", "")
 	s := save("rate-limit", "rate_limit", func(f url.Values) {
 		zoneRows(f, [2]string{"", ""}, [2]string{"second", "^/b/"}, [2]string{"third", "^/c/"})
-		f["zone_0_rpm"], f["zone_0_burst"] = []string{""}, []string{""}
+		for _, field := range []string{"rpm", "burst"} {
+			_, tag, _ := strings.Cut(page, `name="zone_X_`+field+`"`)
+			_, v, _ := strings.Cut(tag, `value="`)
+			v, _, _ = strings.Cut(v, `"`)
+			f["zone_0_"+field] = []string{v}
+		}
 		f["axis_ip_rpm"], f["axis_ip_burst"] = []string{""}, []string{""}
 	})
 	if z := s.RateLimit.Zones; len(z) != 2 || z[0].Name != "second" || z[1].Name != "third" {

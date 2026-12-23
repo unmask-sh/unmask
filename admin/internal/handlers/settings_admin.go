@@ -5532,10 +5532,14 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 		}
 		name := strings.TrimSpace(r.FormValue(prefix + "name"))
 		if name == "" {
-			// A row added and left alone is none.  One with paths in it lacks
-			// its name: it was left out of a save that said it was made.
-			if strings.TrimSpace(r.FormValue(prefix+"paths")) != "" {
-				return refuse("rate-limit: zone %d has no name (letters, digits and '_')", i+1)
+			// A row added and left alone is none: the blank row's figures
+			// (rl-zone-row-tpl) and nothing else.  Any other lacks its name --
+			// one that was cleared, above all: the zone was left out of a save
+			// that said it was made.
+			for field, blank := range map[string]string{"was": "", "paths": "", "site": "", "key": "", "chmode": "", "rpm": "30", "burst": "10"} {
+				if v := strings.TrimSpace(r.FormValue(prefix + field)); v != "" && v != blank {
+					return refuse("rate-limit: zone %d has no name (letters, digits and '_')", i+1)
+				}
 			}
 			continue
 		}
