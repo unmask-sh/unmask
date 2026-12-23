@@ -21,6 +21,13 @@
 # its value.  Included at server scope, it does the same to proxy_pass,
 # try_files and the other directives past the rewrite phase in every location
 # of the server.  `unmask doctor` lists the locations that read $1..$9.
+{{- if not .Degraded }}
+#
+# A limit_req of your own at server or http level does not reach a location
+# that includes this file: nginx takes the ones from above only where the
+# location has none, and here are unmask's.  Write yours in the location as
+# well.  On an nginx before 1.17.6 the same holds for error_page.
+{{- end }}
 #
 # Enables rate-limit + forced challenge on JA4 / honeypot / protected-path hits
 # + fail-open when the admin daemon is down.
