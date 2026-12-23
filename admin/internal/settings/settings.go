@@ -788,6 +788,62 @@ type Server struct {
 	AccessLog string `yaml:"access_log,omitempty"`
 }
 
+// SameStart reports whether a and b agree on what is read when unmask starts:
+// what it listens on (the socket of nginx's access log with it), the database,
+// the length of a trap's ban and the file of the bans, and where the lists it
+// pulls come from.  The place on the map is in the first of these sections and is
+// read as it changes.
+func SameStart(a, b Settings) bool {
+	type start struct {
+		server                Server
+		db                    DB
+		log                   NginxLog
+		banSeconds            int
+		banFile, hub, majors  string
+		insecureTLS, signedBy bool
+	}
+	read := func(s Settings) start {
+		s.Server.MapLocation = nil
+		n := s.Nginx
+		return start{s.Server, s.DB, s.NginxLog, n.Honeypot.ResolvedBanDurationSec(), n.Honeypot.BanFilePath,
+			n.SyncHubURL, n.BrowserMajorsHubURL, n.SyncInsecureTLS, n.SyncRequireSignature}
+	}
+	return read(a) == read(b)
+}
+
+// KeepNode gives s the settings of cur that are of the machine and not of the
+// site: its name and what it listens on, the way it reaches the database, what
+// the install wrote of the nginx beside it (the bootstrap part of Nginx), the
+// places of the files unmask keeps there, the logos among them, and the names its
+// admin page is opened by.  Whether it is a gateway is of the machine too: beside
+// an nginx of the site's own the gateway's part configures nothing, and without it
+// a gateway has neither its names nor its certificates.  A gateway takes the
+// visitor's address from the load balancer's header unasked, so its row says
+// nothing of whether an nginx of the site's own is to (TrustedLBRealIP).
+func (s *Settings) KeepNode(cur Settings) {
+	s.Server, s.DB, s.NginxLog = cur.Server, cur.DB, cur.NginxLog
+	s.Nginx.OutputDir, s.Nginx.UpstreamAddr = cur.Nginx.OutputDir, cur.Nginx.UpstreamAddr
+	s.Nginx.ConfPath, s.Nginx.RateComposeMode = cur.Nginx.ConfPath, cur.Nginx.RateComposeMode
+	s.Nginx.Honeypot.BanFilePath, s.CommunityBans.MapDir = cur.Nginx.Honeypot.BanFilePath, cur.CommunityBans.MapDir
+	s.IPGeo.MMDBPath, s.IPGeo.MMDBASNPath = cur.IPGeo.MMDBPath, cur.IPGeo.MMDBASNPath
+	n, c := &s.Nginx, &cur.Nginx
+	n.AdminPublicURL, n.AdminAllowedHosts, n.AdminAllowedHostsTitle = c.AdminPublicURL, c.AdminAllowedHosts, c.AdminAllowedHostsTitle
+	n.AdminAllowedHostsDisabled = c.AdminAllowedHostsDisabled
+	n.AdminAllowedHostsCreatedAt, n.AdminAllowedHostsUpdatedAt = c.AdminAllowedHostsCreatedAt, c.AdminAllowedHostsUpdatedAt
+	if s.Gateway.Active() != cur.Gateway.Active() {
+		s.Gateway, n.TrustedLBRealIP = cur.Gateway, c.TrustedLBRealIP
+	}
+	logo := func(v, here BrandingValues) BrandingValues {
+		v.LogoPath, v.LogoHeight = here.LogoPath, here.LogoHeight
+		return v
+	}
+	s.Branding.Default = logo(s.Branding.Default, cur.Branding.Default)
+	s.Branding.Sites = maps.Clone(s.Branding.Sites)
+	for site, v := range s.Branding.Sites {
+		s.Branding.Sites[site] = logo(v, cur.Branding.Sites[site])
+	}
+}
+
 // AccessLogOn reports whether the daemon logs a line per request: unless
 // access_log says off (or false / no / 0).
 func (s Server) AccessLogOn() bool {

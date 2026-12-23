@@ -430,9 +430,10 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// A secret the live settings do not have either -- a site's CAPTCHA key,
 	// the site's record deleted since -- comes back empty, and is named.
 	//
-	// Of another node's settings, that node's own part stays there: its name,
-	// what it listens on, the way it reaches the database.  With them this
-	// node came up under the other's name, or on an address it does not have.
+	// Of another node's settings, that node's own part stays there (KeepNode):
+	// its name, what it listens on, the way it reaches the database, where its
+	// nginx reads.  With them this node came up under the other's name, or on an
+	// address it does not have, or rendered where its nginx does not look.
 	other := h.otherNode(d)
 	var curBefore, certGone string
 	var notRefilled []string
@@ -441,21 +442,21 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		// Capture current state for the new audit row (= "restore" is itself a save).
 		curBefore, _ = auditSnapshotYAML(*live)
 		was, wasErr := nginxconf.RenderSignature(*live, "", h.Version)
-		server, database, certs := live.Server, live.DB, live.Gateway.Certificates
-		*live = restored.WithSecretsFrom(*live)
+		before := *live
+		*live = restored.WithSecretsFrom(before)
 		if other != "" {
-			live.Server, live.DB = server, database
+			live.KeepNode(before)
 		}
 		notRefilled = live.SecretsNotRefilled(restored)
 		// A pasted certificate lies in files of its own, which went with its
 		// row.  nginx refuses a configuration that names them, and does not
 		// start again with it: the certificates stay as they are now.
 		if certGone = certWithoutFiles(live.Gateway, nginxOutDir(*live)); certGone != "" {
-			live.Gateway.Certificates = certs
+			live.Gateway.Certificates = before.Gateway.Certificates
 		}
 		now, nowErr := nginxconf.RenderSignature(*live, "", h.Version)
 		needsReload = wasErr != nil || nowErr != nil || now != was
-		needsRestart = live.Server != server || live.DB != database
+		needsRestart = !settings.SameStart(*live, before)
 		return nil
 	})
 	if err != nil {

@@ -1709,13 +1709,9 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		beforeSig, beforeSigErr := nginxconf.RenderSignature(*cur, "", h.Version)
 
 		lang := i18n.Resolve(r)
-		// Snapshot listen-side config before the apply so we can detect a change that
-		// needs a unmask restart (Server is all scalar fields, so a value compare of
-		// the whole struct catches bind / port / socket_mode / socket_group / base_path).
-		beforeServer := cur.Server
-		// The SQLite memory budget is baked into the DSN when the pool opens, so a
-		// change here is start-only exactly like the listen settings above.
-		beforeDB := cur.DB
+		// The settings before the apply: whether the save changes one that is read
+		// only when unmask starts (settings.SameStart), and needs a restart.
+		before := *cur
 		// What the links in mail are built on, before the apply: only a
 		// superadmin's save may leave it changed (adminLinkBase, checked below
 		// once the form and the merge have both been applied).
@@ -2142,12 +2138,9 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		} else {
 			nginxReloadNeeded = afterSig != beforeSig
 		}
-		// Listen-side settings are read only at serve start, so a change there needs
-		// `systemctl restart unmask`, independent of the nginx-conf reload signal.
-		// OR, never assign: a section handler above may already have flagged its own
-		// start-only change (the SQLite memory budget is baked into the DSN when the
-		// pool opens), and a plain assignment here would silently drop that.
-		unmaskRestartNeeded = cur.Server != beforeServer || cur.DB != beforeDB
+		// What is read only at serve start needs `systemctl restart unmask`,
+		// independent of the nginx-conf reload signal.
+		unmaskRestartNeeded = !settings.SameStart(*cur, before)
 
 		return nil
 	})

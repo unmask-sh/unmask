@@ -35,8 +35,9 @@ func TestWhoseSettingsAnAuditRowHolds(t *testing.T) {
 
 // Two nodes on one MariaDB write into one audit log.  A row says which node it
 // is of, the question before a restore names that node, and the restore leaves
-// this one its name, what it listens on and its connection to the database:
-// with the other's it came up as that node, or not at all.
+// this one its name, what it listens on, its connection to the database and the
+// place its nginx reads: with the other's it came up as that node, or not at
+// all, or rendered where its nginx does not look.
 func TestMariaDB_ARowOfAnotherNodesSettings(t *testing.T) {
 	shared := openMariaDB(t)
 	node := func(name, bind string) (*Handler, settings.Settings) {
@@ -44,6 +45,8 @@ func TestMariaDB_ARowOfAnotherNodesSettings(t *testing.T) {
 		h.DB, h.UserRepo, h.HostID = shared, &user.Repository{DB: shared}, name
 		s := h.snapshotSettings()
 		s.Server.HostID, s.Server.Bind = name, bind
+		s.Nginx.UpstreamAddr, s.Nginx.ConfPath, s.Nginx.RateComposeMode = bind+":9477", "/opt/"+name+"/nginx.conf", map[string]string{"192.0.2.1": "never", "192.0.2.2": "always"}[bind]
+		s.Nginx.Honeypot.BanFilePath, s.NginxLog.SocketPath = "/opt/"+name+"/banned.txt", "/opt/"+name+"/log.sock"
 		s.DB.MariaDB.Host = "db-as-seen-from-" + name
 		s.SMTP.Host = "smtp." + name + ".example"
 		if err := settings.Save(s, path); err != nil {
@@ -93,6 +96,13 @@ func TestMariaDB_ARowOfAnotherNodesSettings(t *testing.T) {
 	now := a.cfg()
 	if now.Server != was.Server || now.DB != was.DB {
 		t.Errorf("%s listens and connects as %+v, %+v; before the restore %+v, %+v", one, now.Server, now.DB, was.Server, was.DB)
+	}
+	place := func(s settings.Settings) [6]string {
+		n := s.Nginx
+		return [6]string{n.OutputDir, n.UpstreamAddr, n.ConfPath, n.RateComposeMode, n.Honeypot.BanFilePath, s.NginxLog.SocketPath}
+	}
+	if place(*now) != place(was) || was.Nginx.OutputDir == "" {
+		t.Errorf("%s renders for the nginx at %q; before the restore %q", one, place(*now), place(was))
 	}
 	if now.SMTP.Host != "smtp."+two+".example" {
 		t.Errorf("the rest of the settings is not the row's: the mail server is %q", now.SMTP.Host)

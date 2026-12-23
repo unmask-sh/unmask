@@ -190,8 +190,8 @@ func (h *Handler) adoptConfigFile(ctx context.Context, sig string) {
 	afterYAML, _ := auditSnapshotYAML(loaded)
 	auditWriteSettingsSave(ctx, h, 0, user.ConfigFileActor, "_file", beforeYAML, afterYAML)
 	log.Printf("config watch: %s changed on disk (not through the admin) and was re-read; %s", h.ConfigPath, rendered)
-	if loaded.Server != before.Server || loaded.DB != before.DB {
-		log.Printf("config watch: the listen address or the database settings changed in %s; those are read when unmask starts -- restart unmask to apply them", h.ConfigPath)
+	if !settings.SameStart(loaded, before) {
+		log.Printf("config watch: settings that are read when unmask starts (what it listens on, the database, the length of a trap's ban) changed in %s -- restart unmask to apply them", h.ConfigPath)
 	}
 }
 

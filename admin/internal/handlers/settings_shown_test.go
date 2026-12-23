@@ -142,9 +142,13 @@ func TestTheAuditLogSaysWhatWasDone(t *testing.T) {
 		t.Errorf("after a snapshot (%s) the page says that a state was restored", queryOf(rr))
 	}
 
-	// The state from before the database and the rate limit were changed.
-	id := restoreRow(t, h, uid, h.snapshotSettings())
+	// The state from before the database and the rate limit were changed.  The
+	// place on the map is read as a value of its own each time: it was taken
+	// for a change of what the daemon listens on.
 	s := h.snapshotSettings()
+	s.Server.MapLocation = &settings.MapLocation{Lat: 35.6, Lon: 139.7}
+	h.SetSettings(s)
+	id := restoreRow(t, h, uid, s)
 	s.DB.MaxConns, s.RateLimit.Default.RequestsPerMin = 7, 7
 	if err := settings.Save(s, cfgPath); err != nil {
 		t.Fatal(err)
