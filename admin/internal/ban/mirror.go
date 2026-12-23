@@ -808,7 +808,7 @@ func (m *Manager) RepeatedTrips() uint64 {
 // never catch up with it.  Three distinct addresses of one /64 banned
 // inside a day is one client, not a neighbourhood; from then on the /64 is
 // banned whatever address it presents, with the action and for as long as
-// the ban that tipped it.  One row per /64: one already in force is left.
+// the ban that tipped it.  One row per /64: one in force for as long is left.
 const (
 	prefix64EscalateMin    = 3
 	prefix64EscalateWindow = 24 * time.Hour
@@ -842,7 +842,7 @@ func (m *Manager) escalate64(ctx context.Context, ip, source, action string, now
 	addrs := map[string]bool{}
 	if mr != nil {
 		for i := range mr.prefix {
-			if mr.prefix[i].prefix == p && mr.prefix[i].e.live(now) {
+			if e := &mr.prefix[i].e; mr.prefix[i].prefix == p && e.live(now) && !e.shorter(expires, now) {
 				have = true
 				break
 			}

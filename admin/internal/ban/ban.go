@@ -713,7 +713,7 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 		// keeps its later end and its stricter action (settleAuto).
 		b := autoBan{ip: ip, ja4: ja4, scope: DeriveScope(ip, ja4), source: source, reason: reason,
 			action: action, bannedAt: now, expiresAt: expires}
-		if m.covered(ctx, b, now) || !m.settleAuto(&b, now) {
+		if m.covered(ctx, &b, now) || !m.settleAuto(&b, now) {
 			return
 		}
 		source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
@@ -851,7 +851,7 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		expires = now + expiresSec
 	}
 	b := autoBan{ip: ip, ja4: ja4, scope: scope, source: source, reason: reason, action: action, bannedAt: now, expiresAt: expires}
-	if m.covered(ctx, b, now) || !m.settleAuto(&b, now) {
+	if m.covered(ctx, &b, now) || !m.settleAuto(&b, now) {
 		return
 	}
 	source, reason, action, expires = b.source, b.reason, b.action, b.expiresAt
@@ -2487,7 +2487,8 @@ func (m *Manager) escalateIP(ctx context.Context, ip, source, action string, now
 		return
 	}
 	// Counted from the mirror: the automatic (address, JA4) bans on the
-	// address inside the window, and whether an address-wide ban is there.
+	// address inside the window, and whether an address-wide ban is there
+	// that runs as long as this one would.
 	since := now - int64(ipEscalateWindow/time.Second)
 	have := false
 	ja4s := map[string]bool{}
@@ -2500,7 +2501,7 @@ func (m *Manager) escalateIP(ctx context.Context, ip, source, action string, now
 			}
 			switch e.scope {
 			case ScopeIPOnly:
-				have = true
+				have = have || !e.shorter(expires, now)
 			case ScopeIPJA4:
 				if e.ja4 != "" && e.bannedBy == "" && e.bannedAt >= since {
 					ja4s[e.ja4] = true

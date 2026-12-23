@@ -84,6 +84,12 @@ type autoBan struct {
 	bannedAt, expiresAt                    int64
 }
 
+// shorter reports whether the automatic ban e was placed for less time than one
+// from now to end is.
+func (e *mirrorEntry) shorter(end, now int64) bool {
+	return e.automatic() && e.expiresAt != 0 && (end == 0 || e.expiresAt-e.bannedAt < end-now)
+}
+
 // standingBan is the live ban on a key, from the kept bans or the mirror.
 type standingBan struct {
 	e          mirrorEntry
@@ -228,26 +234,47 @@ func (m *Manager) mergeOnto(cur standingBan, b *autoBan) bool {
 // escalations had placed, and nothing bounded the list.
 //
 // The covering row is an operator's: nothing is written.  An automatic one
-// is refreshed the way a repeated trip refreshes a row (recentlyPlaced): at
-// most once a refresh interval, its end moved to the later of the two and
-// its action raised to the stricter (mergeOnto) -- within the interval only
-// to raise the action.  Counted as a repeated trip either way.  Nothing is
-// announced: the client was announced when the covering ban was placed.
-func (m *Manager) covered(ctx context.Context, b autoBan, now int64) bool {
+// is refreshed the way a ban on its own key would refresh it (mergeOnto): its
+// end moves to the later of the two, where that is a refresh interval or more
+// away, and its action to the stricter.  Counted as a repeated trip either way.
+// Nothing is announced: the client was announced when the covering ban was
+// placed.
+//
+// An automatic one placed for less time than b is no such cover.  Under the ten
+// minutes a rule had put on an address, or on the /64 of an IPv6 client, a
+// trap's day was dropped, and the client was free when they were over.  b gets
+// its row then, on the client it is for and on nobody else of the address, and
+// asks no less than the wider ban, whose place it takes in the checks for as
+// long as both run.  The escalations keep these rows few: a shorter ban does
+// not hold them up either.
+func (m *Manager) covered(ctx context.Context, b *autoBan, now int64) bool {
 	if !m.ensureMirror() {
 		return false
 	}
 	kept, lifted := m.keptOperators(now), m.skipLifted()
 	out := m.notInFile(kept, now)
 	skip := func(row *mirrorEntry) bool { return lifted(row) || kept.replaces(row) || out(row) }
+	asks := b.action // of the shorter ones and b, the strictest
 	m.mirrorMu.RLock()
-	cov, ok := m.mirror.cover(b.ip, b.ja4, b.scope, now, skip)
+	cov, ok := m.mirror.cover(b.ip, b.ja4, b.scope, now, func(row *mirrorEntry) bool {
+		if skip(row) {
+			return true
+		}
+		if !row.shorter(b.expiresAt, now) {
+			return false
+		}
+		if !m.atLeastAsStrict(asks, b.source, row.action, row.source) {
+			asks = m.EffectiveAction(row.action, row.source)
+		}
+		return true
+	})
 	if !ok && b.scope == ScopeIPJA4 && b.ja4 != "" {
 		cov, ok = m.mirror.first(m.mirror.ja4[b.ja4], now, skip)
 		ok = ok && m.atLeastAsStrict(cov.action, cov.source, b.action, b.source)
 	}
 	m.mirrorMu.RUnlock()
 	if !ok {
+		b.action = asks
 		return false
 	}
 	m.mu.Lock()
@@ -256,20 +283,27 @@ func (m *Manager) covered(ctx context.Context, b autoBan, now int64) bool {
 	if !cov.automatic() {
 		return true
 	}
-	raise := !m.atLeastAsStrict(cov.action, cov.source, b.action, b.source)
-	if since := now - int64(m.refreshInterval()/time.Second); cov.bannedAt > since && !raise {
-		return true
-	}
 	r := autoBan{ip: cov.ip, ja4: cov.ja4, scope: cov.scope, source: b.source, reason: b.reason,
 		action: b.action, bannedAt: now, expiresAt: b.expiresAt}
-	if !m.mergeOnto(standingBan{e: cov}, &r) || m.DB.WritesHeld() {
+	// What is on that key now, a ban kept through a hold before the row: one
+	// trip of a hold refreshed it already.
+	cur, ok := m.onKey(cov.ip, cov.ja4, cov.scope, now)
+	if !ok || isOperatorRow(cur.e.bannedBy, cur.e.source) || !m.mergeOnto(cur, &r) {
+		return true
+	}
+	later := heldBan{ip: r.ip, ja4: r.ja4, source: r.source, reason: r.reason, action: r.action, scope: r.scope,
+		bannedAt: now, expiresAt: r.expiresAt, announced: true}
+	if m.DB.WritesHeld() || m.behindKept(r.ip, r.ja4, r.scope) {
+		m.keep(later)
 		return true
 	}
 	written, err := m.writeAuto(ctx, autoBanWriteWithin, r, now)
-	if err != nil || !written {
-		if err == nil {
-			m.notTaken()
-		}
+	if err != nil {
+		m.keep(later)
+		return true
+	}
+	if !written {
+		m.notTaken()
 		return true // the covering ban stands as it is
 	}
 	m.mirrorPut(mirrorEntry{ip: r.ip, ja4: r.ja4, scope: r.scope, source: r.source, action: r.action, bannedAt: now, expiresAt: r.expiresAt})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -286,5 +287,90 @@ func TestPrefixOrderAndThe64AcrossChanges(t *testing.T) {
 	trip("2001:db8:b:1::4")
 	if !banned64("2001:db8:b:1::") {
 		t.Error("the /64 was not banned at three live addresses")
+	}
+}
+
+// A client under a short automatic ban that covers it -- a rule's ten minutes
+// on its address, or on the /64 of an IPv6 client -- and then in a trap: the
+// trap's day was dropped, and the client was free after ten minutes.  The trap's
+// ban has a row of its own, on the client that tripped it, and refuses it while
+// the rule's does; the rest of the address is free after the ten minutes.
+func TestATrapUnderAShortBanRunsItsLength(t *testing.T) {
+	const day = 24 * time.Hour
+	fp, other := fingerprintN(0), fingerprintN(99)
+	for name, hold := range map[string]bool{"as the database takes writes": false, "through a hold": true} {
+		for ip, rule := range map[string]string{"203.0.113.60": "203.0.113.60", "2001:db8:1:2::5": "2001:db8:1:2::/64"} {
+			t.Run(name+" "+ip, func(t *testing.T) {
+				d, _, _ := openMirrorTest(t)
+				mgr := New(d, t.TempDir()+"/ban.list", day)
+				var announced []string
+				mgr.OnCreated = func(ip, ja4, source, _, _ string) { announced = append(announced, source+" "+ip+" "+ja4) }
+				ctx := context.Background()
+				mgr.AddAutoNet(ctx, ip, "", ScopeIPOnly, "probe_4xx", "10 pages not found", "deny", 600)
+				d.HoldWrites(hold)
+				for i := 0; i < 20; i++ {
+					mgr.AddWithSourceAction(ctx, ip, fp, SourceHoneypot, fmt.Sprintf("trap %d", i), "", "pow_then_captcha")
+				}
+				now := time.Now().Unix()
+				if action, _, banned := mgr.IsBannedActionSource(ctx, ip, fp); !banned || action != "deny" {
+					t.Errorf("under the rule's 403 the trap's client gets %q", action)
+				}
+				d.HoldWrites(false)
+				mgr.writeHeld()
+				if r := readBanRow(t, mgr, rule, "", ScopeIPOnly); r.source != "probe_4xx" || r.expiresAt > now+600 {
+					t.Errorf("the rule's ban became %+v", r)
+				}
+				// The first trip's, so none of the others wrote.
+				if r := readBanRow(t, mgr, ip, fp, ScopeIPJA4); r.source != SourceHoneypot || r.reason != "trap 0" || r.expiresAt < now+int64(day/time.Second)-60 {
+					t.Errorf("the trap's ban: %+v, want the first trip's, for a day", r)
+				}
+				if want := []string{"probe_4xx " + rule + " ", "honeypot " + ip + " " + fp}; !slices.Equal(announced, want) {
+					t.Errorf("announced %q, want %q", announced, want)
+				}
+
+				// Ten minutes later.
+				if _, err := d.Exec(`UPDATE unmask_ban SET banned_at = banned_at - 601, expires_at = expires_at - 601`); err != nil {
+					t.Fatal(err)
+				}
+				mgr.reloadMirror()
+				if _, _, banned := mgr.IsBannedActionSource(ctx, ip, fp); !banned {
+					t.Error("the trap's client is free when the rule's ten minutes are over")
+				}
+				if _, _, banned := mgr.IsBannedActionSource(ctx, ip, other); banned {
+					t.Error("the address is banned for the trap's day, whoever comes from it")
+				}
+			})
+		}
+	}
+}
+
+// The rows a trap adds under a shorter ban stay few: the third fingerprint of an
+// address, and the third address of a /64, widen the ban as they do without one,
+// for the trap's day, and the wider row covers the rest.
+func TestTrapsUnderAShortBanWidenAsEver(t *testing.T) {
+	const day = 24 * time.Hour
+	fp := func(int) string { return fingerprintN(0) }
+	at := func(ip string) func(int) string { return func(int) string { return ip } }
+	for _, c := range []struct {
+		what, rule string
+		ip, ja4    func(int) string
+	}{
+		{"fingerprints of an address", "203.0.113.60", at("203.0.113.60"), fingerprintN},
+		{"addresses of a /64", "2001:db8:1:2::/64", func(i int) string { return fmt.Sprintf("2001:db8:1:2::%x", i+1) }, fp},
+	} {
+		d, _, _ := openMirrorTest(t)
+		mgr := New(d, t.TempDir()+"/ban.list", day)
+		ctx := context.Background()
+		mgr.AddAutoNet(ctx, c.ip(0), "", ScopeIPOnly, "probe_4xx", "10 pages not found", "captcha_only", 600)
+		for i := 0; i < 20; i++ {
+			mgr.AddWithSourceAction(ctx, c.ip(i), c.ja4(i), SourceHoneypot, "trap", "", "captcha_only")
+			r := readBanRow(t, mgr, c.rule, "", ScopeIPOnly)
+			if wide := r.expiresAt > time.Now().Unix()+600; wide != (i >= 2) {
+				t.Errorf("%s: after %d the ban on %s is %+v", c.what, i+1, c.rule, r)
+			}
+		}
+		if all, _ := liveRows(t, mgr); all != 4 {
+			t.Errorf("%s: %d rows, want the wide one and three", c.what, all)
+		}
 	}
 }
