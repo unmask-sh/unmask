@@ -516,7 +516,15 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		kpiCaptchaTotal += comp.CaptchaPass
 	}
 	lang := i18n.Resolve(r)
-	reasonRows, reasonsTotal := overviewReasonRows(lang, h.cfg().Server.BasePath, reasons)
+	// Bot hunt over the card's own window.  It has no preset of a week: that
+	// one goes by its dates, from the day the week began in.
+	hunt := h.cfg().Server.BasePath + "/admin/hunt/?range=24h"
+	if week {
+		loc, now := resolveLocation(r), time.Now()
+		hunt = h.cfg().Server.BasePath + "/admin/hunt/?range=custom&from=" +
+			now.Add(-time.Duration(winHours)*time.Hour).In(loc).Format("2006-01-02") + "&to=" + now.In(loc).Format("2006-01-02")
+	}
+	reasonRows, reasonsTotal := overviewReasonRows(lang, h.cfg().Server.BasePath, hunt, reasons)
 	data := map[string]any{
 		"Lang": lang,
 		// Crawler card (partial_ai_traffic_card), same keys as the stats page.
@@ -532,6 +540,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		// Detections by reason: every known reason (zeros collapse behind the
 		// table's toggle), then any the daemon wrote that no label covers.
 		"Reasons":         reasonRows,
+		"HuntAll":         hunt,
 		"ReasonsTotal":    reasonsTotal,
 		"ReasonsKnown":    reasonsOK,
 		"TZ":              resolveTZ(r),
@@ -1416,7 +1425,7 @@ type reasonRow struct {
 	Label  string
 	Count  int
 	Pct    float64
-	// Hunt opens bot hunt on this reason over the day; "" for "unknown",
+	// Hunt opens bot hunt on this reason over the card's window; "" for "unknown",
 	// which no filter can select (the events carry no reason at all).
 	Hunt string
 	// Settings opens where the reason is set (overviewReasonSettings), and
@@ -1428,8 +1437,9 @@ type reasonRow struct {
 
 // overviewReasonRows orders the counts for the card: by count, then in
 // overviewReasonOrder, with every known reason present (zero included) and
-// any other reason appended.  The share is of the card's own total.
-func overviewReasonRows(lang i18n.Lang, base string, counts map[string]int) ([]reasonRow, int) {
+// any other reason appended.  The share is of the card's own total.  hunt is
+// bot hunt over the window that was counted.
+func overviewReasonRows(lang i18n.Lang, base, hunt string, counts map[string]int) ([]reasonRow, int) {
 	rank := make(map[string]int, len(overviewReasonOrder))
 	for i, r := range overviewReasonOrder {
 		rank[r] = i
@@ -1452,7 +1462,7 @@ func overviewReasonRows(lang i18n.Lang, base string, counts map[string]int) ([]r
 			row.Pct = float64(row.Count) * 100 / float64(total)
 		}
 		if k != "unknown" {
-			row.Hunt = base + "/admin/hunt/?range=24h&force_reason=" + url.QueryEscape(k)
+			row.Hunt = hunt + "&force_reason=" + url.QueryEscape(k)
 		}
 		if s, ok := overviewReasonSettings[k]; ok {
 			row.Settings = base + "/admin/" + s.path

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 )
 
@@ -191,4 +193,56 @@ func renderOverviewQuery(t *testing.T, h *Handler, q string) string {
 		t.Fatalf("overview%s status %d", q, rr.Code)
 	}
 	return rr.Body.String()
+}
+
+// The week's tab counts the reasons of seven days, and a reason opens those
+// seven days in bot hunt: over the last day, a reason that fired on Monday
+// opened an empty list.
+func TestReasonsOpenTheWindowTheyWereCountedOver(t *testing.T) {
+	h := withAllTables(t, newTestHandler(t))
+	cur := h.snapshotSettings()
+	cur.Server.BasePath = "/unmask"
+	h.SetSettings(cur)
+	for ip, at := range map[string]time.Time{"192.0.2.77": time.Now().AddDate(0, 0, -6), "192.0.2.78": time.Now().Add(-time.Hour)} {
+		if err := events.Insert(t.Context(), h.DB, &events.Event{Site: "a.example", IPPacked: events.PackIP(ip), Phase: "serve",
+			UserAgent: "ProbeUA/1.0", Payload: map[string]any{"force_reason": "ja4_bot"}, OccurredAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(query, what string) string {
+		t.Helper()
+		r := asRole(jaRequest(http.MethodGet, "/unmask/admin/"+query, nil), "admin")
+		r.AddCookie(&http.Cookie{Name: "unmask_tz", Value: "Asia/Tokyo"})
+		rr := httptest.NewRecorder()
+		h.AdminTopOverview(rr, r)
+		m := regexp.MustCompile(what).FindStringSubmatch(rr.Body.String())
+		if m == nil {
+			t.Fatalf("%q: no link", query)
+		}
+		return html.UnescapeString(m[1])
+	}
+	const reason, all = `(?s)data-reason="ja4_bot".*?<a href="([^"]*)"`, `<div class="rs-more"><a href="([^"]*)"`
+	if got := link("", reason); got != "/unmask/admin/hunt/?range=24h&force_reason=ja4_bot" {
+		t.Errorf("the day's reason opens %s", got)
+	}
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(tokyo)
+	week := "/unmask/admin/hunt/?range=custom&from=" + now.AddDate(0, 0, -7).Format("2006-01-02") + "&to=" + now.Format("2006-01-02")
+	if got := link("?range=7d", all); got != week {
+		t.Errorf("the week's list opens %s, want %s", got, week)
+	}
+	got := link("?range=7d", reason)
+	if got != week+"&force_reason=ja4_bot" {
+		t.Fatalf("the week's reason opens %s, want %s of it", got, week)
+	}
+	r := asRole(jaRequest(http.MethodGet, got, nil), "admin")
+	r.AddCookie(&http.Cookie{Name: "unmask_tz", Value: "Asia/Tokyo"})
+	rr := httptest.NewRecorder()
+	h.AdminHuntIndex(rr, r)
+	if !strings.Contains(rr.Body.String(), "192.0.2.77") {
+		t.Error("bot hunt over the week does not list the event the reason was counted for")
+	}
 }
