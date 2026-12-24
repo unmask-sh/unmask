@@ -96,9 +96,12 @@ func nginxErrorLogPath(conf nginxConfig) string {
 	return nginxpath.ErrorLogFile(named)
 }
 
-// errorLogCommand shows the lines checkNginxErrorLog counts.
+// errorLogCommand shows the lines checkNginxErrorLog counts: the ones that
+// start with nginx's time -- a %0a in a path makes a line of its own -- and
+// not the Lua module's notice (benignAlert), of which every load of the
+// configuration writes one: three of them are all that tail would show.
 func errorLogCommand(path string) string {
-	return "sudo grep -E '^[^[]*\\[(emerg|crit|alert)\\]|using uninitialized \"unmask_' " + path + " | tail -3"
+	return "sudo grep -E '^[0-9/]+ [0-9:]+ \\[(emerg|crit|alert)\\]|using uninitialized \"unmask_' " + path + " | grep -v 'detected a LuaJIT version' | tail -3"
 }
 
 // checkNginxErrorLog reads the tail of nginx's error log for what the

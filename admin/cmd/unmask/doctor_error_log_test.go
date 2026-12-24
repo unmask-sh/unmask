@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,5 +138,31 @@ func TestNginxErrorLogLuaJITNotice(t *testing.T) {
 	got, _ = errorLogReport(t, `2026/10/13 14:52:10 [emerg] 1#1: unknown directive "unmask_nope" in /etc/nginx/conf.d/x.conf:3`+"\n"+luajit+"\n")
 	if len(got.ok) != 0 || len(got.warn) != 1 || !strings.Contains(got.warn[0], "1 [emerg]/[crit]/[alert] line(s) in its tail, the last at 2026/10/13 14:52:10") {
 		t.Errorf("a real [emerg] beside the notice: ok=%v warn=%v", got.ok, got.warn)
+	}
+}
+
+// The command for a log doctor may not read shows what doctor counts, so that
+// "nothing printed is good" holds: not the Lua module's notice, three of which
+// also hid the reload that failed before them, and no line a visitor made.
+func TestErrorLogCommandShowsWhatIsCounted(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "error.log")
+	run := func(text string) string {
+		if err := os.WriteFile(log, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := exec.Command("sh", "-c", strings.TrimPrefix(errorLogCommand(log), "sudo ")).Output()
+		return string(out)
+	}
+	lua := strings.Repeat("2026/12/24 10:00:00 [alert] 7#7: "+benignAlert+"; many optimizations will be disabled\n", 3)
+	if got := run(lua + "GET [crit] x HTTP/1.1\" while reading\n"); got != "" {
+		t.Errorf("nothing is the matter, and the command prints:\n%s", got)
+	}
+	failed := "2026/12/24 09:00:00 [emerg] 7#7: unknown directive \"x\"\n"
+	if got := run(failed + lua); got != failed {
+		t.Errorf("the reload that failed: got %q", got)
+	}
+	uninit := "2026/12/24 09:00:00 [warn] 7#7: *1 using uninitialized \"unmask_gate\" variable\n"
+	if got := run(uninit); got != uninit {
+		t.Errorf("a variable read before it is set: got %q", got)
 	}
 }
