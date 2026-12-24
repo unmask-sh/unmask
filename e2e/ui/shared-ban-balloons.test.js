@@ -1,5 +1,6 @@
 // The balloons of the shared-ban list: who reported a row, its comments, its
-// votes, opened by a click on the row and kept open side by side.
+// votes, opened by a click on the row and kept open side by side.  The times
+// in them are in the zone the operator picked, like the list's own.
 //
 // The harness's daemon reaches no hub, so its list is empty: two rows go onto
 // the page here, as the template writes them, and the test answers for the
@@ -31,6 +32,7 @@ const detail = ip => ({
   try {
     const page = await browser.newPage();
     page.on('pageerror', e => fails.push('page error: ' + e));
+    await page.emulateTimezone('Asia/Tokyo');
 
     await page.goto(BASE + '/admin/login', { waitUntil: 'networkidle2' });
     await page.type('input[name="username"]', USER);
@@ -50,6 +52,7 @@ const detail = ip => ({
       r.continue();
     });
 
+    await page.evaluate(() => localStorage.setItem('unmask:tz', 'America/New_York'));
     await page.goto(BASE + '/admin/community-bans/', { waitUntil: 'load' });
     await page.evaluate(ips => {
       const table = document.createElement('table');
@@ -76,6 +79,8 @@ const detail = ip => ({
     await press(A, '.cmt-count'); await until(1, 'the first row');
     const text = (await open())[0] || '';
     ok(text.includes('comment on ' + A), `the first row's balloon says ${text}`);
+    // 1750000000 is 11:06:40 in New York and 00:06:40 of the next day in Tokyo.
+    ok(text.includes('2025/06/15 11:06:40'), `the time is not in the zone that was picked: ${text}`);
 
     // B's is opened and closed again: A's is A's still.  A comment sent from
     // it counts on A's row and A's comments are read again.
@@ -102,6 +107,7 @@ const detail = ip => ({
     // with what is being typed in it, stays.
     await press(A, 'td.feed-comments'); await until(2, "the first row's comments column");
     ok((await open()).some(b => b.includes('report on ' + A)), 'the comments column shows no reporter comment');
+    await page.evaluate(() => localStorage.removeItem('unmask:tz'));
   } finally {
     await browser.close();
   }
