@@ -434,6 +434,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- (2026-12-24) **A sign-in lock holds while the database takes no writes.**  Ten wrong passwords lock an address out for fifteen minutes.  On a full disk, or a database server turned read-only, the lock was kept in memory and never looked at: the address went on guessing, and the right password let it in.  During a compaction or an update of the tables, the locks from before were not seen.  Both hold now.
+
 - (2026-12-23) **A downloaded settings file no longer turns its masks into keys.**  The file of Audit log > Download yaml file shows its passwords and keys as `***REDACTED***`.  Used as a config.yml, it made that mask the signing key: a public string, with which anyone can write a pass cookie.  A masked field now keeps what the host has; the file, the page and `unmask doctor` name what has to be entered again.
 
 - (2026-12-23) **Where protected paths overlap, the strongest of them applies.**  nginx took the first in alphabetical order, so a proof of work for the whole site (`^/`) answered for the CAPTCHA set on its sign-in pages, and a tool that solves the proof of work reached them.  The challenge page had an order of its own.  Both now take the strongest mode of the rows that match, one site's and every site's alike.

@@ -25,6 +25,11 @@ import (
 // database yet, its writes held by a schema update, an error -- counted
 // on this node alone until the next call reaches the table.
 //
+// A database can answer a read and take no write: a full disk, a server
+// turned read-only, another writer's lock, a schema update.  A lock can
+// then be on either side, so both are looked at and the longer one holds;
+// and what the memory has counted brings the table's lock that much nearer.
+//
 // On SQLite one failed login is one short write transaction (an upsert,
 // an update, a read), a few hundred microseconds next to the argon2 check
 // that precedes it; a lookup is one indexed read.  The rows are pruned
@@ -40,9 +45,15 @@ type loginThrottleStore struct {
 	warn sync.Once
 }
 
-// usable reports whether the table may be used right now.
+// readable reports whether there is a table to ask.  Also while its writes
+// are held: that keeps no reader out (db.HoldWrites).
+func (s *loginThrottleStore) readable() bool {
+	return s != nil && s.db != nil && s.db.Gorm != nil
+}
+
+// usable reports whether the table may be written right now.
 func (s *loginThrottleStore) usable() bool {
-	return s != nil && s.db != nil && s.db.Gorm != nil && !s.db.WritesHeld()
+	return s.readable() && !s.db.WritesHeld()
 }
 
 // fallback logs the first error that sent a call to the memory cells.
@@ -146,14 +157,15 @@ func remainingLock(until int64, now time.Time) time.Duration {
 
 // lockedFor returns how much longer the key is locked (0 = not locked).
 func (t *loginThrottle) lockedFor(key string, now time.Time) time.Duration {
-	if t.store.usable() {
+	mem := t.lockedForMem(key, now)
+	if t.store.readable() {
 		d, err := t.store.lockedFor(throttleDBKey(key), now)
 		if err == nil {
-			return d
+			return max(d, mem)
 		}
 		t.store.fallback("lookup", err)
 	}
-	return t.lockedForMem(key, now)
+	return mem
 }
 
 // note records one event (a login failure, or a forgot-password request)
@@ -161,9 +173,9 @@ func (t *loginThrottle) lockedFor(key string, now time.Time) time.Duration {
 // it.  limit/window/lock describe the axis being counted.
 func (t *loginThrottle) note(key string, now time.Time, limit int, window, lock time.Duration) time.Duration {
 	if t.store.usable() {
-		d, err := t.store.note(throttleDBKey(key), now, limit, window, lock)
+		d, err := t.store.note(throttleDBKey(key), now, limit-t.countMem(key, now, window), window, lock)
 		if err == nil {
-			return d
+			return max(d, t.lockedForMem(key, now))
 		}
 		t.store.fallback("count", err)
 	}

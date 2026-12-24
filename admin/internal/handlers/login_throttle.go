@@ -31,7 +31,7 @@ import (
 type loginThrottle struct {
 	// store keeps the counters in the database (login_throttle_db.go), so
 	// they outlive a restart and are shared by every node on a shared
-	// database.  The cells below are the fallback: no database yet, its
+	// database.  The cells below take what it cannot: no database yet, its
 	// writes held by a schema update, or an error on the way.
 	store *loginThrottleStore
 
@@ -50,6 +50,17 @@ type loginThrottle struct {
 type throttleCell struct {
 	events      []time.Time
 	lockedUntil time.Time
+}
+
+// inside is how many of the cell's events are not older than the window.
+func (c *throttleCell) inside(now time.Time, window time.Duration) int {
+	n := 0
+	for _, e := range c.events {
+		if now.Sub(e) < window {
+			n++
+		}
+	}
+	return n
 }
 
 func newLoginThrottle() *loginThrottle {
@@ -135,6 +146,17 @@ func (t *loginThrottle) noteMem(key string, now time.Time, limit int, window, lo
 	return 0
 }
 
+// countMem is how many events inside the window this node's memory holds
+// against key.
+func (t *loginThrottle) countMem(key string, now time.Time, window time.Duration) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if c := t.cells[key]; c != nil {
+		return c.inside(now, window)
+	}
+	return 0
+}
+
 // forgiveMem is forgive on this node's memory: as many of key's newest
 // events as own has inside the window are dropped, and own's cell with them.
 func (t *loginThrottle) forgiveMem(key, own string, now time.Time) {
@@ -144,12 +166,7 @@ func (t *loginThrottle) forgiveMem(key, own string, now time.Time) {
 	if oc == nil {
 		return
 	}
-	n := 0
-	for _, e := range oc.events {
-		if now.Sub(e) < t.failWindow {
-			n++
-		}
-	}
+	n := oc.inside(now, t.failWindow)
 	delete(t.cells, own)
 	c := t.cells[key]
 	if c == nil || n == 0 {

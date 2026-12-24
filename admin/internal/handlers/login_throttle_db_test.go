@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +157,170 @@ func TestLoginThrottleUsesMemoryWhileWritesAreHeld(t *testing.T) {
 	var n int64
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM unmask_login_throttle`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("rows written under the hold: %d (%v)", n, err)
+	}
+}
+
+// A schema update or a compaction holds the writes, not the locks: one that
+// the table has is seen during it, and one that the memory took during it
+// holds once it is over.
+func TestLoginThrottleLocksOutlastHeldWrites(t *testing.T) {
+	conn := migratedDB(t)
+	tr := dbThrottle(conn)
+	now := time.Unix(1_800_000_000, 0)
+	lock := func(key string) {
+		t.Helper()
+		var d time.Duration
+		for i := 0; i < tr.failLimit; i++ {
+			d = tr.note(key, now, tr.failLimit, tr.failWindow, tr.lockFor)
+		}
+		if d != tr.lockFor {
+			t.Fatalf("%s: failure %d answered %v, want the lock of %v", key, tr.failLimit, d, tr.lockFor)
+		}
+	}
+	before, during := loginKey("203.0.113.7"), loginKey("198.51.100.9")
+	lock(before)
+	conn.HoldWrites(true)
+	defer conn.HoldWrites(false)
+	lock(during)
+	for _, held := range []bool{true, false} {
+		conn.HoldWrites(held)
+		for _, key := range []string{before, during} {
+			if d := tr.lockedFor(key, now); d != tr.lockFor {
+				t.Errorf("writes held %v: %s is locked for %v, want %v", held, key, d, tr.lockFor)
+			}
+		}
+	}
+}
+
+// refuseThrottleWrites has the database refuse to write the counters while it
+// still reads them: what a full disk does, a server that has become a
+// read-only replica, or another writer's lock held past the wait.  The
+// function it returns ends that.
+func refuseThrottleWrites(t *testing.T, conn *db.DB) func() {
+	t.Helper()
+	for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+		if _, err := conn.Exec(`CREATE TRIGGER refuse_` + op + ` BEFORE ` + op + ` ON unmask_login_throttle BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		t.Helper()
+		for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+			if _, err := conn.Exec(`DROP TRIGGER refuse_` + op); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// Events the table refuses are counted in this node's memory, and count
+// there: a lock that trips in the memory holds although the table names none,
+// and what was counted short of one brings the table's lock nearer for as
+// long as it is inside the window.
+func TestLoginThrottleCountsWhatTheTableRefused(t *testing.T) {
+	conn := migratedDB(t)
+	tr := dbThrottle(conn)
+	tr.failLimit = 3
+	now := time.Unix(1_800_000_000, 0)
+	fail := func(addr, account string, at time.Time) time.Duration {
+		tr.noteOwn(loginOwnKey(addr, account), at)
+		return tr.note(loginKey(addr), at, tr.failLimit, tr.failWindow, tr.lockFor)
+	}
+	const locked, split, old = "203.0.113.7", "198.51.100.9", "192.0.2.4"
+
+	accept := refuseThrottleWrites(t, conn)
+	for i := 1; i < tr.failLimit; i++ {
+		for _, addr := range []string{locked, split, old} {
+			if d := fail(addr, "alice", now); d != 0 {
+				t.Fatalf("%s: refused failure %d already locked (%v)", addr, i, d)
+			}
+		}
+	}
+	if d := fail(locked, "alice", now); d != tr.lockFor {
+		t.Fatalf("refused failure %d answered %v, want the lock of %v", tr.failLimit, d, tr.lockFor)
+	}
+	left := tr.lockFor - time.Minute
+	if d := tr.lockedFor(loginKey(locked), now.Add(time.Minute)); d != left {
+		t.Errorf("the locked address has %v left, want %v: the table alone was asked", d, left)
+	}
+	accept()
+
+	if d := tr.lockedFor(loginKey(locked), now.Add(time.Minute)); d != left {
+		t.Errorf("once the table takes writes again the locked address has %v left, want %v", d, left)
+	}
+	if d := fail(locked, "alice", now.Add(time.Minute)); d != left {
+		t.Errorf("a failure under that lock answered %v, want the %v left", d, left)
+	}
+	if d := fail(split, "bob", now); d != tr.lockFor {
+		t.Errorf("the third failure answered %v, want the lock of %v: the refused ones are missing", d, tr.lockFor)
+	}
+	if d := dbThrottle(conn).lockedFor(loginKey(split), now.Add(time.Minute)); d != left {
+		t.Errorf("another node sees %v of that lock, want %v", d, left)
+	}
+	if d := fail(old, "bob", now.Add(tr.failWindow+time.Second)); d != 0 {
+		t.Errorf("failures from before the window still counted: %v", d)
+	}
+}
+
+// The failures the table refused come off with the rest when their account
+// signs in, also once another account's have been counted in the table.
+func TestLoginThrottleForgivesWhatTheTableRefused(t *testing.T) {
+	conn := migratedDB(t)
+	tr := dbThrottle(conn)
+	tr.failLimit = 4
+	now := time.Unix(1_800_000_000, 0)
+	const addr = "203.0.113.7"
+	fail := func(account string) time.Duration {
+		tr.noteOwn(loginOwnKey(addr, account), now)
+		return tr.note(loginKey(addr), now, tr.failLimit, tr.failWindow, tr.lockFor)
+	}
+	accept := refuseThrottleWrites(t, conn)
+	fail("alice")
+	fail("alice")
+	accept()
+	fail("mallory")
+	tr.forgive(loginKey(addr), loginOwnKey(addr, "alice"), now)
+	for i := 2; i < tr.failLimit; i++ {
+		if d := fail("mallory"); d != 0 {
+			t.Fatalf("mallory's failure %d locked (%v): alice's were still counted", i, d)
+		}
+	}
+	if d := fail("mallory"); d != tr.lockFor {
+		t.Errorf("mallory's failure %d answered %v, want the lock of %v", tr.failLimit, d, tr.lockFor)
+	}
+}
+
+// Through the handler: while the counters cannot be written, the address
+// that hammered the login is refused before its password is looked at, so the
+// right one does not get in either.
+func TestLoginPostLocksWhileTheTableRefusesWrites(t *testing.T) {
+	h, _ := newInviteTestHandler(t)
+	h.loginThrottle = newLoginThrottle()
+	h.loginThrottle.failLimit = 3
+	lockTestUser(t, h, "owner") // test-password-owner
+	accept := refuseThrottleWrites(t, h.DB)
+	defer accept()
+	post := func(addr, password string) *httptest.ResponseRecorder {
+		req := loginRequest(h, url.Values{"username": {"owner"}, "password": {password}})
+		req.RemoteAddr = addr + ":44321"
+		rr := httptest.NewRecorder()
+		h.AdminLoginPost(rr, req)
+		return rr
+	}
+	for i := 1; i <= 3; i++ {
+		want := http.StatusFound
+		if i == 3 {
+			want = http.StatusTooManyRequests
+		}
+		if rr := post("203.0.113.7", "guess"); rr.Code != want {
+			t.Fatalf("wrong password %d answered %d, want %d", i, rr.Code, want)
+		}
+	}
+	if rr := post("203.0.113.7", "test-password-owner"); rr.Code != http.StatusTooManyRequests {
+		t.Errorf("the right password from the locked address answered %d %q, want 429", rr.Code, rr.Header().Get("Location"))
+	}
+	if rr := post("198.51.100.9", "test-password-owner"); rr.Code != http.StatusFound || strings.Contains(rr.Header().Get("Location"), "err=") {
+		t.Errorf("the right password from another address answered %d %q, want the sign-in", rr.Code, rr.Header().Get("Location"))
 	}
 }
 
