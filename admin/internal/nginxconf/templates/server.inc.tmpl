@@ -164,6 +164,14 @@ if ($unmask_banned_effective = "1") {
     set $unmask_gated "1:";
     rewrite ^ /unmask/challenge/ last;
 }
+{{- if .MonitorMode }}
+# On a site in monitor mode neither fires: a banned client reads "watch", and
+# $unmask_watched has the access log count the request as one going live would
+# stop (http.inc).
+if ($unmask_banned_effective = "watch") {
+    set $unmask_watched "w";
+}
+{{- end }}
 
 {{- if .HardDenyActive }}
 # Hard deny: a UA black-list row, country rule or ASN rule whose action is
@@ -182,6 +190,11 @@ if ($unmask_deny_now = "1") {
     set $unmask_gated "1:";
     rewrite ^ /unmask/_deny$uri last;
 }
+{{- if .MonitorMode }}
+if ($unmask_deny_now = "watch") {
+    set $unmask_watched "w";
+}
+{{- end }}
 {{- end }}
 {{- else }}
 # NATIVE FAIL-SAFE ACTIVE: no ban or deny rewrite -- the module that reads the

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +32,10 @@ import (
 // protect.inc in a location and in the server block.  In the server block it
 // sees unmask's own files as well, and a visitor fetching the challenge page's
 // script was no challenge fired.
+//
+// And on a site in monitor mode, where the site answers every one of them and
+// the line has to say the same: it is what tells the operator how much going
+// live would stop.  Only a rate limit is not in it, which counts nobody there.
 //
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
@@ -79,7 +84,8 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		answer   string // what the body says answered: SITE, or the daemon's CHALLENGE
 		kind     string // kind=, the pass the line says it carried
 		fc, bp   string
-		only     int // the one server it is asked at; 0 is both
+		only     int  // the one server it is asked at; 0 is both
+		counted  bool // stopped by a rate limit
 	}
 	visits := []visit{
 		// Let through.
@@ -94,12 +100,16 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "a denied User-Agent, a pass", from: 3, path: "/shop", ua: "DenyBot/1.0", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "a custom rule that denies, a pass", from: 3, path: "/ruled/x", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "a path that asks for a CAPTCHA, a proof-of-work pass", from: 3, path: "/members/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
-		{what: "the reuse cap of a pass", from: 4, path: "/page", times: 12, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
-		{what: "a rate limit that denies, a pass", from: 5, path: "/capped/x", times: 3, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "the reuse cap of a pass", from: 4, path: "/page", times: 12, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
+		{what: "a rate limit that denies, a pass", from: 5, path: "/capped/x", times: 3, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
 		// Stopped without one, where the judgement does not say so either.
 		{what: "a ban on a browser the Operating mode lets through", from: 6, path: "/shop", ua: browser, answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "a custom rule that denies such a browser", from: 21, path: "/ruled/x", ua: browser, answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "a ban on a bypass address", from: 7, path: "/shop", answer: "CHALLENGE", fc: "1", bp: "1"},
+		// Where no gate is: a ban and a deny rule answer ahead of every location.
+		{what: "no pass, no gate", from: 20, path: "/open/a", answer: "SITE", fc: "0", bp: "1", only: 1},
+		{what: "a ban, no gate", from: 1, path: "/open/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", only: 1},
+		{what: "a denied User-Agent, no gate", from: 3, path: "/open/a", ua: "DenyBot/1.0", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", only: 1},
 		// And where it does.
 		{what: "no pass", from: 20, path: "/page", answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "a trap, no pass", from: 21, path: "/trap-zz/a", ua: browser, answer: "CHALLENGE", fc: "1", bp: "0"},
@@ -118,8 +128,13 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "a denied User-Agent, a pass, the daemon down", from: 3, path: "/shop", ua: "DenyBot/1.0", answer: "unmask admin temporarily unavailable", kind: "pow", fc: "1", bp: "0"},
 	}
 
+	runs := slices.Clone(modes)
 	for _, mode := range modes {
-		t.Run("rate_compose_mode="+mode, func(t *testing.T) {
+		runs = append(runs, mode+", monitor mode")
+	}
+	for _, run := range runs {
+		mode, _, watched := strings.Cut(run, ", ")
+		t.Run("rate_compose_mode="+run, func(t *testing.T) {
 			d := newScriptedDaemon(t)
 			dir := t.TempDir()
 			banFile := filepath.Join(dir, "banned.txt")
@@ -133,6 +148,7 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 			}
 			s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"" + secret + "\"\nnginx_log:\n  enabled: false\ncommunity_bans:\n  subscribe_mode: \"off\"\n" +
 				"server:\n  bind: 127.0.0.1\n  port: " + strconv.Itoa(d.port) + "\n" +
+				"challenge:\n  default:\n    observe_only: " + strconv.FormatBool(watched) + "\n" +
 				"global:\n  known_browser_action: pass\n  unknown_ua_action: pow_only\n  header_integrity: false\n  stale_browser_challenge: false\n" +
 				"rate_limit:\n  reuse:\n    per_day: 1440\n    burst: 10\n" +
 				"  zones:\n    - name: capped\n      requests_per_min: 1\n      burst: 1\n      path_patterns: [\"^/capped/\"]\n      challenge_mode: deny\n" +
@@ -164,6 +180,7 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 				b.WriteString("        access_log " + logFile + " unmask_minimal;\n")
 				if i == 0 { // the gate in the locations the operator protects
 					b.WriteString("        location / {\n            include " + dir + "/protect.inc;\n            try_files /__no_such_file__ @site;\n        }\n")
+					b.WriteString("        location /open/ { return 200 \"SITE\"; }\n")
 				} else { // the whole site
 					b.WriteString("        include " + dir + "/protect.inc;\n")
 					b.WriteString("        location / { try_files /__no_such_file__ @site; }\n")
@@ -255,6 +272,12 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 					return
 				}
 				at := fmt.Sprintf("protect.inc in %s: %s", []string{"a location", "the server block"}[server-1], v.what)
+				if watched && !strings.HasPrefix(v.path, "/unmask/") {
+					v.answer = "SITE"
+					if v.counted {
+						v.fc = "0"
+					}
+				}
 				for i := 1; i < v.times; i++ {
 					if body, line := ask(ports[server-1], addrIn(server, v.from), v.path, v.ua); !strings.Contains(body, "SITE") || !strings.Contains(line, " fc=0 ") {
 						t.Errorf("%s: visit %d of %d answered %q and logged %q, want the site and fc=0", at, i, v.times, body, line)
@@ -269,11 +292,20 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 						t.Errorf("%s: the line is %q, want%s", at, line, want)
 					}
 				}
+				if strings.HasPrefix(v.path, "/unmask/") {
+					return
+				}
+				if got, want := strings.Contains(line, " why=watch "), watched && v.fc == "1"; got != want {
+					t.Errorf("%s: the line gives monitor mode as the reason: %v, want %v: %q", at, got, want, line)
+				}
 			}
 			for server := 1; server <= 2; server++ {
 				for _, v := range visits {
 					check(server, v)
 				}
+			}
+			if watched {
+				return // the daemon is asked for no page there
 			}
 			d.reset("", "")
 			for server := 1; server <= 2; server++ {

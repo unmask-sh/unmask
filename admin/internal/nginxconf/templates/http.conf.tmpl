@@ -788,16 +788,22 @@ map "" $unmask_chmode { default ""; }
 # is server.inc's, ahead of every rewrite.
 {{- if .MonitorMode }}
 # Monitor mode: a watched site enforces no ban.  The ban is still recorded (the
-# daemon writes it from the honeypot line), so going live applies it.
+# daemon writes it from the honeypot line), so going live applies it.  A banned
+# client reads "watch" there: no rewrite answers it, and the access log counts
+# the request among those going live would stop ($unmask_watched, below).
 map "$unmask_observe:$uri" $unmask_ban_action_effective {
     default        $unmask_ban_action;
     "~^1:"         "";
     "~^0:/unmask/" "";
 }
+map $unmask_banned $unmask_banned_watched {
+    default "0";
+    "1"     watch;
+}
 map "$unmask_observe:$uri" $unmask_banned_effective {
-    default        $unmask_banned;
-    "~^1:"         "0";
-    "~^0:/unmask/" "0";
+    default            $unmask_banned;
+    "~^[01]:/unmask/"  "0";
+    "~^1:"             $unmask_banned_watched;
 }
 {{- else }}
 map $uri $unmask_ban_action_effective {
@@ -1407,9 +1413,11 @@ map $unmask_axis_deny $unmask_deny_raw {
 }
 {{- if .MonitorMode }}
 # A site in monitor mode denies nothing: the mode rides beside the rescues.
+# What it would have denied reads "watch", as the ban's does.
 map "$is_bypass_ip:$is_bypass_path:$unmask_observe" $unmask_deny_unrescued {
     default 0;
     "0:0:0" 1;
+    "0:0:1" watch;
 }
 {{- else }}
 map "$is_bypass_ip:$is_bypass_path" $unmask_deny_unrescued {
@@ -2596,13 +2604,29 @@ map $uri $unmask_answered {
     "/unmask/challenge/"         1;   # the challenge page, a ban's included
     "~^/unmask/(?!admin(?:/|$))" 0;   # unmask's own files and API
 }
-map "$unmask_gated:$unmask_answered" $unmask_fc_log {
+{{- if .MonitorMode }}
+# On a site in monitor mode a ban and a deny rule send the request to no page,
+# so there is no $uri to tell by.  server.inc says it instead, where their
+# rewrites would have been: "w" for a request one of them would have answered,
+# in a location with a gate or without one.  What a rate limit would have
+# stopped is not known there: it counts nobody on such a site.
+map $remote_addr $unmask_watched {
+    default "";
+}
+{{- end }}
+map "{{ if .MonitorMode }}$unmask_watched{{ end }}$unmask_gated:$unmask_answered" $unmask_fc_log {
     default 0;
+{{- if .MonitorMode }}
+    "~^w"   1;
+{{- end }}
     "1::1"  1;
     "1::"   {{ if or .WebBotAuthEnabled .PrivacyPassEnabled }}$final_challenge_eff{{ else }}$final_challenge{{ end }};
 }
-map "$unmask_gated:$unmask_answered" $unmask_bp_log {
+map "{{ if .MonitorMode }}$unmask_watched{{ end }}$unmask_gated:$unmask_answered" $unmask_bp_log {
     default 1;
+{{- if .MonitorMode }}
+    "~^w"   $unmask_bypassed;
+{{- end }}
     "1::1"  $unmask_bypassed;
     "1::"   $unmask_bypassed;
 }
@@ -2615,7 +2639,7 @@ map "$unmask_gated:$unmask_answered" $unmask_bp_log {
 #
 #   cookie ip path name global   the chain's reason ($unmask_why_chain)
 #   signed   a signature or token the daemon verified (Web Bot Auth, Privacy Pass)
-#   watch    judged a challenge, on a site in monitor mode: not enforced
+#   watch    a request going live would stop, on a site in monitor mode
 #   nogate   no gate saw the request: a location without protect.inc.  A
 #            request that carries a valid pass there reads "cookie" all the
 #            same: its client met the challenge, and is not who the list of
@@ -2675,6 +2699,9 @@ map $bv_any_valid $unmask_why_nogate {
 }
 map "$unmask_bounced$unmask_own_uri:$unmask_gated:$unmask_fc_log" $unmask_why_log {
     default     none;
+{{- if .MonitorMode }}
+    "::1"       watch;               # no gate saw it, and a ban or a deny rule would have stopped it
+{{- end }}
     "~^[hu]"    "";                  # unmask answered
     "~^::"      $unmask_why_nogate;  # no gate saw it
     "~^:1:1:"   down;                # the fail-open replay

@@ -100,6 +100,39 @@ func TestMonitorModeRenderOn(t *testing.T) {
 	}
 }
 
+// A ban and a deny rule stop a client whatever pass it holds, so on a watched
+// site the judgement alone ($final_challenge) leaves them out of what going
+// live would stop.  server.inc marks the request where their rewrites would
+// have answered it, and the log's fc= takes the mark first.  What a real
+// nginx makes of it is TestNginxLogsWhatUnmaskStopped's.
+func TestMonitorModeMarksWhatABanAndADenyRuleWouldStop(t *testing.T) {
+	denies := func(s *settings.Settings) {
+		s.Nginx.ChallengeTargets.Extra = []string{"contains:Bytespider"}
+		s.Nginx.ChallengeTargets.ExtraAction = []string{settings.RateChallengeDeny}
+	}
+	httpInc, serverInc, _ := renderIncs(t, func(s *settings.Settings) {
+		denies(s)
+		s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
+	})
+	for _, v := range []string{"$unmask_banned_effective", "$unmask_deny_now"} {
+		enforced := strings.Index(serverInc, "if ("+v+` = "1") {`)
+		marked := strings.Index(serverInc, "if ("+v+" = \"watch\") {\n    set $unmask_watched \"w\";\n}")
+		if enforced < 0 || marked < enforced {
+			t.Errorf("server.inc does not mark a request %s would have stopped, after the rewrite of the sites that enforce it", v)
+		}
+	}
+	src, rows := renderedMap(t, httpInc, "$unmask_fc_log")
+	if src != `"$unmask_watched$unmask_gated:$unmask_answered"` || len(rows) < 2 || rows[1] != (mapRow{`"~^w"`, "1"}) {
+		t.Errorf("fc= does not take the mark: source %s, rows %v", src, rows)
+	}
+	httpInc, serverInc, _ = renderIncs(t, denies)
+	for _, absent := range []string{"$unmask_watched", "$unmask_banned_watched", " watch;", `"watch"`} {
+		if strings.Contains(httpInc+serverInc, absent) {
+			t.Errorf("a configuration with no site in monitor mode has %s all the same", absent)
+		}
+	}
+}
+
 // In monitor mode nobody is stopped, so no zone may count a watched site's
 // visitor: whatever its key is called, the key's map leads with
 // $unmask_observe and is "" there, or takes nothing but keys that do.  The

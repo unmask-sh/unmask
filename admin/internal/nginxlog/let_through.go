@@ -69,7 +69,7 @@ const (
 	LetPreview = "preview" // a link-preview fetcher, by its name and its network
 	LetGlobal  = "global"  // the Global axis says pass
 	LetSigned  = "signed"  // a verified signature or token
-	LetWatch   = "watch"   // judged a challenge on a site in monitor mode
+	LetWatch   = "watch"   // going live would stop it: a site in monitor mode
 	LetNoGate  = "nogate"  // a location without protect.inc
 	LetDown    = "down"    // the daemon did not answer: fail-open
 	LetAhead   = "ahead"   // judged a challenge; nginx's own answer (a return, a redirect) came first

@@ -1,6 +1,7 @@
 package nginxconf
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -149,6 +150,9 @@ func TestWhyLogNamesWhatAnswered(t *testing.T) {
 			{`"~^:1:1:"`, "down"},
 			{`":1::0"`, tc.passed},
 			{`":1::1"`, tc.judged},
+		}
+		if name == "monitor mode" { // where no gate is, a ban or a deny rule
+			want = slices.Insert(want, 1, mapRow{`"::1"`, "watch"})
 		}
 		if len(rows) != len(want) {
 			t.Fatalf("%s: $unmask_why_log has %d rows, want %d: %v", name, len(rows), len(want), rows)
