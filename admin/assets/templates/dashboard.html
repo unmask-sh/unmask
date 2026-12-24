@@ -1203,18 +1203,21 @@ function renderStackedBarChart(opts){
     ctx.fillText(Math.round(max*(1-i/4)).toLocaleString(), 8, y+3);
   }
 
-  // x-axis labels (= approx. every 8th)
+  // x-axis labels, each ending just under its bar: the bars are painted after
+  // them, over whatever reaches above the axis.
   const labelEvery = Math.max(1, Math.floor(dates.length/10));
-  ctx.fillStyle = '#94a3b8'; ctx.font='10px sans-serif';
-  dates.forEach((d,i) => {
-    if (i % labelEvery !== 0 && i !== dates.length-1) return;
-    const x = padL + (i + 0.5) * colW;
-    ctx.save();
-    ctx.translate(x, H - padB + 4);
-    ctx.rotate(-Math.PI/4);
-    ctx.fillText(d.slice(5), 0, 0);
-    ctx.restore();
-  });
+  function drawDates(){
+    dates.forEach((d,i) => {
+      if (i % labelEvery !== 0 && i !== dates.length-1) return;
+      ctx.save();
+      ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif'; ctx.textAlign = 'end';
+      ctx.translate(padL + (i + 0.5) * colW + 4, H - padB + 12);
+      ctx.rotate(-Math.PI/4);
+      ctx.fillText(d.slice(5), 0, 0);
+      ctx.restore();
+    });
+  }
+  drawDates();
 
   // stacked bar (= draw barW centered in colW.  hidden kinds are skipped)
   dates.forEach((d, i) => {
@@ -1274,18 +1277,7 @@ function renderStackedBarChart(opts){
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W-padR, y); ctx.stroke();
       ctx.fillText(Math.round(max2*(1-i/4)).toLocaleString(), 8, y+3);
     }
-    // x labels
-    const labelEvery2 = Math.max(1, Math.floor(dates.length/10));
-    ctx.fillStyle = '#94a3b8'; ctx.font='10px sans-serif'; ctx.textAlign='start';
-    dates.forEach((d,i) => {
-      if (i % labelEvery2 !== 0 && i !== dates.length-1) return;
-      const x = padL + (i + 0.5) * colW;
-      ctx.save();
-      ctx.translate(x, H - padB + 4);
-      ctx.rotate(-Math.PI/4);
-      ctx.fillText(d.slice(5), 0, 0);
-      ctx.restore();
-    });
+    drawDates();
     // bars
     dates.forEach((d, i) => {
       const x = padL + (i * colW) + barOffset;
