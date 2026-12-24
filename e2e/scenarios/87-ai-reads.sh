@@ -16,7 +16,7 @@
 #   - the name GPTBot from another address, at a protected path and elsewhere
 #                                    -> somebody else's requests (spoof): one
 #                                       held, one answered, no page listed
-#   - a crawler whose company publishes no addresses (CCBot)
+#   - a crawler whose company publishes no addresses (Diffbot)
 #                                    -> a page read, under its name alone
 #   - a visitor who opened a link in ChatGPT, and two pages more
 #                                    -> one person, the page they opened first,
@@ -48,9 +48,9 @@ fi
 CFG=/etc/unmask/config.yml
 M="air$$"
 IP_PRETENDER=203.0.113.87
-IP_CCBOT=203.0.113.88
+IP_DIFFBOT=203.0.113.88
 IP_VISITOR=203.0.113.89
-UA_CCBOT='CCBot/2.0 (https://commoncrawl.org/faq/)'
+UA_DIFFBOT='Mozilla/5.0 (compatible; Diffbot/0.1; +http://www.diffbot.com)'
 # A visitor counts once in 24 hours, by address and User-Agent: another one
 # every run, so that the scenario can run again on the same stack.
 UA_VISITOR="${UA_BROWSER/Chrome\/120.0/Chrome\/120.0.$$.0}"
@@ -135,8 +135,8 @@ if ! stack_restart "$COMPOSE" || ! wait_healthz_200; then
     log_fail "the daemon did not come back with the log socket open (healthz $(healthz))"
     exit 1
 fi
-gptbot0=$(counts GPTBot range); spoof0=$(counts GPTBot spoof); ccbot0=$(counts CCBot claim)
-if [ -z "$gptbot0" ] || [ -z "$spoof0" ] || [ -z "$ccbot0" ]; then
+gptbot0=$(counts GPTBot range); spoof0=$(counts GPTBot spoof); diffbot0=$(counts Diffbot claim)
+if [ -z "$gptbot0" ] || [ -z "$spoof0" ] || [ -z "$diffbot0" ]; then
     log_fail "could not read unmask_ai_read_hourly"
     exit 1
 fi
@@ -153,7 +153,7 @@ get "GPTBot asks for a file"                                 200 "$IP_GPTBOT"   
 get "GPTBot asks for a page that is gone"                    404 "$IP_GPTBOT"    "$UA_GPTBOT"  "/pub/$M-gone.html"
 get "the name GPTBot from elsewhere, at a protected path"    403 "$IP_PRETENDER" "$UA_GPTBOT"  "/login/$M-held"
 get "the name GPTBot from elsewhere, at a page"              200 "$IP_PRETENDER" "$UA_GPTBOT"  "/pub/readme.txt?$M"
-get "CCBot reads a page"                                     200 "$IP_CCBOT"     "$UA_CCBOT"   "/$M-common"
+get "Diffbot reads a page"                                   200 "$IP_DIFFBOT"   "$UA_DIFFBOT" "/$M-common"
 get "a visitor opens a link in ChatGPT"                      200 "$IP_VISITOR"   "$UA_VISITOR" "/$M-visit?utm_source=chatgpt.com" -H 'Sec-Fetch-Dest: document' -H 'Referer: https://chatgpt.com/'
 get "the visitor goes back and opens another"                200 "$IP_VISITOR"   "$UA_VISITOR" "/$M-visit-more" -H 'Sec-Fetch-Dest: document' -H 'Referer: https://chatgpt.com/'
 get "the visitor reads on within the site"                   200 "$IP_VISITOR"   "$UA_VISITOR" "/$M-visit-on" -H 'Sec-Fetch-Dest: document' -H "Referer: ${BASE_URL}/$M-visit"
@@ -176,9 +176,9 @@ if ! assert_eq "2 1 1 1 0 0" "$(grew "$gptbot0" "$(counts GPTBot range)")" \
 fi
 assert_eq "1 0 0 0 1 0" "$(grew "$spoof0" "$(counts GPTBot spoof)")" \
     "the name from elsewhere: one answered, one held, both somebody else's"
-assert_eq "1 0 0 0 0 0" "$(grew "$ccbot0" "$(counts CCBot claim)")" \
-    "CCBot: a page read under its name alone"
-assert_eq "/$M-common CCBot 1;/$M-read GPTBot 2;" \
+assert_eq "1 0 0 0 0 0" "$(grew "$diffbot0" "$(counts Diffbot claim)")" \
+    "Diffbot: a page read under its name alone"
+assert_eq "/$M-common Diffbot 1;/$M-read GPTBot 2;" \
     "$(db_sql "SELECT path, crawler, SUM(cnt) FROM unmask_ai_page_daily WHERE path LIKE '/$M-%' OR path LIKE '/pub/$M%' OR path LIKE '/login/$M%' GROUP BY path, crawler ORDER BY path;" | tr '\t' ' ' | tr '\n' ';')" \
     "the pages read, without their query, and no other"
 assert_eq "0" "$(db_sql "SELECT COUNT(*) FROM unmask_ai_page_daily WHERE path LIKE '/pub/%';")" \

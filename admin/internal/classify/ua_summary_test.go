@@ -262,11 +262,9 @@ func TestUABrowserColor(t *testing.T) {
 }
 
 // Self-identified bots.  crawler-user-agents.json is curated and cannot keep
-// up: in production the two biggest unsummarised UAs were
-// Amzn-SearchBot and AzureAI-SearchBot, thousands of requests over two days,
-// neither on the
-// list.  They all name themselves, and several wrap that name in a full
-// Chrome-shaped UA that would otherwise read as an ordinary desktop browser.
+// up: a crawler as frequent as AzureAI-SearchBot is not on it.  They all name
+// themselves, and several wrap that name in a full Chrome-shaped UA that would
+// otherwise read as an ordinary desktop browser.
 func TestUASummaryNamesSelfDeclaredBots(t *testing.T) {
 	for _, c := range []struct{ ua, want string }{
 		{"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Amzn-SearchBot/0.1) Chrome/119.0.6045.214 Safari/537.36", "Amzn-SearchBot"},

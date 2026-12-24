@@ -148,6 +148,22 @@ var BypassIPGroups = []BypassIPGroup{
 		AddedIn: "v0.1.7",
 	},
 	{
+		// A list for each of Amazon's other two crawlers, named on its page
+		// about the three.  Neither trains a model, by that page.
+		ID:      "amzn-searchbot",
+		Label:   "Amazon (Amzn-SearchBot = search in Amazon's products, Alexa's among them)",
+		Source:  "https://amzndevresources.com/amazonbot/searchbot-ip-addresses.json",
+		File:    "iprange/amzn-searchbot.json",
+		AddedIn: "v0.1.64",
+	},
+	{
+		ID:      "amzn-user",
+		Label:   "Amazon (Amzn-User = user-triggered fetch)",
+		Source:  "https://amzndevresources.com/amazonbot/amznuser-ip-addresses.json",
+		File:    "iprange/amzn-user.json",
+		AddedIn: "v0.1.64",
+	},
+	{
 		ID:     "openai-gptbot",
 		Label:  "OpenAI (GPTBot = LLM training crawler)",
 		Source: "https://openai.com/gptbot.json",
@@ -208,6 +224,33 @@ var BypassIPGroups = []BypassIPGroup{
 		AddedIn: "v0.1.30",
 	},
 	{
+		// Mistral's page about its crawlers (https://docs.mistral.ai/robots)
+		// gives a list each for these two, and none for the third,
+		// MistralAI-Training, which is on no list here.
+		ID:      "mistralai-user",
+		Label:   "Mistral (MistralAI-User = user-triggered fetch)",
+		Source:  "https://mistral.ai/mistralai-user-ips.json",
+		File:    "iprange/mistralai-user.json",
+		AddedIn: "v0.1.64",
+	},
+	{
+		ID:      "mistralai-index",
+		Label:   "Mistral (MistralAI-Index = the index behind Mistral's search)",
+		Source:  "https://mistral.ai/mistralai-index-ips.json",
+		File:    "iprange/mistralai-index.json",
+		AddedIn: "v0.1.64",
+	},
+	{
+		// Common Crawl's page about its crawler (https://commoncrawl.org/ccbot)
+		// says other crawlers call themselves CCBot, and names this list to
+		// tell them by.
+		ID:      "ccbot",
+		Label:   "Common Crawl (CCBot = the public web archive, which AI models are trained on)",
+		Source:  "https://index.commoncrawl.org/ccbot.json",
+		File:    "iprange/ccbot.json",
+		AddedIn: "v0.1.64",
+	},
+	{
 		// Real-user Chrome prefetch traffic transits via *.fetch.tunnel.googlezip.net,
 		// hits the origin without running JS, and otherwise loops on the challenge
 		// page forever -- blocking degrades LCP for legitimate Chrome users by
@@ -239,6 +282,49 @@ var BypassIPGroups = []BypassIPGroup{
 		Source:  "https://ip-ranges.datadoghq.com/synthetics.json",
 		File:    "iprange/datadog-synthetics.json",
 		AddedIn: "v0.1.61",
+	},
+	// The four below are the same case: what comes from these addresses is
+	// what a customer or a user asked the vendor for.  Each list holds a name
+	// (uagate.go), and is a preset only for the operator who wants every
+	// request of the vendor's through.
+	{
+		// AhrefsBot builds Ahrefs' index of the web; AhrefsSiteAudit crawls
+		// the site an Ahrefs customer names.  One list for both, with no date
+		// in it: the date shown is when the site aggregator read it.
+		ID:      "ahrefs",
+		Label:   "Ahrefs (AhrefsBot / AhrefsSiteAudit = its SEO index, and the site audits its customers run)",
+		Source:  "https://api.ahrefs.com/v3/public/crawler-ip-ranges",
+		File:    "iprange/ahrefs.json",
+		AddedIn: "v0.1.64",
+	},
+	{
+		ID:      "uptimerobot",
+		Label:   "UptimeRobot (uptime checks from its own locations, which any UptimeRobot account can set up)",
+		Source:  "https://api.uptimerobot.com/meta/ips",
+		File:    "iprange/uptimerobot.json",
+		AddedIn: "v0.1.64",
+	},
+	{
+		// Two plain-text lists, IPv4 here and IPv6 at /probes/ipv6, which the
+		// site aggregator puts together.  No date in either (see ahrefs).
+		ID:      "pingdom",
+		Label:   "Pingdom (uptime, page speed and transaction checks from its probe servers, which any Pingdom account can set up)",
+		Source:  "https://my.pingdom.com/probes/ipv4",
+		File:    "iprange/pingdom.json",
+		AddedIn: "v0.1.64",
+	},
+	{
+		// Google's agents that use a site for the person who asked them to.
+		// They fill in and send forms as a browser does, so to pass the
+		// addresses is to pass whatever anyone has them do.  Google's third
+		// list of the kind, user-triggered-fetchers.json (not the -google one
+		// google-user-triggered reads), is taken for nothing: Apps Script
+		// and the like send from those addresses what anyone wrote.
+		ID:      "google-agent",
+		Label:   "Google (Google-Agent = agents that browse and act on sites for whoever asks them to)",
+		Source:  "https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json",
+		File:    "iprange/google-agent.json",
+		AddedIn: "v0.1.64",
 	},
 }
 

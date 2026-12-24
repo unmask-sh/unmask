@@ -442,7 +442,7 @@ func nginxTestRender(t *testing.T, bin string, c acceptCase) (string, error) {
 	}
 	if c.freshRanges {
 		conf, rerr := os.ReadFile(filepath.Join(dir, "http.inc"))
-		if rerr != nil || !strings.Contains(string(conf), "\ngeo $remote_addr $unmask_gated_net {\n") {
+		if rerr != nil || !strings.Contains(string(conf), "\n"+gatedGeo("datadog")+"\n") {
 			t.Errorf("the case draws no held name's gate, so nginx is asked nothing the other cases do not (%v)", rerr)
 		}
 	}

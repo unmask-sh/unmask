@@ -83,7 +83,7 @@ func TestRenderCrawlerStoppedOnItsOwnTakesItsGroupsChain(t *testing.T) {
 	}
 	// The group's chain reaches only the crawlers stopped: the rest of the
 	// group still passes and is denied nothing.
-	if inMap(conf, denyMap, `GPTBot`) || inMap(conf, denyMap, `CCBot`) {
+	if inMap(conf, denyMap, `GPTBot`) || inMap(conf, denyMap, `Diffbot\/`) {
 		t.Error("the group's deny chain must not reach crawlers that are not stopped")
 	}
 }

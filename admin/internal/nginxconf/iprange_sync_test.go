@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,66 @@ func TestSyncPullOnce_NotModified(t *testing.T) {
 		if filepath.Ext(e.Name()) == ".json" {
 			t.Fatalf("304 wrote unexpected file: %s", e.Name())
 		}
+	}
+}
+
+// TestSyncReadsTheDocumentAgainForAListItDidNotKnow: an upgrade brings lists
+// the version before did not read.  Its date for the document is on disk, and
+// the hub answers 304 to it: the new lists would wait for the next change there.
+func TestSyncReadsTheDocumentAgainForAListItDidNotKnow(t *testing.T) {
+	const date = "Tue, 03 Jun 2026 00:00:00 GMT"
+	dir := t.TempDir()
+	defer func() { SetOverrideDir(""); Reload() }()
+	doc := AggregatedDoc{SchemaVersion: 1, GeneratedAt: "2026-06-03T00:00:00Z", Sources: map[string]AggregatedSource{}}
+	for i := range BypassIPGroups {
+		if id := BypassIPGroups[i].ID; id != "ccbot" { // one the hub does not have
+			doc.Sources[id] = AggregatedSource{CreationTime: "2026-06-03T00:00:00.000000", Prefixes: snapshotPrefixes(id)}
+		}
+	}
+	var since []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, FeedSigSuffix) {
+			http.NotFound(w, r)
+			return
+		}
+		since = append(since, r.Header.Get("If-Modified-Since"))
+		if since[len(since)-1] == date {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Last-Modified", date)
+		_ = json.NewEncoder(w).Encode(doc)
+	}))
+	defer srv.Close()
+	start := func() { // a daemon starts, and pulls
+		t.Helper()
+		s := NewSync()
+		s.HubURL, s.Dir = srv.URL, dir
+		s.loadLastModified()
+		if err := s.PullOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lists := filepath.Join(dir, ".last-modified-lists")
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// What a version left that kept no record of its lists.
+	put(filepath.Join(dir, ".last-modified"), date)
+	start()
+	if _, err := os.Stat(filepath.Join(dir, "mistralai-user.json")); err != nil {
+		t.Errorf("a list the version before did not know is not on disk: %v", err)
+	}
+	start() // again, the same version: ccbot, which the hub lacks, asks for nothing
+	put(lists, strings.Replace(knownLists(), "google-agent\n", "", 1))
+	start() // after an upgrade
+	start()
+	if want := []string{"", date, "", date}; !slices.Equal(since, want) {
+		t.Errorf("If-Modified-Since of the four pulls: %q, want %q", since, want)
 	}
 }
 

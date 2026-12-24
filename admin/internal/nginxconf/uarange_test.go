@@ -260,7 +260,7 @@ func TestRangeVerifiedUAMatchReadsANameAsNginxDoes(t *testing.T) {
 		}
 	}
 	// A name no range verifies stays one the name alone speaks for.
-	if ua := "Mozilla/5.0 (compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)"; RangeVerifiedUAMatch(n, ua) {
+	if ua := "Mozilla/5.0 (compatible; StatusCake)"; !classify.IsSearchAI(ua) || RangeVerifiedUAMatch(n, ua) {
 		t.Errorf("a name with no range is reported as verified by one: %s", ua)
 	}
 	for pat := range UARangePresets {

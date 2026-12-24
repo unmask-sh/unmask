@@ -125,7 +125,9 @@ const storedModes = () => {
   await openDetail(page);
 
   // The badge legend is a popover off a one-line hint, not a block in the
-  // dialog, so the list keeps its height and shows a screenful of rows.
+  // dialog, so the list keeps its height and shows a screenful of rows.  It
+  // is about the range presets' badge; the others say what they mean in a
+  // title of their own, as Ahrefs' in this group does.
   const fold = await page.evaluate(sel => {
     const modal = document.querySelector(sel);
     const legend = modal.querySelector('.upstream-rv-legend');
@@ -133,12 +135,12 @@ const storedModes = () => {
     const row = list.querySelector('.upstream-row');
     return {
       hint: !!modal.querySelector('.upstream-rv-hint'),
-      badges: !!modal.querySelector('.upstream-row .upstream-rv'),
+      badges: !!modal.querySelector('.upstream-row .upstream-rv:not([title])'),
       legendShown: !!legend && legend.getClientRects().length > 0,
       rowsVisible: row ? Math.floor(list.clientHeight / row.getBoundingClientRect().height) : 0,
     };
   }, MODAL);
-  ok(fold.hint === fold.badges, 'the hint is there exactly when a row wears the badge: hint ' + fold.hint + ', badges ' + fold.badges);
+  ok(fold.hint === fold.badges, 'the hint is there exactly when a row wears the badge it explains: hint ' + fold.hint + ', badges ' + fold.badges);
   ok(!fold.legendShown, 'the badge legend stays out of the dialog until its tip is hovered');
   ok(fold.rowsVisible >= 8, 'the list shows a screenful of rows at once, shows ' + fold.rowsVisible);
   if (fold.hint) {
@@ -235,8 +237,8 @@ const storedModes = () => {
 
   // 6. A name held to its vendor's addresses wears a badge of its own, with
   //    the vendor and a title that says what it means (the range legend is
-  //    about presets, which this is not).  Its colour follows the age of the
-  //    address data, so it is not asked here.
+  //    about presets, which this is not).  Its colour says whether the gate is
+  //    in force, which the handlers' tests ask.
   const HELD = '.upstream-modal[data-cat="monitoring"]';
   await page.click('.upstream-group[data-cat="monitoring"] .upstream-detail-btn');
   await page.waitForFunction(sel => document.querySelector(sel).style.display === 'flex', {}, HELD);
@@ -247,10 +249,12 @@ const storedModes = () => {
       const b = row && row.querySelector('.upstream-rv');
       return { row: !!row, text: b ? b.textContent : '', title: b ? b.title : '', shown: !!b && b.getClientRects().length > 0 };
     };
-    return { dd: badgeOf('DatadogSynthetics'), other: badgeOf('UptimeRobot') };
+    return { dd: badgeOf('DatadogSynthetics'), own: badgeOf('UptimeRobot'), other: badgeOf('StatusCake') };
   }, HELD);
   ok(held.dd.row && held.dd.shown && held.dd.text.length > 3 && held.dd.title.indexOf('Datadog') >= 0 && held.dd.title.indexOf('%s') < 0,
     'the DatadogSynthetics row must wear the address-checked badge, its title naming the vendor: ' + JSON.stringify(held.dd));
+  ok(held.own.row && held.own.shown && held.own.title.indexOf('UptimeRobot') >= 0,
+    'the UptimeRobot row must wear it too, naming UptimeRobot: ' + JSON.stringify(held.own));
   ok(held.other.row && held.other.text === '', 'a monitor no gate knows wears no badge: ' + JSON.stringify(held.other));
   if (process.env.UI_E2E_SHOT_DIR) {
     try {

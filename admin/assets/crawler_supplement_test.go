@@ -2,12 +2,16 @@ package assets
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"testing"
 )
 
 type crawlerEntry struct {
 	Pattern string   `json:"pattern"`
 	Tags    []string `json:"tags"`
+	// OverUpstream: in our file only, why an entry upstream has too is ours.
+	OverUpstream string `json:"over_upstream"`
 }
 
 func decodeCrawlers(t *testing.T, raw []byte) []crawlerEntry {
@@ -36,13 +40,17 @@ func TestCrawlerSupplementMerged(t *testing.T) {
 	upstream := decodeCrawlers(t, upstreamCrawlerUAJSON)
 	extra := decodeCrawlers(t, unmaskCrawlerUAJSON)
 
-	if len(merged) != len(upstream)+len(extra) {
-		t.Fatalf("merged has %d entries, want %d upstream + %d supplement",
-			len(merged), len(upstream), len(extra))
-	}
 	have := map[string][]string{}
 	for _, e := range merged {
 		have[e.Pattern] = e.Tags
+	}
+	if len(have) != len(merged) {
+		t.Errorf("merged has %d entries for %d patterns", len(merged), len(have))
+	}
+	for _, e := range append(upstream, extra...) {
+		if _, ok := have[e.Pattern]; !ok {
+			t.Errorf("%q is not in the merged list", e.Pattern)
+		}
 	}
 	// The supplement must reach the merged list...
 	for _, want := range []string{"ChatWork LinkPreview", "WebexTeams", "NotionEmbedder", "Mattermost-Bot", "Cardyb", "HatchFeed"} {
@@ -67,27 +75,77 @@ func TestCrawlerSupplementMerged(t *testing.T) {
 	if tags := have["Qwantbot"]; len(tags) != 1 || tags[0] != "search-engine" {
 		t.Errorf("Qwantbot tags = %v, want [search-engine]", tags)
 	}
+	// The AI vendors' own words decide between the groups an AI crawler can
+	// be in.  Two build an index that is searched; the other two open a page
+	// because a person asked something, as ChatGPT-User does.  None trains.
+	for name, want := range map[string]string{
+		"MistralAI-Index": "search-engine",
+		"Amzn-SearchBot":  "search-engine",
+		"Amzn-User":       "ai-user",
+		"Google-Agent":    "ai-user",
+	} {
+		if tags := have[name]; len(tags) != 2 || tags[0] != "ai-crawler" || tags[1] != want {
+			t.Errorf("%s tags = %v, want [ai-crawler %s]", name, tags, want)
+		}
+	}
 	// ...without disturbing upstream.
 	if _, ok := have["Googlebot\\/"]; !ok {
 		t.Error("upstream entries must survive the merge")
 	}
 }
 
-// TestCrawlerSupplementNoDuplicates: an entry that upstream later adds must be
-// dropped from our file rather than shipped twice -- a duplicate pattern would
-// render the same alternative into the nginx map twice and make the UA-filter
-// tab show one bot on two rows with independent toggles.
+// TestCrawlerSupplementNoDuplicates: an entry that upstream later adds is
+// dropped from our file -- the vendored list carries it from then on, with
+// upstream's upkeep -- unless ours says in over_upstream why upstream's will
+// not do, and that is still so.
 func TestCrawlerSupplementNoDuplicates(t *testing.T) {
-	seen := map[string]bool{}
+	upstream := map[string][]string{}
 	for _, e := range decodeCrawlers(t, upstreamCrawlerUAJSON) {
-		seen[e.Pattern] = true
+		upstream[e.Pattern] = e.Tags
 	}
 	for _, e := range decodeCrawlers(t, unmaskCrawlerUAJSON) {
-		if seen[e.Pattern] {
-			t.Errorf("%q is now in upstream — drop it from crawler-user-agents-unmask.json", e.Pattern)
-		}
 		if e.Pattern == "" || len(e.Tags) == 0 {
 			t.Errorf("supplement entry %+v needs a pattern and at least one tag", e)
+		}
+		tags, known := upstream[e.Pattern]
+		switch {
+		case !known:
+		case e.OverUpstream == "":
+			t.Errorf("%q is now in upstream, tagged %v — drop it from crawler-user-agents-unmask.json", e.Pattern, tags)
+		case slices.Equal(tags, e.Tags):
+			t.Errorf("upstream now tags %q as ours does (%v) — drop it from crawler-user-agents-unmask.json", e.Pattern, tags)
+		}
+	}
+}
+
+// TestSupplementStandsInForUpstream: a copy of the upstream list that has our
+// names too -- the next one vendored, or the one update-crawler-list fetched
+// -- does not list a bot twice, and does not move it: upstream files
+// Google-Agent with Selenium and Puppeteer, a group that ships stopped.
+func TestSupplementStandsInForUpstream(t *testing.T) {
+	newer := []crawlerEntry{
+		{Pattern: "Google-Agent", Tags: []string{"browser-automation"}},
+		{Pattern: "Amzn-SearchBot", Tags: []string{"ai-crawler"}},
+		{Pattern: "HatchFeed", Tags: []string{"social-preview"}},
+	}
+	for i := range MinCrawlerUAEntries {
+		newer = append(newer, crawlerEntry{Pattern: fmt.Sprintf("SomeBot%d", i), Tags: []string{"seo"}})
+	}
+	raw, err := json.Marshal(newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := CrawlerUserAgentsWith(raw)
+	if !ok {
+		t.Fatal("the newer list was not taken")
+	}
+	tags := map[string][][]string{}
+	for _, e := range decodeCrawlers(t, got) {
+		tags[e.Pattern] = append(tags[e.Pattern], e.Tags)
+	}
+	for _, e := range append(decodeCrawlers(t, unmaskCrawlerUAJSON), newer[3:]...) {
+		if len(tags[e.Pattern]) != 1 || !slices.Equal(tags[e.Pattern][0], e.Tags) {
+			t.Errorf("%q is listed as %v, want once, as %v", e.Pattern, tags[e.Pattern], e.Tags)
 		}
 	}
 }

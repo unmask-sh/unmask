@@ -76,9 +76,10 @@ func cmdUpdateIPRange(args []string) error {
 			return fmt.Errorf("refresh from %s: %w", *url, err)
 		}
 	}
-	// Drop the If-Modified-Since marker PullOnce leaves behind.  It is not
-	// embedded (go:embed is iprange/*.json) but keeps the embed tree clean.
+	// Drop the If-Modified-Since markers PullOnce leaves behind.  They are not
+	// embedded (go:embed is iprange/*.json) but keep the embed tree clean.
 	_ = os.Remove(filepath.Join(*out, ".last-modified"))
+	_ = os.Remove(filepath.Join(*out, ".last-modified-lists"))
 
 	entries, _ := filepath.Glob(filepath.Join(*out, "*.json"))
 	fmt.Fprintf(os.Stderr, "refreshed %d vendor iprange file(s) in %s\n", len(entries), *out)

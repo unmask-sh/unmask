@@ -47,7 +47,12 @@ func TestUAFilterRowSaysANameIsAddressChecked(t *testing.T) {
 	if row["rb"] != nil {
 		t.Errorf("the row carries the range badge as well: no preset passes these addresses (%v)", row)
 	}
-	if other, _ := upstreamRow(t, body, `UptimeRobot`); other["gv"] != nil || other["ga"] != nil {
+	for _, g := range nginxconf.UARangeGates {
+		if row, _ := upstreamRow(t, body, g.Pattern); row["gv"] != g.Vendor || row["ga"] != true || row["rb"] != nil {
+			t.Errorf("the %s row must name %s, in force, with no range badge: %v", g.Pattern, g.Vendor, row)
+		}
+	}
+	if other, _ := upstreamRow(t, body, `StatusCake`); other["gv"] != nil || other["ga"] != nil {
 		t.Errorf("a name no gate knows carries the badge: %v", other)
 	}
 
@@ -113,21 +118,27 @@ func TestPlaygroundAnswersAHeldNameByAddress(t *testing.T) {
 	restore := nginxconf.SetSnapshotDataAtForTests(func() time.Time { return time.Now().Add(-time.Hour) })
 	defer restore()
 	h := newTestHandler(t)
-	var inside string
-	for i := range nginxconf.BypassIPGroups {
-		if g := &nginxconf.BypassIPGroups[i]; g.ID == "datadog-synthetics" {
-			for _, p := range g.Prefixes() {
-				if strings.HasSuffix(p, "/32") {
-					inside = strings.TrimSuffix(p, "/32")
-					break
+	// The first IPv4 address of a list.
+	on := func(id string) string {
+		for i := range nginxconf.BypassIPGroups {
+			if g := &nginxconf.BypassIPGroups[i]; g.ID == id {
+				for _, p := range g.Prefixes() {
+					if !strings.Contains(p, ":") {
+						addr, _, _ := strings.Cut(p, "/")
+						return addr
+					}
 				}
 			}
 		}
+		t.Fatalf("no address in the shipped %s list", id)
+		return ""
 	}
-	if inside == "" {
-		t.Fatal("no single address in the shipped list")
-	}
-	const ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 DatadogSynthetics"
+	const (
+		chrome = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+		ua     = chrome + " DatadogSynthetics"
+		ahrefs = "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)"
+		agent  = chrome + " (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)"
+	)
 	ask := func(ua, ip string) map[string]any {
 		t.Helper()
 		b, _ := json.Marshal(map[string]string{"ua": ua, "ip": ip})
@@ -145,10 +156,14 @@ func TestPlaygroundAnswersAHeldNameByAddress(t *testing.T) {
 	for _, c := range []struct {
 		ua, ip, gate, mark, text string
 	}{
-		{ua, inside, "in", "ok", "crawler_in"},
+		{ua, on("datadog-synthetics"), "in", "ok", "crawler_in"},
 		{ua, "203.0.113.9", "out", "cond", "crawler_out"},
 		{ua, "", "out", "cond", "crawler_out"},
-		{"Mozilla/5.0 (compatible; UptimeRobot/2.0)", "203.0.113.9", "", "ok", "crawler"},
+		{ahrefs, on("ahrefs"), "in", "ok", "crawler_in"},
+		{ahrefs, on("uptimerobot"), "out", "cond", "crawler_out"}, // another vendor's
+		{agent, on("google-agent"), "in", "ok", "crawler_in"},
+		{agent, "203.0.113.9", "out", "cond", "crawler_out"},
+		{"Mozilla/5.0 (compatible; StatusCake)", "203.0.113.9", "", "ok", "crawler"},
 	} {
 		out := ask(c.ua, c.ip)
 		if out["name_gate"] != c.gate || out["mark"] != c.mark || out["summary"] != "["+strings.ToUpper(c.mark)+"] "+i18n.T(i18n.LangJA, "playground.sum."+c.text) {

@@ -84,5 +84,50 @@
       "HatchFeed/1.0 (+https://agent.meta.ai; link preview)"
     ],
     "addition_date": "2026/12/14"
+  },
+  {
+    "pattern": "MistralAI-Index",
+    "tags": ["ai-crawler", "search-engine"],
+    "url": "https://docs.mistral.ai/robots",
+    "description": "Mistral's crawler for the index behind its search; by its page not for training",
+    "instances": [
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-Index/1.0; +https://docs.mistral.ai/robots)"
+    ],
+    "addition_date": "2026/12/25"
+  },
+  {
+    "pattern": "Amzn-SearchBot",
+    "tags": ["ai-crawler", "search-engine"],
+    "over_upstream": "newer upstream copies tag it ai-crawler and nothing else, which files it with the training crawlers; its page says it does not crawl for training",
+    "url": "https://developer.amazon.com/amazonbot",
+    "description": "Amazon's crawler for the search in its products, Alexa's among them",
+    "instances": [
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Amzn-SearchBot/0.1) Chrome/119.0.6045.214 Safari/537.36",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Amzn-SearchBot/0.1) Chrome/W.X.Y.Z Safari/537.36"
+    ],
+    "addition_date": "2026/12/25"
+  },
+  {
+    "pattern": "Amzn-User",
+    "tags": ["ai-crawler", "ai-user"],
+    "url": "https://developer.amazon.com/amazonbot",
+    "description": "Amazon's fetcher of a page a person's question needs, asked of Alexa for one",
+    "instances": [
+      "Mozilla/5.0 (compatible; Amzn-User; +https://developer.amazon.com/)",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Amzn-User/0.1) Chrome/W.X.Y.Z Safari/537.36"
+    ],
+    "addition_date": "2026/12/25"
+  },
+  {
+    "pattern": "Google-Agent",
+    "tags": ["ai-crawler", "ai-user"],
+    "over_upstream": "newer upstream copies file it under browser-automation, a group that ships stopped; it opens a page because a person asked, and unmask checks its address",
+    "url": "https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent",
+    "description": "Agents hosted by Google that open pages and act on them at a person's request",
+    "instances": [
+      "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/W.X.Y.Z Mobile Safari/537.36 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)",
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent) Chrome/W.X.Y.Z Safari/537.36"
+    ],
+    "addition_date": "2026/12/25"
   }
 ]

@@ -1,6 +1,6 @@
 // Sync the bypass-IP preset prefixes from the unmask.sh hub.
 //
-// The hub fetches the 10 upstream vendor JSONs (= Googlebot / Bingbot / OAI /
+// The hub fetches the lists the vendors publish (= Googlebot / Bingbot / OAI /
 // etc.) once per day, validates them, and re-publishes a single aggregated
 // document at https://unmask.sh/dl/feed/iprange/bypass-iprange-all.json.  Each
 // install polls that single URL — not the upstream vendors directly — so:
@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -729,15 +730,39 @@ func (s *Sync) lastModifiedPath() string {
 	return filepath.Join(s.dir(), ".last-modified")
 }
 
+// lastModifiedListsPath: beside it, the lists that document was read for.
+func (s *Sync) lastModifiedListsPath() string {
+	return s.lastModifiedPath() + "-lists"
+}
+
+// knownLists: the ids of the lists this version takes from the document, one
+// a line.
+func knownLists() string {
+	ids := make([]string, 0, len(BypassIPGroups))
+	for i := range BypassIPGroups {
+		ids = append(ids, BypassIPGroups[i].ID)
+	}
+	slices.Sort(ids)
+	return strings.Join(ids, "\n")
+}
+
+// loadLastModified: the date holds for the lists it was saved with.  After an
+// upgrade to a version that knows others, a 304 would leave those unread until
+// the document next changes, and doctor would say of them that they have never
+// been synced: the first request goes without the date.
 func (s *Sync) loadLastModified() {
-	b, err := os.ReadFile(s.lastModifiedPath())
-	if err == nil {
+	lists, err := os.ReadFile(s.lastModifiedListsPath())
+	if err != nil || string(lists) != knownLists() {
+		return
+	}
+	if b, err := os.ReadFile(s.lastModifiedPath()); err == nil {
 		s.lastModified = string(b)
 	}
 }
 
 func (s *Sync) saveLastModified() {
 	_ = os.WriteFile(s.lastModifiedPath(), []byte(s.lastModified), 0o644)
+	_ = os.WriteFile(s.lastModifiedListsPath(), []byte(knownLists()), 0o644)
 }
 
 // jitter returns a random duration in [-max, +max].  Uses crypto/rand so we

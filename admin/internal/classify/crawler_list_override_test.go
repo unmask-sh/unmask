@@ -70,6 +70,11 @@ func TestCrawlerListOverride(t *testing.T) {
 		if p == "NotionEmbedder" || p == "ChatWork LinkPreview" {
 			continue // the supplement's: an upstream copy does not carry them
 		}
+		if p == "Google-Agent" {
+			// The supplement's too, and an upstream copy does carry it, among
+			// the tools that drive a browser: a group that ships stopped.
+			e = map[string]any{"pattern": p, "tags": []string{"browser-automation"}}
+		}
 		newer = append(newer, e)
 	}
 	newer = append(newer, map[string]any{"pattern": "BrandNewSearchBot", "tags": []string{"search-engine"}})
@@ -93,5 +98,20 @@ func TestCrawlerListOverride(t *testing.T) {
 	}
 	if !rescues(got, "Mozilla/5.0 (compatible; BrandNewSearchBot/1.0)") || !rescues(got, googlebotUA) {
 		t.Error("the file's new search crawler, or Googlebot, is not rescued from the list in use")
+	}
+	// Google-Agent keeps the group unmask files it in, once, and passes.
+	var groups []string
+	for group, entries := range parseUpstreamRescue(got) {
+		for _, e := range entries {
+			if e.Pattern == "Google-Agent" {
+				groups = append(groups, group)
+			}
+		}
+	}
+	if len(groups) != 1 || groups[0] != "ai-user" {
+		t.Errorf("Google-Agent is in the groups %q of the list in use, want ai-user alone", groups)
+	}
+	if !rescues(got, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent) Chrome/140.0.0.0 Safari/537.36") {
+		t.Error("Google-Agent is not rescued from the list in use")
 	}
 }

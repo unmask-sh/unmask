@@ -9,7 +9,9 @@
 // Synthetics test leaves Datadog's managed locations with the method,
 // headers and body its author chose, for the URL its author chose, and
 // anyone with a Datadog account can write one.  Bypassing those addresses
-// would hand every such account what a trusted address gets.
+// would hand every such account what a trusted address gets.  An uptime
+// check, a site audit and an agent sent to use a site for someone are the
+// same: the vendor's address says whose machine it is, not whose request.
 //
 // The name alone is no better.  A browser test's User-Agent is a browser's
 // with "DatadogSynthetics" appended, the crawler list carries the word among
@@ -40,7 +42,7 @@ import (
 // held to.
 type UARangeGate struct {
 	Pattern string   // the upstream `pattern`, byte for byte (uagate_test.go pins it against the snapshot)
-	Token   string   // the UA map's value: the pattern's id in the pair map's keys
+	Token   string   // the UA map's value, and the end of the geo block's variable
 	Groups  []string // BypassIPGroups ids; the name counts from the union of their prefixes
 	Vendor  string   // for the settings page
 }
@@ -55,6 +57,16 @@ var UARangeGates = []UARangeGate{
 	// leaves from the operator's own network, which is theirs to put in the
 	// bypass list.
 	{Pattern: `DatadogSynthetics`, Token: "datadog", Groups: []string{"datadog-synthetics"}, Vendor: "Datadog"},
+	// AhrefsBot is Ahrefs' own crawler, but it shares its addresses with
+	// AhrefsSiteAudit, which crawls the site a customer names.
+	{Pattern: `Ahrefs(Bot|SiteAudit)`, Token: "ahrefs", Groups: []string{"ahrefs"}, Vendor: "Ahrefs"},
+	{Pattern: `UptimeRobot`, Token: "uptimerobot", Groups: []string{"uptimerobot"}, Vendor: "UptimeRobot"},
+	{Pattern: `[pP]ingdom`, Token: "pingdom", Groups: []string{"pingdom"}, Vendor: "Pingdom"},
+	// Google says to let this one by without a challenge where the name and
+	// the address agree, forms it sends included.  Here the pair passes what
+	// a crawler's name does, a GET or HEAD: a POST from it meets what a
+	// visitor's does, unless the operator turns the list on as a preset.
+	{Pattern: `Google-Agent`, Token: "google_agent", Groups: []string{"google-agent"}, Vendor: "Google"},
 }
 
 // RangeGatesConfigured: the gates this configuration asks for -- the
@@ -164,75 +176,55 @@ func RangeGateOffAddress(n settings.Nginx, ua, ip string) bool {
 	return true
 }
 
-// RangeGateRender: the maps http.inc draws for the gates in force.
+// RangeGateRender: one gate in force as http.inc draws it -- an entry of the
+// UA map, a geo block of its lists, and an entry of the map that reads the
+// one by the other.
+//
+// A block to a gate and not one for all of them: a geo block has one value
+// for an address, the narrowest prefix's, so an address two vendors list --
+// a cloud address one gave up and has not taken off its page -- would count
+// for one of them, and the other's requests from it be challenged.
 type RangeGateRender struct {
-	Nets  []RangeGateNet // geo: prefix -> the id of the list it is on
-	UAs   []RangeGateUA  // map $http_user_agent -> token, in UARangeGates order
-	Pairs []string       // "<token>:<list id>" keys of the pair map
-}
-
-// RangeGateNet: one line of the geo block.
-type RangeGateNet struct {
-	Prefix string
-	ID     string
-}
-
-// RangeGateUA: one entry of the UA map.
-type RangeGateUA struct {
 	Pattern string
 	Token   string
+	Nets    []string // the prefixes of its lists, each once
 }
 
 // rangeGate builds the render for the gates in force whose name is on the
-// upstream whitelist being rendered, and returns that whitelist without
-// them: a gated name is passed by the pair map, never by the plain list.
-// nil when no gate applies.
-func rangeGate(n settings.Nginx, white []string) (*RangeGateRender, []string) {
-	gates := RangeGatedUA(n)
-	if len(gates) == 0 {
-		return nil, white
-	}
+// upstream whitelist being rendered, in UARangeGates order, and returns that
+// whitelist without them: a gated name is passed by its gate, never by the
+// plain list.  Empty when no gate applies.
+func rangeGate(n settings.Nginx, white []string) ([]RangeGateRender, []string) {
 	onList := make(map[string]bool, len(white))
 	for _, p := range white {
 		onList[p] = true
 	}
-	var rg RangeGateRender
+	var out []RangeGateRender
 	gated := map[string]bool{}
-	ids := map[string]bool{}
-	for _, g := range gates {
+	for _, g := range RangeGatedUA(n) {
 		if !onList[g.Pattern] {
 			continue
 		}
 		gated[g.Pattern] = true
-		rg.UAs = append(rg.UAs, RangeGateUA{Pattern: g.Pattern, Token: g.Token})
+		// Each prefix once: nginx warns of a network a geo block names twice.
+		var nets []string
+		seen := map[string]bool{}
 		for _, id := range g.Groups {
-			ids[id] = true
-			rg.Pairs = append(rg.Pairs, g.Token+":"+id)
-		}
-	}
-	if len(rg.UAs) == 0 {
-		return nil, white
-	}
-	// The lists in a fixed order, each prefix once: nginx warns of a
-	// network a geo block names twice, and the render diff must not move.
-	order := make([]string, 0, len(ids))
-	for id := range ids {
-		order = append(order, id)
-	}
-	sort.Strings(order)
-	seen := map[string]bool{}
-	for _, id := range order {
-		grp := bypassIPGroupByID(id)
-		if grp == nil {
-			continue
-		}
-		for _, p := range grp.Prefixes() {
-			if seen[p] {
+			grp := bypassIPGroupByID(id)
+			if grp == nil {
 				continue
 			}
-			seen[p] = true
-			rg.Nets = append(rg.Nets, RangeGateNet{Prefix: p, ID: id})
+			for _, p := range grp.Prefixes() {
+				if !seen[p] {
+					seen[p] = true
+					nets = append(nets, p)
+				}
+			}
 		}
+		out = append(out, RangeGateRender{Pattern: g.Pattern, Token: g.Token, Nets: nets})
+	}
+	if len(out) == 0 {
+		return nil, white
 	}
 	rest := make([]string, 0, len(white))
 	for _, p := range white {
@@ -240,5 +232,5 @@ func rangeGate(n settings.Nginx, white []string) (*RangeGateRender, []string) {
 			rest = append(rest, p)
 		}
 	}
-	return &rg, rest
+	return out, rest
 }

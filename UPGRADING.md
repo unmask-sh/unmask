@@ -61,7 +61,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.64** | Reload | -- | -- | 0057 |
+| **0.1.64** | Reload | -- | 9 new values, optional | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
@@ -287,6 +287,48 @@ render.
   your own still wins over both.  In force once nginx has loaded the new
   configuration.  Look through the white-list rows you added if one of them
   is wider than the tool it was written for.
+- **AhrefsBot, UptimeRobot, Pingdom, CCBot and MistralAI-User pass only from
+  their vendors' addresses.**  Each passed on its name, which any client can
+  send.  From the reload on, the name counts only on a request from the
+  addresses its vendor publishes (AhrefsSiteAudit's are AhrefsBot's); a
+  request with the name from anywhere else is judged like any client's, by
+  the honeypot too.  The genuine ones go on passing, with nothing to set.
+  This holds while "Where an IP range can verify a bot, ignore its UA and
+  match the address" is on (it is unless you turned it off) and the UA
+  filter has the name on Pass.
+  - To pass one of these names from any address again -- checks that reach
+    the site through a proxy of your own, say -- add a row for it under UA
+    filter > "White list -- custom UA patterns".
+  - CCBot and MistralAI-User pass by address alone now, as GPTBot does.
+    Each has a row under Bypass IPs > Official IP range presets
+    (`nginx.bypass_ip_enabled_presets`: `ccbot`, `mistralai-user`), which an
+    existing install shows as "auto (from UA policy)".
+  - AhrefsBot, UptimeRobot and Pingdom pass with a GET or a HEAD, as
+    before.  A check that sends a POST was never passed on the name: to pass
+    everything from the vendor's addresses, check its row in the same place
+    (`ahrefs`, `uptimerobot`, `pingdom`).  Those rows are off unless you
+    check them, as any customer of the vendor can have requests sent from
+    there.
+  - The lists come with the release, and the daemon refreshes them with the
+    other published ranges: half a minute after it starts, then once a day.
+  - Those of AhrefsBot, UptimeRobot, Pingdom and Google-Agent are part of
+    nginx's configuration, so a change in one asks for a reload, and the
+    admin says so.  Until the reload, a check from an address the vendor has
+    just added is challenged, and the monitor can report the site as down.
+    `unmask-nginx-reload.timer` (under "Every upgrade") does these reloads by
+    itself.
+- **Google-Agent, Amzn-SearchBot, Amzn-User and MistralAI-Index are named
+  crawlers.**  They were on no list, and the genuine ones met the challenge.
+  Amazon's two and Mistral's pass from their vendors' addresses, by a row
+  each under Official IP range presets (`amzn-searchbot`, `amzn-user`,
+  `mistralai-index`).  Google-Agent, which uses a site for whoever asked it
+  to, passes once nginx has reloaded, by its name and its address together
+  and as far as any crawler goes on its name: with a GET or a HEAD, within
+  the budget on the UA filter tab (30 requests a minute from one address, as
+  shipped).  A form it sends still meets the challenge where a visitor's
+  would.  To pass all of it, check the row `google-agent`, which is off
+  otherwise.  To have one of the four challenged as before, set its name to
+  "Normal checks" in the UA filter.
 - **The AI advisor uses Claude Opus 5.5 where no model was picked.**  It
   used Claude Opus 5.  This touches only an install that has the advisor on
   with Anthropic and left the model to unmask: its questions and reviews go

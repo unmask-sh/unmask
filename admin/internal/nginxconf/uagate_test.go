@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,14 +15,13 @@ import (
 
 // A gate names an upstream pattern byte for byte, one the crawler list passes
 // by default, and lists this build ships with addresses in them.  Its token
-// and its lists' ids go into a quoted nginx map key as they are, so they hold
-// nothing a key could be broken with.
+// ends the name of an nginx variable, so it holds nothing but what one may.
 func TestUARangeGatesPinnedToUpstream(t *testing.T) {
 	cats := patternCategories()
 	if len(cats) == 0 {
 		t.Fatal("the upstream crawler list is empty; embed broken?")
 	}
-	plain := regexp.MustCompile(`^[a-z0-9-]+$`)
+	plain := regexp.MustCompile(`^[a-z0-9_]+$`)
 	tokens := map[string]bool{}
 	for _, g := range UARangeGates {
 		cat, ok := cats[g.Pattern]
@@ -36,7 +36,7 @@ func TestUARangeGatesPinnedToUpstream(t *testing.T) {
 			t.Errorf("pattern %q is in UARangePresets as well: its addresses would pass on their own", g.Pattern)
 		}
 		if !plain.MatchString(g.Token) || tokens[g.Token] {
-			t.Errorf("gate %q: token %q is not a unique run of [a-z0-9-]", g.Pattern, g.Token)
+			t.Errorf("gate %q: token %q is not a unique run of [a-z0-9_]", g.Pattern, g.Token)
 		}
 		tokens[g.Token] = true
 		if g.Vendor == "" || len(g.Groups) == 0 {
@@ -45,8 +45,6 @@ func TestUARangeGatesPinnedToUpstream(t *testing.T) {
 		for _, id := range g.Groups {
 			grp := bypassIPGroupByID(id)
 			switch {
-			case !plain.MatchString(id):
-				t.Errorf("gate %q: list id %q is not a run of [a-z0-9-]", g.Pattern, id)
 			case grp == nil:
 				t.Errorf("gate %q names the unknown list %q", g.Pattern, id)
 			case grp.PrefixCount() == 0:
@@ -59,26 +57,41 @@ func TestUARangeGatesPinnedToUpstream(t *testing.T) {
 	}
 }
 
-// What the Datadog gate is built on: the list this build ships.
-func TestDatadogSyntheticsSnapshot(t *testing.T) {
-	grp := bypassIPGroupByID("datadog-synthetics")
-	if grp == nil {
-		t.Fatal("no datadog-synthetics list")
-	}
-	if n := grp.PrefixCount(); n < 50 {
-		t.Errorf("the shipped list has %d prefixes; the vendor's has over a hundred", n)
-	}
-	if grp.CreationTime().IsZero() {
-		t.Error("the shipped list carries no date")
-	}
-	var v6 bool
-	for _, p := range grp.Prefixes() {
-		if strings.Contains(p, ":") {
-			v6 = true
+// What the gates, and the presets of the crawlers beside them, are built on:
+// the lists this build ships, each with a date and with most of what its
+// vendor publishes.  A refresh that lost half of one, or its IPv6 addresses,
+// would have the vendor's own requests challenged.
+func TestShippedListsHoldWhatTheirVendorsPublish(t *testing.T) {
+	for _, c := range []struct {
+		id    string
+		least int // about half of what the vendor published when this was written
+		v6    bool
+	}{
+		{"datadog-synthetics", 50, true},
+		{"ahrefs", 40, false},
+		{"uptimerobot", 100, true},
+		{"pingdom", 110, true},
+		{"google-agent", 10, true},
+		{"amzn-searchbot", 250, false},
+		{"amzn-user", 500, false},
+		{"mistralai-user", 2, false},
+		{"mistralai-index", 1, false},
+		{"ccbot", 3, true},
+	} {
+		grp := bypassIPGroupByID(c.id)
+		if grp == nil {
+			t.Errorf("no %s list", c.id)
+			continue
 		}
-	}
-	if !v6 {
-		t.Error("the shipped list has no IPv6 range; the vendor publishes one")
+		if n := grp.PrefixCount(); n < c.least {
+			t.Errorf("%s: the shipped list has %d prefixes, want %d or more", c.id, n, c.least)
+		}
+		if grp.CreationTime().IsZero() {
+			t.Errorf("%s: the shipped list carries no date", c.id)
+		}
+		if c.v6 && !slices.ContainsFunc(grp.Prefixes(), func(p string) bool { return strings.Contains(p, ":") }) {
+			t.Errorf("%s: the shipped list has no IPv6 range; the vendor publishes some", c.id)
+		}
 	}
 }
 
@@ -95,50 +108,61 @@ func gateNames(gates []UARangeGate) string {
 // force the name is any named bot's again.
 func TestRangeGateInForce(t *testing.T) {
 	pinDataAge(t, time.Hour)
+	all := gateNames(UARangeGates)
 	var n settings.Nginx
-	if got := gateNames(RangeGatedUA(n)); got != "DatadogSynthetics" {
-		t.Fatalf("default settings, fresh data: gates in force = %q, want DatadogSynthetics", got)
+	if got := gateNames(RangeGatedUA(n)); got != all {
+		t.Fatalf("default settings, fresh data: gates in force = %q, want %q", got, all)
 	}
-	cat := patternCategories()["DatadogSynthetics"]
-
-	off := false
 	policyOff := n
-	policyOff.SearchBots.RequireRangeVerification = &off
-	groupNormal := n
-	groupNormal.SearchBots.UpstreamGroupMode = map[string]string{cat: classify.GroupModeNone}
-	groupStopped := n
-	groupStopped.SearchBots.UpstreamGroupMode = map[string]string{cat: classify.GroupModeBlack}
-	rowNormal := n
-	rowNormal.SearchBots.UpstreamPatternMode = map[string]string{"DatadogSynthetics": classify.GroupModeNone}
-	for name, c := range map[string]settings.Nginx{
-		"the policy switched off":                 policyOff,
-		"its group set to normal checks":          groupNormal,
-		"its group stopped":                       groupStopped,
-		"the name itself set to normal checks":    rowNormal,
-		"(control) another row's setting changed": {},
-	} {
-		got := gateNames(RangeGatedUA(c))
-		want := ""
-		if strings.HasPrefix(name, "(control)") {
-			want = "DatadogSynthetics"
-		}
-		if got != want {
-			t.Errorf("%s: gates in force = %q, want %q", name, got, want)
-		}
+	policyOff.SearchBots.RequireRangeVerification = settings.BoolPtr(false)
+	if got := gateNames(RangeGatedUA(policyOff)); got != "" {
+		t.Errorf("the policy switched off: gates in force = %q, want none", got)
 	}
-	// A group stopped, the name passed on its own: held.
-	rowPassed := groupStopped
-	rowPassed.SearchBots.UpstreamPatternMode = map[string]string{"DatadogSynthetics": classify.GroupModeWhite}
-	if got := gateNames(RangeGatedUA(rowPassed)); got != "DatadogSynthetics" {
-		t.Errorf("the group stopped and the name passed on its own: gates in force = %q", got)
+	cats := patternCategories()
+	for _, g := range UARangeGates {
+		with := func(group, row string) settings.Nginx {
+			var n settings.Nginx
+			if group != "" {
+				n.SearchBots.UpstreamGroupMode = map[string]string{cats[g.Pattern]: group}
+			}
+			if row != "" {
+				n.SearchBots.UpstreamPatternMode = map[string]string{g.Pattern: row}
+			}
+			return n
+		}
+		for _, c := range []struct {
+			what       string
+			group, row string
+			held       bool
+		}{
+			{"its group set to normal checks", classify.GroupModeNone, "", false},
+			{"its group stopped", classify.GroupModeBlack, "", false},
+			{"the name itself set to normal checks", "", classify.GroupModeNone, false},
+			{"the name itself stopped", "", classify.GroupModeBlack, false},
+			{"its group stopped and the name passed on its own", classify.GroupModeBlack, classify.GroupModeWhite, true},
+		} {
+			live := RangeGatedUA(with(c.group, c.row))
+			if held := slices.ContainsFunc(live, func(l UARangeGate) bool { return l.Pattern == g.Pattern }); held != c.held {
+				t.Errorf("%s, %s: held = %v, want %v", g.Pattern, c.what, held, c.held)
+			}
+			// The gates of the other groups are where they were.
+			for _, o := range UARangeGates {
+				if cats[o.Pattern] == cats[g.Pattern] {
+					continue
+				}
+				if !slices.ContainsFunc(live, func(l UARangeGate) bool { return l.Pattern == o.Pattern }) {
+					t.Errorf("%s, %s: %s is no longer held", g.Pattern, c.what, o.Pattern)
+				}
+			}
+		}
 	}
 
-	// Old data does not take the gate out of force.  Until 0.1.63 it did
+	// Old data does not take a gate out of force.  Until 0.1.63 it did
 	// past 30 days, and the name passed from any address again.
 	for _, days := range []int{31, 400} {
 		pinDataAge(t, time.Duration(days)*24*time.Hour)
-		if got := gateNames(RangeGatedUA(n)); got != "DatadogSynthetics" {
-			t.Errorf("data %d days old: gates in force = %q, want DatadogSynthetics", days, got)
+		if got := gateNames(RangeGatedUA(n)); got != all {
+			t.Errorf("data %d days old: gates in force = %q, want %q", days, got, all)
 		}
 	}
 	// Data with no date -- what the test suites pin -- puts none in force,
@@ -149,8 +173,8 @@ func TestRangeGateInForce(t *testing.T) {
 	if got := gateNames(RangeGatedUA(n)); got != "" {
 		t.Errorf("undated data: gates in force = %q, want none", got)
 	}
-	if got := gateNames(RangeGatesConfigured(n)); got != "DatadogSynthetics" {
-		t.Errorf("RangeGatesConfigured on undated data = %q, want DatadogSynthetics", got)
+	if got := gateNames(RangeGatesConfigured(n)); got != all {
+		t.Errorf("RangeGatesConfigured on undated data = %q, want %q", got, all)
 	}
 }
 
@@ -201,36 +225,56 @@ func block(t *testing.T, conf, opener string) string {
 const (
 	plainUAMap = "map $http_user_agent $unmask_search_bot_ua {"
 	gatedUAMap = "map $http_user_agent $unmask_gated_ua {"
-	gatedGeo   = "geo $remote_addr $unmask_gated_net {"
-	gatedPair  = `map "$unmask_gated_ua:$unmask_gated_net" $unmask_gated_name {`
+	gatedNames = "map $unmask_gated_ua $unmask_gated_name {"
 	namedMap   = `map "$unmask_search_bot_ua$unmask_gated_name" $unmask_search_bot_named {`
 	bypassGeo  = "geo $unmask_bypass_ip_static {"
 )
 
-// In force, the name leaves the plain list for the pair map: the UA names
-// the vendor, the geo block names the list the client is on, and only that
-// pair is the name.  $is_search_bot reads the two together.
+// gatedGeo opens the geo block of one gate's addresses.
+func gatedGeo(token string) string {
+	return "geo $remote_addr $unmask_gated_net_" + token + " {"
+}
+
+// uaKey is a crawler-list pattern as a User-Agent map of the render spells it.
+func uaKey(pattern string) string { return `"~*` + classify.MatchExpr(pattern) + `"` }
+
+// In force, a name leaves the plain list for its gate: the UA map names the
+// vendor, the vendor's geo block says whether the client is on its list, and
+// the map after them reads the one by the other.  $is_search_bot reads the
+// plain list and the gates together.
 func TestRangeGateRender(t *testing.T) {
 	conf, _ := renderGate(t, time.Hour, nil)
 
-	if strings.Contains(block(t, conf, plainUAMap), "DatadogSynthetics") {
-		t.Error("the held name is still on the plain UA list: it would pass from any address")
+	plain, uas, names := block(t, conf, plainUAMap), block(t, conf, gatedUAMap), block(t, conf, gatedNames)
+	if strings.Contains(names, "~") || !strings.Contains(names, "default 0;") {
+		t.Errorf("the gates' name map (exact keys only):\n%s", names)
 	}
-	if got := block(t, conf, gatedUAMap); !strings.Contains(got, `"~*DatadogSynthetics" "datadog";`) {
-		t.Errorf("the gate's UA map:\n%s", got)
-	}
-	geo := block(t, conf, gatedGeo)
-	grp := bypassIPGroupByID("datadog-synthetics")
-	for _, p := range grp.Prefixes() {
-		if n := strings.Count(geo, "    "+p+` "datadog-synthetics";`); n != 1 {
-			t.Errorf("the gate's geo block has %d line(s) for %s, want 1", n, p)
+	for _, g := range UARangeGates {
+		if strings.Contains(plain, uaKey(g.Pattern)) {
+			t.Errorf("%s is still on the plain UA list: it would pass from any address", g.Pattern)
 		}
-	}
-	if !strings.Contains(geo, `default "";`) {
-		t.Errorf("the gate's geo block has no empty default:\n%.300s", geo)
-	}
-	if got := block(t, conf, gatedPair); !strings.Contains(got, "default 0;") || !strings.Contains(got, `"datadog:datadog-synthetics" 1;`) || strings.Contains(got, "~") {
-		t.Errorf("the pair map (exact keys only):\n%s", got)
+		if want := uaKey(g.Pattern) + ` "` + g.Token + `";`; !strings.Contains(uas, want) {
+			t.Errorf("the gates' UA map lacks %s:\n%s", want, uas)
+		}
+		if want := `"` + g.Token + `" $unmask_gated_net_` + g.Token + ";"; !strings.Contains(names, want) {
+			t.Errorf("the gates' name map lacks %s:\n%s", want, names)
+		}
+		geo := block(t, conf, gatedGeo(g.Token))
+		if !strings.Contains(geo, "default 0;") {
+			t.Errorf("%s: the gate's geo block has no default:\n%.300s", g.Pattern, geo)
+		}
+		want := 0
+		for _, id := range g.Groups {
+			for _, p := range bypassIPGroupByID(id).Prefixes() {
+				want++
+				if n := strings.Count(geo, "\n    "+p+" 1;"); n != 1 {
+					t.Errorf("%s: the gate's geo block has %d line(s) for %s, want 1", g.Pattern, n, p)
+				}
+			}
+		}
+		if n := strings.Count(geo, " 1;"); n != want {
+			t.Errorf("%s: the gate's geo block has %d prefixes, its lists %d", g.Pattern, n, want)
+		}
 	}
 	if got := block(t, conf, namedMap); !strings.Contains(got, `"10"`) || !strings.Contains(got, `"01"`) || !strings.Contains(got, `"11"`) {
 		t.Errorf("the combined name map:\n%s", got)
@@ -245,67 +289,72 @@ func TestRangeGateRender(t *testing.T) {
 	}
 
 	// Another crawler the list passes by name is where it was.
-	if !strings.Contains(block(t, conf, plainUAMap), `"~*UptimeRobot" 1;`) {
-		t.Error("UptimeRobot left the plain UA list")
+	if !strings.Contains(plain, `"~*StatusCake" 1;`) {
+		t.Error("StatusCake left the plain UA list")
 	}
 
-	// Year-old address data renders the same gate, block for block.
+	// Year-old address data renders the same gates, block for block.
 	old, _ := renderGate(t, 400*24*time.Hour, nil)
-	for _, opener := range []string{plainUAMap, gatedUAMap, gatedGeo, gatedPair, namedMap} {
+	openers := []string{plainUAMap, gatedUAMap, gatedNames, namedMap}
+	for _, g := range UARangeGates {
+		openers = append(openers, gatedGeo(g.Token))
+	}
+	for _, opener := range openers {
 		if block(t, old, opener) != block(t, conf, opener) {
 			t.Errorf("year-old address data renders another %q", opener)
 		}
 	}
 
-	// The operator's own row for the name is theirs: it stays on the plain
+	// The operator's own row for a name is theirs: it stays on the plain
 	// list, and the name passes from any address again -- the way back for
 	// an install whose tests come from addresses it cannot list.
-	conf, _ = renderGate(t, time.Hour, func(s *settings.Settings) {
-		s.Nginx.SearchBots.Extra = []string{"DatadogSynthetics"}
+	own := []string{"DatadogSynthetics", "AhrefsBot", "UptimeRobot", "Pingdom", "Google-Agent"}
+	conf, _ = renderGate(t, time.Hour, func(s *settings.Settings) { s.Nginx.SearchBots.Extra = own })
+	plain = block(t, conf, plainUAMap)
+	for _, name := range own {
+		if !strings.Contains(plain, `"~*`+name+`" 1;`) {
+			t.Errorf("the operator's own row for %s is not on the plain UA list", name)
+		}
+	}
+}
+
+// A name set to normal checks takes its gate out of the render, and leaves
+// the others'.
+func TestRangeGateRenderOfOneNameLess(t *testing.T) {
+	conf, _ := renderGate(t, time.Hour, func(s *settings.Settings) {
+		s.Nginx.SearchBots.UpstreamPatternMode = map[string]string{"UptimeRobot": classify.GroupModeNone}
 	})
-	if !strings.Contains(block(t, conf, plainUAMap), "DatadogSynthetics") {
-		t.Error("the operator's own row for the name is not on the plain UA list")
+	if strings.Contains(conf, "UptimeRobot") || strings.Contains(conf, "$unmask_gated_net_uptimerobot") {
+		t.Error("UptimeRobot set to normal checks is still in the render: nothing should pass it")
+	}
+	if !strings.Contains(block(t, conf, gatedNames), `"pingdom" $unmask_gated_net_pingdom;`) {
+		t.Error("UptimeRobot set to normal checks: Pingdom's gate is gone with it")
 	}
 }
 
 // Out of force -- the policy off -- the render is the one from before the
-// gate: the name on the plain list, none of the gate's blocks.
+// gates: the names on the plain list, none of the gates' blocks.
 func TestRangeGateRenderOutOfForce(t *testing.T) {
-	off := false
-	conf, _ := renderGate(t, time.Hour, func(s *settings.Settings) { s.Nginx.SearchBots.RequireRangeVerification = &off })
-	if !strings.Contains(block(t, conf, plainUAMap), `"~*DatadogSynthetics" 1;`) {
-		t.Error("the policy off: the name is not on the plain UA list")
+	conf, _ := renderGate(t, time.Hour, func(s *settings.Settings) {
+		s.Nginx.SearchBots.RequireRangeVerification = settings.BoolPtr(false)
+	})
+	for _, g := range UARangeGates {
+		if !strings.Contains(block(t, conf, plainUAMap), uaKey(g.Pattern)+" 1;") {
+			t.Errorf("the policy off: %s is not on the plain UA list", g.Pattern)
+		}
 	}
 	for _, v := range []string{"$unmask_gated_ua", "$unmask_gated_net", "$unmask_gated_name", "$unmask_search_bot_named"} {
 		if strings.Contains(conf, v) {
 			t.Errorf("the policy off: the render names %s", v)
 		}
 	}
-
-	// The name set to normal checks is on neither list: nothing passes it.
-	conf, _ = renderGate(t, time.Hour, func(s *settings.Settings) {
-		s.Nginx.SearchBots.UpstreamPatternMode = map[string]string{"DatadogSynthetics": classify.GroupModeNone}
-	})
-	if strings.Contains(conf, "DatadogSynthetics") {
-		t.Error("the name set to normal checks is still in the render")
-	}
 }
 
-// The gate bypasses nothing.  The vendor's addresses reach neither bypass
-// list unless the operator enables the list as a preset, which no setting
-// does for them: not the defaults, not the rule that derives presets from the
-// UA filter.
+// The gates bypass nothing.  A vendor's addresses reach neither bypass list
+// unless the operator enables the list as a preset, which no setting does for
+// them: not the defaults, not the rule that derives presets from the UA
+// filter.
 func TestRangeGateIsNoBypass(t *testing.T) {
-	grp := bypassIPGroupByID("datadog-synthetics")
-	probe := ""
-	for _, p := range grp.Prefixes() {
-		if strings.Contains(p, ":") {
-			probe = p // the vendor's one IPv6 range: no other list holds it
-		}
-	}
-	if probe == "" {
-		t.Fatal("no IPv6 range to look for")
-	}
 	def, err := settings.LoadFromYAML("")
 	if err != nil {
 		t.Fatal(err)
@@ -314,45 +363,75 @@ func TestRangeGateIsNoBypass(t *testing.T) {
 	if len(shipped) < 10 {
 		t.Fatalf("the default preset list has %d ids", len(shipped))
 	}
-	withDefaults := func(s *settings.Settings) {
-		s.Nginx.BypassIPEnabledPresets = append([]string(nil), shipped...)
-	}
-	for _, id := range shipped {
-		if id == "datadog-synthetics" {
-			t.Fatal("the default preset list bypasses the vendor's addresses")
-		}
-	}
 	pinDataAge(t, time.Hour)
 	var n settings.Nginx
 	n.BypassIPEnabledPresets = shipped
-	for _, id := range EffectiveBypassIPPresets(n) {
-		if id == "datadog-synthetics" {
-			t.Fatal("the effective preset list bypasses the vendor's addresses")
+	effective := EffectiveBypassIPPresets(n)
+	others := map[string]bool{} // the prefixes a list that is on holds
+	for _, p := range FlattenBypassPresets(effective) {
+		others[p] = true
+	}
+	probes := map[string]string{} // list id -> a prefix that is on no list that is on
+	for _, g := range UARangeGates {
+		for _, id := range g.Groups {
+			if slices.Contains(shipped, id) {
+				t.Errorf("the default preset list bypasses %s's addresses", g.Vendor)
+			}
+			if slices.Contains(effective, id) {
+				t.Errorf("the effective preset list bypasses %s's addresses", g.Vendor)
+			}
+			if AutoBypassCandidateIDs()[id] {
+				t.Errorf("%s is a candidate of the auto-from-UA rule", id)
+			}
+			for _, p := range bypassIPGroupByID(id).Prefixes() {
+				if !others[p] {
+					probes[id] = p
+				}
+			}
+			if probes[id] == "" {
+				t.Errorf("%s: every prefix is on a list that is on as well", id)
+			}
 		}
 	}
-	if AutoBypassCandidateIDs()["datadog-synthetics"] {
-		t.Error("the list is a candidate of the auto-from-UA rule")
+	if t.Failed() {
+		return
 	}
-
+	withDefaults := func(s *settings.Settings) {
+		s.Nginx.BypassIPEnabledPresets = append([]string(nil), shipped...)
+	}
 	conf, rt := renderGate(t, time.Hour, withDefaults)
-	if strings.Contains(block(t, conf, bypassGeo), probe) || strings.Contains(rt, probe) {
-		t.Errorf("default settings: %s is in a bypass list", probe)
-	}
-	if !strings.Contains(block(t, conf, gatedGeo), probe) {
-		t.Errorf("default settings: %s is not in the gate's geo block", probe)
+	static := block(t, conf, bypassGeo)
+	for _, g := range UARangeGates {
+		for _, id := range g.Groups {
+			probe := probes[id]
+			if strings.Contains(static, "    "+probe+" ") || strings.Contains("\n"+rt, "\n"+probe+"\n") {
+				t.Errorf("default settings: %s (%s) is in a bypass list", probe, id)
+			}
+			if !strings.Contains(block(t, conf, gatedGeo(g.Token)), "    "+probe+" 1;") {
+				t.Errorf("default settings: %s (%s) is not in its gate's geo block", probe, id)
+			}
+		}
 	}
 
-	// The operator who monitors with the vendor may enable the list: then
+	// The operator who wants all a vendor sends may enable its list: then
 	// the addresses are bypassed, by their choice, and the gate stays.
 	conf, rt = renderGate(t, time.Hour, func(s *settings.Settings) {
 		withDefaults(s)
-		s.Nginx.BypassIPEnabledPresets = append(s.Nginx.BypassIPEnabledPresets, "datadog-synthetics")
+		for id := range probes {
+			s.Nginx.BypassIPEnabledPresets = append(s.Nginx.BypassIPEnabledPresets, id)
+		}
 	})
-	if !strings.Contains(block(t, conf, bypassGeo), probe) && !strings.Contains(rt, probe) {
-		t.Errorf("the list enabled as a preset: %s is in no bypass list", probe)
-	}
-	if !strings.Contains(block(t, conf, gatedGeo), probe) {
-		t.Error("the list enabled as a preset: the gate is gone")
+	static = block(t, conf, bypassGeo)
+	for _, g := range UARangeGates {
+		for _, id := range g.Groups {
+			probe := probes[id]
+			if !strings.Contains(static, "    "+probe+" 1;") || !strings.Contains("\n"+rt, "\n"+probe+"\n") {
+				t.Errorf("%s enabled as a preset: %s is not in both bypass lists", id, probe)
+			}
+			if !strings.Contains(block(t, conf, gatedGeo(g.Token)), "    "+probe+" 1;") {
+				t.Errorf("%s enabled as a preset: the gate is gone", id)
+			}
+		}
 	}
 }
 
@@ -390,7 +469,9 @@ func TestRangeGateOffAddress(t *testing.T) {
 		// nginx's map is case-insensitive ("~*"); so is this.
 		{chrome + " datadogsynthetics", "203.0.113.9", true, true},
 		{chrome, "203.0.113.9", false, false},
-		{"Mozilla/5.0 (compatible; UptimeRobot/2.0)", "203.0.113.9", false, false},
+		{"Mozilla/5.0 (compatible; StatusCake)", "203.0.113.9", false, false},
+		// An address is good for its own vendor's name and no other.
+		{"Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)", in4, true, true},
 		// An API test's default name is not the held one.
 		{"Datadog/Synthetics", "203.0.113.9", false, false},
 	} {
@@ -414,6 +495,127 @@ func TestRangeGateOffAddress(t *testing.T) {
 	}
 }
 
+// The names as their vendors document them, each from an address on its own
+// list, from one next door to nothing, and from another vendor's.
+func TestRangeGatesHoldTheirVendorsNames(t *testing.T) {
+	pinDataAge(t, time.Hour)
+	var n settings.Nginx
+	first := map[string]string{}
+	for _, g := range UARangeGates {
+		p, ok := loadedPrefix(t, g.Groups[0], false)
+		if !ok {
+			t.Fatalf("%s loaded no IPv4 prefix", g.Groups[0])
+		}
+		first[g.Token] = lastAddr(p).String()
+	}
+	for _, c := range []struct{ token, ua, name, tag string }{
+		{"datadog", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 DatadogSynthetics", "DatadogSynthetics", "monitoring"},
+		{"ahrefs", "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)", "Ahrefs", "seo"},
+		{"ahrefs", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 (compatible; AhrefsSiteAudit/6.1; +http://ahrefs.com/robot/site-audit)", "Ahrefs", "seo"},
+		{"uptimerobot", "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)", "UptimeRobot", "monitoring"},
+		{"pingdom", "Pingdom.com_bot_version_1.4_(http://www.pingdom.com/)", "Pingdom", "monitoring"},
+		{"google_agent", "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)", "Google-Agent", "ai-user"},
+	} {
+		if name, tag := classify.LookupCrawler(c.ua); name != c.name || tag != c.tag {
+			t.Errorf("LookupCrawler(%q) = %q in %q, want %q in %q", c.ua, name, tag, c.name, c.tag)
+		}
+		if !classify.IsSearchAI(c.ua) {
+			t.Errorf("%q is not a name the list passes", c.ua)
+		}
+		for token, ip := range first {
+			on := token == c.token
+			if !RangeGateHolds(n, c.ua) || RangeGateOffAddress(n, c.ua, ip) == on {
+				t.Errorf("%q from %s (%s's): held=%v off=%v", c.ua, ip, token, RangeGateHolds(n, c.ua), RangeGateOffAddress(n, c.ua, ip))
+			}
+			// The statistics count the vendor's own the same way.
+			if pub, in := CrawlerVendorRange(c.name, ip); !pub || in != on {
+				t.Errorf("%s at %s (%s's): published=%v inRange=%v, want published and %v", c.name, ip, token, pub, in, on)
+			}
+		}
+		// The address is no bypass: only the name with it passes, and as far
+		// as a name does.
+		if NewChallengeBypassMatcher(n).Match(first[c.token]) {
+			t.Errorf("%s: %s is bypassed", c.name, first[c.token])
+		}
+	}
+}
+
+// pullList puts a copy of a list in dir as a pull writes it, dated now: the
+// shipped prefixes and the extra ones after them.
+func pullList(t *testing.T, dir, id string, extra ...string) {
+	t.Helper()
+	grp := bypassIPGroupByID(id)
+	if grp == nil {
+		t.Fatalf("no %s list", id)
+	}
+	var b strings.Builder
+	b.WriteString(`{"creationTime":"` + time.Now().UTC().Format(time.RFC3339) + `","prefixes":[`)
+	for i, p := range append(grp.Prefixes(), extra...) {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		key := "ipv4Prefix"
+		if strings.Contains(p, ":") {
+			key = "ipv6Prefix"
+		}
+		b.WriteString(`{"` + key + `":"` + p + `"}`)
+	}
+	b.WriteString("]}")
+	if err := os.WriteFile(filepath.Join(dir, filepath.Base(grp.File)), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// loadLists has the pulled copies in dir read in place of the shipped lists
+// for the rest of the test.
+func loadLists(t *testing.T, dir string) {
+	t.Helper()
+	SetOverrideDir(dir)
+	t.Cleanup(func() {
+		SetOverrideDir("")
+		Reload()
+	})
+}
+
+// An address two vendors list counts for the name of either.  One geo block
+// for all the gates gave it to the list with the narrower prefix, and the
+// other vendor's requests from it would have been challenged.
+func TestRangeGateOfAnAddressTwoVendorsList(t *testing.T) {
+	dir := t.TempDir()
+	pullList(t, dir, "uptimerobot", "192.0.2.16/29")
+	pullList(t, dir, "pingdom", "192.0.2.18", "192.0.2.16/29")
+	loadLists(t, dir)
+
+	conf, _ := renderGate(t, time.Hour, nil)
+	for token, prefixes := range map[string][]string{
+		"uptimerobot": {"192.0.2.16/29"},
+		"pingdom":     {"192.0.2.16/29", "192.0.2.18"},
+		"ahrefs":      nil,
+	} {
+		geo := block(t, conf, gatedGeo(token))
+		for _, p := range prefixes {
+			if !strings.Contains(geo, "\n    "+p+" 1;\n") {
+				t.Errorf("the %s gate lacks %s", token, p)
+			}
+		}
+		if prefixes == nil && strings.Contains(geo, "192.0.2.") {
+			t.Errorf("the %s gate has another vendor's address", token)
+		}
+	}
+	// The daemon reads it the same way.
+	pinDataAge(t, time.Hour)
+	var n settings.Nginx
+	for ua, off := range map[string]bool{
+		"Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)": false,
+		"Pingdom.com_bot_version_1.4_(http://www.pingdom.com/)":                  false,
+		"Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)":     true,
+	} {
+		if got := RangeGateOffAddress(n, ua, "192.0.2.18"); got != off {
+			t.Errorf("RangeGateOffAddress(%q, 192.0.2.18) = %v, want %v", ua, got, off)
+		}
+	}
+}
+
 // A change to a held name's list is a change nginx has to load: the gate's
 // geo block is rendered, where a bypass range is read by the module at run
 // time (TestBypassOnlyChangeNeedsNoReload).  The render id moves, the reload
@@ -432,29 +634,9 @@ func TestRangeGateListChangeNeedsAReload(t *testing.T) {
 
 	// The vendor adds a range: a pulled copy, dated after the snapshot, of
 	// the shipped list and one documentation block more.
-	grp := bypassIPGroupByID("datadog-synthetics")
-	if grp == nil {
-		t.Fatal("no datadog-synthetics list")
-	}
-	var b strings.Builder
-	b.WriteString(`{"creationTime":"` + time.Now().UTC().Format(time.RFC3339) + `","prefixes":[`)
-	for _, p := range append(grp.Prefixes(), "192.0.2.16/29") {
-		key := "ipv4Prefix"
-		if strings.Contains(p, ":") {
-			key = "ipv6Prefix"
-		}
-		b.WriteString(`{"` + key + `":"` + p + `"},`)
-	}
-	body := strings.TrimSuffix(b.String(), ",") + "]}"
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "datadog-synthetics.json"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	SetOverrideDir(dir)
-	t.Cleanup(func() {
-		SetOverrideDir("")
-		Reload()
-	})
+	pullList(t, dir, "datadog-synthetics", "192.0.2.16/29")
+	loadLists(t, dir)
 
 	if err := Render(s, outDir, "test"); err != nil {
 		t.Fatal(err)
@@ -463,7 +645,7 @@ func TestRangeGateListChangeNeedsAReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(conf), "\n    192.0.2.16/29 \"datadog-synthetics\";\n") {
+	if !strings.Contains(block(t, string(conf), gatedGeo("datadog")), "\n    192.0.2.16/29 1;") {
 		t.Fatal("the render's gate lacks the range the vendor added")
 	}
 	if id, _ := RenderIDOnDisk(outDir); id == id0 {
@@ -478,7 +660,7 @@ func TestRangeGateListChangeNeedsAReload(t *testing.T) {
 	}
 	named := false
 	for _, c := range rec.Changes {
-		named = named || strings.Contains(c.Block, "$unmask_gated_net")
+		named = named || strings.Contains(c.Block, "$unmask_gated_net_datadog")
 	}
 	if !named {
 		t.Errorf("the record behind the reload notice does not name the gate's addresses: %+v", rec.Changes)

@@ -15,7 +15,7 @@ import (
 
 const (
 	uaGPT     = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.3; +https://openai.com/gptbot)"
-	uaCC      = "CCBot/2.0 (https://commoncrawl.org/faq/)"
+	uaDiffbot = "Mozilla/5.0 (compatible; Diffbot/0.1; +http://www.diffbot.com)"
 	uaClaude  = "Mozilla/5.0 (compatible; Claude-User/1.0; +Claude-User@anthropic.com)"
 	uaCode    = "Claude-User (claude-code/2.1.4; +https://support.anthropic.com/)"
 	uaChrome  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
@@ -154,7 +154,7 @@ func TestAIReadsSayWhatStandsBehindTheName(t *testing.T) {
 	page := func(ua, ip string) { aiFeed(t, r, aiLine{why: "name", lp: "/guide/", ua: ua, ip: ip}) }
 	page(uaGPT, ipVendor)
 	page(uaGPT, ipSomeone)
-	page(uaCC, ipSomeone) // nobody publishes a list unmask has
+	page(uaDiffbot, ipSomeone) // nobody publishes a list unmask has
 	page(uaCode, ipSomeone)
 	page(uaClaude, ipSomeone)
 	page(uaBook, ipVendor)
@@ -176,7 +176,7 @@ func TestAIReadsSayWhatStandsBehindTheName(t *testing.T) {
 		}
 		got[c+"|"+i] = n
 	}
-	want := map[string]int{"GPTBot|range": 1, "GPTBot|spoof": 1, "CCBot|claim": 1, "Claude-User|own": 1, "Claude-User|spoof": 1,
+	want := map[string]int{"GPTBot|range": 1, "GPTBot|spoof": 1, "Diffbot|claim": 1, "Claude-User|own": 1, "Claude-User|spoof": 1,
 		"Google-GeminiNotebook|range": 1, "Google-GeminiNotebook|claim": 1}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("rows = %v, want %v", got, want)
@@ -565,7 +565,7 @@ func TestAIPageListsOfADayAreBounded(t *testing.T) {
 	now := time.Now().Unix()
 	const hosts = 200
 	for i := 0; i < hosts; i++ {
-		aiFeed(t, r, aiLine{ts: now, site: fmt.Sprintf("s%d.example", i), why: "name", lp: "/", ua: uaCC})
+		aiFeed(t, r, aiLine{ts: now, site: fmt.Sprintf("s%d.example", i), why: "name", lp: "/", ua: uaDiffbot})
 		if i%50 == 49 {
 			r.flushOnce(true)
 		}
@@ -588,7 +588,7 @@ func TestAIPageIsListedUnderTheSiteItsReadCountsFor(t *testing.T) {
 	r, d := aiReader(t)
 	now := time.Now().Unix()
 	for i := 0; i < 40; i++ {
-		aiFeed(t, r, aiLine{ts: now, site: fmt.Sprintf("s%d.example", i), why: "name", lp: "/", ua: uaCC})
+		aiFeed(t, r, aiLine{ts: now, site: fmt.Sprintf("s%d.example", i), why: "name", lp: "/", ua: uaDiffbot})
 	}
 	r.flushOnce(true)
 	for _, q := range []string{
@@ -664,7 +664,7 @@ func TestAIRecordKnowsWhenItBegan(t *testing.T) {
 		t.Errorf("since = %d, want %d", got, began)
 	}
 	next := &Reader{d: d}
-	aiFeed(t, next, aiLine{why: "name", lp: "/guide/", ua: uaCC})
+	aiFeed(t, next, aiLine{why: "name", lp: "/guide/", ua: uaDiffbot})
 	next.flushOnce(true)
 	if got := load(); got != began {
 		t.Errorf("the next process moved it to %d", got)

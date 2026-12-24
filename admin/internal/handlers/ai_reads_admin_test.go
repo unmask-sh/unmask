@@ -471,7 +471,7 @@ func TestAICrawlerMode(t *testing.T) {
 	if got := mode("GPTBot", none); got != "white" {
 		t.Errorf("GPTBot as shipped: %s, want white", got)
 	}
-	if got := mode("Amzn-User", none); got != "none" {
+	if got := mode("MistralAI-Training", none); got != "none" {
 		t.Errorf("a crawler the list has no entry for: %s, want none", got)
 	}
 	cat := groups[aiagents.ByName("GPTBot").Pattern]

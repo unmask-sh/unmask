@@ -278,10 +278,10 @@ func TestDegradedRenderDefinesEveryVariable(t *testing.T) {
 			s.Nginx.RateComposeMode = "always"
 		},
 		// Address data as an install that syncs has it (freshData below):
-		// a name held to its vendor's addresses is drawn as its gate
-		// (uagate.go), a geo and three maps that read one another and that
-		// $is_search_bot then reads.  On the data every other variant
-		// renders with, none of them is drawn.
+		// the names held to their vendors' addresses are drawn as their
+		// gates (uagate.go), geo blocks and three maps that read one
+		// another and that $is_search_bot then reads.  On the data every
+		// other variant renders with, none of them is drawn.
 		"held_names": withLogAndBans,
 		"held_names_compose": func(s *settings.Settings) {
 			withLogAndBans(s)
@@ -302,7 +302,7 @@ func TestDegradedRenderDefinesEveryVariable(t *testing.T) {
 				pinDataAge(t, time.Hour)
 			}
 			_, files := renderFiles(t, true, variants[name])
-			if freshData[name] && !strings.Contains(files["http.inc"], "\ngeo $remote_addr $unmask_gated_net {\n") {
+			if freshData[name] && !strings.Contains(files["http.inc"], "\n"+gatedGeo("datadog")+"\n") {
 				t.Fatal("the variant draws no held name's gate")
 			}
 			used, defined := map[string]bool{}, map[string]bool{}

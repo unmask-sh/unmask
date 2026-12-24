@@ -646,7 +646,7 @@ _ai_read(1, _ai_site, "GPTBot", "range", "/guide/", 20, robots=6, files=9, held=
 _ai_read(2, _ai_site, "OAI-SearchBot", "range", "/", 4)
 _ai_read(3, _ai_site, "Claude-User", "own", "/%E3%82%AC%E3%82%A4%E3%83%89/", 2)
 _ai_read(3, _ai_site, "Claude-User", "range", "/guide/", 1)
-_ai_read(4, _ai_other, "CCBot", "claim", "/" + "a-very-long-segment-" * 9, 5)
+_ai_read(4, _ai_other, "Diffbot", "claim", "/" + "a-very-long-segment-" * 9, 5)
 for _i in range(18):
     _ai_read(5, _ai_site, "GPTBot", "range", "/news/%02d" % _i, 1)
 _ai_read(6, _ai_site, "GPTBot", "spoof", "", 7, held=30)

@@ -5187,19 +5187,21 @@ func defaults() Settings {
 			// saved list until they check it); it is ON only in this
 			// fresh-install default.
 			//
-			// "datadog-synthetics" is left out on purpose: those addresses
-			// are not a crawler's, they carry what any Datadog account's
-			// tests send (nginxconf/iprange.go).  The list backs the name
-			// "DatadogSynthetics" without bypassing anything
-			// (nginxconf/uagate.go), and bypasses only where the operator
-			// checks the row.
+			// "datadog-synthetics", "ahrefs", "uptimerobot", "pingdom" and
+			// "google-agent" are left out on purpose: what comes from those
+			// addresses is what the vendor's customers and users asked for
+			// (nginxconf/iprange.go).  Each list backs its vendor's name
+			// without bypassing anything (nginxconf/uagate.go), and
+			// bypasses only where the operator checks the row.
 			BypassIPEnabledPresets: []string{
 				"google-common", "google-special", "google-user-triggered",
 				"bing", "duckduckbot", "duckassistbot",
-				"applebot", "amazonbot",
+				"applebot", "amazonbot", "amzn-searchbot", "amzn-user",
 				"openai-gptbot", "openai-searchbot", "openai-chatgpt-user", "openai-adsbot",
 				"perplexitybot", "perplexity-user",
 				"claude",
+				"mistralai-user", "mistralai-index",
+				"ccbot",
 				"chrome-prefetch-proxy",
 			},
 			ChallengeTargets: ChallengeTargetsConfig{

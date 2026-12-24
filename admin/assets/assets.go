@@ -13,12 +13,14 @@ import (
 	"embed"
 	"encoding/json"
 	"log"
+	"slices"
 )
 
 //go:embed crawler-user-agents.json
 var upstreamCrawlerUAJSON []byte
 
-// crawler-user-agents-unmask.json: bots the upstream list does not carry.
+// crawler-user-agents-unmask.json: bots the upstream list does not carry, and
+// the few it files where unmask cannot leave them (over_upstream says why).
 // Kept in a SEPARATE file, never merged into the vendored one, so refreshing
 // upstream is a plain file replace and the MIT attribution in NOTICE keeps
 // describing exactly what it covers.
@@ -41,6 +43,12 @@ var unmaskCrawlerUAJSON []byte
 var CrawlerUserAgentsJSON = mergeCrawlerUALists(upstreamCrawlerUAJSON, unmaskCrawlerUAJSON)
 
 // mergeCrawlerUALists concatenates the two JSON arrays at the element level.
+// A pattern both carry is in the result once, as the supplement has it.
+// Upstream takes up names after we do, and a copy fetched by
+// update-crawler-list has them already: listed twice, a bot is two rows with a
+// switch each, and where the two tag it differently it is in two groups, one
+// passed and one stopped.
+//
 // A malformed or empty supplement yields the upstream bytes untouched: a bad
 // edit to our own file must never cost the operator the upstream rescue list
 // (that would silently start challenging Googlebot).
@@ -57,12 +65,26 @@ func mergeCrawlerUALists(upstream, extra []byte) []byte {
 		log.Printf("assets: unmask crawler supplement decode failed (%v) — using upstream only", err)
 		return upstream
 	}
+	ours := make(map[string]bool, len(ex))
+	for _, e := range ex {
+		ours[entryPattern(e)] = true
+	}
+	up = slices.DeleteFunc(up, func(e json.RawMessage) bool { return ours[entryPattern(e)] })
 	merged, err := json.Marshal(append(up, ex...))
 	if err != nil {
 		log.Printf("assets: crawler list merge failed (%v) — using upstream only", err)
 		return upstream
 	}
 	return merged
+}
+
+// entryPattern is the pattern of one entry of a crawler list.
+func entryPattern(entry json.RawMessage) string {
+	var e struct {
+		Pattern string `json:"pattern"`
+	}
+	_ = json.Unmarshal(entry, &e)
+	return e.Pattern
 }
 
 // MinCrawlerUAEntries: fewer entries with a pattern than this is not the

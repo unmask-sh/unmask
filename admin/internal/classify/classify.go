@@ -1009,12 +1009,12 @@ var (
 	uaWin9xRE     = regexp.MustCompile(`Windows (95|98|ME|CE|XP|2000|Me)\b`)
 	uaLinuxArchRE = regexp.MustCompile(`Linux (x86_64|i[3-6]86|aarch64|armv\d+l|ppc64le|riscv64)`)
 	// uaSelfBotRE: a UA naming itself a bot.  crawler-user-agents.json is a
-	// curated list and cannot keep up with every crawler that shows up -- live
-	// traffic is led by Amzn-SearchBot and AzureAI-SearchBot, neither of which
-	// is on it -- but these clients all self-identify with a token ending in
-	// bot / crawler / spider / scanner / checker.  Taking them at their word
-	// costs nothing: the name is what the operator needs, and a client lying
-	// ABOUT being a bot is not a threat model.
+	// curated list and cannot keep up with every crawler that shows up --
+	// AzureAI-SearchBot, a frequent one, is not on it -- but these clients all
+	// self-identify with a token ending in bot / crawler / spider / scanner /
+	// checker.  Taking them at their word costs nothing: the name is what the
+	// operator needs, and a client lying ABOUT being a bot is not a threat
+	// model.
 	// Anchored on the keyword and scanned outward by botTokenAt rather than
 	// matched with a lazy alternation: the regex form took 3ms per UA, which
 	// a 1000-row hunt page pays in full.

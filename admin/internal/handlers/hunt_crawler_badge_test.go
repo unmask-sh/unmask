@@ -60,11 +60,11 @@ func TestHuntMarksCrawlerRows(t *testing.T) {
 
 // A bot that is not on the curated list but names itself gets the same mark:
 // the badge says "this row is a bot", and an unlisted crawler sitting in the
-// challenge log is exactly as unverified as a listed one.  Amzn-SearchBot was
-// the single biggest unsummarised UA on live traffic.
+// challenge log is exactly as unverified as a listed one.  Such crawlers have
+// been among the biggest unsummarised UAs of live traffic.
 func TestHuntMarksSelfDeclaredBots(t *testing.T) {
 	h := newTestHandler(t)
-	const bot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Amzn-SearchBot/0.1) Chrome/119.0.6045.214 Safari/537.36"
+	const bot = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; AzureAI-SearchBot/1.0) Chrome/119.0.6045.214 Safari/537.36"
 	if _, err := h.DB.Exec(`INSERT INTO unmask_event
 		(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,
 		 phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
@@ -75,7 +75,7 @@ func TestHuntMarksSelfDeclaredBots(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.AdminHuntIndex(rr, req)
 	body := rr.Body.String()
-	if !strings.Contains(body, `<use href="#bi-bot"/></svg>Amzn-SearchBot</span>`) {
+	if !strings.Contains(body, `<use href="#bi-bot"/></svg>AzureAI-SearchBot</span>`) {
 		t.Error("a self-declared bot is not marked; it would read as an ordinary Chrome row")
 	}
 	// But NOT as a listed one: nothing was verified and nothing failed, so

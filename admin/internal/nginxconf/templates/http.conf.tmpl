@@ -201,24 +201,27 @@ map $http_user_agent $unmask_search_bot_ua {
 # a monitoring service's test locations run any account's tests -- so they
 # are not bypassed, and the name alone is free to claim.  The two together
 # get the name-only rescue above and no more: the UA map names the vendor,
-# the geo block names the list the client is on, and the pair must be one
-# the configuration knows.  From any other address the name is no name.
+# a geo block for each says whether the client is on its list, and the map
+# below them asks the one the name belongs to.  From any other address the
+# name is no name.
 map $http_user_agent $unmask_gated_ua {
     default "";
-{{- range .RangeGate.UAs }}
+{{- range .RangeGate }}
     "~*{{ uarx .Pattern }}" "{{ .Token }}";
 {{- end }}
 }
-geo $remote_addr $unmask_gated_net {
-    default "";
-{{- range .RangeGate.Nets }}
-    {{ .Prefix }} "{{ .ID }}";
+{{- range .RangeGate }}
+geo $remote_addr $unmask_gated_net_{{ .Token }} {
+    default 0;
+{{- range .Nets }}
+    {{ . }} 1;
 {{- end }}
 }
-map "$unmask_gated_ua:$unmask_gated_net" $unmask_gated_name {
+{{- end }}
+map $unmask_gated_ua $unmask_gated_name {
     default 0;
-{{- range .RangeGate.Pairs }}
-    "{{ . }}" 1;
+{{- range .RangeGate }}
+    "{{ .Token }}" $unmask_gated_net_{{ .Token }};
 {{- end }}
 }
 map "$unmask_search_bot_ua$unmask_gated_name" $unmask_search_bot_named {

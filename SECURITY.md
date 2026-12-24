@@ -159,23 +159,24 @@ list whose vendor publishes its address ranges -- the large search
 engines and AI crawlers -- are recognised by those ranges
 (`$is_bypass_ip`), never by the User-Agent alone; a client that merely
 claims one of their names is treated as any other client.  The other
-names in the groups the list ships as passed -- monitors, feed readers,
-crawlers with no published range -- have nothing to be checked against
-and are trusted on the name alone, as is a pattern the operator adds by
-hand: for GET and HEAD, past the operating mode's verdict and the tiers
-that test a browser against its own name (a release long out of date,
-headers that name should carry, a TLS handshake that contradicts it),
-which any non-browser would trip, and no further, at the name-only rate
--- the honeypot, the ban list, the country and ASN rules and the custom
-rules still apply to it.  Each such name is a decision to trust whoever
-can type it, and the UA filter is where a group, or one name in it, is
-set back to the normal checks.  A name whose vendor publishes addresses
-its customers also send from is held to them while the install's copy
-of those addresses is current: it counts only on a request from them,
-and they are not bypassed.  Who a name let through is not left unseen:
-the admin lists the addresses behind every request the site answered
-without a challenge, by the ground each passed on, with a ban beside
-them (BAN > Let through).
+names in the groups the list ships as passed -- most monitors, feed
+readers, crawlers with no published range -- have nothing to be checked
+against and are trusted on the name alone, as is a pattern the operator
+adds by hand: for GET and HEAD, past the operating mode's verdict and
+the tiers that test a browser against its own name (a release long out
+of date, headers that name should carry, a TLS handshake that
+contradicts it), which any non-browser would trip, and no further, at
+the name-only rate -- the honeypot, the ban list, the country and ASN
+rules and the custom rules still apply to it.  Each such name is a
+decision to trust whoever can type it, and the UA filter is where a
+group, or one name in it, is set back to the normal checks.  A name
+whose vendor publishes addresses that also carry what its customers ask
+for (AhrefsBot, UptimeRobot and the others the UA filter marks
+"address-checked") is held to them: it gets that much on a request from
+them and nothing from anywhere else, and the addresses are not bypassed.
+Who a name let through is not left unseen: the admin lists the addresses
+behind every request the site answered without a challenge, by the
+ground each passed on, with a ban beside them (BAN > Let through).
 
 ## Out of Scope
 

@@ -129,8 +129,18 @@ var UARangePresets = map[string][]string{
 	`Applebot`:          {"applebot"},
 	`Applebot-Extended`: {"applebot"},
 
-	// Amazon.
-	`Amazonbot`: {"amazonbot"},
+	// Amazon — one list per crawler.  Amzn-SearchBot and Amzn-User come from
+	// the supplement, as OAI-AdsBot does.
+	`Amazonbot`:      {"amazonbot"},
+	`Amzn-SearchBot`: {"amzn-searchbot"},
+	`Amzn-User`:      {"amzn-user"},
+
+	// Mistral — one list per crawler; MistralAI-Index is the supplement's.
+	`MistralAI-User`:  {"mistralai-user"},
+	`MistralAI-Index`: {"mistralai-index"},
+
+	// Common Crawl.
+	`CCBot`: {"ccbot"},
 }
 
 // RangePresetsActive reports whether every preset backing pattern is enabled

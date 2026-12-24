@@ -3,9 +3,10 @@
 //
 // The per-crawler counters say how often a name was seen; a name is free to
 // claim, so the count alone cannot tell the vendor's crawler from a client
-// wearing its User-Agent.  For the vendors that publish their ranges
-// (UARangePresets) the address answers it, and the access-log reader asks
-// here for every crawler line it counts.
+// wearing its User-Agent.  For the vendors that publish their ranges the
+// address answers it -- whether those ranges are a preset (UARangePresets) or
+// only hold the name (UARangeGates) -- and the access-log reader asks here for
+// every crawler line it counts.
 //
 // The answer is a fact about the request, not about the configuration: the
 // ranges are the vendor's as loaded (the shipped snapshot or a pulled copy),
@@ -45,17 +46,17 @@ var (
 	crawlerRangeIdx map[string]*prefixIndex
 )
 
-// crawlerRangeByName folds UARangePresets to the names the per-crawler
-// aggregation keys on (classify.CrawlerNameFromPattern).  Built once: the
-// table does not change while the process runs.  Two patterns folding to one
-// name pool their presets.
+// crawlerRangeByName folds UARangePresets and UARangeGates to the names the
+// per-crawler aggregation keys on (classify.CrawlerNameFromPattern).  Built
+// once: the tables do not change while the process runs.  Two patterns
+// folding to one name pool their presets.
 func crawlerRangeByName() map[string]crawlerRangeSet {
 	crawlerRangeOnce.Do(func() {
 		ids := map[string]map[string]bool{}
-		for pat, presets := range UARangePresets {
+		add := func(pat string, presets []string) {
 			name := classify.CrawlerNameFromPattern(pat)
 			if name == "" || name == "other" {
-				continue
+				return
 			}
 			if ids[name] == nil {
 				ids[name] = map[string]bool{}
@@ -63,6 +64,12 @@ func crawlerRangeByName() map[string]crawlerRangeSet {
 			for _, id := range presets {
 				ids[name][id] = true
 			}
+		}
+		for pat, presets := range UARangePresets {
+			add(pat, presets)
+		}
+		for _, g := range UARangeGates {
+			add(g.Pattern, g.Groups)
 		}
 		crawlerRangeSets = make(map[string]crawlerRangeSet, len(ids))
 		for name, set := range ids {
@@ -80,7 +87,7 @@ func crawlerRangeByName() map[string]crawlerRangeSet {
 // CrawlerVendorRange reports, for a crawler by the name the per-crawler
 // aggregation keys on, whether its vendor publishes address ranges at all
 // (published) and whether ip is inside them (inRange).  The ranges are the
-// ones loaded for the presets backing the name, enabled or not.  An empty or
+// ones loaded for the presets behind the name, enabled or not.  An empty or
 // unparseable ip is never in range.  Safe for concurrent use.
 func CrawlerVendorRange(name, ip string) (published, inRange bool) {
 	set, ok := crawlerRangeByName()[name]

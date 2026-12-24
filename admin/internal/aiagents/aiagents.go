@@ -6,9 +6,9 @@
 // decides nothing: whether a crawler is let through is the crawler list's
 // (classify) and the settings' to say, and a name added here changes no
 // request's treatment.  That is also why it is a table of its own.  A name
-// added to the crawler list is let through by that name, so the crawlers of
-// the vendors' documentation the list does not carry yet (Amzn-SearchBot,
-// MistralAI-Index, Google-Agent) are named here and not there.
+// added to the crawler list is let through by that name, so a crawler the
+// list does not carry -- one whose vendor names it and gives nothing to check
+// it by, such as MistralAI-Training -- can be named here and not there.
 //
 // What a crawler is for is taken from its vendor's own page where there is
 // one, not from its name: the crawler list files a crawler under one tag of
@@ -79,11 +79,11 @@ var Crawlers = []Crawler{
 	{Name: "Claude-User", Tokens: []string{"Claude-User"}, Company: "Anthropic", Purpose: Answer, Pattern: `Claude-User`, RangeOf: "Claude-User"},
 
 	// https://developers.google.com/crawling/docs/crawlers-fetchers/google-user-triggered-fetchers
-	// Google sends its user-triggered fetchers from three lists, of which
-	// unmask loads one (iprange/user-triggered-fetchers.json); Google-Agent
-	// has a list of its own that it does not load.
+	// Google-Agent has a list of its own.  The other user-triggered fetchers
+	// come from two more, of which unmask loads one
+	// (iprange/user-triggered-fetchers.json).
 	{Name: "Google-GeminiNotebook", Tokens: []string{"Google-GeminiNotebook", "Google-NotebookLM"}, Company: "Google", Purpose: Answer, RangeOf: "Google-Read-Aloud", RangePart: true},
-	{Name: "Google-Agent", Tokens: []string{"Google-Agent"}, Company: "Google", Purpose: Answer},
+	{Name: "Google-Agent", Tokens: []string{"Google-Agent"}, Company: "Google", Purpose: Answer, Pattern: `Google-Agent`, RangeOf: "Google-Agent"},
 	{Name: "Gemini-Deep-Research", Tokens: []string{"Gemini-Deep-Research"}, Company: "Google", Purpose: Answer, Pattern: `Gemini-Deep-Research`},
 
 	// https://docs.perplexity.ai/guides/bots
@@ -94,25 +94,25 @@ var Crawlers = []Crawler{
 	{Name: "meta-externalagent", Tokens: []string{"meta-externalagent"}, Company: "Meta", Purpose: Train, Pattern: `meta-externalagent\/`},
 	{Name: "meta-webindexer", Tokens: []string{"meta-webindexer"}, Company: "Meta", Purpose: Search, Pattern: `meta-webindexer`},
 
-	// https://developer.amazon.com/amazonbot: a list for each, of which
-	// unmask loads Amazonbot's.
+	// https://developer.amazon.com/amazonbot: a list for each.
 	{Name: "Amazonbot", Tokens: []string{"Amazonbot"}, Company: "Amazon", Purpose: Train, Pattern: `Amazonbot`, RangeOf: "Amazonbot"},
-	{Name: "Amzn-SearchBot", Tokens: []string{"Amzn-SearchBot"}, Company: "Amazon", Purpose: Search},
-	{Name: "Amzn-User", Tokens: []string{"Amzn-User"}, Company: "Amazon", Purpose: Answer},
+	{Name: "Amzn-SearchBot", Tokens: []string{"Amzn-SearchBot"}, Company: "Amazon", Purpose: Search, Pattern: `Amzn-SearchBot`, RangeOf: "Amzn-SearchBot"},
+	{Name: "Amzn-User", Tokens: []string{"Amzn-User"}, Company: "Amazon", Purpose: Answer, Pattern: `Amzn-User`, RangeOf: "Amzn-User"},
 
 	{Name: "Bytespider", Tokens: []string{"Bytespider"}, Company: "ByteDance", Purpose: Train, Pattern: `Bytespider`},
 
 	// https://duckduckgo.com/duckduckgo-help-pages/results/duckassistbot
 	{Name: "DuckAssistBot", Tokens: []string{"DuckAssistBot"}, Company: "DuckDuckGo", Purpose: Answer, Pattern: `DuckAssistBot`, RangeOf: "DuckAssistBot"},
 
-	// https://docs.mistral.ai/robots
+	// https://docs.mistral.ai/robots: a list for each but the first.
 	{Name: "MistralAI-Training", Tokens: []string{"MistralAI-Training"}, Company: "Mistral", Purpose: Train},
-	{Name: "MistralAI-Index", Tokens: []string{"MistralAI-Index"}, Company: "Mistral", Purpose: Search},
-	{Name: "MistralAI-User", Tokens: []string{"MistralAI-User"}, Company: "Mistral", Purpose: Answer, Pattern: `MistralAI-User`},
+	{Name: "MistralAI-Index", Tokens: []string{"MistralAI-Index"}, Company: "Mistral", Purpose: Search, Pattern: `MistralAI-Index`, RangeOf: "MistralAI-Index"},
+	{Name: "MistralAI-User", Tokens: []string{"MistralAI-User"}, Company: "Mistral", Purpose: Answer, Pattern: `MistralAI-User`, RangeOf: "MistralAI-User"},
 
 	{Name: "YouBot", Tokens: []string{"YouBot"}, Company: "You.com", Purpose: Search, Pattern: `YouBot`},
 	{Name: "cohere-ai", Tokens: []string{"cohere-ai"}, Company: "Cohere", Purpose: Train, Pattern: `cohere-ai`},
-	{Name: "CCBot", Tokens: []string{"CCBot"}, Company: "Common Crawl", Purpose: Train, Pattern: `CCBot`},
+	// https://commoncrawl.org/ccbot
+	{Name: "CCBot", Tokens: []string{"CCBot"}, Company: "Common Crawl", Purpose: Train, Pattern: `CCBot`, RangeOf: "CCBot"},
 	{Name: "Diffbot", Tokens: []string{"Diffbot"}, Company: "Diffbot", Purpose: Train, Pattern: `Diffbot\/`},
 	{Name: "AI2Bot", Tokens: []string{"AI2Bot"}, Company: "Ai2", Purpose: Train},
 	{Name: "PanguBot", Tokens: []string{"PanguBot"}, Company: "Huawei", Purpose: Train},

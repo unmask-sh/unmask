@@ -1060,8 +1060,8 @@ type renderData struct {
 	NotifPreviewJA4Regex string
 	// RangeGate: the crawler-list names held to their vendor's published
 	// addresses (uagate.go) -- absent from SearchBotPatterns, passed by the
-	// pair map the template draws from this.  nil when no gate is in force.
-	RangeGate *RangeGateRender
+	// maps the template draws from this.  Empty when no gate is in force.
+	RangeGate []RangeGateRender
 	// RangeVerifiedUACount: crawler UA patterns deliberately absent from
 	// SearchBotPatterns because their vendor's IP-range presets carry the
 	// rescue (see uarange.go).  Rendered as a conf comment so an operator

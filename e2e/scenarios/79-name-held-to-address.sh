@@ -8,10 +8,12 @@
 # carry whatever a Datadog account's test sends, so they are no addresses to
 # bypass.  The render holds the two together: the name is a name only from
 # those addresses, and those addresses are nothing without the name.
+# AhrefsBot is held to Ahrefs' addresses in the same way.
 #
-# The list is given one test range here, in the override file a hub pull
-# writes, dated now -- which also makes the address data fresh, so the gate is
-# in force whatever the age of the snapshot the build carries.
+# Each list is given a test range here, in the override file a hub pull
+# writes, dated now -- which also makes the address data fresh, so the gates
+# are in force whatever the age of the snapshot the build carries.  One
+# address is on both lists: it counts for the name of either vendor.
 #
 # The client is a browser the stack challenges when it has no name: a stale
 # Chrome (scenario 52's; config.yml's stale-browser tier), which a name on the
@@ -22,13 +24,15 @@
 #   - the name in lower case, from outside        -> challenged
 #   - no name, from inside the range              -> challenged (not bypassed)
 #   - the name, from inside the range, POST       -> challenged (a name passes fetches)
-#   - another monitor's name, from outside        -> the site's page, on the name, as before
+#   - AhrefsBot, from the address both lists have -> the site's page, on the name
+#   - AhrefsBot, from Datadog's range alone       -> challenged (another vendor's address)
+#   - a name no list holds, from outside          -> the site's page, on the name, as before
 #
 # What the trap does with the name is the log reader's, off in this harness:
 # nginxlog's TestHoneypotBanAddressHeldName, and the rig on a real nginx.
 #
-# Flow: write the override, restart the daemon (its start re-renders
-# http.inc), reload nginx, ask; then take the override away the same way.
+# Flow: write the overrides, restart the daemon (its start re-renders
+# http.inc), reload nginx, ask; then take the overrides away the same way.
 #
 # Needs the docker e2e stack (it restarts the daemon and reloads nginx).
 set -u
@@ -49,10 +53,12 @@ if ! command -v docker >/dev/null 2>&1 || \
 fi
 
 OVERRIDE=/var/lib/unmask/iprange/datadog-synthetics.json
+OVERRIDE_AHREFS=/var/lib/unmask/iprange/ahrefs.json
 # A range and addresses of this scenario's own (no other scenario's bypass or
 # ban list holds them).
 RANGE=192.0.2.16/29
 IP_IN=192.0.2.18
+IP_BOTH=192.0.2.19
 IP_OUT=192.0.2.26
 IP_OUT2=192.0.2.27
 IP_OUT3=192.0.2.28
@@ -61,7 +67,8 @@ M="dd$$"
 UA_STALE='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.0.0 Safari/537.36'
 UA_NAMED="$UA_STALE DatadogSynthetics"
 UA_LOWER="$UA_STALE datadogsynthetics"
-UA_OTHER="$UA_STALE UptimeRobot/2.0"
+UA_AHREFS="$UA_STALE (compatible; AhrefsSiteAudit/6.1; +http://ahrefs.com/robot/site-audit)"
+UA_OTHER="$UA_STALE StatusCake"
 
 admin_exec() {
     docker compose -f "$COMPOSE" exec -T --user root unmask sh -c "$1"
@@ -120,7 +127,7 @@ MUTATED=0
 cleanup() {
     local rc=$?
     if [ "$MUTATED" = "1" ]; then
-        admin_exec "rm -f '$OVERRIDE'" >/dev/null 2>&1 || true
+        admin_exec "rm -f '$OVERRIDE' '$OVERRIDE_AHREFS'" >/dev/null 2>&1 || true
         apply || { log_fail "cleanup: the stack did not come back"; rc=1; }
     fi
     if [ "$rc" -eq 0 ] && [ "${_E2E_FAILS:-0}" -gt 0 ]; then
@@ -133,15 +140,18 @@ trap cleanup EXIT
 emerg_before=$(nginx_emerg_count)
 MUTATED=1
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-admin_exec "mkdir -p \"\$(dirname '$OVERRIDE')\" && printf '%s' '{\"creationTime\":\"$NOW\",\"prefixes\":[{\"ipv4Prefix\":\"$RANGE\"}]}' > '$OVERRIDE'"
+admin_exec "mkdir -p \"\$(dirname '$OVERRIDE')\" && printf '%s' '{\"creationTime\":\"$NOW\",\"prefixes\":[{\"ipv4Prefix\":\"$RANGE\"}]}' > '$OVERRIDE' && printf '%s' '{\"creationTime\":\"$NOW\",\"prefixes\":[{\"ipv4Prefix\":\"$IP_BOTH\"}]}' > '$OVERRIDE_AHREFS'"
 if ! apply; then
-    log_fail "the stack did not come back with the override list"
+    log_fail "the stack did not come back with the override lists"
     exit 1
 fi
-assert_eq "${emerg_before:-0}" "$(nginx_emerg_count)" "nginx loads the render with the gate (no new [emerg])"
+assert_eq "${emerg_before:-0}" "$(nginx_emerg_count)" "nginx loads the render with the gates (no new [emerg])"
 inc=$(http_inc)
 if [ -n "$inc" ]; then
-    assert_in "$RANGE \"datadog-synthetics\";" "$inc" "the render's gate holds the list's range"
+    # The prefixes in one gate's geo block, its default left out.
+    gate_nets() { printf '%s\n' "$inc" | sed -n "/^geo \$remote_addr \$unmask_gated_net_$1 {\$/,/^}/p" | sed -n 's/^ *\([0-9a-f.:/]*\) 1;$/\1/p' | tr '\n' ' '; }
+    assert_eq "$RANGE " "$(gate_nets datadog)" "the Datadog gate holds its list's range"
+    assert_eq "$IP_BOTH " "$(gate_nets ahrefs)" "the Ahrefs gate holds its list's address"
     case "$inc" in
         *'"~*DatadogSynthetics" 1;'*) log_fail "the held name is still on the plain UA list" ;;
         *)                              log_pass "the held name is off the plain UA list" ;;
@@ -155,6 +165,9 @@ ask 403 ""   "the name, from just outside the range"             "$IP_OUT"  "$UA
 ask 403 ""   "the name in lower case, from outside the range"    "$IP_OUT2" "$UA_LOWER" lower
 ask 403 ""   "no name, from the vendor's range (not bypassed)"   "$IP_IN"   "$UA_STALE" bare
 ask 403 ""   "the name, from the vendor's range, POST"           "$IP_IN"   "$UA_NAMED" post -X POST -d a=1
-ask 200 name "another monitor's name, from outside (as before)"  "$IP_OUT3" "$UA_OTHER" other
+ask 200 name "the name, from an address on both lists"           "$IP_BOTH" "$UA_NAMED" both
+ask 200 name "Ahrefs' name, from an address on both lists"       "$IP_BOTH" "$UA_AHREFS" ahrefs
+ask 403 ""   "Ahrefs' name, from Datadog's range alone"          "$IP_IN"   "$UA_AHREFS" elsewhere
+ask 200 name "a name no list holds, from outside (as before)"    "$IP_OUT3" "$UA_OTHER" other
 
 exit 0
