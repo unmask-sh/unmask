@@ -578,7 +578,15 @@ if [ -n "$SYSTEMD_HOST" ]; then
     # install after it is called like an upgrade (`configure <version>`), and
     # is one more case of a fresh install.
     REMOVED_MARK="$DROP_IN/.disabled-by-remove"
-    if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [ -n "$APK" ] || [ -f "$REMOVED_MARK" ]; then
+    # apk-tools on a dpkg host: up to 0.1.64-rc2 the prerm took /lib/apk for
+    # Alpine and disabled the unit at an upgrade as at a removal, without the
+    # mark, and the postinst enabled it again by the same mistake.  The prerm
+    # that ran a moment ago is the replaced version's.
+    OLD_PRERM=""
+    if [ "${1:-}" = "configure" ] && [ -d /lib/apk ] && dpkg --compare-versions "${2:-}" lt 0.1.64-0.3 2>/dev/null; then
+        OLD_PRERM=1
+    fi
+    if [ "${1:-}" = "1" ] || { [ "${1:-}" = "configure" ] && [ -z "${2:-}" ]; } || [ -n "$APK" ] || [ -f "$REMOVED_MARK" ] || [ -n "$OLD_PRERM" ]; then
         # Enable for boot on a fresh install: rpm $1=1, or deb "configure" with
         # an empty $2 (deb "configure" ALSO fires on upgrades, which carry the
         # previous version in $2) or after a removal (the mark).  apk passes
@@ -669,7 +677,8 @@ if [ "$SYSTEMD_HOST" = later ]; then
     echo "  Where no systemd is going to run, start it yourself, as the unmask user:   /usr/sbin/unmask serve"
     if [ "$CONFIG_MADE" = 1 ]; then
         echo "  $CONFIG and the setup token were made here: every host that boots from the image has the same"
-        echo "  secrets, and whoever gets the image knows them."
+        echo "  secrets, and whoever gets the image knows them.  Without $TOKEN_FILE in the image,"
+        echo "  the daemon of each host makes a token of its own at its first start, and logs where it is."
     fi
 fi
 # The steps for the nginx side are for an install that is still being set up

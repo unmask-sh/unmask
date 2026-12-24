@@ -259,7 +259,10 @@ render.
   config.yml and the setup token made in the image are the same on every host
   that boots from it, and whoever has the image has them.  Where each host is
   to have its own, put its `config.yml` in place and run `unmask render-nginx`
-  before nginx starts there.
+  before nginx starts there.  And take `/var/lib/unmask/.setup-token` out of
+  the image: the daemon of each host makes a token of its own at its first
+  start, and its log names the file.  Whoever knows the token can make the
+  admin account before you do.
 - **A container whose config volume was kept and whose data volume is new**
   asks for the setup token, as a new one does, and its log names the file the
   token is in.  Until now there was none to be had.

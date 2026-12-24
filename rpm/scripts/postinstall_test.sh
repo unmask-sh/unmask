@@ -174,6 +174,7 @@ check "an image, an upgrade: not re-enabled" 0 "$(called '^systemctl enable')"
 rm -rf "$T"
 PRE_HOOK="$IMAGE"'; rm -f "$T/etc/unmask/config.yml"; sed -i "s|^case|case \"\$1\" in config-init) : > $T/etc/unmask/config.yml ;; esac\ncase|" "$T/bin/unmask"' run_case systemd 0 "" 1
 check "an image: it says whose secrets are in it" 1 "$(grep -c 'every host that boots from the image has the same' "$T/out")"
+check "an image: and how each host gets a setup token of its own" 1 "$(grep -c "Without $T/var/lib/unmask/.setup-token in the image" "$T/out")"
 rm -rf "$T"
 # RHEL 7 and 8 have chkconfig beside systemd: in a chroot they were taken for a
 # SysVinit host, and the two files put there for one stayed after the removal.
@@ -193,6 +194,23 @@ rm -rf "$T"
 run_case systemd 1 "" 2
 check "rpm upgrade on a host with apk-tools: not re-enabled, no new setup token" "0 no" \
     "$(called '^systemctl enable') $([ -e "$T/var/lib/unmask/.setup-token" ] && echo yes || echo no)"
+rm -rf "$T"
+
+# The same on a dpkg host.  There the prerm of the version that is replaced has
+# run a moment before; up to 0.1.64-rc2 it disabled the unit on such a host at
+# every upgrade, and the daemon was gone after the next boot.
+DPKG='printf "#!/bin/sh\necho \"dpkg \$*\" >> $T/calls.log\ncase \"\$1 \$3 \$4\" in \"--compare-versions lt 0.1.64-0.3\") case \"\$2\" in 0.1.[1-5]*|0.1.6[0-3]*|0.1.64-0.[12].*) exit 0 ;; esac ;; esac\nexit 1\n" > "$T/stub/dpkg"; chmod +x "$T/stub/dpkg"'
+for v in 0.1.63-1 0.1.64-0.2.rc2; do
+    PRE_HOOK="$DPKG" run_case systemd 1 "" configure "$v"
+    check "deb upgrade from $v on a host with apk-tools: enabled again, no new setup token" "1 1 no" \
+        "$(called '^systemctl enable unmask.service$') $(starts) $([ -e "$T/var/lib/unmask/.setup-token" ] && echo yes || echo no)"
+    rm -rf "$T"
+done
+PRE_HOOK="$DPKG" run_case systemd 1 "" configure 0.1.64-0.3.rc3
+check "deb upgrade from a version whose prerm leaves it alone: not re-enabled" 0 "$(called '^systemctl enable')"
+rm -rf "$T"
+PRE_HOOK="$DPKG" run_case systemd 0 "" configure 0.1.63-1
+check "deb upgrade on a host without apk-tools: not re-enabled" 0 "$(called '^systemctl enable')"
 rm -rf "$T"
 
 run_case openrc 1 "" 0.1.48-r1
