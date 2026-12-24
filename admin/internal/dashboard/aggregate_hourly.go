@@ -71,6 +71,12 @@ const (
 	// as countUnruledPoW: no force_reason, chain pow_only.  Keyed by phase so
 	// 'load' and 'abandon' share one kind.
 	hkUnruledPoW = "upw" // key '<phase>'  phase in (load, abandon), no force_reason, chmode=pow_only
+	// hkDisabledAnswer: the passes, and the abandons hkUnruledPoW counts, on
+	// the hosts that are disabled (Settings > Sites).  No other kind here
+	// counts those hosts, but the access log's counters do, having no host to
+	// tell them by: whoever takes the answers off the log's challenges takes
+	// these off as well (DisabledHostAnswers).
+	hkDisabledAnswer = "dha" // key '<phase>'  phase a pass or 'abandon', disabled hosts only
 	// hkServeReason: every phase=serve event (a challenge page or a deny page),
 	// by the reason that sent the visitor there -- the landing page's
 	// detections-by-reason card (ServeReasons).  Its keys sum to hkPhase's
@@ -728,7 +734,8 @@ func hourlyLastID(ctx context.Context, d *db.DB) (int64, error) {
 // the cursor past it.  A disabled host's rows are passed over, not counted:
 // the table has no host to leave them out by when it is read, so an hour
 // keeps what was folded into it before the host was disabled, and does not get
-// back what was passed over when it is enabled again.
+// back what was passed over when it is enabled again.  Only what its visitors
+// did with their challenges is kept, apart from the rest (hkDisabledAnswer).
 func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afterID, fence int64) (int, int64, error) {
 	rows, err := d.QueryContext(ctx, `
         SELECT id, `+hourColExpr(d, "date_created")+`, host, site, ja4_verdict, ja4_verdict_id, phase, flags, payload_json, user_agent, ip_address
@@ -779,6 +786,9 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 			continue // unparseable date_created: skip rather than mis-bucket
 		}
 		if slices.Contains(disabled, host) {
+			if answersChallenge(phase, payload.String) {
+				batch.counts[hourlyKey{hour, hkDisabledAnswer, phase}]++
+			}
 			continue
 		}
 		day := hour[:10]
@@ -1062,6 +1072,19 @@ func splitVVKey(key string) (vid int, verdict string, ok bool) {
 // the challenge because of the site's posture, not because a rule named them.
 func isUnruled(forceReason string) bool {
 	return forceReason == "" || forceReason == "none"
+}
+
+// answersChallenge reports whether an event is one "blocked" takes off the
+// challenges fired: a pass, or an ordinary visitor leaving the transparent
+// proof-of-work.
+func answersChallenge(phase, payload string) bool {
+	switch phase {
+	case "bv_pow_only", "bv_captcha_only", "bv_pow_then_captcha":
+		return true
+	case "abandon":
+		return isUnruled(payloadForceReason(payload)) && payloadChMode(payload) == "pow_only"
+	}
+	return false
 }
 
 // payloadChMode reads the chain the challenge page was served with, mirroring

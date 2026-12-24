@@ -202,6 +202,17 @@ func hostCond(hosts []string) string {
 	return cond
 }
 
+// disabledHostCond is the other side of hostCond: the disabled hosts' rows
+// alone.  Returns "" when no host is disabled, which is no row and not every
+// row: the caller has nothing to read.
+func disabledHostCond() string {
+	off := quotedHosts(events.DisabledHosts())
+	if off == "" {
+		return ""
+	}
+	return " AND host IN (" + off + ")"
+}
+
 // quotedHosts is the SQL list of the host ids that pass the charset guard.
 func quotedHosts(hosts []string) string {
 	valid := make([]string, 0, len(hosts))
@@ -3798,19 +3809,24 @@ func dailyServeByKindSettled(ctx context.Context, d *db.DB, days int, botVerdict
 // why they are two queries and not one OR.  They leave the disabled hosts out,
 // as the fold does.
 func settledRemainderClauses(w Window, cursor int64, boundary time.Time) []string {
+	return remainderClauses(w, cursor, boundary, hostCond(nil))
+}
+
+// remainderClauses are settledRemainderClauses for the hosts of hostCond, the
+// condition that picks them.
+func remainderClauses(w Window, cursor int64, boundary time.Time, hostCond string) []string {
 	lo := time.Unix(w.Start, 0).UTC()
 	hi := time.Unix(w.End, 0).UTC()
 	const layout = "2006-01-02 15:04:05"
-	off := hostCond(nil)
 	if !boundary.After(lo) {
 		// Nothing settled inside the window: scan all of it.
-		return []string{fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", lo.Format(layout), hi.Format(layout)) + off}
+		return []string{fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", lo.Format(layout), hi.Format(layout)) + hostCond}
 	}
 	out := []string{}
 	if !boundary.After(hi) {
-		out = append(out, fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", boundary.Format(layout), hi.Format(layout))+off)
+		out = append(out, fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", boundary.Format(layout), hi.Format(layout))+hostCond)
 	}
-	out = append(out, fmt.Sprintf("id > %d AND date_created >= '%s' AND date_created < '%s'", cursor, lo.Format(layout), boundary.Format(layout))+off)
+	out = append(out, fmt.Sprintf("id > %d AND date_created >= '%s' AND date_created < '%s'", cursor, lo.Format(layout), boundary.Format(layout))+hostCond)
 	return out
 }
 

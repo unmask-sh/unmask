@@ -37,6 +37,12 @@ type DailyBlockedDay struct {
 	PoW     int // phase=bv_pow_only (a proof-of-work answered)
 	Captcha int // phase in (bv_captcha_only, bv_pow_then_captcha) (a CAPTCHA answered)
 	Abandon int // phase=abandon, no rule pointing at the visitor, chain pow_only
+	// The passes and the abandons on the disabled hosts, which are in none of
+	// the terms above.  The access log's count has every host's challenges,
+	// so what is taken off it has to have every host's answers
+	// (DisabledHostAnswers).
+	DisabledPassed int
+	DisabledLeft   int
 }
 
 type blockedAcc map[string]*DailyBlockedDay
@@ -64,6 +70,19 @@ func (a blockedAcc) add(date, phase string, unruled bool, cnt int) {
 	case "abandon":
 		if unruled {
 			d.Abandon += cnt
+		}
+	}
+}
+
+// addDisabled folds one count of a disabled host into a day: only what its
+// visitors did with their challenges.
+func (a blockedAcc) addDisabled(date, phase string, unruled bool, cnt int) {
+	switch phase {
+	case "bv_pow_only", "bv_captcha_only", "bv_pow_then_captcha":
+		a.day(date).DisabledPassed += cnt
+	case "abandon":
+		if unruled {
+			a.day(date).DisabledLeft += cnt
 		}
 	}
 }
@@ -108,24 +127,40 @@ func DailyBlockedByDay(ctx context.Context, d *db.DB, site string, hosts []strin
 			if err := blockedAggRows(ctx, d, days, boundary.UTC().Format("2006-01-02 15"), acc, tz); err != nil {
 				return nil, err
 			}
-			for _, where := range settledRemainderClauses(windowOr(ctx, days*24), cursor, boundary) {
-				if err := blockedScanRows(ctx, d, where, acc, tz); err != nil {
+			w := windowOr(ctx, days*24)
+			for _, where := range settledRemainderClauses(w, cursor, boundary) {
+				if err := blockedScanRows(ctx, d, where, acc.add, tz); err != nil {
 					return nil, err
+				}
+			}
+			if off := disabledHostCond(); off != "" {
+				for _, where := range remainderClauses(w, cursor, boundary, off) {
+					if err := blockedScanRows(ctx, d, where+" AND "+answersChallengeCond(d), acc.addDisabled, tz); err != nil {
+						return nil, err
+					}
 				}
 			}
 			return acc.finish(), nil
 		}
 	}
-	where := tsWindow(ctx, days*24, "date_created") + siteCond(site) + hostCond(hosts)
-	if err := blockedScanRows(ctx, d, where, acc, tz); err != nil {
+	where := tsWindow(ctx, days*24, "date_created") + siteCond(site)
+	if err := blockedScanRows(ctx, d, where+hostCond(hosts), acc.add, tz); err != nil {
 		return nil, err
+	}
+	// With hosts picked the access log is not read: there is nothing the
+	// disabled hosts' answers would be taken off.
+	if off := disabledHostCond(); off != "" && len(hosts) == 0 {
+		if err := blockedScanRows(ctx, d, where+off+" AND "+answersChallengeCond(d), acc.addDisabled, tz); err != nil {
+			return nil, err
+		}
 	}
 	return acc.finish(), nil
 }
 
-// blockedAggRows reads the hourly rollup's phase counts (hkPhase) and unruled
-// PoW abandons (hkUnruledPoW) over the window, below upTo when given (the
-// settled boundary, 'YYYY-MM-DD HH'), into acc by local day.
+// blockedAggRows reads the hourly rollup's phase counts (hkPhase), unruled PoW
+// abandons (hkUnruledPoW) and the disabled hosts' answers (hkDisabledAnswer)
+// over the window, below upTo when given (the settled boundary,
+// 'YYYY-MM-DD HH'), into acc by local day.
 func blockedAggRows(ctx context.Context, d *db.DB, days int, upTo string, acc blockedAcc, tz *time.Location) error {
 	bound := ""
 	if upTo != "" {
@@ -135,8 +170,9 @@ func blockedAggRows(ctx context.Context, d *db.DB, days int, upTo string, acc bl
         SELECT bucket_hour, bucket_kind, bucket_key, cnt
         FROM unmask_aggregate_hourly
         WHERE ((bucket_kind = '%s' AND bucket_key IN ('serve', 'bv_pow_only', 'bv_captcha_only', 'bv_pow_then_captcha'))
-            OR (bucket_kind = '%s' AND bucket_key = 'abandon'))
-          AND %s%s`, hkPhase, hkUnruledPoW, hourWindow(ctx, days*24, "bucket_hour"), bound))
+            OR (bucket_kind = '%s' AND bucket_key = 'abandon')
+            OR bucket_kind = '%s')
+          AND %s%s`, hkPhase, hkUnruledPoW, hkDisabledAnswer, hourWindow(ctx, days*24, "bucket_hour"), bound))
 	if err != nil {
 		return err
 	}
@@ -151,16 +187,22 @@ func blockedAggRows(ctx context.Context, d *db.DB, days int, upTo string, acc bl
 		if perr != nil {
 			continue // unparseable bucket: skip rather than mis-date
 		}
-		acc.add(hourT.In(tz).Format("2006-01-02"), key, kind == hkUnruledPoW, cnt)
+		date := hourT.In(tz).Format("2006-01-02")
+		if kind == hkDisabledAnswer {
+			acc.addDisabled(date, key, true, cnt)
+			continue
+		}
+		acc.add(date, key, kind == hkUnruledPoW, cnt)
 	}
 	return rows.Err()
 }
 
 // blockedScanRows reads the terms from the event table for the rows `where`
-// selects: the five phases, with an abandon counted only when no rule pointed
-// at the visitor and the chain was the transparent proof-of-work -- the same
-// filter hkUnruledPoW is written with (countUnruledPoW's scan twin).
-func blockedScanRows(ctx context.Context, d *db.DB, where string, acc blockedAcc, tz *time.Location) error {
+// selects, handing each to add: the five phases, with an abandon marked when
+// no rule pointed at the visitor and the chain was the transparent
+// proof-of-work -- the same filter hkUnruledPoW is written with
+// (countUnruledPoW's scan twin).
+func blockedScanRows(ctx context.Context, d *db.DB, where string, add func(date, phase string, unruled bool, cnt int), tz *time.Location) error {
 	reason := jsonExtract(d, "payload_json", "$.force_reason")
 	mode := jsonExtract(d, "payload_json", "$.chmode")
 	rows, err := d.QueryContext(ctx, fmt.Sprintf(`
@@ -186,7 +228,7 @@ func blockedScanRows(ctx context.Context, d *db.DB, where string, acc blockedAcc
 		if !ok {
 			continue
 		}
-		acc.add(t.In(tz).Format("2006-01-02"), phase, unruled == 1, 1)
+		add(t.In(tz).Format("2006-01-02"), phase, unruled == 1, 1)
 	}
 	return rows.Err()
 }

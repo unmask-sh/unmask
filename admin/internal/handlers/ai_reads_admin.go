@@ -766,14 +766,16 @@ func (h *Handler) AdminAIReadsIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := map[string]any{
-		"Lang":       lang,
-		"TZ":         resolveTZ(r),
-		"BasePath":   cur.Server.BasePath,
-		"Version":    h.Version,
-		"Site":       site,
-		"V":          v,
-		"QueryErr":   queryErr,
-		"GhostSites": h.ghostSiteSet(sites),
+		"Lang":     lang,
+		"TZ":       resolveTZ(r),
+		"BasePath": cur.Server.BasePath,
+		"Version":  h.Version,
+		"Site":     site,
+		// The page is the access log's, which is not counted per host.
+		"LogAllHosts": len(h.dashboardHosts(r)) > 0,
+		"V":           v,
+		"QueryErr":    queryErr,
+		"GhostSites":  h.ghostSiteSet(sites),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	h.addMeToData(r, data)

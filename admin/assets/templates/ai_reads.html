@@ -172,6 +172,7 @@ ul.ai-after{padding-left:1.2rem}
     <span>{{ $v.Zone }}</span>
     {{ if $v.SinceShown }}<span id="ai-since">{{ t $L "ai_reads.since" }} <time class="js-datetime js-datetime-short" data-ts="{{ $v.Since }}"></time></span>{{ end }}
   </div>
+  {{ template "all_hosts_note" . }}
   {{ if .QueryErr }}<div class="banner bad" id="ai-query-err">{{ t $L "ai_reads.query_err" }}: {{ .QueryErr }}</div>{{ end }}
 
   <nav class="bcd-controls" id="ai-range" aria-label="{{ t $L "ai_reads.period" }}">

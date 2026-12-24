@@ -85,6 +85,7 @@ func TestCommunityHitsIndexAnswersAsTheTable(t *testing.T) {
 	t.Cleanup(dashboard.ResetHourlyAggReadyForTest)
 	rollup := func() {
 		t.Helper()
+		t.Cleanup(dashboard.ResetHourlyAggReadyForTest)
 		if err := dashboard.AggregateHourly(ctx, d, nil); err != nil {
 			t.Fatal(err)
 		}

@@ -49,6 +49,60 @@ func UnruledPoWCount(ctx context.Context, d *db.DB, phase, site string, hosts []
 	return sumHourly(ctx, d, hkUnruledPoW, []string{phase}, hours)
 }
 
+// DisabledHostAnswers returns how many visitors passed a challenge on the
+// disabled hosts in the last `hours`, and how many ordinary ones left theirs
+// (the abandons UnruledPoWCount counts on the other hosts).
+//
+// The pages leave those hosts out of everything they count from events.  The
+// access log's counters hold their requests all the same, with no host to
+// leave them out by, so where the challenges are the log's the answers taken
+// off them have to be every host's: without these, each visitor who passed on
+// a disabled host that still serves was one more blocked bot.
+func DisabledHostAnswers(ctx context.Context, d *db.DB, site string, hours int) (passed, left int, err error) {
+	if d == nil {
+		return 0, 0, nil
+	}
+	// The hours folded while a host was disabled hold its answers whether or
+	// not it is disabled still; the events are read for the hosts that are.
+	stmt := `SELECT bucket_key, SUM(cnt) FROM unmask_aggregate_hourly
+        WHERE bucket_kind = '` + hkDisabledAnswer + `' AND ` + hourWindow(ctx, hours, "bucket_hour") + `
+        GROUP BY bucket_key`
+	if site != "" || !HourlyAggReady() {
+		off := disabledHostCond()
+		if off == "" {
+			return 0, 0, nil
+		}
+		stmt = `SELECT phase, COUNT(*) FROM unmask_event
+        WHERE ` + tsWindow(ctx, hours, "date_created") + siteCond(site) + off + ` AND ` + answersChallengeCond(d) + `
+        GROUP BY phase`
+	}
+	rows, err := d.QueryContext(ctx, stmt)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var phase string
+		var n int
+		if err := rows.Scan(&phase, &n); err != nil {
+			return 0, 0, err
+		}
+		if phase == "abandon" {
+			left += n
+		} else {
+			passed += n
+		}
+	}
+	return passed, left, rows.Err()
+}
+
+// answersChallengeCond is answersChallenge as a condition on unmask_event.
+func answersChallengeCond(d *db.DB) string {
+	reason, mode := jsonExtract(d, "payload_json", "$.force_reason"), jsonExtract(d, "payload_json", "$.chmode")
+	return `(phase IN ('bv_pow_only', 'bv_captcha_only', 'bv_pow_then_captcha')
+          OR (phase = 'abandon' AND (` + reason + ` IS NULL OR ` + reason + ` IN ('', 'none')) AND ` + mode + ` = 'pow_only'))`
+}
+
 // sumHourly totals one bucket kind over a set of keys within the window.
 //
 // Returns ok=false on any error rather than a zero: a landing-page KPI that

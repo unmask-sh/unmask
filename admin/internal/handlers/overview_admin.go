@@ -79,8 +79,16 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 
-	// host filter (= global scope of the shared host_picker.  Sourced from cookie / ?host=).
-	hosts := resolveHostFilter(r)
+	// host filter (= global scope of the shared host_picker.  Sourced from
+	// cookie / ?host=); a pick of every host is no filter (dashboardHosts,
+	// which reads the hosts there are, in the section's time).
+	hosts := h.dashboardHosts(r.WithContext(ctx))
+	// The access log's counters are kept per site, not per host.  With hosts
+	// picked they are not read: beside the picked hosts' own passes, every
+	// host's challenges made the other hosts' visitors "blocked bots".  The
+	// section is then the event log's alone, and the figures only the access
+	// log has say that they are not counted per host.
+	perHost := len(hosts) > 0
 	// site filter (= shared site_picker, single-select.  cookie / ?site=).
 	site := resolveSiteFilter(r)
 
@@ -131,9 +139,25 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		kpiCaptchaPass = countEventsPhases(ctx, h, winMinutes,
 			[]string{"bv_captcha_only", "bv_pow_then_captcha"}, site, hosts)
 	})
+	// What visitors did with their challenges on the disabled hosts (Settings >
+	// Sites).  None of the counts above has them; the access log's have.
+	var disabledPassed, disabledLeft int
+	launch(func() {
+		if perHost {
+			return
+		}
+		var err error
+		disabledPassed, disabledLeft, err = dashboard.DisabledHostAnswers(ctx, h.DB, site, winHours)
+		if err != nil {
+			log.Printf("disabledHostAnswers: %v", err)
+		}
+	})
 	// Non-human %: request counts from the access log's minute table and its
 	// hourly rollup.  "—" when the access-log feed is off (no counters at all).
 	launch(func() {
+		if perHost {
+			return
+		}
 		var err error
 		comp, err = dashboard.TrafficRequests(ctx, h.DB, winMinutes, site)
 		if err != nil {
@@ -143,7 +167,11 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// Distinct clients, for the hero's "from an estimated N addresses" line --
 	// the one figure on this page where a distinct count is what is being
 	// asked for rather than a proxy for volume.
-	launch(func() { _, uBlocked, uKnown = trafficUnique(ctx, h, winMinutes, site) })
+	launch(func() {
+		if !perHost {
+			_, uBlocked, uKnown = trafficUnique(ctx, h, winMinutes, site)
+		}
+	})
 	// ?partial=day redraws the section (the hero, the tiles and the hourly
 	// chart) for the page's minute refresh.  The recent detections and the
 	// live strip are the realtime page's (/admin/live/).
@@ -201,7 +229,8 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// pass counts beside it are a fraction of.
 	kpiFired := comp.Challenged
 	if !comp.OK {
-		// No log feed at all: fall back to what the events know.
+		// No log feed at all, or hosts picked (perHost): fall back to what
+		// the events know, where a deny page is a serve like a challenge.
 		//
 		// The condition used to be `kpiFired < kpiServes`, which also fired
 		// whenever the event side merely read HIGHER -- and it systematically
@@ -218,6 +247,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		// whole residue breakdown down with it.  A feed that is merely behind
 		// now understates the card consistently instead of mixing two rulers.
 		kpiFired = kpiServes
+		disabledPassed, disabledLeft = 0, 0 // the serves are the enabled hosts' as well
 	}
 	// The abandon figure: ordinary visitors who ran the transparent
 	// proof-of-work and left without finishing it.
@@ -239,7 +269,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// solves WAS stopped, and crediting it as "walked away" hands the malicious
 	// side back to the traffic the rules exist to catch.  On the farm node that
 	// is 65,634 of 65,676 abandons.
-	kpiBlocked := kpiFired - kpiPoWPass - kpiCaptchaPass - abandon
+	kpiBlocked := kpiFired - kpiPoWPass - kpiCaptchaPass - abandon - disabledPassed - disabledLeft
 	if kpiBlocked < 0 {
 		kpiBlocked = 0
 	}
@@ -281,9 +311,9 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// exactly what this table's 'pow' / 'captcha' are not (they count every
 	// request from a client that already holds a cookie).
 	//
-	// The event terms are site-scoped only: the log totals carry no host
-	// dimension, so mixing a host-filtered numerator with an unfiltered
-	// denominator would understate the ratio on a narrowed page.
+	// Both sides are the site's.  The log totals carry no host, so with hosts
+	// picked there is no share at all (perHost), rather than the picked
+	// hosts' events over every host's requests.
 	tileBlocked := kpiBlocked
 	rNonHuman := comp.Benign + tileBlocked
 	if rNonHuman > comp.Total {
@@ -304,7 +334,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// challenge and left, who are not human traffic that got through and were
 	// being reported on the abandon tile as a problem at the same moment this
 	// card was counting them as fine.
-	rHuman := comp.Passed + kpiPoWPass + kpiCaptchaPass
+	rHuman := comp.Passed + kpiPoWPass + kpiCaptchaPass + disabledPassed
 	// Requests that arrived on a credential re-bound onto this address after a
 	// solve somewhere else.  Kept OUT of the human share -- "solved once, then
 	// roamed" is the shape a distributed crawler has and a person rarely does,
@@ -362,7 +392,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// whole, which is worth more than the line's absence, and a skew worth
 	// noticing is exactly what an operator should see rather than a tidied
 	// number.
-	rOtherSkew := rOtherRaw - abandon - comp.Unchallenged - comp.Passthrough - comp.Observe - rRebound
+	rOtherSkew := rOtherRaw - abandon - disabledLeft - comp.Unchallenged - comp.Passthrough - comp.Observe - rRebound
 
 	// Which denominator the share is taken against.  Bypassed requests are the
 	// ones the operator exempted from judgement -- package managers, monitors,
@@ -487,10 +517,14 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		"KPIPoWCookie":     comp.PowPass,
 		"KPICaptchaCookie": comp.CaptchaPass,
 		"KPICookieKnown":   comp.OK,
-		"KPIBlocked":       kpiBlocked,
-		"ObserveOnly":      observeOnly,
-		"KPIWouldBlock":    kpiWouldBlock,
-		"KPILoaded":        kpiLoaded,
+		// Why the figures only the access log has are missing, when they are:
+		// hosts picked, or no feed.  The first has texts of its own (LogSuffix).
+		"LogAllHosts":   perHost,
+		"LogSuffix":     map[bool]string{true: "_host"}[perHost],
+		"KPIBlocked":    kpiBlocked,
+		"ObserveOnly":   observeOnly,
+		"KPIWouldBlock": kpiWouldBlock,
+		"KPILoaded":     kpiLoaded,
 		// The abandon tile's own denominator: ordinary visitors who ran the
 		// transparent PoW.  Deliberately NOT kpiLoaded -- showing "N / <every
 		// load>" beside a rate computed over a narrower population is two
@@ -516,7 +550,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		"KPIReqPassthrough":  comp.Passthrough,
 		"KPIReqObserve":      comp.Observe,
 		"KPIReqOtherKnown":   rOtherKnown,
-		"KPIReqOtherAbandon": abandon,
+		"KPIReqOtherAbandon": abandon + disabledLeft,
 		"KPIReqOtherUnchall": comp.Unchallenged,
 		"KPIReqOtherSkew":    rOtherSkew,
 		// CompState is the canonical name of the enabled-segment set; CompSegs

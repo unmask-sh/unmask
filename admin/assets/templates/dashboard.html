@@ -537,6 +537,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 {{ define "captcha_reuse_card" }}
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.cookie_reuse" }} <span class="src-badge db src-badge-tip" tabindex="0">{{ t .Lang "src_badge.unix" }}<span class="info-popup">{{ safeHTML (t .Lang "src_badge.unix_desc") }}</span></span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.captcha_reuse.desc") }}</span></span></h2>
+  {{ template "all_hosts_note" . }}
   {{ template "cookie_reuse_section" dict "Lang" .Lang "BasePath" .BasePath "Rows" .CaptchaReuse "ShowJA4N" false "ShowCap" false
        "Heading" (t .Lang "captcha_reuse.rank_heading") "Help" (t .Lang "captcha_reuse.help") "Empty" (t .Lang "captcha_reuse.empty") }}
   {{ template "cookie_reuse_section" dict "Lang" .Lang "BasePath" .BasePath "Rows" .PowReuse "ShowJA4N" true "ShowCap" true
@@ -589,6 +590,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 3) cookie-pass status (= 4 buckets across all nginx requests, by the pass cookie that let them in) -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.cookie_status" }} <span class="src-badge db src-badge-tip" tabindex="0">{{ t .Lang "src_badge.unix" }}<span class="info-popup">{{ safeHTML (t .Lang "src_badge.unix_desc") }}</span></span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.cookie.desc") }}</span></span></h2>
+  {{ template "all_hosts_note" . }}
   <table class="bcd-table">
     <thead><tr><th>{{ t .Lang "th.section" }}</th><th class="bcd-num">{{ t .Lang "th.count" }}</th><th>{{ t .Lang "th.note" }}</th></tr></thead>
     <tbody>
@@ -937,6 +939,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 11a) 30-day trend (= aggregate all incoming reqs from access_log -> stacked bar across 4 buckets: white / captcha / pow / not_pass) -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.trend_all" }} <span class="src-badge db src-badge-tip" tabindex="0">{{ t .Lang "src_badge.unix" }}<span class="info-popup">{{ safeHTML (t .Lang "src_badge.unix_desc") }}</span></span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.trend_all.desc") }}</span></span></h2>
+  {{ template "all_hosts_note" . }}
 
   <div style="display:grid;grid-template-columns:repeat(5, 1fr);gap:.6rem;margin:0 0 .9rem">
     <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:.4rem;padding:.55rem .75rem">
@@ -1007,7 +1010,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
     <div class="kpi">
       <div style="font-size:.7rem;color:#64748b;font-weight:600">{{ t .Lang "kpi.blocked_30d" }}</div>
       <div style="font-size:1.4rem;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums">{{ if .DailyBlockedFailed }}—{{ else }}{{ comma .DailyBlockedSum }}{{ end }}</div>
-      <div style="font-size:.7rem;color:#94a3b8">{{ t .Lang "overview.hero.basis" }}{{ if not .DailyBlockedFromLog }} · {{ t .Lang "chart.blocked_from_events" }}{{ end }}</div>
+      <div style="font-size:.7rem;color:#94a3b8">{{ t .Lang "overview.hero.basis" }}{{ if not .DailyBlockedFromLog }} · {{ t .Lang (printf "chart.blocked_from_events%s" (or (and .LogAllHosts "_host") "")) }}{{ end }}</div>
     </div>
   </div>
   <div style="display:grid;grid-template-columns:3fr auto;gap:1rem;align-items:start">

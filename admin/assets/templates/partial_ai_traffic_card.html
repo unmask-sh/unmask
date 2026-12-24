@@ -43,6 +43,7 @@
     <button class="ai-tab" data-tab="served" role="tab">{{ t .Lang "ai_traffic.tab.served" }}</button>
   </div>
   <div class="ai-pane" data-pane="all">
+    {{ template "all_hosts_note" . }}
     <table class="bcd-table ai-traffic" data-total-label="{{ t .Lang "ai_traffic.total_label" }}">
       <thead><tr><th>{{ t .Lang "ai_traffic.col.tag" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.total" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.served" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.passed" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.pass_rate" }}</th></tr></thead>
       <tbody>

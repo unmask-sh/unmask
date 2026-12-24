@@ -152,3 +152,105 @@ func TestDisabledHostStaysOutOfTheUnfoldedHours(t *testing.T) {
 		return n, err
 	})
 }
+
+// The access log's counters hold a disabled host's challenges with everybody
+// else's, so what its visitors did with them is still to be had, wherever the
+// events are read from: the hourly table, the events, or half of each.
+func TestDisabledHostsAnswersAreKeptApart(t *testing.T) {
+	d := iwTestDB(t)
+	ctx := context.Background()
+	ready := hourlyReady.Load()
+	hourlyReady.Store(false)
+	t.Cleanup(func() { hourlyReady.Store(ready); events.SetDisabledHosts(nil) })
+	seed := func(at time.Time, host, phase string, payload map[string]any, n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			if err := events.Insert(ctx, d, &events.Event{
+				Site: "a.example", Host: host, IPPacked: []byte{10, 0, 0, byte(i + 1)}, UserAgent: "UA",
+				Phase: phase, Payload: payload, OccurredAt: at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plain, ruled := map[string]any{"chmode": "pow_only"}, map[string]any{"chmode": "pow_only", "force_reason": "geo"}
+	visits := func(at time.Time) {
+		t.Helper()
+		seed(at, "live", "serve", plain, 4)
+		seed(at, "live", "bv_pow_only", plain, 2)
+		seed(at, "live", "abandon", plain, 1)
+		seed(at, "retired", "serve", plain, 9)
+		seed(at, "retired", "load", plain, 8)
+		seed(at, "retired", "bv_pow_only", plain, 3)
+		seed(at, "retired", "bv_captcha_only", plain, 1)
+		seed(at, "retired", "bv_pow_then_captcha", plain, 1)
+		seed(at, "retired", "abandon", plain, 2)
+		seed(at, "retired", "abandon", ruled, 5) // a rule stopped them: they did not walk away
+	}
+	check := func(when, site string, wantPassed, wantLeft int) {
+		t.Helper()
+		if passed, left, err := DisabledHostAnswers(ctx, d, site, 48); err != nil || passed != wantPassed || left != wantLeft {
+			t.Errorf("%s, site %q: %d passed and %d left (%v), want %d and %d", when, site, passed, left, err, wantPassed, wantLeft)
+		}
+		var got DailyBlockedDay
+		days, err := DailyBlockedByDay(ctx, d, site, nil, 30, time.UTC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, day := range days {
+			got.PoW, got.Captcha, got.Abandon = got.PoW+day.PoW, got.Captcha+day.Captcha, got.Abandon+day.Abandon
+			got.DisabledPassed, got.DisabledLeft = got.DisabledPassed+day.DisabledPassed, got.DisabledLeft+day.DisabledLeft
+		}
+		if got.DisabledPassed != wantPassed || got.DisabledLeft != wantLeft {
+			t.Errorf("%s, site %q: the days hold %d passed and %d left, want %d and %d", when, site, got.DisabledPassed, got.DisabledLeft, wantPassed, wantLeft)
+		}
+		if site != "" && (got.PoW != 0 || got.Captcha != 0 || got.Abandon != 0) != (site == "a.example") {
+			t.Errorf("%s, site %q: the live host's days are %+v", when, site, got)
+		}
+		if got.Captcha != 0 {
+			t.Errorf("%s, site %q: the disabled host's CAPTCHA passes are among the live host's: %+v", when, site, got)
+		}
+	}
+
+	events.SetDisabledHosts([]string{"retired"})
+	visits(time.Now().Add(-30 * time.Hour))
+	check("read from the events", "", 5, 2)
+	check("read from the events", "a.example", 5, 2)
+	check("read from the events", "b.example", 0, 0)
+
+	if err := AggregateHourly(ctx, d, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !HourlyAggReady() {
+		t.Fatal("the hourly table did not catch up: the figures below would be read from the events")
+	}
+	check("read from the hourly table", "", 5, 2)
+	check("with a site picked", "a.example", 5, 2)
+
+	visits(time.Now().Add(-2 * time.Minute))
+	hourlyReady.Store(false) // as after a restart
+	check("the settled hours from the table, the rest from the events", "", 10, 4)
+	if err := AggregateHourly(ctx, d, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("folded again", "", 10, 4)
+
+	// Nobody picked them, so with hosts picked there is nothing to weigh.
+	days, err := DailyBlockedByDay(ctx, d, "", []string{"live"}, 30, time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range days {
+		if day.DisabledPassed != 0 || day.DisabledLeft != 0 {
+			t.Errorf("with a host picked, %+v", day)
+		}
+	}
+
+	// Enabled again: the hours folded meanwhile lack its events, and keep the
+	// answers apart; read from the events it is a host like any other.
+	events.SetDisabledHosts(nil)
+	check("enabled again, from the hourly table", "", 10, 4)
+	if passed, left, err := DisabledHostAnswers(ctx, d, "a.example", 48); err != nil || passed != 0 || left != 0 {
+		t.Errorf("enabled again, from the events: %d passed and %d left (%v), want none apart", passed, left, err)
+	}
+}

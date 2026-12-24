@@ -260,8 +260,10 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 		"BasePath": cur.Server.BasePath,
 		"Version":  h.Version,
 		"WindowH":  hours,
-		"Sections": sections,
-		"ShowSite": site == "" && len(rowSites) > 1,
+		// The page is the access log's, which is not counted per host.
+		"LogAllHosts": len(h.dashboardHosts(r)) > 0,
+		"Sections":    sections,
+		"ShowSite":    site == "" && len(rowSites) > 1,
 		// A host that is not a defined site is coloured as it is on the other
 		// pages that print one.
 		"GhostSites": h.ghostSiteSet(rowSites),

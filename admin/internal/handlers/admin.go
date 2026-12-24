@@ -1662,10 +1662,8 @@ func (h *Handler) dashboardHosts(r *http.Request) []string {
 	if err != nil || len(all) == 0 {
 		return hosts
 	}
-	// A disabled host is dropped by the raw-scan path (hostCond) but not by the
-	// aggregate (no host dimension). A disabled host that still has events thus
-	// forbids the collapse — but a stale disabled entry whose host has no events
-	// is harmless (nothing for the two paths to disagree on).
+	// A disabled host is not in the picker: every host that is there is a pick
+	// of all of them, whether its events are still in the log or not.
 	disabled := map[string]bool{}
 	for _, d := range h.cfg().Hosts.Disabled {
 		disabled[d] = true
@@ -1675,14 +1673,11 @@ func (h *Handler) dashboardHosts(r *http.Request) []string {
 		sel[x] = true
 	}
 	for _, x := range all {
-		if disabled[x] {
-			return hosts // a disabled host has events → agg / scan would differ
-		}
-		if !sel[x] {
+		if !disabled[x] && !sel[x] {
 			return hosts // a known host is unselected → genuine narrowing
 		}
 	}
-	return nil // every host with events is selected and enabled → not a real filter
+	return nil // every enabled host with events is selected → not a real filter
 }
 
 // funnelQueryTimeout is the funnel card's own budget inside the page's
@@ -2363,7 +2358,9 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 			notPassByDay[b.Date] += b.Req
 		}
 	}
-	blockedFromLog := len(dailyKind) > 0
+	// With hosts picked they stand in as well: the log's count is every
+	// host's, the answers below it are the picked hosts' alone.
+	blockedFromLog := len(dailyKind) > 0 && len(hosts) == 0
 	type blockedRow struct {
 		Date     string
 		Fired    int
@@ -2375,16 +2372,19 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 	blockedPts := make([]kindPt, 0, len(dailyBlocked))
 	blockedSum := 0
 	for _, day := range dailyBlocked {
-		fired := day.Serves
+		fired, answered, abandon := day.Serves, day.PoW+day.Captcha, day.Abandon
 		if blockedFromLog {
+			// Every host's requests, a disabled one's too: so are the answers.
 			fired = notPassByDay[day.Date]
+			answered += day.DisabledPassed
+			abandon += day.DisabledLeft
 		}
-		blocked := fired - day.PoW - day.Captcha - day.Abandon
+		blocked := fired - answered - abandon
 		if blocked < 0 {
 			blocked = 0
 		}
 		blockedSum += blocked
-		blockedRows = append(blockedRows, blockedRow{Date: day.Date, Fired: fired, Answered: day.PoW + day.Captcha, Abandon: day.Abandon, Blocked: blocked})
+		blockedRows = append(blockedRows, blockedRow{Date: day.Date, Fired: fired, Answered: answered, Abandon: abandon, Blocked: blocked})
 		if blocked > 0 {
 			blockedPts = append(blockedPts, kindPt{day.Date, 1, blocked})
 		}
@@ -2552,6 +2552,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		"DailyBlockedRows":    blockedRows,
 		"DailyBlockedSum":     blockedSum,
 		"DailyBlockedFromLog": blockedFromLog,
+		"LogAllHosts":         len(hosts) > 0,
 		"Countries":           countries,
 		"CountriesJSON":       template.JS(countriesJSON),
 		"CountriesAll":        countriesAll,

@@ -1,0 +1,10 @@
+{{- /*
+  What a card says under its heading when its figures cover less than the
+  page's pickers say.
+
+  all_hosts_note: the pick of hosts does not apply to the card.  The access
+  log's counters are kept per site, not per host, so with hosts picked a card
+  made of them still shows every host.  A page that has such a card sets
+  .LogAllHosts when its pick narrows anything.
+*/ -}}
+{{ define "all_hosts_note" }}{{ if .LogAllHosts }}<p class="all-hosts-note" style="margin:.2rem 0 .6rem;font-size:.78rem;line-height:1.5;color:#92400e">{{ t .Lang "hunt.filter.all_hosts_note" }}</p>{{ end }}{{ end }}
