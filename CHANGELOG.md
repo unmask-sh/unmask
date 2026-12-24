@@ -12,7 +12,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.64-rc3] - 2026-12-25 (testing build)
 
 ### Added
 
@@ -282,7 +282,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-24) **A very long User-Agent no longer keeps a request out of the counts.**  nginx 1.23 and later join the lines of a header sent more than once, and three long ones made a log line the daemon could not read, so the request tripped no trap, spent nothing of its pass's budget and was seen by no automatic ban.  nginx now logs at most the first 8,000 bytes of it.  In force after a reload.
 
-- (2026-12-24) **Web Bot Auth lets ChatGPT's signed requests through.**  ChatGPT gives its address in `Signature-Agent` as a bare string (`"https://chatgpt.com"`), the form of the standard's first drafts, and unmask read only the later one (`sig1="https://chatgpt.com"`): with ChatGPT allowed in the settings, its requests were challenged all the same.  A signature that covers the path now also holds where the address has percent-encoded characters.
+- (2026-12-24) **Web Bot Auth lets ChatGPT's signed requests through.**  ChatGPT gives its address in `Signature-Agent` as a bare string (`"https://chatgpt.com"`), the form of the standard's first drafts, and unmask read only the later one (`sig1="https://chatgpt.com"`): with ChatGPT allowed in the settings, its requests were challenged all the same.  A signature that covers the path now also holds where the address has percent-encoded characters.  Still challenged: a signed request for a page nginx reaches through an internal redirect (`index`, or `try_files` that ends in `/index.php`), and one to a site with `protect.inc` in the server block instead of a location.
 
 - (2026-12-23) **`unmask doctor` no longer repeats a request's text as nginx's words.**  The address a visitor asked for could put a line into nginx's error log that looked like nginx's own, and doctor quoted it, to the AI advisor and `unmask mcp` too; a `[crit]` in an address counted as a failure.  It now reads the severity where nginx writes it, counts, and gives the command that shows the lines.
 
@@ -314,13 +314,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-23) **Removing the package keeps what you set for its unit.**  The removal deleted the whole directory of the unit's overrides, one made with `systemctl edit unmask` among them, and turned an `nginx.conf` that is a symbolic link into a file.  It now takes the packages' own files alone.  On Enterprise Linux 7 to 9, the SELinux rule for `/run/unmask` is made in the form the policy accepts.
 
-- (2026-12-23) **A host that has apk-tools beside rpm or dpkg keeps its daemon through an upgrade.**  The package scripts took the directory `/lib/apk` for Alpine, so on such a host every upgrade counted as a removal: the daemon was stopped and its unit disabled.  They now go by what the package manager hands them.
+- (2026-12-23) **A host that has apk-tools beside rpm or dpkg keeps its daemon through an upgrade.**  The package scripts took the directory `/lib/apk` for Alpine, so on such a host every upgrade counted as a removal: the daemon was stopped and its unit disabled.  They now go by what the package manager hands them.  On an rpm host the scripts of the version you leave run once more in this upgrade: run `sudo dnf reinstall unmask unmask-plugin-nginx unmask-web-nginx` and `sudo systemctl enable --now unmask` after it.
 
 - (2026-12-23) **An upgrade with apt no longer says that the protection is off when it is not.**  Where `unmask-web-nginx` was set up before the plugin and the new configuration needed the new module, its check met it with the old one, took that out and said that nothing was protected, until the plugin's own script put the new one in.  The check now places the new module first.
 
-- (2026-12-23) **The daemon, too, asks for a restart with a command your host has.**  `unmask render-nginx`, `unmask doctor` and the admin's notice on an outdated module named systemctl or `service` whatever the host runs.  They now name `rc-service` on OpenRC (Alpine), `service` where the service has an init script, and ask in words where there is neither (a container).  An update in an rpm-based container no longer ends in "System has not been booted with systemd as init system".
+- (2026-12-23) **The daemon, too, asks for a restart with a command your host has.**  `unmask render-nginx`, `unmask doctor` and the admin's notice on an outdated module named systemctl or `service` whatever the host runs.  They now name `rc-service` on OpenRC (Alpine), `service` where the service has an init script, and ask in words where there is neither (a container).  From the next update on, one in an rpm-based container no longer ends in "System has not been booted with systemd as init system".
 
-- (2026-12-23) **Shared bans that wait for a reload are no longer passed over in silence.**  nginx reads the shared ban list only as it loads its configuration; `unmask render-nginx`, `unmask doctor` and the Community Bans page now say when new rows wait for that.  A row you exclude there leaves nginx's list at once, and the page gives the reload command.  It used to say "excluded" while nginx went on stopping the visitor.
+- (2026-12-23) **Shared bans that wait for a reload are no longer passed over in silence.**  nginx reads the shared ban list only as it loads its configuration; `unmask render-nginx` and `unmask doctor` now say when new rows wait for that.  A row you exclude on the Community Bans page leaves nginx's list at once, and the page gives the reload command.  It used to say "excluded" while nginx went on stopping the visitor.
 
 - (2026-12-23) **An upgrade says when nginx still runs an older module.**  When one upgrade changed the module and nginx was not restarted, the next one, which did not change it, said that nginx did not need a restart.  The package output now names the restart that is still to do.
 
