@@ -10,6 +10,11 @@
   card_from: the card counts from later than the range it is headed with
   (.From, a cardFrom; nil says nothing).  .Key names a text of its own, for a
   card only part of which is counted so.
+
+  range_hours_note: under the range of the page, on one of a few hours
+  (.HourlyFrom; empty says nothing): the figures made of hourly totals begin
+  with the hour that holds the start.
 */ -}}
 {{ define "all_hosts_note" }}{{ if .LogAllHosts }}<p class="all-hosts-note" style="margin:.2rem 0 .6rem;font-size:.78rem;line-height:1.5;color:#92400e">{{ t .Lang "hunt.filter.all_hosts_note" }}</p>{{ end }}{{ end }}
 {{ define "card_from" }}{{ if .From }}<p class="card-from" style="margin:.2rem 0 .6rem;font-size:.78rem;line-height:1.5;color:#92400e">{{ tf .Lang (or .Key "dashboard.card_from") .From.At }}</p>{{ end }}{{ end }}
+{{ define "range_hours_note" }}{{ if .HourlyFrom }}<p class="range-hours" style="margin:.2rem 0 .6rem;font-size:.78rem;line-height:1.5;color:#64748b">{{ tf .Lang "dashboard.range_hours" .HourlyFrom }}</p>{{ end }}{{ end }}

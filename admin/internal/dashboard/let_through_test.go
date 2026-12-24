@@ -151,3 +151,32 @@ func letAddressesCase(t *testing.T, d *db.DB) {
 		t.Errorf("a reason with nobody under it: %d rows, err %v", len(rows), err)
 	}
 }
+
+// The lists hold whole hours, and the first of a window is listed whole: a
+// challenge from its first minutes, before the window's own start, is one the
+// address met.
+func TestLetThroughKnowsTheChallengesOfItsFirstHour(t *testing.T) {
+	d := openTestDB(t)
+	now := time.Now().Unix()
+	first := (now - 3600) / 3600 // the hour in which "the last hour" begins
+	letSeedAddr(t, d, first, "a.example", "name", "ExampleBot", "203.0.113.1", 5, "/")
+	letSeedAddr(t, d, first, "a.example", "name", "ExampleBot", "203.0.113.2", 5, "/")
+	for ip, at := range map[string]int64{"203.0.113.1": first * 3600, "203.0.113.2": first*3600 - 60} {
+		if _, err := d.Exec(`INSERT INTO unmask_event (site, host, ip_address, user_agent, phase, payload_json, date_created)
+			VALUES ('a.example', 'h', ?, 'UA', 'serve', '{}', ?)`, events.PackIP(ip), time.Unix(at, 0).UTC().Format("2006-01-02 15:04:05.000")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := LetThroughAddresses(t.Context(), d, "", 1, "name", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("%d rows, want 2", len(rows))
+	}
+	for _, r := range rows {
+		if want := r.IP == "203.0.113.1"; r.Challenged != want {
+			t.Errorf("%s was challenged in the hours listed: %v, want %v", r.IP, r.Challenged, want)
+		}
+	}
+}

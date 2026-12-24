@@ -2508,6 +2508,10 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 			csvLink.Range = "24h"
 		}
 	}
+	var hourly template.HTML // the days of a custom range begin on the hour
+	if csvLink.From == "" {
+		hourly = hourlyFrom(now, hours, loc)
+	}
 
 	// The sites the page names -- the heading's, the rate-limit paths' and the
 	// CAPTCHA report's -- for the amber colouring of a host that is not a
@@ -2594,6 +2598,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		"DailyBlockedFromLog": blockedFromLog,
 		"BlockedEventDays":    blockedEventDays,
 		"LogAllHosts":         len(hosts) > 0,
+		"HourlyFrom":          hourly,
 		"EventsFrom":          fromAll,
 		"EventsFromFunnel":    fromFunnel,
 		"EventsFromSplit":     fromSplit,

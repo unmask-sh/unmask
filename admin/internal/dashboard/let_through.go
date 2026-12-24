@@ -190,8 +190,10 @@ func LetThroughAddresses(ctx context.Context, d *db.DB, site string, hours int, 
 	for i, f := range order {
 		list[i] = f.row
 	}
+	// The lists hold whole hours, so the first one is asked after whole: a
+	// challenge from before the window's start is one of the same hour's.
 	w := windowOr(ctx, hours)
-	if err := letMarkChallenged(ctx, d, list, w.Start); err != nil {
+	if err := letMarkChallenged(ctx, d, list, from*3600); err != nil {
 		return nil, err
 	}
 	if err := letMarkPassed(ctx, d, list, w.Start/86400, w.End/86400); err != nil {
@@ -220,8 +222,8 @@ func LetThroughAddresses(ctx context.Context, d *db.DB, site string, hours int, 
 const letChunk = 100
 
 // letMarkChallenged sets Challenged on the rows whose address has an event
-// since the window's start: a challenge page served, a proof-of-work or a
-// CAPTCHA answered.  By the address index, a few seeks a chunk.
+// since then: a challenge page served, a proof-of-work or a CAPTCHA answered.
+// By the address index, a few seeks a chunk.
 func letMarkChallenged(ctx context.Context, d *db.DB, rows []*LetAddrRow, since int64) error {
 	byIP := map[string][]*LetAddrRow{}
 	var ips []string

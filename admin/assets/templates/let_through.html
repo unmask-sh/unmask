@@ -130,6 +130,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
     <a href="?window=24"{{ if eq .WindowH 24 }} class="active" aria-current="true"{{ end }}>{{ t .Lang "let.window.24" }}</a>
     <a href="?window=168"{{ if eq .WindowH 168 }} class="active" aria-current="true"{{ end }}>{{ t .Lang "let.window.168" }}</a>
   </nav>
+  {{ template "range_hours_note" . }}
   {{ template "all_hosts_note" . }}
 
   {{ range .Sections }}{{ $sec := . }}

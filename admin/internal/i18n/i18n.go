@@ -1326,6 +1326,7 @@ var dict = map[Lang]map[string]string{
 		"dashboard.range_all":       "全期間",
 		"dashboard.range_prefix":    "%s (",
 		"dashboard.range_suffix":    "〜)",
+		"dashboard.range_hours":     "1 時間ごとの合計から作る数字は、%s からの分です。",
 
 		// KPI strip (= 30 日推移 chart 1 上部)
 		"kpi.total":   "期間 total req",
@@ -4706,6 +4707,7 @@ var dict = map[Lang]map[string]string{
 		"dashboard.range_all":       "All",
 		"dashboard.range_prefix":    "%s (since ",
 		"dashboard.range_suffix":    ")",
+		"dashboard.range_hours":     "Figures made of hourly totals count from %s.",
 
 		"kpi.total":   "total reqs",
 		"kpi.white":   "white pass",

@@ -223,3 +223,37 @@ func TestSharedBanFigureNamesTheDaysItCounts(t *testing.T) {
 		t.Errorf("status %d, and the page lacks %q", rr.Code, want)
 	}
 }
+
+// On a range of a few hours the figures made of hourly totals take in the
+// hour that holds the start, up to twice what was picked: the page says from
+// when they count.
+func TestShortRangesSayWhereTheHourlyTotalsBegin(t *testing.T) {
+	h := pickedHostHandler(t)
+	note := regexp.MustCompile(`(?s)<p class="range-hours"[^>]*>[^<]*<time class="js-datetime" data-ts="(\d+)">`)
+	for _, c := range []struct {
+		page  http.HandlerFunc
+		url   string
+		hours int64 // 0: a range the hour is lost in
+	}{
+		{h.AdminStats, "/unmask/admin/stats/default/?range=1h", 1},
+		{h.AdminStats, "/unmask/admin/stats/default/?range=12h", 12},
+		{h.AdminStats, "/unmask/admin/stats/default/?range=24h", 0},
+		{h.AdminStats, "/unmask/admin/stats/default/?range=custom&from=2026-01-05&to=2026-01-05", 0},
+		{h.AdminLetThroughIndex, "/unmask/admin/let-through/?window=1", 1},
+		{h.AdminLetThroughIndex, "/unmask/admin/let-through/?window=24", 0},
+	} {
+		before := time.Now().Unix()
+		m := note.FindStringSubmatch(pickedHostPage(t, c.page, c.url, ""))
+		after := time.Now().Unix()
+		if c.hours == 0 {
+			if m != nil {
+				t.Errorf("%s: the page says the hourly totals begin at %s", c.url, m[1])
+			}
+			continue
+		}
+		lo, hi := (before-c.hours*3600)/3600*3600, (after-c.hours*3600)/3600*3600
+		if m == nil || (m[1] != strconv.FormatInt(lo, 10) && m[1] != strconv.FormatInt(hi, 10)) {
+			t.Errorf("%s: the page says %q, want the hour %d", c.url, m, lo)
+		}
+	}
+}

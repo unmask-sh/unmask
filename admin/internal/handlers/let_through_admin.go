@@ -266,6 +266,8 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 		"BasePath": cur.Server.BasePath,
 		"Version":  h.Version,
 		"WindowH":  hours,
+		// Both lists are made of hourly totals.
+		"HourlyFrom": hourlyFrom(time.Now(), hours, resolveLocation(r)),
 		// The page is the access log's, which is not counted per host.
 		"LogAllHosts": len(h.dashboardHosts(r)) > 0,
 		"Sections":    sections,
