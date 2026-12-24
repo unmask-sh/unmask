@@ -25,6 +25,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"log"
 	"reflect"
 	"sync"
@@ -155,7 +156,7 @@ func (c *watchedConn) QueryContext(ctx context.Context, query string, args []dri
 	r, err := q.QueryContext(ctx, query, args)
 	if err != nil {
 		w.end()
-		return nil, err
+		return nil, w.cause(err)
 	}
 	return &watchedRows{Rows: r, watch: w}, nil
 }
@@ -223,7 +224,7 @@ func (s *watchedStmt) QueryContext(ctx context.Context, args []driver.NamedValue
 	r, err := q.QueryContext(ctx, args)
 	if err != nil {
 		w.end()
-		return nil, err
+		return nil, w.cause(err)
 	}
 	return &watchedRows{Rows: r, watch: w}, nil
 }
@@ -232,6 +233,10 @@ func (s *watchedStmt) QueryContext(ctx context.Context, args []driver.NamedValue
 type watchedRows struct {
 	driver.Rows
 	watch *ctxWatch
+}
+
+func (r *watchedRows) Next(dest []driver.Value) error {
+	return r.watch.cause(r.Rows.Next(dest))
 }
 
 func (r *watchedRows) Close() error {
@@ -323,4 +328,22 @@ func (w *ctxWatch) end() {
 	if w.abandoned != nil && w.ctx.Err() != nil {
 		w.abandoned()
 	}
+}
+
+// cause is err as the query's caller is to hear it: the context's own error,
+// where the statement was interrupted and the context is over.  Two watches
+// stand over a statement's first step, the library's and this package's, and
+// the library names the context only when its own was the one to interrupt.
+// When this one was first -- two or three times in a hundred on a busy
+// machine -- the error was "interrupted (9)", and whoever asks for
+// context.DeadlineExceeded to say that the time ran out showed that instead.
+func (w *ctxWatch) cause(err error) error {
+	if err == nil || w == nil {
+		return err
+	}
+	var e interface{ Code() int }
+	if errors.As(err, &e) && e.Code() == sqlite3.SQLITE_INTERRUPT && w.ctx.Err() != nil {
+		return w.ctx.Err()
+	}
+	return err
 }

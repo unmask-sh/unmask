@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -79,8 +80,8 @@ func TestRowsStayUnderTheContextsWatch(t *testing.T) {
 	if took > 3*time.Second {
 		t.Fatalf("the rows ran %v past a 300 ms deadline (%d rows): the watch does not reach past the first step", took, n)
 	}
-	if err == nil || !(errors.Is(err, context.DeadlineExceeded) || isInterrupted(err)) {
-		t.Errorf("rows ended with %v after %d rows, want the deadline or an interrupt", err, n)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("rows ended with %v after %d rows, want the context's deadline", err, n)
 	}
 	if n >= 5 {
 		t.Errorf("%d rows came although the deadline passed in the fifth row's step", n)
@@ -93,8 +94,95 @@ func TestRowsStayUnderTheContextsWatch(t *testing.T) {
 	}
 }
 
-// isInterrupted: the library's error for a statement cut short.
-func isInterrupted(err error) bool {
-	var e *msqlite.Error
-	return errors.As(err, &e) && e.Code() == 9 // SQLITE_INTERRUPT
+// TestAReadCutShortNamesItsContext: a caller whose time ran out hears that,
+// not that a statement was "interrupted", whichever of the two watches ended
+// it.  The stand-in answers as the library does when this package's watch was
+// the first: with the statement's own error.
+func TestAReadCutShortNamesItsContext(t *testing.T) {
+	c := &watchedConn{Conn: cutConn{}, endings: endings{interrupt: func() {}}}
+	st, err := c.Prepare("step")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(ctx context.Context, query string) error {
+		var rows driver.Rows
+		var err error
+		if query == "prepared" {
+			rows, err = st.(driver.StmtQueryContext).QueryContext(ctx, nil)
+		} else {
+			rows, err = c.QueryContext(ctx, query, nil)
+		}
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		return rows.Next(nil)
+	}
+	for _, query := range []string{"step", "rows", "prepared"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		if err := read(ctx, query); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: past the deadline the read ended with %v, want the context's own error", query, err)
+		}
+		cancel()
+		ctx, cancel = context.WithCancel(context.Background())
+		time.AfterFunc(5*time.Millisecond, cancel)
+		if err := read(ctx, query); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: given up on, the read ended with %v, want the context's own error", query, err)
+		}
+	}
+
+	// What the context did not end keeps its own error: another fault past
+	// the deadline, and an interrupt from elsewhere while there is time left.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+	defer cancel()
+	if err := read(ctx, "disk"); !errors.Is(err, codeError(10)) {
+		t.Errorf("a disk error past the deadline came back as %v", err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	if err := read(ctx, "at once"); !errors.Is(err, codeError(9)) {
+		t.Errorf("an interrupt with time left came back as %v", err)
+	}
 }
+
+// cutConn stands in for the library's connection: every read of it ends in
+// an error, "step" and its prepared twin in the first step, "rows" in a row
+// after that, all once the context is over but "at once".
+type cutConn struct{ driver.Conn }
+
+func (cutConn) Prepare(string) (driver.Stmt, error) { return cutStmt{}, nil }
+
+func (cutConn) QueryContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	switch query {
+	case "rows":
+		return cutRows{ctx: ctx}, nil
+	case "at once":
+		return nil, codeError(9)
+	}
+	<-ctx.Done()
+	if query == "disk" {
+		return nil, codeError(10)
+	}
+	return nil, codeError(9)
+}
+
+type cutStmt struct{ driver.Stmt }
+
+func (cutStmt) QueryContext(ctx context.Context, _ []driver.NamedValue) (driver.Rows, error) {
+	return cutConn{}.QueryContext(ctx, "step", nil)
+}
+
+type cutRows struct {
+	driver.Rows
+	ctx context.Context
+}
+
+func (r cutRows) Next([]driver.Value) error { <-r.ctx.Done(); return codeError(9) }
+func (cutRows) Close() error                { return nil }
+
+// codeError is an error with a result code, as the library's: 9 is
+// SQLITE_INTERRUPT, 10 SQLITE_IOERR.
+type codeError int
+
+func (e codeError) Error() string { return fmt.Sprintf("the statement's own error (%d)", int(e)) }
+func (e codeError) Code() int     { return int(e) }
