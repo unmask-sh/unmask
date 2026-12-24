@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
@@ -80,6 +81,8 @@ func TestFilterValuesCannotReachSQL(t *testing.T) {
 		}
 		ctx := context.Background()
 
+		hour := time.Now().Unix() / 3600
+		week := AIWindow{From: hour - 7*24, To: hour}
 		type call struct {
 			name string
 			run  func(site string, hosts []string) error
@@ -146,6 +149,27 @@ func TestFilterValuesCannotReachSQL(t *testing.T) {
 			}},
 			{"serveReasonsScan", func(s string, h []string) error {
 				_, err := serveReasonsScan(ctx, d, s, h, 24)
+				return err
+			}},
+			// The "Read by AI" page: a site filter only, its tables have no host.
+			{"AIReads", func(s string, _ []string) error {
+				_, err := AIReads(ctx, d, s, week)
+				return err
+			}},
+			{"AIReadsByHour", func(s string, _ []string) error {
+				_, err := AIReadsByHour(ctx, d, s, week)
+				return err
+			}},
+			{"AIPagesRead", func(s string, _ []string) error {
+				_, err := AIPagesRead(ctx, d, s, week, 10)
+				return err
+			}},
+			{"AIVisitTotals", func(s string, _ []string) error {
+				_, err := AIVisitTotals(ctx, d, s, week)
+				return err
+			}},
+			{"AIVisits", func(s string, _ []string) error {
+				_, err := AIVisits(ctx, d, s, week, 10)
 				return err
 			}},
 		}
