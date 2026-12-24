@@ -1783,14 +1783,10 @@ renderCountryChart('country-chart-all', typeof countriesAll !== 'undefined' ? co
       btn.textContent = {{ t .Lang "cellpop.copied" }};
       setTimeout(function(){ btn.textContent = orig; }, 1200);
     };
-    if (navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(url).then(done, function(){
-        var ta = document.createElement('textarea');
-        ta.value = url; document.body.appendChild(ta); ta.select();
-        try { document.execCommand('copy'); done(); } catch(_) {}
-        document.body.removeChild(ta);
-      });
-    }
+    // An admin opened over http has no navigator.clipboard at all.
+    var legacy = function(){ if (window._popoverLegacyCopy) _popoverLegacyCopy(url, done); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, legacy);
+    else legacy();
   });
   // summaryHTML / popTitle: a summarised cell (the UA columns) renders a
   // short reading of the value; the popover repeats that reading -- as a

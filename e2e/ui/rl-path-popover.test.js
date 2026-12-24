@@ -13,6 +13,9 @@
 // the block checked here handles, which was every cell -- and is gone; this is
 // the one place the breakdown is drawn.
 //
+// Its copy button is pressed as on a page opened over http, where the browser
+// hands out no navigator.clipboard: the address is copied all the same.
+//
 // The rows are this check's own, on the declared site, and it takes them out
 // again.  The page is read for that site (?site=): for every site at once it
 // draws the rate-limit cards only once the hourly aggregate has counted a
@@ -163,6 +166,19 @@ function check(got, where) {
       } catch (e) { pinned = false; }
       ok(pinned, 'clicking the path did not pin a popover with its queries');
       if (pinned) check(await page.evaluate(`(${read})(document.querySelector('.popover-clone .popover-body'))`), 'pinned');
+
+      const copied = await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+        let text = null;
+        document.execCommand = cmd => { if (cmd === 'copy') text = document.activeElement.value; return true; };
+        const button = document.querySelector('.popover-clone .cellpop-copy');
+        if (!button) return { text: 'no button' };
+        const before = button.textContent;
+        button.click();
+        return { text, before, after: button.textContent };
+      });
+      ok(copied.text === URL_FULL, `the copy button copied ${JSON.stringify(copied.text)}`);
+      ok(copied.after && copied.after !== copied.before, `the copy button still reads "${copied.after}"`);
 
       const ran = await page.evaluate(() => ({ p: typeof window.__rlp, q: typeof window.__rlq }));
       ok(ran.p === 'undefined' && ran.q === 'undefined', `a script in the path or the query ran (${JSON.stringify(ran)})`);
