@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 )
@@ -22,11 +23,11 @@ import (
 // re-bound across its whole address pool, and nothing in the interface could
 // say so.
 type RebindLineageRow struct {
-	Lineage  string // random id from the _bvj cookie
-	IPs      int    // distinct addresses this solve has been re-bound onto (in the window)
-	Rebinds  int    // successful silent re-binds (in the window)
-	Rejects  int    // refused re-binds -- cap, ASN veto, UA/JA4 mismatch (in the window)
-	LastSeen string // most recent activity, as stored (UTC)
+	Lineage    string // random id from the _bvj cookie
+	IPs        int    // distinct addresses this solve has been re-bound onto (in the window)
+	Rebinds    int    // successful silent re-binds (in the window)
+	Rejects    int    // refused re-binds -- cap, ASN veto, UA/JA4 mismatch (in the window)
+	LastSeenTS int64  // most recent activity (unix seconds)
 }
 
 // jsonField renders a payload_json field read for the active driver.  SQLite's
@@ -110,7 +111,9 @@ func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int, sit
 		if err := rows.Scan(&r.Lineage, &r.IPs, &r.Rebinds, &r.Rejects, &last); err != nil {
 			return nil, err
 		}
-		r.LastSeen = scanTimeString(last)
+		if at, ok := eventTime(last); ok {
+			r.LastSeenTS = at.Unix()
+		}
 		// A lineage that only ever produced refusals never re-bound anywhere,
 		// and listing it as travel would overstate what happened.
 		if r.Rebinds == 0 {
@@ -121,24 +124,14 @@ func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int, sit
 	return out, rows.Err()
 }
 
-// scanTimeString normalizes MAX(date_created), which arrives as a string on
-// SQLite and as time.Time on MariaDB.
-func scanTimeString(v any) string {
-	switch t := v.(type) {
-	case string:
-		return t
-	case []byte:
-		return string(t)
-	case interface{ Format(string) string }:
-		return t.Format("2006-01-02 15:04:05")
-	}
-	return ""
-}
-
 // RebindLineageCaps reports, per lineage, the counters the cap is enforced
 // against: total re-binds ever, and re-binds inside the current window.  These
 // live outside the event log (the cap has to survive retention pruning), so
 // they are read separately and merged by the caller.
+//
+// A window is an hour long and is started over by the next re-bind, so the
+// count of a lineage that has stopped stays in its row for good.  One whose
+// hour is over has spent nothing, as the check has it (db.RebindAllow).
 //
 // Returns an empty map rather than an error when the table is absent -- an
 // install that has never had a roaming client has no rows, and a missing cap
@@ -149,12 +142,13 @@ func RebindLineageCaps(ctx context.Context, d *db.DB, lineages []string) map[str
 		return out
 	}
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(lineages)), ",")
-	args := make([]any, 0, len(lineages))
+	args := make([]any, 0, len(lineages)+1)
+	args = append(args, time.Now().Unix())
 	for _, l := range lineages {
 		args = append(args, l)
 	}
 	rows, err := d.QueryContext(ctx,
-		"SELECT lineage, `count`, window_count FROM unmask_rebind_lineage "+
+		"SELECT lineage, `count`, CASE WHEN ? - window_start >= 3600 THEN 0 ELSE window_count END FROM unmask_rebind_lineage "+
 			"WHERE lineage IN ("+ph+")", args...)
 	if err != nil {
 		return out

@@ -52,8 +52,8 @@
       <td class="num">{{ if $r.Rejects }}{{ $r.Rejects }}{{ else }}<span class="muted">0</span>{{ end }}</td>
       {{/* "—" rather than 0 when the cap row is gone: zero would read as
            "never re-bound", the opposite of what a listed lineage means. */}}
-      <td class="num">{{ if $r.CapKnown }}{{ if $r.AtCap }}<b class="at-cap">{{ $r.Window }}/{{ $r.HourLimit }}</b>{{ else }}{{ $r.Window }}/{{ $r.HourLimit }}{{ end }}{{ else }}<span class="muted">—</span>{{ end }}</td>
-      <td><time data-ts="{{ $r.LastSeen }}">{{ $r.LastSeen }}</time></td>
+      <td class="num">{{ if not $r.CapKnown }}<span class="muted">—</span>{{ else if $r.Spent }}<b class="at-cap">{{ tf $.Lang "hunt.rebind.cap_spent" $r.Total $r.CapLimit }}</b>{{ else if $r.AtCap }}<b class="at-cap">{{ $r.Window }}/{{ $r.HourLimit }}</b>{{ else }}{{ $r.Window }}/{{ $r.HourLimit }}{{ end }}</td>
+      <td>{{ $r.LastSeen }}</td>
     </tr>
     {{ end }}
     </tbody>

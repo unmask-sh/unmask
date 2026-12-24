@@ -2578,7 +2578,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		"RebindReuse":         rebindReuse,
 		"PassCookies":         passCookies,
 		"PassPeaks":           passPeaks,
-		"RebindLineages":      rebindLineageRows(ctx, h, rebindLineages),
+		"RebindLineages":      rebindLineageRows(ctx, h, rebindLineages, loc),
 		"AITrafficServed":     aiTraffic,
 		"AITraffic":           aiTrafficAll,
 		"AITrafficDetail":     aiTrafficDetail,

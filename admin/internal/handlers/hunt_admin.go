@@ -1661,7 +1661,8 @@ type rebindLineageRow struct {
 	Window    int  // re-binds inside the current hour
 	CapKnown  bool // false when the cap row is gone (pruned / never written)
 	AtCap     bool // the hourly budget is spent
-	LastSeen  string
+	Spent     bool // the lifetime one is: it is re-bound no more
+	LastSeen  template.HTML
 	CapLimit  int
 	HourLimit int
 }
@@ -1670,7 +1671,7 @@ type rebindLineageRow struct {
 // live in their own table so they survive event retention.  A lineage whose
 // cap row has gone reports "unknown" rather than zero: zero would read as "has
 // never re-bound", which is the opposite of what a listed lineage means.
-func rebindLineageRows(ctx context.Context, h *Handler, rows []events.RebindLineageRow) []rebindLineageRow {
+func rebindLineageRows(ctx context.Context, h *Handler, rows []events.RebindLineageRow, loc *time.Location) []rebindLineageRow {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -1686,7 +1687,7 @@ func rebindLineageRows(ctx context.Context, h *Handler, rows []events.RebindLine
 	for _, r := range rows {
 		row := rebindLineageRow{
 			Lineage: r.Lineage, Short: r.Lineage, IPs: r.IPs, Rebinds: r.Rebinds,
-			Rejects: r.Rejects, LastSeen: r.LastSeen,
+			Rejects: r.Rejects, LastSeen: timeTag(r.LastSeenTS, loc),
 			CapLimit: lifetime, HourLimit: hourly,
 		}
 		if len(row.Short) > 8 {
@@ -1694,7 +1695,8 @@ func rebindLineageRows(ctx context.Context, h *Handler, rows []events.RebindLine
 		}
 		if c, ok := caps[r.Lineage]; ok {
 			row.Total, row.Window, row.CapKnown = c[0], c[1], true
-			row.AtCap = (hourly > 0 && c[1] >= hourly) || (lifetime > 0 && c[0] >= lifetime)
+			row.AtCap = hourly > 0 && c[1] >= hourly
+			row.Spent = lifetime > 0 && c[0] >= lifetime
 		}
 		out = append(out, row)
 	}

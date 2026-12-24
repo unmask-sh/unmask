@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -74,8 +75,8 @@ func TestRankByRebindLineage(t *testing.T) {
 	if rows[1].IPs != 2 || rows[1].Rebinds != 6 {
 		t.Errorf("commuter row = %+v, want IPs=2 Rebinds=6", rows[1])
 	}
-	if rows[0].LastSeen == "" {
-		t.Error("last-seen must be populated; an operator needs to know if this is live or history")
+	if age := time.Now().Unix() - rows[0].LastSeenTS; age < 0 || age > 600 {
+		t.Errorf("last seen %d s ago, want just now; an operator needs to know if this is live or history", age)
 	}
 }
 
@@ -91,12 +92,21 @@ func TestRebindLineageCaps(t *testing.T) {
 	if err := db.Migrate(d); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exec("INSERT INTO unmask_rebind_lineage (lineage, host, `count`, window_start, window_count, updated_at) VALUES ('a','h',9,100,3,100)"); err != nil {
-		t.Fatal(err)
+	// a is in an hour of three re-binds, b's last one was days ago: nothing
+	// has written to its row since.
+	now := time.Now().Unix()
+	for lineage, windowStart := range map[string]int64{"a": now - 60, "b": now - 3*86400} {
+		if _, err := d.Exec("INSERT INTO unmask_rebind_lineage (lineage, host, `count`, window_start, window_count, updated_at) VALUES (?,'h',9,?,3,?)",
+			lineage, windowStart, windowStart); err != nil {
+			t.Fatal(err)
+		}
 	}
-	caps := RebindLineageCaps(context.Background(), d, []string{"a", "absent"})
+	caps := RebindLineageCaps(context.Background(), d, []string{"a", "b", "absent"})
 	if got := caps["a"]; got != [2]int{9, 3} {
 		t.Errorf("caps[a] = %v, want [9 3]", got)
+	}
+	if got := caps["b"]; got != [2]int{9, 0} {
+		t.Errorf("caps[b] = %v, want [9 0]: its hour is long over", got)
 	}
 	if _, ok := caps["absent"]; ok {
 		t.Error("a lineage with no cap row must be absent from the map, not zero-valued")
