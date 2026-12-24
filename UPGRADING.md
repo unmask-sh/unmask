@@ -171,6 +171,12 @@ render.
   lower, as the challenge page's own calls leave them.  Hours counted before
   the upgrade keep their figures, so a chart across it shows a step that is
   no change in traffic.
+- **Statistics: a page's refused parts are counted apart.**  A picture or a
+  `fetch` that arrives without a pass gets a 403, and was counted as a
+  challenge served to a bot.  "Blocked" and the funnel's served and silent
+  columns come out lower by them, and the Stats page gives their number under
+  the funnel.  The figures made of events change with the upgrade, those made
+  from the access log once nginx has reloaded.
 - **A host disabled under Settings > Sites is no longer counted** in the
   figures made of events, on any page or by `unmask stats`, from the upgrade
   on.  What the statistics had counted by the hour before it stays in them
@@ -190,6 +196,21 @@ render.
   yet, with a link back to it, where what they typed still is.  Where the
   form's own page can be protected too, visitors pass there, and the form goes
   through at the first try.
+- **A visitor whose address changed goes on without a page in between.**  The
+  pass follows them to the new address through a redirect to the same URL
+  (307), and so it does for what an open page asks for by itself, pictures
+  and `fetch`, which got a 403 until the next page.
+  - One change of address counts once against `rebind.max_rebinds` (16) and
+    `rebind.max_rebinds_per_hour` (10), however many requests it brings.  One
+    that begins with a picture or a `fetch` counts against a cap of its own,
+    half of each: as shipped, one solve can reach 24 addresses, 15 of them in
+    an hour.  If you set the two lower as a hard limit, set them to two thirds
+    of it.
+  - On a site with a `proxy_redirect` of its own, reload nginx right after
+    the upgrade: until then that line can rewrite where the redirect goes.
+  - In the bot hunt, `bv_rebind` is one row per change of address, and
+    `bv_rebind_reject` can say `not_taken`: the pass was handed over, and the
+    client came back without it.
 - **A single sign-on *or* an address, in the server block.**  unmask's own
   pages are not behind the site's sign-on any more.  With `satisfy any`, an
   address list or a password, and `auth_request` together at server level, the
