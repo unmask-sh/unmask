@@ -254,9 +254,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
         {{- else }}{{ t .Lang "advisor.ai_none" }}{{ end -}}
       </span>
       <form method="post" action="{{ .BasePath }}/admin/advisor/ai-run" id="ai-run-form">
-        <input type="hidden" name="window" value="{{ .WindowH }}">
-        <input type="hidden" name="min" value="{{ if .ShowAll }}all{{ end }}">
-        <input type="hidden" name="show_dismissed" value="{{ if .ShowDismissed }}1{{ end }}">
+        {{ template "advisor_view_fields" . }}
         {{- /* the model and effort for this run; the review shown is the
              picked model's (a review is kept per model) */}}
         {{ template "ai_picks" . }}
@@ -390,7 +388,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
                   data-net64="{{ if eq .Type "ip" }}{{ call $.BanNet64 .Target }}{{ end }}">
               <input type="hidden" name="op" value="ban">
               <input type="hidden" name="return_to" value="advisor">
-              <input type="hidden" name="range" value="">
+              {{ template "advisor_view_fields" $ }}
               <input type="hidden" name="ip" value="{{ if eq .Type "ip" }}{{ .Target }}{{ end }}">
               <input type="hidden" name="ja4" value="{{ if eq .Type "ja4" }}{{ .Target }}{{ else }}{{ .JA4 }}{{ end }}">
               <input type="hidden" name="scope" value="{{ .Scope }}">
@@ -409,13 +407,14 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
             <form method="post" action="{{$.BasePath}}/admin/advisor/undismiss">
               <input type="hidden" name="target_type" value="{{ .Type }}">
               <input type="hidden" name="target" value="{{ .Target }}">
-              <input type="hidden" name="window" value="{{ $.WindowH }}">
+              {{ template "advisor_view_fields" $ }}
               <button type="submit" class="btn">{{ t $.Lang "advisor.undismiss" }}</button>
             </form>
             {{ else }}
             <form method="post" action="{{$.BasePath}}/admin/advisor/dismiss">
               <input type="hidden" name="target_type" value="{{ .Type }}">
               <input type="hidden" name="target" value="{{ .Target }}">
+              {{ template "advisor_view_fields" $ }}
               <button type="submit" class="btn">{{ t $.Lang "advisor.dismiss" }}</button>
             </form>
             {{ end }}
@@ -635,6 +634,12 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
 </script>
 </body>
 </html>
+{{/* advisor_view_fields: the view a form is posted from -- its window, the
+     filter and the "show dismissed" box -- so that its handler comes back to
+     the same one (advisorBack). */}}
+{{ define "advisor_view_fields" -}}
+<input type="hidden" name="window" value="{{ .WindowH }}"><input type="hidden" name="min" value="{{ if .ShowAll }}all{{ end }}"><input type="hidden" name="show_dismissed" value="{{ if .ShowDismissed }}1{{ end }}">
+{{- end }}
 {{/* advisor_sig_detail: the signal's evidence in the operator's language.  The
      English Detail stays on the struct for the model bundle and the digest;
      the page renders from the parameters.  Unknown ids fall back to Detail. */}}

@@ -10,15 +10,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/unmask-sh/unmask/admin/internal/advisor"
+	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
+	"github.com/unmask-sh/unmask/admin/internal/user"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -533,12 +538,83 @@ func TestAdvisorDismissedFilterAndUndismiss(t *testing.T) {
 	if !strings.Contains(body, "203.0.113.10") || !strings.Contains(body, `class="state dismissed"`) || !strings.Contains(body, `/admin/advisor/undismiss`) {
 		t.Fatal("under show_dismissed the row must be back, marked, with an un-dismiss form")
 	}
-	loc := post("undismiss", url.Values{"target_type": {"ip"}, "target": {"203.0.113.10"}, "window": {"24"}}, h.AdminAdvisorUndismiss)
+	loc := post("undismiss", url.Values{"target_type": {"ip"}, "target": {"203.0.113.10"}, "window": {"24"}, "show_dismissed": {"1"}}, h.AdminAdvisorUndismiss)
 	if !strings.Contains(loc, "show_dismissed=1") || !strings.Contains(loc, "done=undismissed") {
 		t.Errorf("undismiss must return to the dismissed view with its notice: %s", loc)
 	}
 	if body := get(""); !strings.Contains(body, "203.0.113.10") || strings.Contains(body, `class="state dismissed"`) {
 		t.Fatal("after un-dismissing the candidate is plain again")
+	}
+}
+
+// Whatever a row's button does, the page comes back as it was: over the same
+// window, with the same filter and the dismissed rows shown or not.  The forms
+// are posted as the page wrote them.
+func TestAdvisorButtonsComeBackToTheSameView(t *testing.T) {
+	formRE := regexp.MustCompile(`(?is)<form method="post" action="([^"]+)"[^>]*>(.*?)</form>`)
+	inputRE := regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+	for _, view := range []string{
+		"?window=24",
+		"?window=168",
+		"?window=72&min=all",
+		"?window=168&show_dismissed=1",
+		"?window=6&min=all&show_dismissed=1",
+	} {
+		h := newTestHandler(t)
+		if err := db.Migrate(h.DB); err != nil { // the ban writes to its table
+			t.Fatal(err)
+		}
+		cur := h.snapshotSettings()
+		cur.Server.BasePath = "/unmask"
+		h.SetSettings(cur)
+		h.BanMgr = ban.New(h.DB, filepath.Join(t.TempDir(), "ban.list"), 0)
+		h.UserRepo = &user.Repository{DB: h.DB}
+		for _, ip := range []string{"203.0.113.10", "203.0.113.11"} {
+			seedEvents(t, h, ip, "curl/8", "serve", `{"orig_path":"/.env"}`, advisor.ContainedVolumeServes)
+		}
+		if err := h.DB.Gorm.Create(&db.AdvisorDismiss{TargetType: "ip", Target: "203.0.113.11", DismissedAt: time.Now().Unix()}).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Each button with what its answer says was done.
+		buttons := map[string]struct {
+			post func(http.ResponseWriter, *http.Request)
+			done string
+		}{
+			"/unmask/admin/hunt/action":     {h.AdminHuntAction, "&saved=1"},
+			"/unmask/admin/advisor/dismiss": {h.AdminAdvisorDismiss, "&done=dismissed"},
+		}
+		if strings.Contains(view, "show_dismissed=1") {
+			buttons["/unmask/admin/advisor/undismiss"] = struct {
+				post func(http.ResponseWriter, *http.Request)
+				done string
+			}{h.AdminAdvisorUndismiss, "&done=undismissed"}
+		}
+		rr := httptest.NewRecorder()
+		h.AdminAdvisorIndex(rr, asRole(jaRequest(http.MethodGet, "/unmask/admin/advisor/"+view, nil), "admin"))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", view, rr.Code)
+		}
+		for _, m := range formRE.FindAllStringSubmatch(rr.Body.String(), -1) {
+			b, waiting := buttons[m[1]]
+			if !waiting {
+				continue
+			}
+			delete(buttons, m[1])
+			form := url.Values{}
+			for _, in := range inputRE.FindAllStringSubmatch(m[2], -1) {
+				form.Add(in[1], html.UnescapeString(in[2]))
+			}
+			req := asRole(jaRequest(http.MethodPost, m[1], strings.NewReader(form.Encode())), "admin")
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rr := httptest.NewRecorder()
+			b.post(rr, req)
+			if want := "/unmask/admin/advisor/" + view + b.done; rr.Code != http.StatusFound || rr.Header().Get("Location") != want {
+				t.Errorf("%s from %s: %d to %q, want %q", m[1], view, rr.Code, rr.Header().Get("Location"), want)
+			}
+		}
+		for action := range buttons {
+			t.Errorf("%s: the page has no form for %s", view, action)
+		}
 	}
 }
 

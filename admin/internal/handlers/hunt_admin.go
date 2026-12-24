@@ -902,7 +902,7 @@ func (h *Handler) AdminHuntAction(w http.ResponseWriter, r *http.Request) {
 		// share one dialog and one code path; send it back where it came from.
 		switch strings.TrimSpace(r.FormValue("return_to")) {
 		case "advisor":
-			dst = base + "/admin/advisor/?range="
+			dst = h.advisorBack(r)
 		case "let-through":
 			// The "Let through" tab posts its BAN here too; its window rides
 			// in the range field.

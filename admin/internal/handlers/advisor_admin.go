@@ -256,7 +256,6 @@ func (h *Handler) AdminAdvisorDismiss(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	base := h.cfg().Server.BasePath
 	targetType := strings.TrimSpace(r.FormValue("target_type"))
 	target := strings.TrimSpace(r.FormValue("target"))
 	if (targetType != "ip" && targetType != "ja4") || target == "" || len(target) > 64 {
@@ -284,7 +283,7 @@ func (h *Handler) AdminAdvisorDismiss(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, base+"/admin/advisor/?done=dismissed", http.StatusFound)
+	http.Redirect(w, r, h.advisorBack(r)+"&done=dismissed", http.StatusFound)
 }
 
 // AdminAdvisorUndismiss: POST {base}/admin/advisor/undismiss — take a
@@ -294,7 +293,6 @@ func (h *Handler) AdminAdvisorUndismiss(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	base := h.cfg().Server.BasePath
 	targetType := strings.TrimSpace(r.FormValue("target_type"))
 	target := strings.TrimSpace(r.FormValue("target"))
 	if (targetType != "ip" && targetType != "ja4") || target == "" || len(target) > 64 {
@@ -308,7 +306,7 @@ func (h *Handler) AdminAdvisorUndismiss(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "store error", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("%s/admin/advisor/?window=%d&show_dismissed=1&done=undismissed", base, advisorWindow(r.FormValue("window"))), http.StatusFound)
+	http.Redirect(w, r, h.advisorBack(r)+"&done=undismissed", http.StatusFound)
 }
 
 // advisorExclusions assembles everything the engine must never propose:
@@ -419,13 +417,7 @@ func (h *Handler) AdminAdvisorAIRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	windowH := advisorWindow(r.FormValue("window"))
-	back := fmt.Sprintf("%s/admin/advisor/?window=%d", h.cfg().Server.BasePath, windowH)
-	if r.FormValue("min") == "all" {
-		back += "&min=all"
-	}
-	if r.FormValue("show_dismissed") == "1" {
-		back += "&show_dismissed=1"
-	}
+	back := h.advisorBack(r)
 	aiCfg := h.cfg().AIAdvisor
 	if !aiCfg.Active() {
 		if wantsJSON(r) {
@@ -693,6 +685,20 @@ func advisorWindow(v string) int {
 		}
 	}
 	return 24
+}
+
+// advisorBack is the candidates page a form was posted from, for the way back
+// to it: the window, the filter and the "show dismissed" box, which the page
+// put in the form (advisor_view_fields).
+func (h *Handler) advisorBack(r *http.Request) string {
+	back := fmt.Sprintf("%s/admin/advisor/?window=%d", h.cfg().Server.BasePath, advisorWindow(r.FormValue("window")))
+	if r.FormValue("min") == "all" {
+		back += "&min=all"
+	}
+	if r.FormValue("show_dismissed") == "1" {
+		back += "&show_dismissed=1"
+	}
+	return back
 }
 
 func wantsJSON(r *http.Request) bool {
