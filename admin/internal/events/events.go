@@ -1952,23 +1952,26 @@ type RankRow struct {
 	Count int
 }
 
-// rankSiteCond builds the optional site predicate for the hunt rankings.
-// Bound rather than interpolated: these take a caller-supplied string, and a
-// site id is not something to trust into a statement.  Empty = every site.
-func rankSiteCond(site string) (string, []any) {
-	if site == "" {
-		return "", nil
+// rankScope builds the optional site and hosts predicate of the hunt rankings,
+// the same choice filterClause applies to the log under them.  Bound rather
+// than interpolated: these take caller-supplied strings, and a site id is not
+// something to trust into a statement.  Empty = every site, every host.
+func rankScope(site string, hosts []string) (string, []any) {
+	cond, args := "", []any{}
+	if site != "" {
+		cond, args = " AND site = ?", append(args, site)
 	}
-	return " AND site = ?", []any{site}
+	hostCond, hostArgs := buildHostFilter(hosts)
+	return cond + hostCond, append(args, hostArgs...)
 }
 
 // RankByIP aggregates unmask_event from the last sinceMin minutes by IP.  Top limit entries.
-func RankByIP(ctx context.Context, d *db.DB, sinceMin, limit int, site string) ([]RankRow, error) {
+func RankByIP(ctx context.Context, d *db.DB, sinceMin, limit int, site string, hosts []string) ([]RankRow, error) {
 	if limit < 1 || limit > 200 {
 		limit = 30
 	}
 	win := dateCreatedWindow(ctx, d, sinceMin)
-	cond, args := rankSiteCond(site)
+	cond, args := rankScope(site, hosts)
 	args = append(args, limit)
 	stmt := `SELECT ip_address, COUNT(*) AS c FROM unmask_event` + d.EventDateIndexHint(win) + `
 	         WHERE ` + win + cond + `
@@ -1999,12 +2002,12 @@ func RankByIP(ctx context.Context, d *db.DB, sinceMin, limit int, site string) (
 }
 
 // RankByJA4 aggregates unmask_event from the last sinceMin minutes by JA4.
-func RankByJA4(ctx context.Context, d *db.DB, sinceMin, limit int, site string) ([]RankRow, error) {
+func RankByJA4(ctx context.Context, d *db.DB, sinceMin, limit int, site string, hosts []string) ([]RankRow, error) {
 	if limit < 1 || limit > 200 {
 		limit = 30
 	}
 	win := dateCreatedWindow(ctx, d, sinceMin)
-	cond, args := rankSiteCond(site)
+	cond, args := rankScope(site, hosts)
 	args = append(args, limit)
 	// Pinned to the date index for the same reason as RankByIP: with no
 	// equality on ja4, SQLite walks the whole (ja4, phase, date_created)
@@ -2129,11 +2132,11 @@ func RankServes(ctx context.Context, d *db.DB, kind string, sinceMin, limit int)
 }
 
 // RankByUA aggregates unmask_event from the last sinceMin minutes by UA.
-func RankByUA(ctx context.Context, d *db.DB, sinceMin, limit int, site string) ([]RankRow, error) {
+func RankByUA(ctx context.Context, d *db.DB, sinceMin, limit int, site string, hosts []string) ([]RankRow, error) {
 	if limit < 1 || limit > 200 {
 		limit = 30
 	}
-	cond, args := rankSiteCond(site)
+	cond, args := rankScope(site, hosts)
 	args = append(args, limit)
 	stmt := `SELECT COALESCE(user_agent, ''), COUNT(*) AS c FROM unmask_event
 	         WHERE ` + dateCreatedWindow(ctx, d, sinceMin) + cond + `
@@ -2180,17 +2183,18 @@ type ASNRankRow struct {
 // load-bearing.  Measured on a multi-million-row production DB over a busy 24h
 // window: 0.36s with the hint, 48s without it, because the unhinted planner walks
 // the whole (ip_address, date_created) index instead of seeking the window.
-func RankByASN(ctx context.Context, d *db.DB, sinceMin, limit int, resolve func(ip string) (uint, string)) ([]ASNRankRow, error) {
+func RankByASN(ctx context.Context, d *db.DB, sinceMin, limit int, site string, hosts []string, resolve func(ip string) (uint, string)) ([]ASNRankRow, error) {
 	if limit < 1 || limit > 200 {
 		limit = 30
 	}
 	win := dateCreatedWindow(ctx, d, sinceMin)
+	cond, args := rankScope(site, hosts)
 	const cols = `SELECT ip_address, COUNT(*) AS c FROM unmask_event`
-	rows, err := d.QueryContext(ctx, cols+d.EventDateIndexHint(win)+` WHERE `+win+` GROUP BY ip_address`)
+	rows, err := d.QueryContext(ctx, cols+d.EventDateIndexHint(win)+` WHERE `+win+cond+` GROUP BY ip_address`, args...)
 	if err != nil && strings.Contains(err.Error(), "idx_unmask_event_date") {
 		// Same degradation as RankByIP: INDEXED BY makes a missing index a hard
 		// error, and a slow ranking beats an empty one.
-		rows, err = d.QueryContext(ctx, cols+` WHERE `+win+` GROUP BY ip_address`)
+		rows, err = d.QueryContext(ctx, cols+` WHERE `+win+cond+` GROUP BY ip_address`, args...)
 	}
 	if err != nil {
 		return nil, err
@@ -2413,16 +2417,18 @@ const MaxASNDrillIPs = 5000
 // (the operator recognises "Leaseweb", not 55286).
 //
 // Same scan as RankByASN -- every distinct address in the window, resolved
-// through the mmdb -- so it carries the same cost and the same index pin.
-func IPsInASN(ctx context.Context, d *db.DB, sinceMin int, asn uint, resolve func(ip string) (uint, string)) (ips []string, total int, org string, err error) {
+// through the mmdb -- so it carries the same cost and the same index pin, and
+// the same site and hosts: the cap keeps the busiest of what the log shows.
+func IPsInASN(ctx context.Context, d *db.DB, sinceMin int, asn uint, site string, hosts []string, resolve func(ip string) (uint, string)) (ips []string, total int, org string, err error) {
 	if d == nil || resolve == nil {
 		return nil, 0, "", nil
 	}
 	win := dateCreatedWindow(ctx, d, sinceMin)
+	cond, args := rankScope(site, hosts)
 	const cols = `SELECT ip_address, COUNT(*) AS c FROM unmask_event`
-	rows, err := d.QueryContext(ctx, cols+d.EventDateIndexHint(win)+` WHERE `+win+` GROUP BY ip_address ORDER BY c DESC`)
+	rows, err := d.QueryContext(ctx, cols+d.EventDateIndexHint(win)+` WHERE `+win+cond+` GROUP BY ip_address ORDER BY c DESC`, args...)
 	if err != nil && strings.Contains(err.Error(), "idx_unmask_event_date") {
-		rows, err = d.QueryContext(ctx, cols+` WHERE `+win+` GROUP BY ip_address ORDER BY c DESC`)
+		rows, err = d.QueryContext(ctx, cols+` WHERE `+win+cond+` GROUP BY ip_address ORDER BY c DESC`, args...)
 	}
 	if err != nil {
 		return nil, 0, "", err

@@ -266,7 +266,7 @@ func groupedEventCount(ctx context.Context, out *statsWriter, conn *db.DB, o sta
 // it carries the date-index hint (plus the fallback for a database whose
 // index is missing) that keeps these from scanning the whole event table.
 func statsTopIP(ctx context.Context, out *statsWriter, conn *db.DB, o statsOpts) error {
-	rows, err := events.RankByIP(ctx, conn, o.minutes, o.limit, o.site)
+	rows, err := events.RankByIP(ctx, conn, o.minutes, o.limit, o.site, nil)
 	if err != nil {
 		return err
 	}
@@ -274,7 +274,7 @@ func statsTopIP(ctx context.Context, out *statsWriter, conn *db.DB, o statsOpts)
 }
 
 func statsTopUA(ctx context.Context, out *statsWriter, conn *db.DB, o statsOpts) error {
-	rows, err := events.RankByUA(ctx, conn, o.minutes, o.limit, o.site)
+	rows, err := events.RankByUA(ctx, conn, o.minutes, o.limit, o.site, nil)
 	if err != nil {
 		return err
 	}
@@ -282,7 +282,7 @@ func statsTopUA(ctx context.Context, out *statsWriter, conn *db.DB, o statsOpts)
 }
 
 func statsTopJA4(ctx context.Context, out *statsWriter, conn *db.DB, o statsOpts) error {
-	rows, err := events.RankByJA4(ctx, conn, o.minutes, o.limit, o.site)
+	rows, err := events.RankByJA4(ctx, conn, o.minutes, o.limit, o.site, nil)
 	if err != nil {
 		return err
 	}

@@ -337,7 +337,7 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	var asnAddrs []string
 	if asnFilter > 0 && h.IPGeo != nil && h.IPGeo.ASNLoaded() {
-		ips, total, org, err := events.IPsInASN(huntCtx, h.DB, sinceMin, uint(asnFilter), h.IPGeo.LookupASN)
+		ips, total, org, err := events.IPsInASN(huntCtx, h.DB, sinceMin, uint(asnFilter), siteFilter, hostFilters, h.IPGeo.LookupASN)
 		if err != nil {
 			log.Printf("hunt asn drill-down: %v", err)
 		}
@@ -366,8 +366,9 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	// Hosts / HostSelected / SelfHostID (= for the shared host_picker) are
 	// injected by addMeToData, which is shared by every admin page.
 
-	// Three ranking tables (= filters are not applied.  Top entries within
-	// the tab's sinceMin window).
+	// The ranking tables: the top entries of the tab's window, for the site
+	// and the hosts picked in the top bar, as the log under them.  The page's
+	// own filters are not applied; a page with one hides the tables.
 	//
 	// Bounded, and the failure is shown.  These are aggregate scans over the
 	// event table; on a large database a cold one is slow, and with the request
@@ -385,14 +386,20 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	// paging session (see hunt_rank.go).  A page that carries a freeze id is
 	// such a page: it asks the cache first.  Page 1 always computes, and
 	// keeps what it computed for the pages that will follow it.
+	//
+	// A search -- any of the page's own filters -- hides the tables (the site
+	// and the hosts alone do not: the tables follow those), so it does not
+	// wait for them either.
+	filtering := ipFilter != "" || ja4Filter != "" || uaFilter != "" || refFilter != "" ||
+		phaseFilter != "" || forceReasonFilter != "" || asnFilter > 0
 	wantASN := h.IPGeo != nil && h.IPGeo.ASNLoaded()
-	rankKey := huntRankKey(rng, sinceMin, customFromTS, customToTS, freezeID)
+	rankKey := huntRankKey(rng, sinceMin, customFromTS, customToTS, freezeID, siteFilter, hostFilters)
 	ranks, reused := huntRankSet{}, false
 	if q.Get("asof") != "" {
 		ranks, reused = h.huntRank.get(rankKey)
 	}
-	if !reused {
-		ranks = h.runHuntRankings(huntCtx, sinceMin, wantASN)
+	if !reused && !filtering {
+		ranks = h.runHuntRankings(huntCtx, sinceMin, siteFilter, hostFilters, wantASN)
 		h.huntRank.put(rankKey, ranks)
 	}
 	rankFailed := ranks.failed
@@ -737,16 +744,13 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		"RefFilter":        refFilter,
 		"Phase":            phaseFilter,
 		"ForceReason":      forceReasonFilter,
-		// Filtering hides the IP/JA4/UA rankings on page 1 when a value
-		// filter is active (host scope alone doesn't count -- rankings stay
-		// useful when narrowed to one host). The raw-log table still shows.
-		"RankFolded":    rankFolded,
-		"RankUAFull":    rankUAFull,
-		"ASNFilter":     asnFilter,
-		"ASNFilterIPs":  asnIPs,
-		"ASNFilterOrg":  asnOrg,
-		"ASNFilterMore": asnIPTotal > asnIPs,
-		"Filtering":     ipFilter != "" || ja4Filter != "" || uaFilter != "" || refFilter != "" || phaseFilter != "" || asnFilter > 0,
+		"RankFolded":       rankFolded,
+		"RankUAFull":       rankUAFull,
+		"ASNFilter":        asnFilter,
+		"ASNFilterIPs":     asnIPs,
+		"ASNFilterOrg":     asnOrg,
+		"ASNFilterMore":    asnIPTotal > asnIPs,
+		"Filtering":        filtering,
 		// The filters as a custom-rule draft (the filter bar's "make a rule").
 		"CustomRuleDraftHref": huntCustomRuleDraft(ipFilter, ja4Filter, uaFilter, asnFilter, i18n.Resolve(r)),
 		// UABotNote: per listed-crawler UA, which reading its badge note

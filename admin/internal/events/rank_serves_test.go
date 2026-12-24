@@ -41,7 +41,7 @@ func TestRankServesCountsServesOnly(t *testing.T) {
 			t.Errorf("%s: %+v, want %s=3 then %s=2", kind, rows, want[0], want[1])
 		}
 	}
-	if byEvents, err := RankByIP(ctx, d, 60, 10, ""); err != nil || len(byEvents) == 0 || byEvents[0].Key != "198.51.100.7" {
+	if byEvents, err := RankByIP(ctx, d, 60, 10, "", nil); err != nil || len(byEvents) == 0 || byEvents[0].Key != "198.51.100.7" {
 		t.Errorf("the hunt's ranking counts every event (the browser first): %+v %v", byEvents, err)
 	}
 	if _, err := RankServes(ctx, d, "path", 60, 10); err == nil {

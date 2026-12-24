@@ -58,7 +58,7 @@ func TestRankByRebindLineage(t *testing.T) {
 	// A lineage that never actually re-bound anywhere: refusals only.
 	add(PhaseBVRebindReject, "refused-lineage", "192.0.2.9")
 
-	rows, err := RankByRebindLineage(ctx, d, 0, 20)
+	rows, err := RankByRebindLineage(ctx, d, 0, 20, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

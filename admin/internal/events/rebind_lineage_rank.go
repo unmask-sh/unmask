@@ -56,7 +56,11 @@ const rebindPhases = "('bv_rebind','bv_rebind_reject')"
 // Rejects are counted beside the successes because they say the cap is
 // biting: a lineage with far more refusals than passes is one the operator's
 // limits are already holding back, and one with none has never come close.
-func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int) ([]RebindLineageRow, error) {
+//
+// site and hosts narrow it to the re-binds of that site and those hosts, as
+// they narrow the reuse rankings beside it.  The card index carries neither,
+// so a narrowed read goes to the table for each re-bind of the window.
+func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int, site string, hosts []string) ([]RebindLineageRow, error) {
 	if d == nil {
 		return nil, nil
 	}
@@ -67,6 +71,7 @@ func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int) ([]
 	if win == "" {
 		win = "1=1"
 	}
+	cond, condArgs := rankScope(site, hosts)
 	// The rebinds of the window with their lineage, read the way the card
 	// index (migration 0037) carries it, then grouped outside the read: on
 	// SQLite the lineage is an indexed value the subquery returns, where a
@@ -76,11 +81,11 @@ func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int) ([]
 	if d.Driver == db.DriverSQLite {
 		rowsSQL = `SELECT payload_json ->> '$.lineage' AS lin, phase, ip_address, date_created
 		           FROM unmask_event` + d.CardIndexHint(db.IdxEventRebind) + `
-		           WHERE ` + win + ` AND phase IN ` + rebindPhases + d.CardPayloadTerm() + `
+		           WHERE ` + win + ` AND phase IN ` + rebindPhases + d.CardPayloadTerm() + cond + `
 		           LIMIT -1`
 	} else {
 		rowsSQL = `SELECT ` + jsonField(d, "lineage") + ` AS lin, phase, ip_address, date_created
-		           FROM unmask_event WHERE ` + win + ` AND phase IN ` + rebindPhases
+		           FROM unmask_event WHERE ` + win + ` AND phase IN ` + rebindPhases + cond
 	}
 	stmt := `SELECT lin,
 	                COUNT(DISTINCT CASE WHEN phase = ? THEN ip_address END),
@@ -92,8 +97,8 @@ func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int) ([]
 	         GROUP BY lin
 	         ORDER BY 2 DESC, 3 DESC
 	         LIMIT ?`
-	rows, err := d.QueryContext(ctx, stmt,
-		string(PhaseBVRebind), string(PhaseBVRebind), string(PhaseBVRebindReject), limit)
+	args := append([]any{string(PhaseBVRebind), string(PhaseBVRebind), string(PhaseBVRebindReject)}, condArgs...)
+	rows, err := d.QueryContext(ctx, stmt, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

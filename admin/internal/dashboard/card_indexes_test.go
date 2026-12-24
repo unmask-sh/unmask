@@ -63,7 +63,7 @@ func readCards(ctx context.Context, t *testing.T, d *db.DB, site string) cardAns
 	a.RLSummary, a.RLIPs, a.RLPaths, a.RLQueries, err = RateLimitAll(ctx, d, site, nil, 24, 30, 30, 10)
 	must("RateLimitAll")
 	if site == "" {
-		a.RebindLineages, err = events.RankByRebindLineage(ctx, d, 24*60, 30)
+		a.RebindLineages, err = events.RankByRebindLineage(ctx, d, 24*60, 30, "", nil)
 		must("RankByRebindLineage")
 	}
 	since := "date_created > '" + time.Now().Add(-24*time.Hour).UTC().Format("2006-01-02 15:04:05") + "'"

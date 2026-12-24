@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/live"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -296,5 +297,38 @@ func TestTopRules(t *testing.T) {
 	got = topRules("custom_rule", map[string]uint32{"cr1": 2, "cr2": 1}, 3, custom)
 	if got[0].Label != "scrapers" || got[1].Label != "cr2" {
 		t.Errorf("labels = %+v", got)
+	}
+}
+
+// The strip and the map are this process's counters, over every site it
+// serves; the table under them follows the pick in the top bar.  A page that
+// is narrowed says which is which.
+func TestLivePageSaysWhatThePickAppliesTo(t *testing.T) {
+	h := newTestHandler(t)
+	h.Live = live.New()
+	for _, host := range []string{"web1", "web2"} {
+		if err := events.Insert(t.Context(), h.DB, &events.Event{
+			Site: "a.example", Host: host, IPPacked: events.PackIP("192.0.2.1"), Phase: "serve", OccurredAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, want := range map[string]bool{
+		"":                              false,
+		"?site=a.example":               true,
+		"?host=web1":                    true,
+		"?host=web1&host=web2":          false, // every host there is: nothing left out
+		"?site=a.example&host=web1":     true,
+		"?scope=all":                    false,
+		"?scope=all&site=other.example": true,
+	} {
+		rr := httptest.NewRecorder()
+		h.AdminLive(rr, jaRequest(http.MethodGet, "/unmask/admin/live/"+query, nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%q: status %d", query, rr.Code)
+		}
+		if got := strings.Contains(rr.Body.String(), i18n.T("ja", "live.every_site")); got != want {
+			t.Errorf("%q: the page says its figures cover every site: %v, want %v", query, got, want)
+		}
 	}
 }

@@ -1987,7 +1987,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 	// the other axis -- they are read together or not at all.  30 rows to
 	// match the rankings beside it: ten shown, the rest behind "show more".
 	run("RebindLineages", func() (func(*statsCards), error) {
-		v, e := events.RankByRebindLineage(ctx, h.DB, hours*60, 30)
+		v, e := events.RankByRebindLineage(ctx, h.DB, hours*60, 30, site, hosts)
 		return func(c *statsCards) { c.rebindLineages = v }, e
 	})
 	// The two kinds the reuse cap counts carry its hits beside the judged

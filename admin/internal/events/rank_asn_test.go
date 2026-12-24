@@ -58,7 +58,7 @@ func TestRankByASNOrdersByDistinctIPs(t *testing.T) {
 		}
 		return 200, "Loud Single Host"
 	}
-	got, err := RankByASN(ctx, d, 60, 10, resolve)
+	got, err := RankByASN(ctx, d, 60, 10, "", nil, resolve)
 	if err != nil {
 		t.Fatalf("RankByASN: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestRankByASNFoldsUnresolvedIntoUnknown(t *testing.T) {
 		{"resolver answers 0", func(string) (uint, string) { return 0, "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := RankByASN(ctx, d, 60, 10, tc.resolve)
+			got, err := RankByASN(ctx, d, 60, 10, "", nil, tc.resolve)
 			if err != nil {
 				t.Fatalf("RankByASN: %v", err)
 			}
@@ -153,7 +153,7 @@ func TestRankByASNLimits(t *testing.T) {
 		fmt.Sscanf(ip, "192.0.2.%d", &last)
 		return 1000 + last, "net"
 	}
-	got, err := RankByASN(ctx, d, 60, 5, resolve)
+	got, err := RankByASN(ctx, d, 60, 5, "", nil, resolve)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,7 +12,8 @@ import (
 )
 
 // The hunt page's ranking tables: IP / JA4 / UA / network, over the tab's
-// window, filters not applied.
+// window and the site and hosts picked in the top bar, the page's own filters
+// not applied.
 //
 // They are aggregate scans over the event table.  Run one after another on a
 // shared budget, the first slow one starved the rest: on an 8M-row database
@@ -64,9 +66,10 @@ func (s huntRankSet) anyFailed() bool {
 }
 
 // runHuntRankings computes the tables one after another, each under its own
-// rankQueryTimeout and all under rankPageBudget.  wantASN says whether the
-// network table can be resolved (an ASN database is loaded).
-func (h *Handler) runHuntRankings(ctx context.Context, sinceMin int, wantASN bool) huntRankSet {
+// rankQueryTimeout and all under rankPageBudget, over the site and the hosts
+// the page's log is over.  wantASN says whether the network table can be
+// resolved (an ASN database is loaded).
+func (h *Handler) runHuntRankings(ctx context.Context, sinceMin int, site string, hosts []string, wantASN bool) huntRankSet {
 	set := huntRankSet{failed: map[string]bool{}}
 	started := time.Now()
 	run := func(name string, fn func(c context.Context) error) {
@@ -82,17 +85,17 @@ func (h *Handler) runHuntRankings(ctx context.Context, sinceMin int, wantASN boo
 		set.failed[name] = err != nil
 	}
 	run("ip", func(c context.Context) error {
-		rows, err := events.RankByIP(c, h.DB, sinceMin, 30, "")
+		rows, err := events.RankByIP(c, h.DB, sinceMin, 30, site, hosts)
 		set.ip = rows
 		return err
 	})
 	run("ja4", func(c context.Context) error {
-		rows, err := events.RankByJA4(c, h.DB, sinceMin, 30, "")
+		rows, err := events.RankByJA4(c, h.DB, sinceMin, 30, site, hosts)
 		set.ja4 = rows
 		return err
 	})
 	run("ua", func(c context.Context) error {
-		rows, err := events.RankByUA(c, h.DB, sinceMin, 30, "")
+		rows, err := events.RankByUA(c, h.DB, sinceMin, 30, site, hosts)
 		set.ua = rows
 		return err
 	})
@@ -101,7 +104,7 @@ func (h *Handler) runHuntRankings(ctx context.Context, sinceMin int, wantASN boo
 			// LookupASN, not LookupInfo: this walks every distinct IP in the
 			// window once, where LookupInfo's country lookup is wasted work and
 			// its cache is pure overhead (see ipgeo.LookupASN).
-			rows, err := events.RankByASN(c, h.DB, sinceMin, 30, h.IPGeo.LookupASN)
+			rows, err := events.RankByASN(c, h.DB, sinceMin, 30, site, hosts, h.IPGeo.LookupASN)
 			set.asn = rows
 			return err
 		})
@@ -109,10 +112,11 @@ func (h *Handler) runHuntRankings(ctx context.Context, sinceMin int, wantASN boo
 	return set
 }
 
-// huntRankKey identifies the window a set of tables was computed for, plus
-// the freeze id of the paging session that will reuse it.
-func huntRankKey(rng string, sinceMin int, customFrom, customTo, freezeID int64) string {
-	return fmt.Sprintf("%s|%d|%d|%d|%d", rng, sinceMin, customFrom, customTo, freezeID)
+// huntRankKey identifies the window, the site and the hosts a set of tables
+// was computed for, plus the freeze id of the paging session that will reuse
+// it.
+func huntRankKey(rng string, sinceMin int, customFrom, customTo, freezeID int64, site string, hosts []string) string {
+	return fmt.Sprintf("%s|%d|%d|%d|%d|%s|%s", rng, sinceMin, customFrom, customTo, freezeID, site, strings.Join(hosts, ","))
 }
 
 const (

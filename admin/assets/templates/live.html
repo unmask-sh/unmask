@@ -333,6 +333,9 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
   <a href="{{ .BasePath }}/admin/live/" class="on" aria-current="page">{{ t .Lang "overview.tab_live" }}</a>
 </nav>
 <p class="meta">{{ t .Lang "live.intro" }}</p>
+{{/* The strip and the map are this process's own counters, which know neither
+     a site nor a host; the table under them is read from the event log. */}}
+{{ if .Narrowed }}<p class="live-note" id="live-every-site">{{ t .Lang "live.every_site" }}</p>{{ end }}
 
 {{ if .LiveTiles }}
 <div class="live-head">

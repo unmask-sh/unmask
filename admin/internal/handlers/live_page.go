@@ -105,6 +105,7 @@ func (h *Handler) AdminLive(w http.ResponseWriter, r *http.Request) {
 		"RowsGhostSites": ghostSites,
 		"UABotNote":      uaBotNoteByUA(uaList, h.snapshotSettings().Nginx),
 		"EventsCap":      10,
+		"Narrowed":       site != "" || len(h.dashboardHosts(r)) > 0,
 		"Range":          "",
 		"HideActions":    true,
 	}

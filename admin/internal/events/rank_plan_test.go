@@ -91,7 +91,7 @@ func TestRankByIPPinsDateIndex(t *testing.T) {
 		t.Errorf("RankByIP with a site filter fell back to the covering index; plan:\n%s", sitePlan)
 	}
 	// The hint must not change the answer: 5 distinct IPs, 4 events each.
-	got, err := RankByIP(ctx, d, 60, 30, "")
+	got, err := RankByIP(ctx, d, 60, 30, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestRankByJA4PinsDateIndex(t *testing.T) {
 		t.Errorf("RankByJA4 must NOT scan the (ja4, phase, date_created) covering index "+
 			"(cost would grow with the table, not the window); plan:\n%s", plan)
 	}
-	got, err := RankByJA4(ctx, d, 60, 30, "")
+	got, err := RankByJA4(ctx, d, 60, 30, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
