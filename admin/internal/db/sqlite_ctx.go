@@ -28,6 +28,7 @@ import (
 	"log"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"modernc.org/libc"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -55,7 +56,15 @@ func (d *watchedDriver) Open(name string) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &watchedConn{Conn: c, db: sqliteHandle(c)}, nil
+	w := &watchedConn{Conn: c}
+	if db := sqliteHandle(c); db != 0 {
+		w.interrupt = func() {
+			tls := libc.NewTLS()
+			sqlite3.Xsqlite3_interrupt(tls, db)
+			tls.Close()
+		}
+	}
+	return w, nil
 }
 
 // sqliteHandle is the library connection's sqlite3* (its unexported db
@@ -78,12 +87,27 @@ func sqliteHandle(c driver.Conn) uintptr {
 	return 0
 }
 
-// watchedConn is the library's connection with its queries' rows watched.
-// The optional interfaces database/sql looks for are forwarded, so the
-// pool treats it exactly as the library's own.
+// watchedConn is a library's connection with its queries' rows watched: this
+// one's, and MariaDB's (mariadb_ctx.go).  The optional interfaces
+// database/sql looks for are forwarded, so the pool treats it exactly as the
+// library's own.
 type watchedConn struct {
 	driver.Conn
-	db uintptr
+	endings
+	// gone: the connection was ended with a query, and the pool must not
+	// hand it out again.
+	gone atomic.Bool
+}
+
+// endings is how a connection's query ends when its context does; without
+// either, queries are not watched.
+type endings struct {
+	// interrupt ends the running statement, from beside it (SQLite: the
+	// library waits for the statement's own end).
+	interrupt func()
+	// abandoned is told that the query was given up on, once the library
+	// has let go of it (MariaDB: the server has not).
+	abandoned func()
 }
 
 func (c *watchedConn) Prepare(query string) (driver.Stmt, error) {
@@ -91,7 +115,7 @@ func (c *watchedConn) Prepare(query string) (driver.Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &watchedStmt{Stmt: s, db: c.db}, nil
+	return &watchedStmt{Stmt: s, endings: c.endings}, nil
 }
 
 func (c *watchedConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
@@ -105,7 +129,7 @@ func (c *watchedConn) PrepareContext(ctx context.Context, query string) (driver.
 	if err != nil {
 		return nil, err
 	}
-	return &watchedStmt{Stmt: s, db: c.db}, nil
+	return &watchedStmt{Stmt: s, endings: c.endings}, nil
 }
 
 func (c *watchedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
@@ -127,7 +151,7 @@ func (c *watchedConn) QueryContext(ctx context.Context, query string, args []dri
 	if !ok {
 		return nil, driver.ErrSkip
 	}
-	w := startWatch(ctx, c.db)
+	w := c.startWatch(ctx)
 	r, err := q.QueryContext(ctx, query, args)
 	if err != nil {
 		w.end()
@@ -151,16 +175,36 @@ func (c *watchedConn) ResetSession(ctx context.Context) error {
 }
 
 func (c *watchedConn) IsValid() bool {
+	if c.gone.Load() {
+		return false
+	}
 	if v, ok := c.Conn.(driver.Validator); ok {
 		return v.IsValid()
 	}
 	return true
 }
 
+// CheckNamedValue passes an argument through the library's own conversion,
+// or, where it has none, database/sql's (what ErrSkip asks for).
+func (c *watchedConn) CheckNamedValue(v *driver.NamedValue) error {
+	return checkNamedValue(c.Conn, v)
+}
+
+func checkNamedValue(library any, v *driver.NamedValue) error {
+	if k, ok := library.(driver.NamedValueChecker); ok {
+		return k.CheckNamedValue(v)
+	}
+	return driver.ErrSkip
+}
+
 // watchedStmt is a prepared statement whose queries' rows are watched.
 type watchedStmt struct {
 	driver.Stmt
-	db uintptr
+	endings
+}
+
+func (s *watchedStmt) CheckNamedValue(v *driver.NamedValue) error {
+	return checkNamedValue(s.Stmt, v)
 }
 
 func (s *watchedStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -175,7 +219,7 @@ func (s *watchedStmt) QueryContext(ctx context.Context, args []driver.NamedValue
 	if !ok {
 		return nil, driver.ErrSkip
 	}
-	w := startWatch(ctx, s.db)
+	w := s.startWatch(ctx)
 	r, err := q.QueryContext(ctx, args)
 	if err != nil {
 		w.end()
@@ -236,24 +280,27 @@ func (r *watchedRows) ColumnTypeScanType(i int) reflect.Type {
 // has begun is never followed by an interrupt (which, on a connection that
 // has moved on, could hit an unrelated statement).
 type ctxWatch struct {
-	mu   sync.Mutex
-	over bool
-	stop chan struct{}
+	mu        sync.Mutex
+	over      bool
+	stop      chan struct{}
+	ctx       context.Context
+	abandoned func()
 }
 
-func startWatch(ctx context.Context, db uintptr) *ctxWatch {
-	if db == 0 || ctx == nil || ctx.Done() == nil {
+func (e endings) startWatch(ctx context.Context) *ctxWatch {
+	if e.interrupt == nil && e.abandoned == nil || ctx == nil || ctx.Done() == nil {
 		return nil
 	}
-	w := &ctxWatch{stop: make(chan struct{})}
+	w := &ctxWatch{stop: make(chan struct{}), ctx: ctx, abandoned: e.abandoned}
+	if e.interrupt == nil {
+		return w
+	}
 	go func() {
 		select {
 		case <-ctx.Done():
 			w.mu.Lock()
 			if !w.over {
-				tls := libc.NewTLS()
-				sqlite3.Xsqlite3_interrupt(tls, db)
-				tls.Close()
+				e.interrupt()
 			}
 			w.mu.Unlock()
 		case <-w.stop:
@@ -267,9 +314,13 @@ func (w *ctxWatch) end() {
 		return
 	}
 	w.mu.Lock()
-	if !w.over {
-		w.over = true
-		close(w.stop)
+	defer w.mu.Unlock()
+	if w.over {
+		return
 	}
-	w.mu.Unlock()
+	w.over = true
+	close(w.stop)
+	if w.abandoned != nil && w.ctx.Err() != nil {
+		w.abandoned()
+	}
 }

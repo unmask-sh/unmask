@@ -351,8 +351,9 @@ func mariaDBConfig(s settings.DB) (*mysql.Config, error) {
 	// are bounded too (a statement's bytes are small).  Reads are not:
 	// an index build in `unmask migrate` can keep the socket silent for
 	// longer than any fixed limit, and the daemon's queries carry their
-	// own deadlines, which the driver honours; a peer that dies
-	// mid-query is caught by TCP keep-alive.
+	// own deadlines, which the driver honours and mariadb_ctx.go passes on
+	// to the server; a peer that dies mid-query is caught by TCP
+	// keep-alive.
 	cfg.Timeout = mariadbDialTimeout
 	cfg.WriteTimeout = mariadbWriteTimeout
 	if err := applyMySQLTLS(cfg, s.MySQLTLS, s.MariaDB.Host); err != nil {
@@ -578,7 +579,11 @@ func open(s settings.DB, maintenance bool) (*DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		dialector = gormmysql.Open(cfg.FormatDSN())
+		pool, dsn, err := openMariaDB(cfg)
+		if err != nil {
+			return nil, err
+		}
+		dialector = gormmysql.New(gormmysql.Config{Conn: pool, DSN: dsn})
 		driver = DriverMariaDB
 		maxIdle = 2
 		maxLife = 30 * time.Minute
