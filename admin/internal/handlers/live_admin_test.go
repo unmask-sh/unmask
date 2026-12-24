@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/live"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -255,6 +258,30 @@ func TestLivePageRendersStrip(t *testing.T) {
 	h.AdminTopOverview(rec, jaRequest("GET", "/unmask/admin/", nil))
 	if strings.Contains(rec.Body.String(), `class="now-line"`) {
 		t.Error("the line of now rendered without a counter")
+	}
+}
+
+// What the map's help says of a stream's width is how the page draws it: by
+// the square root of the count, so four times the count is twice as wide.  On
+// a logarithmic scale a reader takes a stream of twice the width for a country
+// of a hundred times the requests.
+func TestMapHelpNamesTheScaleTheStreamsAreDrawnOn(t *testing.T) {
+	b, err := os.ReadFile("../../assets/templates/live.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `w: Math.sqrt(m / (max || 1))`) {
+		t.Fatal("the streams' width no longer follows the square root of the count: overview.map.help has to say what it follows now")
+	}
+	logScale := regexp.MustCompile(`(?i)\blog(arithm|\b)|対数`)
+	for lang, twice := range map[i18n.Lang]string{i18n.LangJA: "4 倍の国は約 2 倍の太さ", i18n.LangEN: "four times the count draws about twice as wide"} {
+		help := i18n.T(lang, "overview.map.help")
+		if m := logScale.FindString(help); m != "" {
+			t.Errorf("%s: the map's help speaks of a logarithmic scale (%q)", lang, m)
+		}
+		if !strings.Contains(help, twice) {
+			t.Errorf("%s: the map's help does not say how the width follows the count", lang)
+		}
 	}
 }
 

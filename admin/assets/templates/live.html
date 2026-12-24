@@ -732,11 +732,11 @@ table.events td:has(.session-chain){white-space:nowrap;min-width:max-content;ove
 </script>
 <script{{ nonceAttr . }}>
 // The map.  Streams from each source country's centroid to the server's
-// position, with width, glow and particle rate following the last minute's
-// count on a log scale (so one busy country does not drown the rest), and
-// particles coloured by outcome.  The outline comes from /static/world-110m.json
-// (see world-110m.md); the counts from the live strip's readings
-// (unmask:now).  Without a server position only the sources are drawn.
+// position: width and glow follow the square root of the thirty minutes'
+// count (rebuild has why), the particles the last minute's, coloured by
+// outcome.  The outline comes from /static/world-110m.json (see
+// world-110m.md); the counts from the live strip's readings (unmask:now).
+// Without a server position only the sources are drawn.
 //
 // A frame costs the same however many countries send traffic.  Everything
 // that changes only with a reading -- the sea and the land, the streams, the
