@@ -566,8 +566,8 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 	var hostInventory []dashboard.HostInfo
 	var sitesTimedOut bool
 	if tab == "sites" && !settingsOutlineLite(r) {
-		// 10s, not 3s: ghostSites + HostInventory both run GROUP BY aggregates
-		// over unmask_event, and on a large DB the old 3s budget expired -- the
+		// 10s, not 3s: ghostSites + HostInventory both count over
+		// unmask_event, and on a large DB the old 3s budget expired -- the
 		// template then gated out the host table / ghost list as a false "none
 		// observed".  Share one budget across both (sequential) and flag a
 		// timeout so the template can warn instead of lying about empty data.

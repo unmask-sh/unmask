@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -86,5 +87,76 @@ func TestHostInventoryMultiHostExact(t *testing.T) {
 	}
 	if byID["live-host"].Events != 1 {
 		t.Errorf("live-host events = %d, want 1", byID["live-host"].Events)
+	}
+}
+
+// A count that did not end in time is unread, not 0: the page shows a dash
+// for it, beside the host and when it last wrote.
+func TestHostInventorySaysWhichCountsItCouldNotRead(t *testing.T) {
+	for _, hosts := range [][]string{{"web1"}, {"web1", "web2"}} {
+		d := hiTestDB(t)
+		for _, h := range hosts {
+			hiInsert(t, d, h, "-5 minutes")
+		}
+		inv, err := HostInventory(t.Context(), d)
+		if err != nil || len(inv) != len(hosts) || inv[0].EventsUnread || inv[0].Events == 0 {
+			t.Fatalf("the seed: %+v, %v", inv, err)
+		}
+		ended, end := context.WithCancel(t.Context())
+		end()
+		countHostEvents(ended, d, inv)
+		for _, hi := range inv {
+			if !hi.EventsUnread {
+				t.Errorf("%d host(s): %s counts as %d events after a read that failed", len(hosts), hi.HostID, hi.Events)
+			}
+		}
+		if _, err := HostInventory(ended, d); err == nil {
+			t.Error("the hosts could not be listed, and nothing says so")
+		}
+	}
+}
+
+// The hosts and when each last wrote come from a few seeks of the index on
+// MariaDB as well.  A GROUP BY with a COUNT(*) in it read every entry, on
+// each visit to the sites tab and in each doctor run.
+func TestMariaDB_HostInventoryDoesNotWalkTheLog(t *testing.T) {
+	d, err := db.Open(mariadbSettingsFromEnv(t))
+	if err != nil {
+		t.Fatalf("open mariadb: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if err := db.Migrate(d); err != nil {
+		t.Fatalf("migrate mariadb: %v", err)
+	}
+	clear := func() {
+		if _, err := d.Exec("DELETE FROM unmask_event"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clear()
+	t.Cleanup(clear)
+	const events = 2000
+	if _, err := d.Exec(`INSERT INTO unmask_event (site, host, ip_address, phase, date_created)
+		SELECT 'a.example', 'web1', x'7f000001', 'serve', UTC_TIMESTAMP(3) - INTERVAL seq SECOND FROM seq_1_to_2000`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec("ANALYZE TABLE unmask_event"); err != nil {
+		t.Fatal(err)
+	}
+	d.SetMaxOpenConns(1) // the counter is a connection's own
+	entriesRead := func() (n int) {
+		var name string
+		if err := d.QueryRow("SHOW SESSION STATUS LIKE 'Handler_read_next'").Scan(&name, &n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := entriesRead()
+	inv, err := HostInventory(t.Context(), d)
+	if err != nil || len(inv) != 1 || inv[0].HostID != "web1" || inv[0].Events != events || time.Since(time.Unix(inv[0].LastSeenTS, 0)) > time.Minute {
+		t.Fatalf("inventory = %+v, %v; want web1 with %d events, just now", inv, err, events)
+	}
+	if read := entriesRead() - before; read > 50 {
+		t.Errorf("listing one host read %d entries of the index", read)
 	}
 }

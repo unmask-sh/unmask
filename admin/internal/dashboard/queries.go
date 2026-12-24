@@ -421,6 +421,7 @@ type HostInfo struct {
 	HostID       string
 	Events       int
 	EventsApprox bool // Events is the O(1) id-range estimate (single-host DB), not an exact COUNT — rendered with "≈"
+	EventsUnread bool // the count did not end in time: Events is no 0
 	LastSeen     string
 	LastSeenTS   int64 // unix sec UTC; template renders via <time class="js-datetime">
 }
@@ -430,127 +431,67 @@ type HostInfo struct {
 // window: a retired instance should still appear (with an old last-seen) so
 // the operator can spot stale entries in a shared DB.  Capped at 200.
 //
-// The old `GROUP BY host` full-scanned the (host, date_created) covering index
-// (a multi-million-row table, ~34s cold in production — worse now that the pickers no longer
-// incidentally warm that index).  SQLite gets the same loose-index-scan
-// treatment as the pickers: enumerate hosts with a recursive skip-scan, then
-// one index seek per host for last-seen (MAX(date_created) WHERE host=? is an
-// idx_unmask_event_host seek, ~4ms).  The only O(rows) part left is the exact
-// per-host COUNT of a dominant host, so a single-host DB (the common case)
-// uses the O(1) MAX(id)-MIN(id)+1 estimate instead.  MariaDB keeps the plain
-// GROUP BY (InnoDB loose-scans it).
+// The hosts and when each last wrote are a few seeks of the (host,
+// date_created) index a host, on either database: a GROUP BY that counts
+// reads the whole of it (~34s cold on a multi-million-row table), which
+// MariaDB's skip over an index does not spare a COUNT(*) either.  The counts
+// are what costs, so they are read last: when ctx ends before them, the hosts
+// are still listed.
 func HostInventory(ctx context.Context, d *db.DB) ([]HostInfo, error) {
-	if d.Driver != "sqlite" {
-		return hostInventoryScan(ctx, d)
-	}
-	hosts, err := distinctHostsSkipScan(ctx, d, 200)
+	hosts, err := events.DistinctHosts(ctx, d)
 	if err != nil {
 		return nil, err
-	}
-	singleHost := len(hosts) == 1
-	var estTotal int
-	if singleHost {
-		estTotal = tableRowEstimate(ctx, d)
 	}
 	out := make([]HostInfo, 0, len(hosts))
 	for _, host := range hosts {
 		hi := HostInfo{HostID: host}
 		var ls sql.NullString
-		// MAX(date_created) WHERE host=? -> idx_unmask_event_host seek (last entry
-		// of the host's range).  All-time, so a retired host keeps its true
-		// last-seen.
+		// All-time, so a retired host keeps its true last-seen.
 		if err := d.QueryRowContext(ctx,
 			`SELECT MAX(date_created) FROM unmask_event WHERE host = ?`, host).Scan(&ls); err == nil {
 			hi.LastSeen = ls.String
 			hi.LastSeenTS = parseDateTimeToUnix(ls.String)
 		}
-		if singleHost {
-			hi.Events = estTotal
-			hi.EventsApprox = true
-		} else {
-			// Multiple hosts: each per-host count seeks the host's index range —
-			// fast for the usual balanced fleet.  (A single dominant host among
-			// many would still be O(its rows); rare, and a follow-up rollup could
-			// cover it.)
-			_ = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_event WHERE host = ?`, host).Scan(&hi.Events)
-		}
 		out = append(out, hi)
 	}
+	countHostEvents(ctx, d, out)
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].LastSeenTS > out[j].LastSeenTS
 	})
 	return out, nil
 }
 
-// distinctHostsSkipScan enumerates the distinct non-empty host values via a
-// recursive loose index scan (one idx_unmask_event_host seek per value), the
-// same technique the host/site pickers use.
-func distinctHostsSkipScan(ctx context.Context, d *db.DB, limit int) ([]string, error) {
-	rows, err := d.QueryContext(ctx, `WITH RECURSIVE h(v) AS (
-    SELECT (SELECT MIN(host) FROM unmask_event WHERE host > '')
-    UNION ALL
-    SELECT (SELECT MIN(host) FROM unmask_event WHERE host > h.v) FROM h WHERE h.v IS NOT NULL
-)
-SELECT v FROM h WHERE v IS NOT NULL LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
+// countHostEvents fills in how many events each host has written: one host's
+// rows of the index a host, or for the only host there is (the common case)
+// the O(1) MAX(id)-MIN(id)+1 estimate of the table.
+func countHostEvents(ctx context.Context, d *db.DB, hosts []HostInfo) {
+	for i := range hosts {
+		var err error
+		if len(hosts) == 1 {
+			hosts[i].EventsApprox = true
+			hosts[i].Events, err = tableRowEstimate(ctx, d)
+		} else {
+			err = d.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_event WHERE host = ?`, hosts[i].HostID).Scan(&hosts[i].Events)
 		}
-		out = append(out, v)
+		hosts[i].EventsUnread = err != nil
 	}
-	return out, rows.Err()
 }
 
 // tableRowEstimate approximates the unmask_event row count from the id range
 // (MAX-MIN+1) in two O(1) index-endpoint seeks — near-exact for an append-only,
 // pruned-oldest-first table.  Same trick the retention tab uses.
-func tableRowEstimate(ctx context.Context, d *db.DB) int {
+func tableRowEstimate(ctx context.Context, d *db.DB) (int, error) {
 	var minID, maxID int64
-	_ = d.QueryRowContext(ctx, `SELECT COALESCE(MIN(id), 0) FROM unmask_event`).Scan(&minID)
-	_ = d.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM unmask_event`).Scan(&maxID)
+	if err := d.QueryRowContext(ctx, `SELECT COALESCE(MIN(id), 0) FROM unmask_event`).Scan(&minID); err != nil {
+		return 0, err
+	}
+	if err := d.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM unmask_event`).Scan(&maxID); err != nil {
+		return 0, err
+	}
 	if maxID <= 0 {
-		return 0
+		return 0, nil
 	}
-	return int(maxID - minID + 1)
-}
-
-// hostInventoryScan is the original GROUP BY implementation, kept for MariaDB
-// (InnoDB does a loose index scan for the grouped aggregate).
-func hostInventoryScan(ctx context.Context, d *db.DB) ([]HostInfo, error) {
-	rows, err := d.QueryContext(ctx, `
-        SELECT host, COUNT(*) AS n, MAX(date_created) AS last_seen
-        FROM unmask_event
-        WHERE host IS NOT NULL AND host != ''
-        GROUP BY host
-        LIMIT 200`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []HostInfo{}
-	for rows.Next() {
-		var hi HostInfo
-		var ls sql.NullString
-		if err := rows.Scan(&hi.HostID, &hi.Events, &ls); err != nil {
-			return nil, err
-		}
-		hi.LastSeen = ls.String
-		hi.LastSeenTS = parseDateTimeToUnix(ls.String)
-		out = append(out, hi)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].LastSeenTS > out[j].LastSeenTS
-	})
-	return out, nil
+	return int(maxID - minID + 1), nil
 }
 
 // fixedVerdicts: verdicts always shown even at 0 (= all presets + (none)).
