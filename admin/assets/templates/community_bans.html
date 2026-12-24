@@ -1357,20 +1357,22 @@ document.addEventListener('click', function(e){
     var infoP = document.getElementById('info-popover');
     if (infoP) infoP.style.display = 'none';
     var x = e.pageX, y = e.pageY;
-    pin.showHover('<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>', x, y, row);
+    pin.showHover('<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>', x, y, cmt);
     fetchFor(row).then(function(d){
-      pin.handleClick(renderCommentSection(d), x, y, row, t.followupComments);
-      // After the clone exists, remember its row so the form/delete handlers
-      // can resolve the row from the popover-clone alone.
-      var clone = document.body.querySelector('.popover-clone[data-popover="comment"]:last-of-type');
+      // Remember the clone's row, so the form/delete handlers can resolve the
+      // row from the popover-clone alone.  The one this click pinned: when it
+      // closed its own, the last on the page is another row's.
+      var clone = pin.handleClick(renderCommentSection(d), x, y, cmt, t.followupComments);
       if (clone) cloneToRow.set(clone, row);
     }).catch(function(err){
-      pin.showHover('<div class="detail-panel"><span class="err">' + esc(t.err) + ' ' + esc(err.message || err) + '</span></div>', x, y, row);
+      pin.showHover('<div class="detail-panel"><span class="err">' + esc(t.err) + ' ' + esc(err.message || err) + '</span></div>', x, y, cmt);
     });
   }, true);
 
   // COMMENTS column cell -> reporter comments popover.  Same pin as 💬 (=
-  // popover host element shared), different content + title.
+  // popover host element shared), different content + title.  Each is pinned
+  // by its own cell, so opening one leaves the other, and what is being typed
+  // in it, alone.
   document.querySelectorAll('table.feed tbody tr.feed-row td.feed-comments').forEach(function(el){
     el.style.cursor = 'pointer';
   });
@@ -1386,13 +1388,12 @@ document.addEventListener('click', function(e){
     var infoP = document.getElementById('info-popover');
     if (infoP) infoP.style.display = 'none';
     var x = e.pageX, y = e.pageY;
-    pin.showHover('<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>', x, y, row);
+    pin.showHover('<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>', x, y, td);
     fetchFor(row).then(function(d){
-      pin.handleClick(renderReporterCommentsSection(d), x, y, row, t.reporterComments);
-      var clone = document.body.querySelector('.popover-clone[data-popover="comment"]:last-of-type');
+      var clone = pin.handleClick(renderReporterCommentsSection(d), x, y, td, t.reporterComments);
       if (clone) cloneToRow.set(clone, row);
     }).catch(function(err){
-      pin.showHover('<div class="detail-panel"><span class="err">' + esc(t.err) + ' ' + esc(err.message || err) + '</span></div>', x, y, row);
+      pin.showHover('<div class="detail-panel"><span class="err">' + esc(t.err) + ' ' + esc(err.message || err) + '</span></div>', x, y, td);
     });
   }, true);
 
@@ -1563,8 +1564,7 @@ document.addEventListener('click', function(e){
     var x = e.pageX, y = e.pageY;
     reportsPin.showHover(detailLoading(), x, y);
     fetchFor(row).then(function(d){
-      reportsPin.handleClick(renderReportsSection(d), x, y, row, t.submitters);
-      var clone = document.body.querySelector('.popover-clone[data-popover="reports"]:last-of-type');
+      var clone = reportsPin.handleClick(renderReportsSection(d), x, y, row, t.submitters);
       if (clone) reportsCloneToRow.set(clone, row);
     }).catch(function(err){
       reportsPin.showHover(detailErr(err), x, y);
@@ -1642,8 +1642,7 @@ document.addEventListener('click', function(e){
     var x = e.pageX, y = e.pageY;
     votePin.showHover(detailLoading(), x, y);
     fetchFor(row).then(function(d){
-      votePin.handleClick(renderVoteSection(d), x, y, row, t.btnLike);
-      var clone = document.body.querySelector('.popover-clone[data-popover="vote"]:last-of-type');
+      var clone = votePin.handleClick(renderVoteSection(d), x, y, row, t.btnLike);
       if (clone) voteCloneToRow.set(clone, row);
     }).catch(function(err){
       votePin.showHover(detailErr(err), x, y);

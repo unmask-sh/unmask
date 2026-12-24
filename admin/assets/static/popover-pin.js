@@ -12,6 +12,7 @@
 //     hideHover()                 : hide the transient popover
 //     hasPinFor(trigger)          : whether there's a pinned clone for this trigger element
 //     handleClick(html, x, y, trg, customTitle?): click toggle (= close if pinned, otherwise pin).
+//                                                 Returns the pinned clone; nothing when it closed one.
 //                                                 customTitle overrides the title-bar text that
 //                                                 would otherwise be auto-extracted from trg's
 //                                                 closest <th> / <h1-h6> ancestor.
@@ -610,6 +611,7 @@ window.popoverPin = window.popoverPin || (function(){
         hoverShown = false;
         hoverTrigger = null;
         if (hoverHideTimer){ clearTimeout(hoverHideTimer); hoverHideTimer = null; }
+        return clone;
       }
     };
   }
