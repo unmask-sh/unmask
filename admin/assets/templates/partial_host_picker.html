@@ -17,7 +17,7 @@
       {{ range .Hosts }}
       <label><input type="checkbox" class="hp-host" value="{{ . }}" {{ if index $.HostSelected . }}checked{{ end }}>{{ . }}{{ if eq . $.SelfHostID }} <span class="hp-self">({{ t $.Lang "hunt.filter.host_self" }})</span>{{ end }}</label>
       {{ else }}
-      <div class="hp-empty">(no hosts)</div>
+      <div class="hp-empty">{{ t .Lang "settings.sites.host_empty" }}</div>
       {{ end }}
       <div class="hp-actions">
         <button type="button" class="hp-apply">OK</button>

@@ -8109,7 +8109,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     <div class="field" style="display:flex;gap:1rem;align-items:flex-start;flex-wrap:wrap">
       <div>
         <label style="display:block;font-size:.85rem;color:#475569">{{ t .Lang "settings.community_bans.hn_derived_label" }}</label>
-        <code style="display:inline-block;padding:.35rem .55rem;border:1px solid #e2e8f0;border-radius:.25rem;background:#f1f5f9;font-family:ui-monospace,Menlo,monospace;color:#475569">{{ if .CommunityBans.HN }}{{ .CommunityBans.HN }}{{ else }}<span class="muted">(まだ登録されていません)</span>{{ end }}</code>
+        <code style="display:inline-block;padding:.35rem .55rem;border:1px solid #e2e8f0;border-radius:.25rem;background:#f1f5f9;font-family:ui-monospace,Menlo,monospace;color:#475569">{{ if .CommunityBans.HN }}{{ .CommunityBans.HN }}{{ else }}<span class="muted">{{ t .Lang "community_bans.detail.not_registered" }}</span>{{ end }}</code>
       </div>
       <div style="flex:1;min-width:14rem">
         <label for="f-hn_override" style="display:block;font-size:.85rem;color:#475569">{{ t .Lang "settings.community_bans.hn_override_label" }}</label>

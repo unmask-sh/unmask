@@ -1152,7 +1152,7 @@ function renderStackedBarChart(opts){
 
   if (!dailyData || !dailyData.length){
     ctx.fillStyle='#94a3b8'; ctx.font='13px sans-serif';
-    ctx.fillText(opts.noDataMsg || 'no data', 20, 40);
+    ctx.fillText(opts.noDataMsg || {{ t .Lang "chart.no_data" }}, 20, 40);
     return;
   }
 
@@ -1244,7 +1244,7 @@ function renderStackedBarChart(opts){
       const txtColor = off ? '#94a3b8' : '#475569';
       const decor = off ? 'line-through' : 'none';
       const swatch = off ? '#cbd5e1' : (KIND_COLOR[k]||'#94a3b8');
-      return '<span data-kind="' + k + '" style="display:inline-flex;align-items:center;gap:.35rem;margin-right:1rem;cursor:pointer;user-select:none;color:' + txtColor + ';text-decoration:' + decor + '" title="click to show / hide">' +
+      return '<span data-kind="' + k + '" style="display:inline-flex;align-items:center;gap:.35rem;margin-right:1rem;cursor:pointer;user-select:none;color:' + txtColor + ';text-decoration:' + decor + '" title="' + {{ t .Lang "chart.toggle_kind" }} + '">' +
         '<span style="display:inline-block;width:.85rem;height:.85rem;background:' + swatch + ';border-radius:.15rem"></span>' +
         (KIND_LABEL[k] || '?') +
       '</span>';
@@ -1420,7 +1420,7 @@ function renderCountryChart(wrapId, data){
   const wrap = document.getElementById(wrapId);
   if (!wrap) return;
   if (!data || !data.length){
-    wrap.innerHTML = '<div style="color:#94a3b8;font-size:.85rem;padding:.6rem 0">no data</div>';
+    wrap.innerHTML = '<div style="color:#94a3b8;font-size:.85rem;padding:.6rem 0">' + {{ t .Lang "chart.no_data" }} + '</div>';
     return;
   }
   const max = Math.max(1, ...data.map(c => c.Req));
@@ -1618,7 +1618,7 @@ renderCountryChart('country-chart-all', typeof countriesAll !== 'undefined' ? co
   }
   function fmt(d){
     if (d.error) return '<span style="color:#dc2626">' + esc(d.error) + '</span>';
-    const na = '<span class="muted">(unavailable)</span>';
+    const na = '<span class="muted">' + {{ t .Lang "ip_pop.unavailable" }} + '</span>';
     const ccLow = (d.country && d.country.length === 2) ? d.country.toLowerCase() : 'unknown';
     const ccLabel = (d.country && d.country.length === 2) ? d.country : '??';
     const flagImg = '<img class="flag" src="{{.BasePath}}/static/flags/' + ccLow +
@@ -1666,11 +1666,11 @@ renderCountryChart('country-chart-all', typeof countriesAll !== 'undefined' ? co
   // fetch the lookup result for each IP and return formatted html via the callback.
   function fetchAndFmt(ip, cb){
     if (cache.has(ip)){ cb(fmt(cache.get(ip))); return; }
-    cb('looking up ' + ip + '…');
+    cb({{ t .Lang "ip_pop.looking_up" }}.replace('%s', esc(ip)));
     fetch('{{.BasePath}}/admin/api/myip?ip=' + encodeURIComponent(ip))
       .then(r => r.json())
       .then(d => { cache.set(ip, d); cb(fmt(d)); })
-      .catch(() => cb('lookup failed'));
+      .catch(() => cb({{ t .Lang "ip_pop.failed" }}));
   }
   document.querySelectorAll('.ipclick').forEach(td => {
     td.addEventListener('mouseenter', e => {

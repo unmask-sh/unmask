@@ -1,8 +1,14 @@
 package i18n
 
 import (
+	"io/fs"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/unmask-sh/unmask/admin/assets"
 )
 
 // A value in the English catalog written in Japanese means an edit picked the
@@ -56,4 +62,36 @@ func hasJapaneseScript(s string) bool {
 		}
 	}
 	return false
+}
+
+// A word written into a template instead of the catalog is in one language on
+// both pages: the shared-ban page counted in Japanese units on the English
+// one.  Comments may say what they like.
+func TestTemplatesWriteNoJapaneseOfTheirOwn(t *testing.T) {
+	// What is right as it stands: a language's own name, and the script that
+	// picks one of two words by the page's language.
+	own := []string{`>日本語</option>`, `>简体中文</option>`, `>繁體中文</option>`,
+		`const ja = ['日','月','火','水','木','金','土'];`, `docLang.indexOf('ja') === 0 ?`}
+	files, err := fs.Glob(assets.Templates, "templates/*.html")
+	if err != nil || len(files) == 0 {
+		t.Fatal(err, len(files))
+	}
+	blocks := regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}|<!--.*?-->|/\*.*?\*/`)
+	line := regexp.MustCompile(`(^|[\s;{}(,])//.*$`)
+	for _, f := range files {
+		b, err := fs.ReadFile(assets.Templates, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := blocks.ReplaceAllStringFunc(string(b), func(c string) string { return strings.Repeat("\n", strings.Count(c, "\n")) })
+		japanese := func(s string) bool {
+			return strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) })
+		}
+		for i, l := range strings.Split(text, "\n") {
+			if japanese(l) && japanese(line.ReplaceAllString(l, "$1")) &&
+				!slices.ContainsFunc(own, func(o string) bool { return strings.Contains(l, o) }) {
+				t.Errorf("%s:%d: %s", f, i+1, strings.TrimSpace(l))
+			}
+		}
+	}
 }

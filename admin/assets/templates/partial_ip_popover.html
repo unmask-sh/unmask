@@ -10,7 +10,7 @@
     ip_popover_el  : the popover host div  -> after </main>
     ip_popover_js  : bare JS (IIFE)        -> inside the page's <script>, after
                                              popover_pin_assets has loaded
-  Reads .BasePath (flag images + the myip lookup).
+  Reads .BasePath (flag images + the myip lookup) and .Lang.
 */ -}}
 {{ define "ip_popover_css" -}}
 /* IP popover (= rDNS + IP-geo + ASN, same shape as the dashboard).
@@ -37,7 +37,7 @@
   function fmt(d){
     if (d.error) return '<span style="color:#dc2626">' + esc(d.error) + '</span>';
     // unavailable placeholder
-    var na = '<span class="muted">(unavailable)</span>';
+    var na = '<span class="muted">' + {{ t .Lang "ip_pop.unavailable" }} + '</span>';
     // flag PNG (= server-side ServeFlag falls back to unknown.png; JS branches explicitly too)
     var ccLow = (d.country && d.country.length === 2) ? d.country.toLowerCase() : 'unknown';
     var ccLabel = (d.country && d.country.length === 2) ? d.country : '??';
@@ -102,7 +102,7 @@
     // beacons the per-address limit dropped (pass_trace.go): rows the log
     // never got from a busy address, so a thin trail reads as thin
     if (d.beacons_dropped) {
-      h += '<dt>beacons</dt><dd>' + esc(d.beacons_dropped) + ' dropped by the limit' +
+      h += '<dt>beacons</dt><dd>' + {{ t .Lang "ip_pop.beacons_dropped" }}.replace('%s', esc(d.beacons_dropped)) +
            (d.beacons_dropped_ago ? ' <span class="muted">(' + esc(d.beacons_dropped_ago) + ')</span>' : '') + '</dd>';
     }
 
@@ -111,11 +111,11 @@
   }
   function fetchAndFmt(ip, cb){
     if (cache.has(ip)){ cb(fmt(cache.get(ip))); return; }
-    cb('looking up ' + esc(ip) + '…');
+    cb({{ t .Lang "ip_pop.looking_up" }}.replace('%s', esc(ip)));
     fetch('{{.BasePath}}/admin/api/myip?ip=' + encodeURIComponent(ip))
       .then(function(r){ return r.json(); })
       .then(function(d){ cache.set(ip, d); cb(fmt(d)); })
-      .catch(function(){ cb('lookup failed'); });
+      .catch(function(){ cb({{ t .Lang "ip_pop.failed" }}); });
   }
   // wire(root) binds every .ipclick under root not bound yet; pages that
   // swap rows in (advisor, the realtime tab) call it again through

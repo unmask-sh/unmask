@@ -302,18 +302,18 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
   <div class="impact-panel">
     <span class="impact-stat" data-info="{{ t .Lang "community_bans.hits_tip" }}">
       📊 <strong>{{ tf .Lang "community_bans.hits_label" .CommunityBansHitsDays }}</strong>
-      <span id="cb-impact-figure" data-computing="{{ if and (not .CommunityBansHitsKnown) .CommunityBansHitsComputing }}1{{ end }}" data-poll-url="{{ .BasePath }}/admin/api/community-bans/impact" data-unavailable-tip="{{ t .Lang "community_bans.hits_unavailable_tip" }}">
-      {{- if .CommunityBansHitsKnown }}<span class="impact-num">{{ comma .CommunityBansHits30d }}</span> 件
+      <span id="cb-impact-figure" data-unit="{{ t .Lang "community_bans.unit_hits" }}" data-computing="{{ if and (not .CommunityBansHitsKnown) .CommunityBansHitsComputing }}1{{ end }}" data-poll-url="{{ .BasePath }}/admin/api/community-bans/impact" data-unavailable-tip="{{ t .Lang "community_bans.hits_unavailable_tip" }}">
+      {{- if .CommunityBansHitsKnown }}<span class="impact-num">{{ comma .CommunityBansHits30d }}</span> {{ t .Lang "community_bans.unit_hits" }}
       {{ if gt .CommunityBansHitsUniqueIP30d 0 }}<span class="impact-sub">(uniq IP: {{ comma .CommunityBansHitsUniqueIP30d }})</span>{{ end }}
       {{- else if .CommunityBansHitsComputing }}<span class="impact-num impact-computing" title="{{ t .Lang "community_bans.hits_computing_tip" }}"><span class="impact-spinner" aria-hidden="true"></span>{{ t .Lang "community_bans.hits_computing" }}</span>
       {{- else if .CommunityBansHitsUnavailable }}<span class="impact-num impact-unavailable" title="{{ t .Lang "community_bans.hits_unavailable_tip" }}">—</span>
-      {{- else }}<span class="impact-num" title="collecting…">—</span>{{ end -}}
+      {{- else }}<span class="impact-num" title="{{ t .Lang "community_bans.hits_computing" }}">—</span>{{ end -}}
       </span>
     </span>
     {{ if gt .CommunityBansFromHub 0 }}
     <span class="impact-stat" data-info="{{ t .Lang "community_bans.impact_tip" }}">
       🔁 <strong>{{ t .Lang "community_bans.impact_auto_label" }}</strong>
-      <span class="impact-num">{{ comma .CommunityBansFromHub }}</span> 行
+      <span class="impact-num">{{ comma .CommunityBansFromHub }}</span> {{ t .Lang "community_bans.unit_rows" }}
     </span>
     {{ end }}
     {{- /* Held back by the client's own limits (communitybans guard.go):
@@ -385,9 +385,9 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
         <th class="votes-th">
           <span class="th-label">{{ t .Lang "community_bans.col.votes" }}</span>
           <span class="sort-mini">
-            <a class="{{ if eq $sort "reports" }}active{{ end }}" href="{{ $sortBase }}sort=reports&amp;order={{ if and (eq $sort "reports") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by reports" aria-label="sort by reports">📍{{ if eq $sort "reports" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
-            <a class="{{ if eq $sort "good" }}active{{ end }}" href="{{ $sortBase }}sort=good&amp;order={{ if and (eq $sort "good") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by likes" aria-label="sort by likes">👍{{ if eq $sort "good" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
-            <a class="{{ if eq $sort "comments" }}active{{ end }}" href="{{ $sortBase }}sort=comments&amp;order={{ if and (eq $sort "comments") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="sort by comments" aria-label="sort by comments">💬{{ if eq $sort "comments" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
+            <a class="{{ if eq $sort "reports" }}active{{ end }}" href="{{ $sortBase }}sort=reports&amp;order={{ if and (eq $sort "reports") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="{{ t $.Lang "community_bans.sort.reports" }}" aria-label="{{ t $.Lang "community_bans.sort.reports" }}">📍{{ if eq $sort "reports" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
+            <a class="{{ if eq $sort "good" }}active{{ end }}" href="{{ $sortBase }}sort=good&amp;order={{ if and (eq $sort "good") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="{{ t $.Lang "community_bans.sort.good" }}" aria-label="{{ t $.Lang "community_bans.sort.good" }}">👍{{ if eq $sort "good" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
+            <a class="{{ if eq $sort "comments" }}active{{ end }}" href="{{ $sortBase }}sort=comments&amp;order={{ if and (eq $sort "comments") (eq $order "asc") }}desc{{ else }}asc{{ end }}" data-info="{{ t $.Lang "community_bans.sort.comments" }}" aria-label="{{ t $.Lang "community_bans.sort.comments" }}">💬{{ if eq $sort "comments" }}<span class="sort-arrow">{{ if eq $order "asc" }}▲{{ else }}▼{{ end }}</span>{{ end }}</a>
           </span>
         </th>
         <th>{{ t .Lang "community_bans.col.reason" }}</th>
@@ -506,7 +506,7 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
   var tries = 0, MAX = 40; // ~40 * 4s = ~2.5 min, past the scan's own budget
   function fmtInt(n){ try { return Number(n).toLocaleString(); } catch(e){ return String(n); } }
   function land(d){
-    var html = '<span class="impact-num">' + fmtInt(d.count) + '</span> 件';
+    var html = '<span class="impact-num">' + fmtInt(d.count) + '</span> ' + fig.getAttribute('data-unit');
     if (d.uniqueIP > 0) html += ' <span class="impact-sub">(uniq IP: ' + fmtInt(d.uniqueIP) + ')</span>';
     fig.innerHTML = html;
     fig.removeAttribute('data-computing');
@@ -614,7 +614,7 @@ document.addEventListener('click', function(e){
     }
     r.text().then(function(t){
       console.warn('mute-toggle: HTTP', r.status, t);
-      unmaskDialog.error('mute-toggle failed: ' + r.status + ' ' + (t || '').slice(0, 200));
+      unmaskDialog.error({{ t .Lang "community_bans.mute_failed" }} + ' (' + r.status + ' ' + (t || '').slice(0, 200) + ')');
       btn.className = prevClass;
       btn.textContent = prevText;
       btn.dataset.muteAction = prevAction;
@@ -627,7 +627,7 @@ document.addEventListener('click', function(e){
     });
   }).catch(function(err){
     console.warn('mute-toggle: network', err);
-    unmaskDialog.error('mute-toggle failed: network');
+    unmaskDialog.error({{ t .Lang "community_bans.mute_failed" }});
     btn.className = prevClass;
     btn.textContent = prevText;
     btn.dataset.muteAction = prevAction;
@@ -770,7 +770,7 @@ document.addEventListener('click', function(e){
   }
   function fmt(d){
     if (d.error) return '<span style="color:#dc2626">' + esc(d.error) + '</span>';
-    var na = '<span class="muted">(unavailable)</span>';
+    var na = '<span class="muted">' + {{ t .Lang "ip_pop.unavailable" }} + '</span>';
     // Validate the country to two ASCII letters before interpolating into
     // the unescaped img attributes -- otherwise a 2-char value containing a
     // quote (= via a compromised hub response) would break out of alt="" /
@@ -801,10 +801,10 @@ document.addEventListener('click', function(e){
   }
   function fetchAndFmt(ip, cb){
     if (cache.has(ip)){ cb(fmt(cache.get(ip))); return; }
-    cb('looking up ' + esc(ip) + '…');
+    cb({{ t .Lang "ip_pop.looking_up" }}.replace('%s', esc(ip)));
     fetch('{{.BasePath}}/admin/api/myip?ip=' + encodeURIComponent(ip))
       .then(function(r){ return r.json(); }).then(function(d){ cache.set(ip, d); cb(fmt(d)); })
-      .catch(function(){ cb('lookup failed'); });
+      .catch(function(){ cb({{ t .Lang "ip_pop.failed" }}); });
   }
   document.querySelectorAll('.ipclick').forEach(function(td){
     td.addEventListener('mouseenter', function(e){

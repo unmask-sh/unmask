@@ -27,6 +27,14 @@
 // position so the content's visual location stays put while it "grows upward".
 window.POPOVER_PIN_TOP_SHIFT_PX = 20;
 
+// What a screen reader says of a pinned popover's buttons, in the page's
+// language: from the <script> tag, like the command chip's words below.
+window._popoverText = window._popoverText || (function(){
+  var s = document.currentScript, d = (s && s.dataset) || {};
+  return { copy: d.txtPopCopy || 'copy', collapse: d.txtPopCollapse || 'collapse',
+    close: d.txtPopClose || 'close', icon: d.txtPopIcon || 'double-click to close' };
+})();
+
 // clampToViewport: shared helper.  Given a desired anchor (x, y) in page coords
 // and the popover's measured (w, h), return adjusted (x, y) so the popover
 // stays inside the viewport with an 8 px margin.  Bottom-overflow first tries
@@ -231,7 +239,7 @@ window.popoverPin = window.popoverPin || (function(){
     attachDragToBar(tools, clone);
     var icon = document.createElement('span');
     icon.className = 'popover-icon';
-    icon.setAttribute('aria-label', 'double-click to close');
+    icon.setAttribute('aria-label', window._popoverText.icon);
     icon.setAttribute('role', 'button');
     icon.setAttribute('tabindex', '0');
     icon.textContent = 'ⓘ';
@@ -264,7 +272,7 @@ window.popoverPin = window.popoverPin || (function(){
     var copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'popover-copy';
-    copy.setAttribute('aria-label', 'copy');
+    copy.setAttribute('aria-label', window._popoverText.copy);
     copy.textContent = '❐';
     copy.addEventListener('click', function(e){
       e.preventDefault(); e.stopPropagation();
@@ -276,7 +284,7 @@ window.popoverPin = window.popoverPin || (function(){
     var col = document.createElement('button');
     col.type = 'button';
     col.className = 'popover-collapse';
-    col.setAttribute('aria-label', 'collapse');
+    col.setAttribute('aria-label', window._popoverText.collapse);
     col.textContent = '▾';
     function toggleCollapse(){
       // Freeze the rendered width on the way down so the bar doesn't snap
@@ -321,7 +329,7 @@ window.popoverPin = window.popoverPin || (function(){
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'popover-close';
-    btn.setAttribute('aria-label', 'close');
+    btn.setAttribute('aria-label', window._popoverText.close);
     btn.textContent = '×';
     btn.addEventListener('click', function(e){
       e.preventDefault(); e.stopPropagation();
@@ -798,7 +806,7 @@ window.installInfoTipPinning = window.installInfoTipPinning || function(root, op
         attachDrag(t, clone);
         var icon = document.createElement('span');
         icon.className = 'popover-icon';
-        icon.setAttribute('aria-label', 'double-click to close');
+        icon.setAttribute('aria-label', window._popoverText.icon);
         icon.setAttribute('role', 'button');
         icon.setAttribute('tabindex', '0');
         icon.textContent = 'ⓘ';
@@ -844,7 +852,7 @@ window.installInfoTipPinning = window.installInfoTipPinning || function(root, op
         }
         // copy-to-clipboard (= shares the helper from popoverPin so behavior /
         // visual feedback match across both pinning flavors).
-        var cp = btn('popover-copy', 'copy', 'copy contents to clipboard', '❐', function(e){
+        var cp = btn('popover-copy', window._popoverText.copy, 'copy contents to clipboard', '❐', function(e){
           e.preventDefault(); e.stopPropagation();
           if (typeof window._popoverCopyCloneBody === 'function'){
             window._popoverCopyCloneBody(clone, cp);
@@ -873,7 +881,7 @@ window.installInfoTipPinning = window.installInfoTipPinning || function(root, op
           var on = clone.classList.toggle('popover-collapsed');
           col.textContent = on ? '▸' : '▾';
         }
-        var col = btn('popover-collapse', 'collapse',
+        var col = btn('popover-collapse', window._popoverText.collapse,
           'toggle one-line / full (double-click title bar also works)',
           '▾',
           function(e){ e.preventDefault(); e.stopPropagation(); toggleCollapse(); }
@@ -890,7 +898,7 @@ window.installInfoTipPinning = window.installInfoTipPinning || function(root, op
         });
         // close.  Defer to the shared _popoverUnpin callback so click and ESC
         // run the same teardown (= clone DOM remove + tip state reset).
-        var cl = btn('popover-close', 'close', 'close', '×', function(e){
+        var cl = btn('popover-close', window._popoverText.close, 'close', '×', function(e){
           e.preventDefault(); e.stopPropagation();
           if (typeof clone._popoverUnpin === 'function') clone._popoverUnpin();
         });

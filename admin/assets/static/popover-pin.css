@@ -70,6 +70,8 @@
  * them off one at a time). */
 [data-popover]::after{content:"click to pin";display:block;margin-top:.5em;padding-top:.4em;border-top:1px dashed #e2e8f0;font-size:.7rem;color:#94a3b8;letter-spacing:.04em;font-weight:400}
 [data-popover].is-pinned::after{content:"ESC to close"}
+[data-popover]:lang(ja)::after{content:"クリックで固定"}
+[data-popover].is-pinned:lang(ja)::after{content:"ESC で閉じる"}
 
 /* close button (= legacy).  Also embedded inside popover-tools (= reset to
    position:static there to avoid duplication issues). */
@@ -283,6 +285,8 @@
 /* Body-level clone keeps the hint visible; flip the content to "ESC to close"
  * so the visitor knows the keyboard shortcut peels off the latest pin. */
 .info-popup-pinned::after{content:"ESC to close"}
+.info-popup:lang(ja)::after{content:"クリックで固定"}
+.info-popup-pinned:lang(ja)::after{content:"ESC で閉じる"}
 .info-tip.pinned .info-popup::after{display:none}
 
 /* clone created when an info-tip is click-pinned (= attached to body).  Same light card +

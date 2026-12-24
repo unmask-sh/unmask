@@ -12,5 +12,5 @@
 */ -}}
 {{ define "popover_pin_assets" -}}
 <link rel="stylesheet" href="{{ .BasePath }}/static/popover-pin.css?v={{ assetv }}">
-<script{{ nonceAttr . }} src="{{ .BasePath }}/static/popover-pin.js?v={{ assetv }}" data-txt-copy="{{ t .Lang "cmd.copy" }}" data-txt-copied="{{ t .Lang "cmd.copied" }}"></script>
+<script{{ nonceAttr . }} src="{{ .BasePath }}/static/popover-pin.js?v={{ assetv }}" data-txt-copy="{{ t .Lang "cmd.copy" }}" data-txt-copied="{{ t .Lang "cmd.copied" }}" data-txt-pop-copy="{{ t .Lang "popover.copy" }}" data-txt-pop-collapse="{{ t .Lang "popover.collapse" }}" data-txt-pop-close="{{ t .Lang "popover.close" }}" data-txt-pop-icon="{{ t .Lang "popover.icon" }}"></script>
 {{- end }}
