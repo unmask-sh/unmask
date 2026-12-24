@@ -139,8 +139,12 @@ func (h *Handler) askTools(r *http.Request) aitools.Deps {
 func (h *Handler) askCrawlers(ctx context.Context, hours int) (any, error) {
 	minutes := hours * 60
 	detail := aiTrafficDrilldown(ctx, h, minutes, "")
+	all := aiTrafficSummary(ctx, h, minutes, "")
+	if all == nil {
+		return nil, errors.New("the crawler counts could not be read")
+	}
 	cats := []map[string]any{}
-	for _, c := range aiTrafficSummary(ctx, h, minutes, "") {
+	for _, c := range all {
 		if c.Total == 0 {
 			continue
 		}

@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
@@ -118,26 +119,37 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func() { defer wg.Done(); f() }()
 	}
-	launch(func() { kpiServes = countEvents(ctx, h, winMinutes, "serve", site, hosts) })
+	// unread: a figure the headline and the tiles are made of could not be
+	// read.  It is not 0, and what is worked out from it is no figure either.
+	var unread atomic.Bool
+	count := func(dst *int, read func() (int, error)) {
+		launch(func() {
+			n, err := read()
+			if err != nil {
+				unread.Store(true)
+			}
+			*dst = n
+		})
+	}
+	count(&kpiServes, func() (int, error) { return countEvents(ctx, h, winMinutes, "serve", site, hosts) })
 	// Passed counts split by how the visitor cleared the challenge.  PoW-only is
 	// transparent (mostly real browsers); the CAPTCHA paths mean a human solved
 	// one.  The old "verify" phase does not exist in native mode.
-	launch(func() { kpiPoWPass = countEvents(ctx, h, winMinutes, "bv_pow_only", site, hosts) })
+	count(&kpiPoWPass, func() (int, error) { return countEvents(ctx, h, winMinutes, "bv_pow_only", site, hosts) })
 	// Challenge pages that actually ran their JS.  `load` rather than `serve`
 	// because a scraper that never executes JS is served a page and emits no
 	// load, so counting serves would fold every bot into a number meant to
 	// describe real visitors.  Used by the funnel below.
-	launch(func() { kpiLoaded = countEvents(ctx, h, winMinutes, "load", site, hosts) })
+	count(&kpiLoaded, func() (int, error) { return countEvents(ctx, h, winMinutes, "load", site, hosts) })
 	// ...and the abandon rate's own pair, narrowed to ordinary visitors facing
 	// the transparent proof-of-work.  See countUnruledPoW: counting every
 	// abandon made the tile a readout of how much targeted traffic the rules
 	// were turning away, which is the configuration working rather than
 	// visitors lost.
-	launch(func() { powLoaded = countUnruledPoW(ctx, h, winMinutes, "load", site, hosts) })
-	launch(func() { powAbandon = countUnruledPoW(ctx, h, winMinutes, "abandon", site, hosts) })
-	launch(func() {
-		kpiCaptchaPass = countEventsPhases(ctx, h, winMinutes,
-			[]string{"bv_captcha_only", "bv_pow_then_captcha"}, site, hosts)
+	count(&powLoaded, func() (int, error) { return countUnruledPoW(ctx, h, winMinutes, "load", site, hosts) })
+	count(&powAbandon, func() (int, error) { return countUnruledPoW(ctx, h, winMinutes, "abandon", site, hosts) })
+	count(&kpiCaptchaPass, func() (int, error) {
+		return countEventsPhases(ctx, h, winMinutes, []string{"bv_captcha_only", "bv_pow_then_captcha"}, site, hosts)
 	})
 	// What visitors did with their challenges on the disabled hosts (Settings >
 	// Sites).  None of the counts above has them; the access log's have.
@@ -150,10 +162,13 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		disabledPassed, disabledLeft, err = dashboard.DisabledHostAnswers(ctx, h.DB, site, winHours)
 		if err != nil {
 			log.Printf("disabledHostAnswers: %v", err)
+			unread.Store(true)
 		}
 	})
 	// Non-human %: request counts from the access log's minute table and its
-	// hourly rollup.  "—" when the access-log feed is off (no counters at all).
+	// hourly rollup.  "—" when the access-log feed is off (no counters at
+	// all), and when they could not be read, which the page says as that.
+	logUnread := false
 	launch(func() {
 		if perHost {
 			return
@@ -162,6 +177,8 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		comp, err = dashboard.TrafficRequests(ctx, h.DB, winMinutes, site)
 		if err != nil {
 			log.Printf("trafficRequests: %v", err)
+			logUnread = true
+			unread.Store(true)
 		}
 	})
 	// Distinct clients, for the hero's "from an estimated N addresses" line --
@@ -293,11 +310,23 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// across the fleet when the proof-of-work still ran on the UI thread.
 	// (Computed with the blocked figure above, which subtracts the same count.)
 	//
-	// If the shared 5s deadline expired during the COUNT(*) queries above, the
-	// kpi* values are partial zeros rather than real measurements.  Flag it so
-	// the template renders "—" and suppresses the reassuring "😴 quiet / 0
-	// blocked" hero -- a DB-busy landing must not masquerade as a calm one.
-	kpiKnown := ctx.Err() == nil
+	// If the shared 5s deadline expired during the COUNT(*) queries above, or
+	// one of them failed, the kpi* values are partial zeros rather than real
+	// measurements.  Flag it so the template renders "—" and suppresses the
+	// reassuring "😴 quiet / 0 blocked" hero -- a DB-busy landing must not
+	// masquerade as a calm one.
+	kpiKnown := ctx.Err() == nil && !unread.Load()
+	logSuffix := ""
+	if perHost {
+		logSuffix = "_host"
+	} else if logUnread {
+		logSuffix = "_unread"
+	}
+	// The composition is worked out from the events as well.
+	compSuffix := logSuffix
+	if comp.OK && !kpiKnown {
+		compSuffix = "_unread"
+	}
 	nonHumanPct := 0.0
 	// Non-human = requests from bots we deliberately passed PLUS requests we
 	// answered with a challenge nobody cleared.  Each request is counted once
@@ -518,9 +547,11 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		"KPICaptchaCookie": comp.CaptchaPass,
 		"KPICookieKnown":   comp.OK,
 		// Why the figures only the access log has are missing, when they are:
-		// hosts picked, or no feed.  The first has texts of its own (LogSuffix).
+		// hosts picked, a read that failed, or no feed.  The first two have
+		// texts of their own (LogSuffix).
 		"LogAllHosts":   perHost,
-		"LogSuffix":     map[bool]string{true: "_host"}[perHost],
+		"LogSuffix":     logSuffix,
+		"CompSuffix":    compSuffix,
 		"KPIBlocked":    kpiBlocked,
 		"ObserveOnly":   observeOnly,
 		"KPIWouldBlock": kpiWouldBlock,
@@ -565,7 +596,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		"KPIUniqueBlocked": uBlocked,
 		"KPIUniqueKnown":   uKnown,
 		"KPINonHumanPct":   nonHumanPct,
-		"KPINonHumanKnown": comp.OK && comp.Total > 0,
+		"KPINonHumanKnown": kpiKnown && comp.OK && comp.Total > 0,
 		"KPICurrentBans":   currentBans,
 		"OverBlock":        overBlock,
 	}
@@ -691,7 +722,9 @@ func crawlerSiteFilter(site string) string {
 // hour-granular, the window snapped out to the hours that hold its ends as the
 // drill-down's is, so a category row and the crawlers under it add up.  The
 // host picker does not narrow either (the counters have no host dimension).
-// Best-effort.
+//
+// nil when the counters could not be read, which is logged: a row of zeros a
+// category would say that no crawler came.
 func aiTrafficSummary(ctx context.Context, h *Handler, minutes int, site string) []AITrafficRow {
 	// Order matches the stats card so the operator's eye doesn't have to
 	// re-anchor when switching between views.  Zero-row tags stay visible
@@ -712,20 +745,24 @@ func aiTrafficSummary(ctx context.Context, h *Handler, minutes int, site string)
 		rows, err := h.DB.QueryContext(ctx, stmt, args...)
 		if err != nil {
 			log.Printf("aiTrafficSummary: %v", err)
-		} else {
-			defer rows.Close()
-			for rows.Next() {
-				var cat string
-				var total, served int
-				if err := rows.Scan(&cat, &total, &served); err != nil {
-					continue
-				}
-				if r := byCat[cat]; r != nil {
-					r.Total = total
-					r.Served = served
-					r.Passed = total - served
-				}
+			return nil
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var cat string
+			var total, served int
+			if err := rows.Scan(&cat, &total, &served); err != nil {
+				continue
 			}
+			if r := byCat[cat]; r != nil {
+				r.Total = total
+				r.Served = served
+				r.Passed = total - served
+			}
+		}
+		if err := rows.Err(); err != nil {
+			log.Printf("aiTrafficSummary: %v", err)
+			return nil
 		}
 	}
 	out := make([]AITrafficRow, 0, len(classify.CrawlerTagOrder))
@@ -849,6 +886,10 @@ func aiTrafficDrilldown(ctx context.Context, h *Handler, minutes int, site strin
 			a.series[bi] += total
 		}
 	}
+	if err := rows.Err(); err != nil {
+		log.Printf("aiTrafficDrilldown: %v", err)
+		return nil
+	}
 
 	byCat := map[string][]AICrawlerRow{}
 	for k, a := range byKey {
@@ -956,7 +997,7 @@ func sqlPlaceholders(n int) string {
 
 // countEvents: count of unmask_event rows in the last `minutes`.  Empty phase
 // means all rows.  Non-empty hosts narrows via IN (...) for multi-host filtering.
-// Best-effort (= on error, return 0 and just log).
+// An error is logged here, and returned: the count is not known then, not 0.
 // countUnruledPoW: events of one phase that reached an ORDINARY visitor -- the
 // transparent proof-of-work, fired by nothing in particular.
 //
@@ -979,13 +1020,13 @@ func sqlPlaceholders(n int) string {
 // chain has to be pow_only -- a CAPTCHA is only ever shown to a client
 // something already found suspicious, so an abandon there is not evidence
 // about ordinary visitors either.
-func countUnruledPoW(ctx context.Context, h *Handler, minutes int, phase, site string, hosts []string) int {
+func countUnruledPoW(ctx context.Context, h *Handler, minutes int, phase, site string, hosts []string) (int, error) {
 	// The hourly rollup answers this in ~24 rows.  It declines when a site or
 	// host filter is on (the rollup is install-wide) or when the aggregator
 	// has not finished its first pass, and the scan below then runs -- that
 	// scan is the definition of the number, this is only where it is read.
 	if n, ok := dashboard.UnruledPoWCount(ctx, h.DB, phase, site, hosts, minutes/60); ok {
-		return n
+		return n, nil
 	}
 	reasonExpr := `json_extract(payload_json, '$.force_reason')`
 	modeExpr := `json_extract(payload_json, '$.chmode')`
@@ -1007,15 +1048,15 @@ func countUnruledPoW(ctx context.Context, h *Handler, minutes int, phase, site s
 	var n int
 	if err := h.DB.QueryRowContext(ctx, stmt, args...).Scan(&n); err != nil { //nolint:gosec // the hosts are bound, hostCond is placeholders
 		log.Printf("countUnruledPoW (phase=%q): %v", phase, err)
-		return 0
+		return 0, err
 	}
-	return n
+	return n, nil
 }
 
-func countEvents(ctx context.Context, h *Handler, minutes int, phase, site string, hosts []string) int {
+func countEvents(ctx context.Context, h *Handler, minutes int, phase, site string, hosts []string) (int, error) {
 	if phase != "" {
 		if n, ok := dashboard.PhaseCount(ctx, h.DB, []string{phase}, site, hosts, minutes/60); ok {
-			return n
+			return n, nil
 		}
 	}
 	stmt := `SELECT COUNT(*) FROM unmask_event WHERE date_created > ` + h.DB.NowMinusMinutes(minutes)
@@ -1034,17 +1075,17 @@ func countEvents(ctx context.Context, h *Handler, minutes int, phase, site strin
 	var n int
 	if err := row.Scan(&n); err != nil {
 		log.Printf("countEvents (phase=%q): %v", phase, err)
-		return 0
+		return 0, err
 	}
-	return n
+	return n, nil
 }
 
 // countEventsPhases: like countEvents but matches any of several phases
 // (phase IN (...)).  Used for the "passed" KPIs, which span multiple terminal
-// bv_* phases.  Best-effort (= on error, return 0 and just log).
-func countEventsPhases(ctx context.Context, h *Handler, minutes int, phases []string, site string, hosts []string) int {
+// bv_* phases.
+func countEventsPhases(ctx context.Context, h *Handler, minutes int, phases []string, site string, hosts []string) (int, error) {
 	if n, ok := dashboard.PhaseCount(ctx, h.DB, phases, site, hosts, minutes/60); ok {
-		return n
+		return n, nil
 	}
 	stmt := `SELECT COUNT(*) FROM unmask_event WHERE date_created > ` + h.DB.NowMinusMinutes(minutes)
 	args := []any{}
@@ -1065,9 +1106,9 @@ func countEventsPhases(ctx context.Context, h *Handler, minutes int, phases []st
 	var n int
 	if err := row.Scan(&n); err != nil {
 		log.Printf("countEventsPhases (%v): %v", phases, err)
-		return 0
+		return 0, err
 	}
-	return n
+	return n, nil
 }
 
 // parseHostFilter: normalize the URL "host" query values as a multi-select.

@@ -107,7 +107,7 @@ func letAddressesCase(t *testing.T, d *db.DB) {
 		t.Fatal(err)
 	}
 
-	rows, err := LetThroughAddresses(ctx, d, "", 24, "name", 50)
+	rows, err := LetThroughAddresses(ctx, d, "", 24, "name", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,10 +144,10 @@ func letAddressesCase(t *testing.T, d *db.DB) {
 			}
 		}
 	}
-	if rows, err = LetThroughAddresses(ctx, d, "", 24, "name", 2); err != nil || len(rows) != 2 {
+	if rows, err = LetThroughAddresses(ctx, d, "", 24, "name", 2, 0); err != nil || len(rows) != 2 {
 		t.Errorf("limit 2: %d rows, err %v", len(rows), err)
 	}
-	if rows, err = LetThroughAddresses(ctx, d, "", 24, "none", 50); err != nil || len(rows) != 0 {
+	if rows, err = LetThroughAddresses(ctx, d, "", 24, "none", 50, 0); err != nil || len(rows) != 0 {
 		t.Errorf("a reason with nobody under it: %d rows, err %v", len(rows), err)
 	}
 }

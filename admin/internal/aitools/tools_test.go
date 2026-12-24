@@ -120,6 +120,38 @@ func TestToolsReadTheInstall(t *testing.T) {
 	}
 }
 
+// The hours before the install began to count are null in the hourly counts: a
+// 0 there reads as an hour in which nobody came, on the first day 24 of them.
+func TestOverviewLeavesTheHoursBeforeTheFirstCountOpen(t *testing.T) {
+	d := testDeps(t)
+	now := time.Now().UTC()
+	hour := now.Hour()
+	if _, err := d.DB.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt) VALUES (?, 'a', 'total', 7)`, now.Unix()/60); err != nil {
+		t.Fatal(err)
+	}
+	ov, err := d.Run(context.Background(), "overview", map[string]any{"window_hours": float64(24)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Hours struct{ Today, Yesterday []*int } `json:"requests_per_hour"`
+	}
+	if err := json.Unmarshal([]byte(MarshalResult(ov, 1<<20)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hours.Yesterday) != 24 || len(got.Hours.Today) != hour+1 {
+		t.Fatalf("%d hours of yesterday and %d of today, want 24 and %d", len(got.Hours.Yesterday), len(got.Hours.Today), hour+1)
+	}
+	for h, n := range append(got.Hours.Yesterday, got.Hours.Today[:hour]...) {
+		if n != nil {
+			t.Errorf("hour %d, before the first count, has %d requests", h%24, *n)
+		}
+	}
+	if last := got.Hours.Today[hour]; last == nil || *last != 7 {
+		t.Errorf("the hour with the first count: %v", last)
+	}
+}
+
 func TestMarshalResultCap(t *testing.T) {
 	big := strings.Repeat("x", 1000)
 	out := MarshalResult(map[string]any{"v": big}, 100)

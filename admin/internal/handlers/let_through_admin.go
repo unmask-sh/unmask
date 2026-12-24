@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/advisor"
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
@@ -154,6 +155,11 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 	hours := letWindow(r.URL.Query().Get("window"))
 	site := resolveSiteFilter(r)
 	cur := h.cfg()
+	// Where the kept events begin; 0 with no retention, when all are kept.
+	var eventsFrom int64
+	if days := cur.EventsRetentionDays; days > 0 {
+		eventsFrom = time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
+	}
 
 	queryErr := ""
 	reasons, err := dashboard.LetThroughReasons(r.Context(), h.DB, site, hours)
@@ -194,7 +200,7 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 		s.Open = s.Fault || reason == nginxlog.LetName
 		s.NoCheck = reason == nginxlog.LetIP
 		if !s.Counted && s.Requests > 0 && queryErr == "" {
-			rows, err := dashboard.LetThroughAddresses(r.Context(), h.DB, site, hours, reason, letAddrLimit)
+			rows, err := dashboard.LetThroughAddresses(r.Context(), h.DB, site, hours, reason, letAddrLimit, eventsFrom)
 			if err != nil {
 				log.Printf("let-through: addresses of %s: %v", reason, err)
 				queryErr = err.Error()

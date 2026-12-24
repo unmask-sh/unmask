@@ -404,7 +404,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
          data-cap-judged="{{ tf .Lang (printf "overview.kpi.nonhuman_of_judged%s" $.WinSuffix) "%s" }}"
          data-cap-selected="{{ tf .Lang (printf "overview.kpi.nonhuman_of_selected%s" $.WinSuffix) "%s" }}">
       <div class="comp-pct">{{ if $.KPINonHumanKnown }}{{ printf "%.1f" .CompPct }}<span class="comp-pct-u">%</span>{{ else }}—{{ end }}</div>
-      <div class="comp-of">{{ if $.KPINonHumanKnown }}{{ if eq .CompState "judged" }}{{ tf $.Lang (printf "overview.kpi.nonhuman_of_judged%s" $.WinSuffix) (comma .CompDenom) }}{{ else if eq .CompState "all" }}{{ tf $.Lang (printf "overview.kpi.nonhuman_of_card%s" $.WinSuffix) (comma .CompDenom) }}{{ else }}{{ tf $.Lang (printf "overview.kpi.nonhuman_of_selected%s" $.WinSuffix) (comma .CompDenom) }}{{ end }}{{ else }}{{ t $.Lang (printf "overview.kpi.nonhuman_nodata%s" $.LogSuffix) }}{{ end }}</div>
+      <div class="comp-of">{{ if $.KPINonHumanKnown }}{{ if eq .CompState "judged" }}{{ tf $.Lang (printf "overview.kpi.nonhuman_of_judged%s" $.WinSuffix) (comma .CompDenom) }}{{ else if eq .CompState "all" }}{{ tf $.Lang (printf "overview.kpi.nonhuman_of_card%s" $.WinSuffix) (comma .CompDenom) }}{{ else }}{{ tf $.Lang (printf "overview.kpi.nonhuman_of_selected%s" $.WinSuffix) (comma .CompDenom) }}{{ end }}{{ else }}{{ t $.Lang (printf "overview.kpi.nonhuman_nodata%s" $.CompSuffix) }}{{ end }}</div>
     </div>
   </div>
   {{ if .KPINonHumanKnown }}
@@ -482,13 +482,13 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
          breakdown keeps the solves visible: they are the visitor count and
          the abandon rate's base.  Without the access-log feed the cookie
          share is unknown, and the tile says the headline is solves alone. */}}
-    <div class="sub sub-cookie">{{ if .KPICookieKnown }}{{ tf .Lang "overview.kpi.pass_breakdown" (comma .KPIPoWPass) (comma .KPIPoWCookie) }}{{ else }}{{ tf .Lang (printf "overview.kpi.pass_solves_only%s" $.LogSuffix) (comma .KPIPoWPass) }}{{ end }}</div>
+    <div class="sub sub-cookie">{{ if not .KPIKnown }}{{ else if .KPICookieKnown }}{{ tf .Lang "overview.kpi.pass_breakdown" (comma .KPIPoWPass) (comma .KPIPoWCookie) }}{{ else }}{{ tf .Lang (printf "overview.kpi.pass_solves_only%s" $.LogSuffix) (comma .KPIPoWPass) }}{{ end }}</div>
   </div>
   <div class="kpi k-captcha" data-kpi="captcha">
     <div class="label"><span class="kdot" style="background:#16a34a"></span>{{ t .Lang "overview.kpi.captcha_pass" }}<span class="info-tip" tabindex="0" aria-label="help">?<span class="info-popup">{{ safeHTML (t .Lang (printf "overview.kpi.captcha_pass_help%s" $.WinSuffix)) }}</span></span></div>
     <div class="value">{{ if .KPIKnown }}{{ comma .KPICaptchaTotal }}{{ else }}—{{ end }}</div>
     <div class="sub">{{ t .Lang "overview.kpi.captcha_pass_sub" }}</div>
-    <div class="sub sub-cookie">{{ if .KPICookieKnown }}{{ tf .Lang "overview.kpi.pass_breakdown" (comma .KPICaptchaPass) (comma .KPICaptchaCookie) }}{{ else }}{{ tf .Lang (printf "overview.kpi.pass_solves_only%s" $.LogSuffix) (comma .KPICaptchaPass) }}{{ end }}</div>
+    <div class="sub sub-cookie">{{ if not .KPIKnown }}{{ else if .KPICookieKnown }}{{ tf .Lang "overview.kpi.pass_breakdown" (comma .KPICaptchaPass) (comma .KPICaptchaCookie) }}{{ else }}{{ tf .Lang (printf "overview.kpi.pass_solves_only%s" $.LogSuffix) (comma .KPICaptchaPass) }}{{ end }}</div>
   </div>
   {{/* Abandonment: the tile an operator reads before touching PoW difficulty.
        A request count, like every tile beside it, with the share and its
@@ -499,7 +499,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
   <div class="kpi {{ if gt .KPIAbandonPct 10.0 }}warn{{ end }}" data-kpi="abandon">
     <div class="label">{{ t .Lang "overview.kpi.abandon" }}<span class="info-tip" tabindex="0" aria-label="help">?<span class="info-popup">{{ safeHTML (t .Lang "overview.kpi.abandon_help") }}</span></span></div>
     <div class="value">{{ if .KPIKnown }}{{ comma .KPIAbandon }}{{ else }}—{{ end }}</div>
-    <div class="sub">{{ if gt .KPIPoWLoaded 0 }}{{ tf .Lang "overview.kpi.abandon_sub" (comma .KPIPoWLoaded) (printf "%.1f" .KPIAbandonPct) }}{{ else }}{{ t .Lang "overview.kpi.abandon_sub_empty" }}{{ end }}</div>
+    <div class="sub">{{ if not .KPIKnown }}{{ else if gt .KPIPoWLoaded 0 }}{{ tf .Lang "overview.kpi.abandon_sub" (comma .KPIPoWLoaded) (printf "%.1f" .KPIAbandonPct) }}{{ else }}{{ t .Lang "overview.kpi.abandon_sub_empty" }}{{ end }}</div>
   </div>
   <div class="kpi {{ if gt .KPICurrentBans 0 }}warn{{ end }}" data-kpi="bans">
     <div class="label">{{ t .Lang "overview.kpi.bans" }}</div>

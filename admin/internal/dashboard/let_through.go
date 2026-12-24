@@ -43,11 +43,14 @@ type LetAddrRow struct {
 	// An address with neither got its pages without ever meeting the check.
 	Challenged bool
 	HadPass    bool
+	// EventsGone: requests of it are from before the events that are kept, so
+	// having no event says nothing.
+	EventsGone bool
 }
 
 // Unchecked reports whether nothing in the window says the address met the
 // challenge: no event, and no pass presented.
-func (r LetAddrRow) Unchecked() bool { return !r.Challenged && !r.HadPass }
+func (r LetAddrRow) Unchecked() bool { return !r.Challenged && !r.HadPass && !r.EventsGone }
 
 // letHours is the window in the tables' unit (unix hours).
 func letHours(ctx context.Context, hours int) (from, to int64) {
@@ -118,7 +121,10 @@ func LetThroughReasons(ctx context.Context, d *db.DB, site string, hours int) ([
 // a week of an install with many sites is a great many rows, and read one by
 // one into the daemon they made the page slow.  JA4, User-Agent and path are
 // then read off each one's latest hour, by the table's key.
-func LetThroughAddresses(ctx context.Context, d *db.DB, site string, hours int, reason string, limit int) ([]LetAddrRow, error) {
+//
+// eventsFrom is the unix time the event retention reaches back to, 0 when it
+// prunes nothing: a challenge from before it has left no event to find.
+func LetThroughAddresses(ctx context.Context, d *db.DB, site string, hours int, reason string, limit int, eventsFrom int64) ([]LetAddrRow, error) {
 	from, to := letHours(ctx, hours)
 	// Whether an address met the challenge decides the order, so it is asked
 	// of every address read -- cut first to what a page could show several
@@ -154,6 +160,7 @@ func LetThroughAddresses(ctx context.Context, d *db.DB, site string, hours int, 
 		}
 		f.row = &LetAddrRow{IP: ipFromBytes(f.raw), Site: rsite, Reason: reason, Detail: detail, Requests: int(n),
 			FirstTS: parseDateTimeToUnix(first.String), LastTS: parseDateTimeToUnix(last.String)}
+		f.row.EventsGone = f.row.FirstTS < eventsFrom
 		order = append(order, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -253,6 +260,10 @@ func letMarkChallenged(ctx context.Context, d *db.DB, rows []*LetAddrRow, since 
 				r.Challenged = true
 			}
 		}
+		if err := res.Err(); err != nil {
+			res.Close()
+			return err
+		}
 		if err := res.Close(); err != nil {
 			return err
 		}
@@ -307,6 +318,10 @@ func letMarkPassed(ctx context.Context, d *db.DB, rows []*LetAddrRow, fromDay, t
 					for _, r := range byIP[ipFromBytes(raw)] {
 						r.HadPass = true
 					}
+				}
+				if err := res.Err(); err != nil {
+					res.Close()
+					return err
 				}
 				if err := res.Close(); err != nil {
 					return err

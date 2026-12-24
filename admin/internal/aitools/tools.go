@@ -375,10 +375,21 @@ func (d Deps) overview(ctx context.Context, hours int) (any, error) {
 		out["rate_limited_serves"] = n
 	}
 	var banned int64
-	_ = d.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).Where("expires_at = 0 OR expires_at > ?", time.Now().Unix()).Count(&banned).Error
-	out["banned_now"] = banned
+	if err := d.DB.Gorm.WithContext(ctx).Model(&db.Ban{}).Where("expires_at = 0 OR expires_at > ?", time.Now().Unix()).Count(&banned).Error; err == nil {
+		out["banned_now"] = banned
+	}
 	if hc, err := dashboard.HourlyRequests(ctx, d.DB, "", d.loc(), time.Now()); err == nil && hc.OK {
-		out["requests_per_hour"] = map[string]any{"time_zone": d.loc().String(), "today": hc.Today[:hc.NowHour+1], "yesterday": hc.Yesterday}
+		// null for the hours before the install began to count: a 0 there reads
+		// as an hour in which nobody came.
+		counted := func(hours []int, from int) []any {
+			out := make([]any, len(hours))
+			for h := min(from, len(hours)); h < len(hours); h++ {
+				out[h] = hours[h]
+			}
+			return out
+		}
+		out["requests_per_hour"] = map[string]any{"time_zone": d.loc().String(),
+			"today": counted(hc.Today[:hc.NowHour+1], hc.TodayFrom), "yesterday": counted(hc.Yesterday[:], hc.YesterdayFrom)}
 	}
 	if d.Live != nil {
 		out["last_minute"] = d.liveNow()

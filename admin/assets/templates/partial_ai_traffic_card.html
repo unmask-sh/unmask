@@ -44,6 +44,7 @@
   </div>
   <div class="ai-pane" data-pane="all">
     {{ template "all_hosts_note" . }}
+    {{ if not .AITraffic }}<p class="ai-nofigure">{{ t .Lang "ai_traffic.unread" }}</p>{{ else }}
     <table class="bcd-table ai-traffic" data-total-label="{{ t .Lang "ai_traffic.total_label" }}">
       <thead><tr><th>{{ t .Lang "ai_traffic.col.tag" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.total" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.served" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.passed" }}</th><th class="bcd-num">{{ t .Lang "ai_traffic.col.pass_rate" }}</th></tr></thead>
       <tbody>
@@ -57,7 +58,7 @@
         </tr>
         {{ end }}
       </tbody>
-    </table>
+    </table>{{ end }}
     {{/* A site's rows begin where the counters began to be kept per site:
          what was counted before is in the all-sites figures only. */}}
     {{ if .AITrafficPreSplit }}<p class="ai-presplit">{{ t .Lang "ai_traffic.presplit_note" }}</p>{{ end }}

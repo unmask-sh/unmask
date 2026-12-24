@@ -18,7 +18,7 @@ import (
 // because the composition under it splits all traffic by what it is and
 // counts some of the same requests under other names.
 func TestOverviewKPIRowIsRequestsAndSaysWhatItCovers(t *testing.T) {
-	h := newTestHandler(t)
+	h := withAllTables(t, newTestHandler(t))
 	s := h.snapshotSettings()
 	s.Server.BasePath = "/unmask"
 	h.SetSettings(s)

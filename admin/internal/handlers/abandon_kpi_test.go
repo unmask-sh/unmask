@@ -18,7 +18,7 @@ import (
 // restatement of the block count -- and an operator tuning PoW difficulty
 // would be reading the wrong signal.
 func TestAbandonRateExcludesClientsThatNeverRanTheJS(t *testing.T) {
-	h := newTestHandler(t)
+	h := withAllTables(t, newTestHandler(t))
 	s := h.snapshotSettings()
 	s.Server.BasePath = "/unmask"
 	h.SetSettings(s)

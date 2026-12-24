@@ -54,31 +54,38 @@ func TestLandingKPIAggregateMatchesScan(t *testing.T) {
 		t.Fatalf("aggregate: %v", err)
 	}
 
+	n := func(count int, err error) int {
+		t.Helper()
+		if err != nil {
+			t.Error(err)
+		}
+		return count
+	}
 	// countEvents / countUnruledPoW take the aggregate path with no filters
 	// and the scan path with a site filter.  Same database, so same answer.
 	for _, phase := range []string{"serve", "load", "abandon", "bv_pow_only", "bv_captcha_only"} {
-		agg := countEvents(ctx, h, 1440, phase, "", nil)
-		scan := countEvents(ctx, h, 1440, phase, "s", nil)
+		agg := n(countEvents(ctx, h, 1440, phase, "", nil))
+		scan := n(countEvents(ctx, h, 1440, phase, "s", nil))
 		if agg != scan {
 			t.Errorf("phase %q: rollup=%d scan=%d", phase, agg, scan)
 		}
 	}
 	for _, phase := range []string{"load", "abandon"} {
-		agg := countUnruledPoW(ctx, h, 1440, phase, "", nil)
-		scan := countUnruledPoW(ctx, h, 1440, phase, "s", nil)
+		agg := n(countUnruledPoW(ctx, h, 1440, phase, "", nil))
+		scan := n(countUnruledPoW(ctx, h, 1440, phase, "s", nil))
 		if agg != scan {
 			t.Errorf("unruled %q: rollup=%d scan=%d", phase, agg, scan)
 		}
 	}
 	// And the multi-phase form the CAPTCHA-pass KPI uses.
 	phases := []string{"bv_pow_only", "bv_captcha_only"}
-	if agg, scan := countEventsPhases(ctx, h, 1440, phases, "", nil),
-		countEventsPhases(ctx, h, 1440, phases, "s", nil); agg != scan {
+	if agg, scan := n(countEventsPhases(ctx, h, 1440, phases, "", nil)),
+		n(countEventsPhases(ctx, h, 1440, phases, "s", nil)); agg != scan {
 		t.Errorf("phases %v: rollup=%d scan=%d", phases, agg, scan)
 	}
 	// Sanity: the fixture must actually exercise the filter, or the comparison
 	// above is two identical zeroes agreeing with each other.
-	if n := countEvents(ctx, h, 1440, "serve", "", nil); n != 3 {
-		t.Fatalf("fixture not counted (serve=%d, want 3) -- the parity check above proves nothing", n)
+	if got := n(countEvents(ctx, h, 1440, "serve", "", nil)); got != 3 {
+		t.Fatalf("fixture not counted (serve=%d, want 3) -- the parity check above proves nothing", got)
 	}
 }

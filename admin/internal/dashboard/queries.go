@@ -8,6 +8,7 @@ package dashboard
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
@@ -594,11 +595,13 @@ var keyFlags = []int{0, 1, 2, 4, 8, 16, 3, 5, 9, 17, 31}
 // the follow-up stage is in payload.next).  PowSolved / BVTotal are derived
 // summaries for chart rendering.
 type FunnelRow struct {
-	Verdict          string // free label. "ok" / "rate_limit" / "TOTAL" / preset / extra
-	Serve            int    // count of challenge HTML deliveries
-	ServeRL          int    // serves that came via ?_rl=1 (= rate-limit path)
-	Load             int
-	LoadUniq         int // unique IPs in the load phase
+	Verdict  string // free label. "ok" / "rate_limit" / "TOTAL" / preset / extra
+	Serve    int    // count of challenge HTML deliveries
+	ServeRL  int    // serves that came via ?_rl=1 (= rate-limit path)
+	Load     int
+	LoadUniq int // unique IPs in the load phase
+	// LoadUniqUnknown: the addresses could not be counted, and LoadUniq is no 0.
+	LoadUniqUnknown  bool
 	Silent           int // = max(0, Serve - Load). Challenge served but JS never started
 	Stealth          int // load phase rows with flags=0 + verdict configured as bot/suspect
 	PowPass          int // midpoint: PoW solved, handing off to next stage
@@ -654,6 +657,10 @@ func canonVerdict(reg *nginxconf.VerdictRegistry, id int64, raw string) string {
 // A declared site (siteAggregated=true) reads its per-site aggregate twins.
 // Undeclared-site or host-filtered views, and the brief pre-backfill window
 // after a restart, fall back to scanning raw events (bounded by events_retention).
+//
+// Rows can come back with an error: the ones that were read, when what failed
+// is a row or a figure beside them.  The caller shows them and says that the
+// table is not complete.
 func Funnel(ctx context.Context, d *db.DB, site string, hosts []string, hours int, botVerdicts []string, reg *nginxconf.VerdictRegistry, siteAggregated bool) ([]FunnelRow, error) {
 	if FunnelFromHourly(ctx, site, hosts, hours, siteAggregated) {
 		return funnelAgg(ctx, d, site, hours, botVerdicts, reg)
@@ -726,6 +733,10 @@ func funnelScan(ctx context.Context, d *db.DB, site string, hosts []string, hour
 		}
 		byVP[funnelVP{canonVerdict(reg, vid.Int64, v), p}] += n
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	rows.Close()
 
 	// B) uniq IP + stealth (= flags=0 + verdict configured as bot/suspect) for
@@ -765,6 +776,10 @@ func funnelScan(ctx context.Context, d *db.DB, site string, hosts []string, hour
 		// rename-merge case (= unlikely the same IP hits both old and new names).
 		loadByV[k] = funnelLoad{ex.uniq + int(u.Int64), ex.stealth + int(st.Int64)}
 	}
+	if err := rows2.Err(); err != nil {
+		rows2.Close()
+		return nil, err
+	}
 	rows2.Close()
 
 	// C) per-verdict counts where phase=serve and payload.rl=1
@@ -786,6 +801,10 @@ func funnelScan(ctx context.Context, d *db.DB, site string, hosts []string, hour
 			return nil, err
 		}
 		rlByV[canonVerdict(reg, vid.Int64, v)] += int(n.Int64)
+	}
+	if err := rows3.Err(); err != nil {
+		rows3.Close()
+		return nil, err
 	}
 	rows3.Close()
 
@@ -918,9 +937,11 @@ func funnelAgg(ctx context.Context, d *db.DB, site string, hours int, botVerdict
 	// rate-limit row skip gate: when the aggregate already accumulates zero
 	// rate-limited serves in the window, the row would be empty -- skip it.
 	var rlTotal int64
-	_ = d.QueryRowContext(ctx, `
+	if err := d.QueryRowContext(ctx, `
         SELECT COALESCE(SUM(cnt), 0) FROM unmask_aggregate_hourly
-        WHERE bucket_kind = '`+hkServeRL+`' AND `+hourWindow(ctx, hours, "bucket_hour")).Scan(&rlTotal)
+        WHERE bucket_kind = '`+hkServeRL+`' AND `+hourWindow(ctx, hours, "bucket_hour")).Scan(&rlTotal); err != nil {
+		return nil, err
+	}
 
 	// Prefer the hourly rate-limit-funnel rollup (settled hours) + a short raw
 	// tail over the per-IP self-join scan of the whole window.  Fall back to that
@@ -941,13 +962,12 @@ func funnelAgg(ctx context.Context, d *db.DB, site string, hours int, botVerdict
 		}
 		// header/asn/geo pseudo-rows from the frf aggregate (skipRateLimitRow=true
 		// above meant buildFunnelRowsWithUniq did not add the scan-path ones).
-		if frRows, err := forceReasonFunnelRowsAgg(ctx, d, "", hours); err == nil {
-			rows = append(frRows, rows...)
-		}
+		frRows, err := forceReasonFunnelRowsAgg(ctx, d, "", hours)
+		rows = append(frRows, rows...)
 		if rolled && rlTotal > 0 {
 			rows = append([]FunnelRow{rlRow}, rows...)
 		}
-		return rows, nil
+		return rows, err
 	}
 	// Not rolled yet and there are rate-limited serves: raw scan (pre-rollup only).
 	return buildFunnelRowsWithUniq(ctx, d, "", nil, since, byVP, loadByV, rlByV, botVerdicts, &totalUniq, false)
@@ -1072,9 +1092,11 @@ func funnelAggSite(ctx context.Context, d *db.DB, site string, hours int, botVer
 		rlTotal += n
 	}
 	if rlTotal > 0 {
-		if rlRow, err := rateLimitFunnelRow(ctx, d, site, nil, since, botVerdicts); err == nil {
-			out = append([]FunnelRow{rlRow}, out...)
+		rlRow, err := rateLimitFunnelRow(ctx, d, site, nil, since, botVerdicts)
+		if err != nil {
+			return out, err
 		}
+		out = append([]FunnelRow{rlRow}, out...)
 	}
 	return out, nil
 }
@@ -1266,14 +1288,16 @@ func buildFunnelRowsWithUniq(ctx context.Context, d *db.DB, site string, hosts [
 	// hkServeRL aggregate shows zero rate-limited serves in the window --
 	// otherwise this raw scan sweeps the whole phase=serve subset only to
 	// return an empty row.
+	var missing error // what the table is short of
 	if !skipRateLimitRow {
 		// header/asn/geo pseudo-rows first, then the rate_limit row prepended on
 		// top, so the cross-verdict axis rows cluster above the per-verdict rows.
 		// Like rate_limit, these overlap the verdict rows and stay out of TOTAL.
-		if frRows, err := forceReasonFunnelRowsScan(ctx, d, site, hosts, since); err == nil {
-			out = append(frRows, out...)
-		}
+		frRows, err := forceReasonFunnelRowsScan(ctx, d, site, hosts, since)
+		missing = errors.Join(missing, err)
+		out = append(frRows, out...)
 		rlRow, err := rateLimitFunnelRow(ctx, d, site, hosts, since, botVerdicts)
+		missing = errors.Join(missing, err)
 		if err == nil {
 			out = append([]FunnelRow{rlRow}, out...)
 		}
@@ -1287,14 +1311,17 @@ func buildFunnelRowsWithUniq(ctx context.Context, d *db.DB, site string, hosts [
 		row := d.QueryRowContext(ctx, fmt.Sprintf(
 			`SELECT COUNT(DISTINCT ip_address) FROM unmask_event WHERE %s%s AND phase = 'load'`,
 			since, siteCond(site)+hostCond(hosts)))
-		_ = row.Scan(&total.LoadUniq)
+		if err := row.Scan(&total.LoadUniq); err != nil {
+			total.LoadUniqUnknown = true
+			missing = errors.Join(missing, err)
+		}
 	}
 	if total.Load > 0 {
 		total.PowRate = float64(total.PowSolved) / float64(total.Load)
 		total.CaptchaRate = float64(total.Captcha) / float64(total.Load)
 	}
 	out = append(out, total)
-	return out, nil
+	return out, missing
 }
 
 // rateLimitFunnelRow scans one window with a single boundary for both the
@@ -1636,6 +1663,9 @@ func flagsDistributionScan(ctx context.Context, d *db.DB, site string, hosts []s
 			return nil, err
 		}
 		by[fl] = FlagsRow{Flags: fl, Count: n, UniqIP: u}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return orderFlagsRows(by), nil
 }
@@ -2197,6 +2227,9 @@ func captchaForceBreakdownScan(ctx context.Context, d *db.DB, site string, hosts
 			return nil, err
 		}
 		by[v.Kind] = v
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return orderCaptchaForceRows(by), nil
 }

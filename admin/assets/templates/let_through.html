@@ -177,7 +177,8 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
               {{ if $sec.NoCheck }}<span class="origin">—</span>
               {{ else if .Unchecked }}<span class="let-mark never">{{ t $.Lang "let.check.never" }}</span>
               {{ else if .HadPass }}<span class="let-mark met">{{ t $.Lang "let.check.pass" }}</span>
-              {{ else }}<span class="let-mark met">{{ t $.Lang "let.check.challenged" }}</span>{{ end }}
+              {{ else if .Challenged }}<span class="let-mark met">{{ t $.Lang "let.check.challenged" }}</span>
+              {{ else }}<span class="origin">—</span>{{ end }}
             </td>
             <td>
               {{ if .Banned }}<span class="origin">{{ t $.Lang "let.banned" }}</span>

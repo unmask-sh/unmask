@@ -694,7 +694,7 @@ func TestSegmentsNeverOversubscribeTheTotal(t *testing.T) {
 // residential browser farm sends the beacon faithfully, and that reading was
 // still 83.6%.
 func TestAbandonRateCountsOnlyUnruledPoW(t *testing.T) {
-	h := newTestHandler(t)
+	h := withAllTables(t, newTestHandler(t))
 	s := h.snapshotSettings()
 	s.Server.BasePath = "/unmask"
 	h.SetSettings(s)

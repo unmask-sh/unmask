@@ -2023,13 +2023,16 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 	// it: with a site picked the categories are summed from that site's
 	// rows of the per-site crawler table, with none they are the
 	// install-wide per-minute counters, as before (aiTrafficSummary).
-	// return ctx.Err() (not nil): aiTrafficSummary / aiTrafficDrilldown swallow
-	// their query error internally and just yield zero rows, so without this a
-	// deadline-exceeded would leave the AI card silently empty instead of
-	// joining the FailedCards banner like every other card on this dashboard.
+	// aiTrafficSummary and aiTrafficDrilldown log their query's error and
+	// yield nothing: named here, so that the card joins the FailedCards banner
+	// like every other one on this dashboard.  No drill-down can also mean that
+	// no crawler came, so that one is told by the deadline alone.
 	run("AITrafficAll", func() (func(*statsCards), error) {
 		v := aiTrafficSummary(ctx, h, hours*60, site)
-		return func(c *statsCards) { c.aiTrafficAll = v }, ctx.Err()
+		if v == nil {
+			return nil, errors.New("the crawler counters could not be read")
+		}
+		return func(c *statsCards) { c.aiTrafficAll = v }, nil
 	})
 	// Per-crawler drill-down for the "all" tab's popover (= same window and
 	// site as AITrafficAll, resolved category -> individual crawler), and
@@ -2207,11 +2210,10 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 	// was gone exactly when the operator wanted it -- the funnel's raw 24h
 	// scan (every load after a restart until the hourly rollup is ready, and
 	// every site- or host-filtered view) cannot finish inside its budget
-	// there, while the other cards had come back fine.  The same shape the
-	// overall deadline already produced: funnel nil, the card empty.
+	// there, while the other cards had come back fine.  Rows that came back
+	// with the error are shown: a table short of a row, and named as such.
 	if funnelErr != nil {
 		log.Printf("funnel: %v", funnelErr)
-		funnel = nil
 	}
 	rlPathQueriesJSON, _ := json.Marshal(rlPathQueries)
 	countriesJSON, _ := json.Marshal(countries)
@@ -2362,6 +2364,13 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 	// With hosts picked they stand in as well: the log's count is every
 	// host's, the answers below it are the picked hosts' alone.
 	blockedFromLog := len(dailyKind) > 0 && len(hosts) == 0
+	// And on a day the log has nothing for, before the feed was set up or
+	// while it did not arrive: no request is no count of 0 challenges fired.
+	loggedDay := map[string]bool{}
+	for _, day := range dailyTotal {
+		loggedDay[day.Date] = day.Req > 0
+	}
+	blockedEventDays := 0 // the days counted from the serves for that
 	type blockedRow struct {
 		Date     string
 		Fired    int
@@ -2374,11 +2383,13 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 	blockedSum := 0
 	for _, day := range dailyBlocked {
 		fired, answered, abandon := day.Serves, day.PoW+day.Captcha, day.Abandon
-		if blockedFromLog {
+		if blockedFromLog && loggedDay[day.Date] {
 			// Every host's requests, a disabled one's too: so are the answers.
 			fired = notPassByDay[day.Date]
 			answered += day.DisabledPassed
 			abandon += day.DisabledLeft
+		} else if blockedFromLog && fired > 0 {
+			blockedEventDays++
 		}
 		blocked := fired - answered - abandon
 		if blocked < 0 {
@@ -2581,6 +2592,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		"DailyBlockedRows":    blockedRows,
 		"DailyBlockedSum":     blockedSum,
 		"DailyBlockedFromLog": blockedFromLog,
+		"BlockedEventDays":    blockedEventDays,
 		"LogAllHosts":         len(hosts) > 0,
 		"EventsFrom":          fromAll,
 		"EventsFromFunnel":    fromFunnel,

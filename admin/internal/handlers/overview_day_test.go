@@ -17,7 +17,7 @@ import (
 // being challenged shows first), the pipeline stages and the hourly chart
 // gone, and the same section alone when the page asks for its refresh.
 func TestOverviewDaySection(t *testing.T) {
-	h := newTestHandler(t)
+	h := withAllTables(t, newTestHandler(t))
 	s := h.snapshotSettings()
 	s.Server.BasePath = "/unmask"
 	h.SetSettings(s)
