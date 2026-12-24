@@ -172,7 +172,7 @@ func TestRollupTrafficHLL_Idempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read 1: %v", err)
 	}
-	cur1, _ := trafficRollupCursor(ctx, d)
+	cur1, _ := stateCursor(ctx, d, trafficIPState)
 
 	if err := RollupTrafficHLL(ctx, d); err != nil {
 		t.Fatalf("rollup 2: %v", err)
@@ -181,7 +181,7 @@ func TestRollupTrafficHLL_Idempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read 2: %v", err)
 	}
-	cur2, _ := trafficRollupCursor(ctx, d)
+	cur2, _ := stateCursor(ctx, d, trafficIPState)
 
 	if cur2 < cur1 {
 		t.Fatalf("cursor regressed: %d -> %d", cur1, cur2)

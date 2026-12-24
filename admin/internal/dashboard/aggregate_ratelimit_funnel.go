@@ -39,17 +39,12 @@ func RollupRateLimitFunnel(ctx context.Context, d *db.DB) error {
 	if d == nil {
 		return nil
 	}
-	cursor, err := stateCursor(ctx, d, rlfState)
+	nowHour := time.Now().Unix() / 3600
+	start, err := rollupFrom(ctx, d, rlfState, nowHour)
 	if err != nil {
 		return err
 	}
-	nowHour := time.Now().Unix() / 3600
 	lastSettled := settledThrough(d, nowHour, db.UnwrittenEvents)
-	floor := nowHour - int64(hourlyKeep)*24
-	start := cursor + 1
-	if start < floor {
-		start = floor
-	}
 	// One hour per commit, where the other rollups take 48: an hour here is a
 	// self-join over that hour's events, and on a large install a batch of a
 	// day or two outlasted the tick's budget -- the whole batch was lost each

@@ -49,19 +49,12 @@ func RollupInstallWideHourly(ctx context.Context, d *db.DB) error {
 	if d == nil {
 		return nil
 	}
-	cursor, err := stateCursor(ctx, d, installWideState)
+	nowHour := time.Now().Unix() / 3600
+	start, err := rollupFrom(ctx, d, installWideState, nowHour)
 	if err != nil {
 		return err
 	}
-	nowHour := time.Now().Unix() / 3600
 	lastSettled := settledThrough(d, nowHour, db.UnwrittenAccessLog)
-	// Never reach back before the retention window: the per-minute rows are
-	// pruned at hourlyKeep days, so older hours have nothing left to fold.
-	floor := nowHour - int64(hourlyKeep)*24
-	start := cursor + 1
-	if start < floor {
-		start = floor
-	}
 	for start <= lastSettled {
 		end := start + trafficRollupBatchHours - 1
 		if end > lastSettled {
@@ -227,17 +220,12 @@ func RollupInstallWideCountry(ctx context.Context, d *db.DB) error {
 	if d == nil {
 		return nil
 	}
-	cursor, err := stateCursor(ctx, d, installWideCountryState)
+	nowHour := time.Now().Unix() / 3600
+	start, err := rollupFrom(ctx, d, installWideCountryState, nowHour)
 	if err != nil {
 		return err
 	}
-	nowHour := time.Now().Unix() / 3600
 	lastSettled := settledThrough(d, nowHour, db.UnwrittenAccessLog)
-	floor := nowHour - int64(hourlyKeep)*24
-	start := cursor + 1
-	if start < floor {
-		start = floor
-	}
 	for start <= lastSettled {
 		end := start + trafficRollupBatchHours - 1
 		if end > lastSettled {
@@ -340,17 +328,12 @@ func RollupInstallWideBlocked(ctx context.Context, d *db.DB) error {
 	if d == nil {
 		return nil
 	}
-	cursor, err := stateCursor(ctx, d, installWideBlockedState)
+	nowHour := time.Now().Unix() / 3600
+	start, err := rollupFrom(ctx, d, installWideBlockedState, nowHour)
 	if err != nil {
 		return err
 	}
-	nowHour := time.Now().Unix() / 3600
 	lastSettled := settledThrough(d, nowHour, db.UnwrittenAccessLog)
-	floor := nowHour - int64(hourlyKeep)*24
-	start := cursor + 1
-	if start < floor {
-		start = floor
-	}
 	for start <= lastSettled {
 		end := start + trafficRollupBatchHours - 1
 		if end > lastSettled {

@@ -40,7 +40,7 @@ func TestTrafficRequestsReadsSettledHoursFromRollup(t *testing.T) {
 
 	// The window opens half way through hour H0 and runs into H6; the fold
 	// has settled through H3.
-	h0 := int64(500_000)
+	h0 := int64(480_000) // in 2024: no cursor is taken past the clock
 	cutoff, until := h0*60+30, (h0+6)*60+10
 	ins(`INSERT INTO unmask_aggregate_state (name, last_id) VALUES (?, ?)`, installWideState, h0+3)
 

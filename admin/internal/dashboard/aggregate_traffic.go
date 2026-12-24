@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"database/sql"
+	"sync"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
@@ -48,19 +49,12 @@ func RollupTrafficHLL(ctx context.Context, d *db.DB) error {
 	if d == nil {
 		return nil
 	}
-	cursor, err := trafficRollupCursor(ctx, d)
+	nowHour := time.Now().Unix() / 3600
+	start, err := rollupFrom(ctx, d, trafficIPState, nowHour)
 	if err != nil {
 		return err
 	}
-	nowHour := time.Now().Unix() / 3600
 	lastSettled := settledThrough(d, nowHour, db.UnwrittenAccessLog)
-	// Never reach back before the retention window: the per-minute rows are
-	// pruned at hourlyKeep days, so older hours have nothing left to fold.
-	floor := nowHour - int64(hourlyKeep)*24
-	start := cursor + 1
-	if start < floor {
-		start = floor
-	}
 	for start <= lastSettled {
 		end := start + trafficRollupBatchHours - 1
 		if end > lastSettled {
@@ -175,16 +169,67 @@ func rollupTrafficRange(ctx context.Context, d *db.DB, fromHour, toHour int64) e
 	return tx.Commit()
 }
 
-// trafficRollupCursor returns the last settled UTC unix-hour folded into
-// hkTrafficIP, or -1 when nothing has been rolled yet (= read everything live).
-func trafficRollupCursor(ctx context.Context, d *db.DB) (int64, error) {
-	return stateCursor(ctx, d, trafficIPState)
+// rollupFrom is the first UTC unix-hour a pass of the rollup name has still to
+// fold at nowHour, given one of the cursors below.
+//
+// A cursor later than any hour a pass may fold was left by one that ran while
+// the clock was ahead, as a hardware clock kept in local time is until the
+// time service puts it right: it folded hours that had not come yet, with
+// nothing in them, and called them done.  The cursor goes back to where the
+// clock now allows, and each of those hours is folded again when it is over.
+//
+// Or it is right, and the clock is the one behind: a machine without a working
+// hardware clock starts at some earlier time, and what the database holds
+// looks the same.  Taken back then, a month of hours would be folded again
+// once the clock is right, which it is within minutes.  So the cursor is taken
+// back when it has been too late for clockAheadWait.
+//
+// Never before the retention window: the rows a rollup reads are pruned at
+// hourlyKeep days, so older hours have nothing left to fold.
+func rollupFrom(ctx context.Context, d *db.DB, name string, nowHour int64) (int64, error) {
+	cursor, err := storedCursor(ctx, d, name)
+	if err != nil {
+		return 0, err
+	}
+	last := nowHour - trafficSettleHours
+	if cursor <= last {
+		cursorAhead.Delete(name)
+	} else {
+		if since, _ := cursorAhead.LoadOrStore(name, time.Now()); time.Since(since.(time.Time)) < clockAheadWait {
+			return cursor + 1, nil // later than any hour to fold: the pass has nothing to do
+		}
+		cursorAhead.Delete(name)
+		if _, err := d.ExecContext(ctx,
+			`UPDATE unmask_aggregate_state SET last_id = ?, updated_at = CURRENT_TIMESTAMP WHERE name = ?`,
+			last, name); err != nil {
+			return 0, err
+		}
+		cursor = last
+	}
+	return max(cursor+1, nowHour-int64(hourlyKeep)*24), nil
 }
 
-// stateCursor returns unmask_aggregate_state.last_id for a rollup cursor name,
-// or -1 when the row is absent (= that rollup has never run, so the read side
-// should fall back to scanning the live per-minute tables).
+// clockAheadWait is how long a cursor stands past the hours a pass may fold
+// before it is taken back.  A variable for the tests.
+var clockAheadWait = 10 * time.Minute
+
+// cursorAhead holds, by rollup, when a pass of this process first found its
+// cursor there (a time.Time: its monotonic reading does not follow the clock).
+var cursorAhead sync.Map
+
+// stateCursor returns the last settled UTC unix-hour a rollup has folded, or
+// -1 when it has never run (= the read side falls back to scanning the live
+// per-minute tables).  Never an hour later than a pass may fold by now: what a
+// cursor past that calls done is read live, until a pass takes it back
+// (rollupFrom).
 func stateCursor(ctx context.Context, d *db.DB, name string) (int64, error) {
+	cursor, err := storedCursor(ctx, d, name)
+	return min(cursor, time.Now().Unix()/3600-trafficSettleHours), err
+}
+
+// storedCursor is unmask_aggregate_state.last_id for a rollup cursor name as
+// it stands, or -1 when the row is absent.
+func storedCursor(ctx context.Context, d *db.DB, name string) (int64, error) {
 	var id int64
 	err := d.QueryRowContext(ctx,
 		`SELECT last_id FROM unmask_aggregate_state WHERE name = ?`, name).Scan(&id)
