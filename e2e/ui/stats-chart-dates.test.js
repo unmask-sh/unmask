@@ -4,6 +4,9 @@
 // one a click on the legend makes.  The harness has a single day of counters,
 // so the test hands the page's own renderer five days on a canvas of its own.
 //
+// The picture is drawn once and squeezed or stretched with the window: the day
+// a hover names, and marks, is the one whose bar is under the pointer then too.
+//
 // Env: UI_E2E_BASE, UI_E2E_USER, UI_E2E_PASS, CHROME_BIN, UI_E2E_SHOT_DIR.
 const puppeteer = require('puppeteer-core');
 const path = require('path');
@@ -70,6 +73,26 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
   await page.click('#zz-legend [data-kind="1"]');
   const second = await names();
   ok(second.join(',') === first.join(','), 'and is after a click on the legend: ' + second.join(',') + ', was ' + first.join(','));
+
+  for (const width of [640, 400, 1000]) {
+    for (const day of [0, 2, 4]) {
+      const at = await page.evaluate((width, day) => {
+        const c = document.getElementById('zz-chart');
+        c.parentNode.style.width = width + 'px';
+        const r = c.getBoundingClientRect(), k = r.width / 640; // drawn at 640
+        return { x: r.left + (56 + (day + 0.5) * (640 - 56 - 16) / 5) * k, y: r.top + 150 };
+      }, width, day);
+      await page.mouse.move(at.x, at.y);
+      const got = await page.evaluate(() => {
+        const [pop, mark] = [...document.getElementById('zz-chart').parentNode.children].filter(e => e.style.position === 'absolute');
+        const m = mark.getBoundingClientRect();
+        return { shown: pop.style.display !== 'none', text: pop.textContent, middle: m.left + m.width / 2 };
+      });
+      const want = '2026-12-0' + (day + 1);
+      ok(got.shown && got.text.startsWith(want), `at ${width}px the bar of ${want} names ${got.shown ? got.text.slice(0, 10) : 'nothing'}`);
+      ok(Math.abs(got.middle - at.x) < 3, `at ${width}px the mark is ${Math.round(got.middle - at.x)}px off the bar of ${want}`);
+    }
+  }
 
   await page.evaluate(() => localStorage.removeItem('unmask:chart-hidden:zz-chart'));
   await browser.close();

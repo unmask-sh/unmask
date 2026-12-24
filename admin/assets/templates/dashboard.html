@@ -1316,12 +1316,15 @@ function renderStackedBarChart(opts){
 
   c.addEventListener('mousemove', function(e){
     const rect = c.getBoundingClientRect();
-    // canvas can be resized responsively, so read clientWidth each time.
-    const curW = c.clientWidth || W;
-    const mx = e.clientX - rect.left;
+    // The bars are where they were drawn, for the width the page had then; the
+    // stylesheet squeezes or stretches that picture with the window.  px is on
+    // the page, mx in the picture.
+    const scale = (c.clientWidth || W) / W;
+    const px = e.clientX - rect.left;
+    const mx = px / scale;
     const my = e.clientY - rect.top;
     // hide outside the chart drawing area
-    if (mx < padL || mx > curW - padR || my < padT || my > padT + h) { hide(); return; }
+    if (mx < padL || mx > W - padR || my < padT || my > padT + h) { hide(); return; }
     const idx = Math.floor((mx - padL) / colW);
     if (idx < 0 || idx >= dates.length) { hide(); return; }
     // actual bar x range: padL + idx*colW + barOffset .. + barW
@@ -1356,11 +1359,10 @@ function renderStackedBarChart(opts){
 
     pop.style.display = 'block';
     // position: shown to the upper right of the mouse, flip left only when it would overflow the right edge.
-    const barX = padL + (idx * colW);
     const parentW = c.parentNode.clientWidth;
-    let leftPx = mx + 16;
+    let leftPx = px + 16;
     if (leftPx + pop.offsetWidth > parentW - 8) {
-      leftPx = Math.max(8, mx - pop.offsetWidth - 16);
+      leftPx = Math.max(8, px - pop.offsetWidth - 16);
     }
     let topPx = my - pop.offsetHeight - 12;
     if (topPx < padT) topPx = my + 16;
@@ -1369,9 +1371,9 @@ function renderStackedBarChart(opts){
 
     // highlight bar (= actual bar width + a small margin)
     hi.style.display = 'block';
-    hi.style.left = (barLeft - 4) + 'px';
+    hi.style.left = (barLeft - 4) * scale + 'px';
     hi.style.top  = padT + 'px';
-    hi.style.width  = (barW + 8) + 'px';
+    hi.style.width  = (barW + 8) * scale + 'px';
     hi.style.height = h + 'px';
   });
   c.addEventListener('mouseleave', hide);
