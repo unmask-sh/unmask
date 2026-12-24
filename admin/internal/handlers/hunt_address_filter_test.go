@@ -7,8 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
+	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 )
 
 // TestHuntAddressFilter: the log's address box takes one address or a
@@ -71,6 +74,66 @@ func TestHuntAddressFilter(t *testing.T) {
 		}
 		if !c.unread && !strings.Contains(body, "c=ip%3A"+c.carried) {
 			t.Errorf("ip=%s: the rule's condition is not %s", c.ip, c.carried)
+		}
+	}
+}
+
+// The log narrowed to somebody says how many of their beacons the per-address
+// limit refused, whichever way they were named: one address, the network they
+// are spread over, or its AS number.  A crawler that changes its address with
+// every request is hunted by its network, and there the trail is thin for the
+// same reason.
+func TestHuntCountsTheRefusedBeaconsOfItsFilter(t *testing.T) {
+	h := newTestHandler(t)
+	t.Setenv("UNMASK_TEST_GEO_OVERRIDE", "203.0.113.7:US:64500,198.51.100.9:US:64500,203.0.113.9:US:64501,2001:db8:1:2::1:US:64501")
+	h.IPGeo = ipgeo.Open("", "")
+	now := time.Now()
+	for ip, n := range map[string]int{
+		"203.0.113.7": 3, "203.0.113.9": 2, "198.51.100.9": 7,
+		"2001:db8:1:2::1": 1, "2001:db8:1:2::2": 4,
+	} {
+		if err := events.Insert(t.Context(), h.DB, &events.Event{IPPacked: events.PackIP(ip), Phase: "load"}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < n; i++ {
+			h.passTrace.drop(string(events.PackIP(ip)), now)
+		}
+	}
+	h.passTrace.drop(string(events.PackIP("203.0.113.8")), now.Add(-passTraceDroppedKeep-time.Minute)) // over a day ago
+
+	one, network := "hunt.filter.beacons_dropped", "hunt.filter.beacons_dropped_net"
+	for _, c := range []struct {
+		query, key string
+		n          int // 0: the page says nothing
+	}{
+		{"ip=203.0.113.7", one, 3},
+		{"ip=203.0.113.8", one, 0},
+		{"ip=203.0.113.0%2F24", network, 5},
+		{"ip=203.0.113.", network, 5},
+		{"ip=2001:db8:1:2::%2F64", network, 5},
+		{"ip=192.0.2.0%2F24", network, 0},
+		{"ip=203.0.113.777", one, 0},
+		{"asn=64500", network, 10},
+		{"asn=64500&ip=203.0.113.0%2F24", network, 3},
+		{"asn=64500&ip=203.0.113.7", one, 3},
+		{"asn=64500&ip=203.0.113.9", one, 0}, // another network's
+		{"asn=64999", network, 0},
+		{"", one, 0},
+	} {
+		rr := httptest.NewRecorder()
+		h.AdminHuntIndex(rr, asRole(httptest.NewRequest(http.MethodGet, "/unmask/admin/hunt/?range=1h&"+c.query, nil), "admin"))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", c.query, rr.Code)
+		}
+		body := rr.Body.String()
+		if c.n == 0 {
+			if strings.Contains(body, "dropped by the per-address limit") {
+				t.Errorf("%s: the page speaks of refused beacons, and there were none", c.query)
+			}
+			continue
+		}
+		if want := i18n.Tf(i18n.LangEN, c.key, c.n, i18n.Ago(i18n.LangEN, 0)); !strings.Contains(body, want) {
+			t.Errorf("%s: the page lacks %q", c.query, want)
 		}
 	}
 }

@@ -61,6 +61,28 @@ func TestPassTraceDroppedLetsTheOldestGo(t *testing.T) {
 	}
 }
 
+// A dropped count a day past its last drop is over: a new drop from the same
+// address begins at one, and is not added to what was counted before.
+func TestPassTraceDroppedStartsOverAfterADay(t *testing.T) {
+	var p passTrace
+	now := time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		p.drop("a", now)
+	}
+	p.drop("a", now.Add(passTraceDroppedKeep)) // the day is not over
+	if n, _ := p.droppedFor("a", now.Add(passTraceDroppedKeep)); n != 6 {
+		t.Errorf("%d dropped, want 6", n)
+	}
+	later := now.Add(2*passTraceDroppedKeep + time.Second)
+	if n, _ := p.droppedFor("a", later); n != 0 {
+		t.Errorf("%d dropped a day after the last, want 0", n)
+	}
+	p.drop("a", later)
+	if n, _ := p.droppedFor("a", later); n != 1 {
+		t.Errorf("%d dropped, want 1: the old count was carried on", n)
+	}
+}
+
 // The passes remembered, full, let the oldest tenth go, and keep a /bvj issue
 // still in its grace however old.
 func TestPassTraceSeenKeepsTheNewestAndThePending(t *testing.T) {

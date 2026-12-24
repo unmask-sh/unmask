@@ -202,7 +202,9 @@ func (p *passTrace) drop(addr string, now time.Time) {
 		evict.Until(p.dropped, func(a, b *droppedBeacons) bool { return a.Last.Before(b.Last) },
 			func() bool { return len(p.dropped) <= target }, nil)
 	}
-	if d == nil {
+	// A count a day past its last drop is over, and is not added to: the
+	// entry may still be there, since only a full map is swept.
+	if d == nil || now.Sub(d.Last) > passTraceDroppedKeep {
 		d = &droppedBeacons{}
 		p.dropped[addr] = d
 	}
@@ -220,6 +222,30 @@ func (p *passTrace) droppedFor(addr string, now time.Time) (int, time.Time) {
 		return 0, time.Time{}
 	}
 	return d.Total, d.Last
+}
+
+// droppedAmong is droppedFor over many addresses: what the budget refused
+// from every address that holds says yes to, together, and when the last was.
+// The counts are kept by address, so all of them are read, passTraceAddrsMax
+// at the most.
+func (p *passTrace) droppedAmong(holds func(addr netip.Addr) bool, now time.Time) (int, time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	total, last := 0, time.Time{}
+	for k, d := range p.dropped {
+		if now.Sub(d.Last) > passTraceDroppedKeep {
+			continue
+		}
+		addr, ok := netip.AddrFromSlice([]byte(k))
+		if !ok || !holds(addr) {
+			continue
+		}
+		total += d.Total
+		if d.Last.After(last) {
+			last = d.Last
+		}
+	}
+	return total, last
 }
 
 // beaconPass records that the page's beacon reports the pass key and says

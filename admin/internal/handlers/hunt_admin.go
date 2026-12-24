@@ -19,6 +19,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -152,6 +153,39 @@ func huntBackQuery(r *http.Request) string {
 		parts[0].Value = r.FormValue("range")
 	}
 	return huntQuery(parts)
+}
+
+// beaconsDroppedUnder is how many beacons the per-address limit refused from
+// the addresses the log is narrowed to, and when the last was: the address or
+// the network of the ip filter, the addresses of the ASN filter (byASN, as
+// resolved into asnAddrs), or with both those the two have in common.  one
+// says that it is a single address's count.  Zero with neither filter: the
+// line answers "why is this trail thin", which is asked of somebody.
+func (h *Handler) beaconsDroppedUnder(ipFilter string, byASN bool, asnAddrs []string) (n int, last time.Time, one bool) {
+	network, err := events.ParseIPFilter(ipFilter)
+	byIP := err == nil
+	if ipFilter != "" && !byIP {
+		return 0, time.Time{}, false // the log shows no rows either
+	}
+	now := time.Now()
+	switch {
+	case byASN:
+		in := make(map[netip.Addr]bool, len(asnAddrs))
+		for _, a := range asnAddrs {
+			if addr, err := netip.ParseAddr(a); err == nil && (!byIP || network.Contains(addr)) {
+				in[addr] = true
+			}
+		}
+		if len(in) == 0 {
+			return 0, time.Time{}, false
+		}
+		n, last = h.passTrace.droppedAmong(func(a netip.Addr) bool { return in[a] }, now)
+	case byIP && network.IsSingleIP():
+		n, last = h.passTrace.droppedFor(string(network.Addr().AsSlice()), now)
+	case byIP:
+		n, last = h.passTrace.droppedAmong(network.Contains, now)
+	}
+	return n, last, byIP && network.IsSingleIP()
 }
 
 // AdminHuntIndex: GET /admin/hunt/ — ranking + raw log + live tail.
@@ -301,11 +335,13 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 	case "1000":
 		pageSize = 1000
 	}
+	var asnAddrs []string
 	if asnFilter > 0 && h.IPGeo != nil && h.IPGeo.ASNLoaded() {
 		ips, total, org, err := events.IPsInASN(huntCtx, h.DB, sinceMin, uint(asnFilter), h.IPGeo.LookupASN)
 		if err != nil {
 			log.Printf("hunt asn drill-down: %v", err)
 		}
+		asnAddrs = ips
 		asnIPs, asnIPTotal, asnOrg = len(ips), total, org
 		huntCtx = events.WithIPSet(huntCtx, ips)
 	} else if asnFilter > 0 {
@@ -315,13 +351,10 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		huntCtx = events.WithIPSet(huntCtx, nil)
 	}
 	rows, windowStart, err := events.FetchPagedWithBleed(huntCtx, h.DB, ipFilter, ja4Filter, uaFilter, refFilter, phaseFilter, forceReasonFilter, siteFilter, hostFilters, sinceMin, pageSize, offset)
-	beaconDropped, beaconDroppedAgo := 0, ""
-	if ipFilter != "" {
-		if pkt := events.PackIP(ipFilter); pkt != nil {
-			if n, last := h.passTrace.droppedFor(string(pkt), time.Now()); n > 0 {
-				beaconDropped, beaconDroppedAgo = n, i18n.Ago(i18n.Resolve(r), time.Since(last))
-			}
-		}
+	beaconDroppedAgo := ""
+	beaconDropped, beaconDroppedLast, beaconDroppedOne := h.beaconsDroppedUnder(ipFilter, asnFilter > 0, asnAddrs)
+	if beaconDropped > 0 {
+		beaconDroppedAgo = i18n.Ago(i18n.Resolve(r), time.Since(beaconDroppedLast))
 	}
 	if err != nil {
 		log.Printf("hunt fetch: %v", err)
@@ -697,6 +730,7 @@ func (h *Handler) AdminHuntIndex(w http.ResponseWriter, r *http.Request) {
 		// The beacons the per-address limit refused from the filtered address
 		// (pass_trace.go): what the rows below cannot show about it.
 		"BeaconDropped":    beaconDropped,
+		"BeaconDroppedOne": beaconDroppedOne,
 		"BeaconDroppedAgo": beaconDroppedAgo,
 		"JA4Filter":        ja4Filter,
 		"UAFilter":         uaFilter,
