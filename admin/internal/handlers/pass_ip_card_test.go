@@ -39,7 +39,7 @@ func TestPassIPSectionsRender(t *testing.T) {
 			t.Errorf("the peak section lacks %q", want)
 		}
 	}
-	if !strings.Contains(body, `data-help-key="help.pass_ip.peak"`) || !strings.Contains(body, `data-help-key="help.pass_ip.cookies"`) {
+	if !strings.Contains(body, `data-help-key="pass_ip.peak"`) || !strings.Contains(body, `data-help-key="pass_ip.cookies"`) {
 		t.Error("the columns lack their help keys")
 	}
 

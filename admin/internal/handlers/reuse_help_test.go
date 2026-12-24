@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"encoding/json"
+	"io/fs"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/assets"
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 )
@@ -45,5 +48,36 @@ func TestReuseSectionsCarryTheirHelp(t *testing.T) {
 	body := renderReuseCard(t, map[string]any{"Lang": i18n.LangEN, "BasePath": "/x", "PowReuse": rows})
 	if !strings.Contains(body, i18n.T(i18n.LangEN, "dashboard.captcha_reuse.desc")) {
 		t.Error("the card lost its title explainer")
+	}
+}
+
+// The page looks a heading's data-help-key up among the names HelpJSON writes,
+// which are the dictionary's without their "help.".  A key that keeps it finds
+// nothing: the heading has the dotted underline and opens no popover.
+func TestEveryHelpKeyNamesAText(t *testing.T) {
+	texts := map[string]string{}
+	if err := json.Unmarshal([]byte(i18n.HelpJSON(i18n.LangEN)), &texts); err != nil {
+		t.Fatal(err)
+	}
+	files, err := fs.Glob(assets.Templates, "templates/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := regexp.MustCompile(`<[a-z][^<>]*\bdata-help-key="([^"{]+)"`)
+	seen := 0
+	for _, f := range files {
+		b, err := fs.ReadFile(assets.Templates, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range key.FindAllStringSubmatch(string(b), -1) {
+			seen++
+			if texts[m[1]] == "" {
+				t.Errorf("%s: no help text is named %q", f, m[1])
+			}
+		}
+	}
+	if seen < 20 {
+		t.Errorf("only %d help keys were found in the templates", seen)
 	}
 }
