@@ -33,6 +33,14 @@ func TestSharedBansSinceTheReloadAreTold(t *testing.T) {
 	}
 	_, written := nginxconf.RenderIDOnDisk(dir)
 	loaded := written.Add(10 * time.Minute)
+	// pull (below) tells a write by the files' time.  The render has just made
+	// them, and two writes a moment apart can carry one time: theirs is set
+	// back, so that the first pull's differs.
+	for _, name := range []string{communitybans.MapFileIPJA4, communitybans.MapFileJA4, communitybans.MapFileIP} {
+		if err := os.Chtimes(filepath.Join(s.CommunityBans.MapDir, name), written.Add(-time.Hour), written.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fakeProcWorkers(t, written.Add(-time.Hour).Unix(), []time.Time{loaded})
 	said := func() (render, doctor string) {
 		t.Helper()

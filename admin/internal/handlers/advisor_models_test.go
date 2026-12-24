@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,29 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
+// logOf keeps the log entries that hold a word.  The log is the process's: what
+// a test before this one left running writes to it as well.
+type logOf struct {
+	word string
+	mu   sync.Mutex
+	kept bytes.Buffer
+}
+
+func (l *logOf) Write(entry []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if bytes.Contains(entry, []byte(l.word)) {
+		l.kept.Write(entry)
+	}
+	return len(entry), nil
+}
+
+func (l *logOf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.kept.String()
+}
+
 // The provider's model list keeps itself: fetched once the advisor is on with
 // a provider saved, again a day later, and an hour after a try that failed --
 // or at once when what was saved changed.  Off, there is no request at all.
@@ -24,8 +48,8 @@ func TestModelListKeepsItself(t *testing.T) {
 	orig := ModelCachePath
 	ModelCachePath = filepath.Join(t.TempDir(), "ai-models.json")
 	t.Cleanup(func() { ModelCachePath = orig })
-	var said bytes.Buffer
-	log.SetOutput(&said)
+	said := &logOf{word: "ai-models:"}
+	log.SetOutput(said)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	var calls int32
