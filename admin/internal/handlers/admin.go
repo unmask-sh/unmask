@@ -1717,7 +1717,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 	// Timestamps run the other way from history: the LATER of the two oldest
 	// marks is the SHORTER reach.  Either source missing entirely means the
 	// page cannot fill a long window at all, so it offers none.
-	oldestEventTS, _ := dashboard.OldestEventTS(r.Context(), h.DB)
+	oldestEventTS, oldestEventErr := dashboard.OldestEventTS(r.Context(), h.DB)
 	oldestAggTS, _ := dashboard.OldestAggregateTS(r.Context(), h.DB)
 	oldestTS := int64(0)
 	if oldestEventTS > 0 && oldestAggTS > 0 {
@@ -1883,10 +1883,11 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+	siteDeclared := site != "" && h.cfg().Sites.DefinedSet()[site]
 	run("funnel", func() (func(*statsCards), error) {
 		fctx, fcancel := queryCtx(funnelQueryTimeout)
 		defer fcancel()
-		rows, e := dashboard.Funnel(fctx, h.DB, site, hosts, hours, botVerdicts, h.VerdictRegistry(), site != "" && h.cfg().Sites.DefinedSet()[site])
+		rows, e := dashboard.Funnel(fctx, h.DB, site, hosts, hours, botVerdicts, h.VerdictRegistry(), siteDeclared)
 		return func(c *statsCards) { c.funnel, c.funnelErr = rows, e }, e
 	})
 	run("CookieStatus", func() (func(*statsCards), error) {
@@ -2439,6 +2440,34 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		rangeStart = time.Unix(win.Start, 0)
 		rangeEnd = time.Unix(win.End, 0)
 	}
+	// Under one heading the cards reach back by two measures: the events go
+	// after events_retention_days (a week by default), the hourly table keeps
+	// a month.  A card that counts events says where they begin, when events
+	// of its range were counted well before and are gone.  What could not be
+	// read says nothing of that.
+	eventsFrom := func(start, end time.Time) *cardFrom {
+		if oldestEventErr != nil {
+			return nil
+		}
+		fctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		counted, err := dashboard.FirstCountedHour(fctx, h.DB, start, end)
+		if err != nil {
+			return nil
+		}
+		return newCardFrom(counted, oldestEventTS, now.AddDate(0, 0, -h.cfg().EventsRetentionDays), resolveLocation(r))
+	}
+	var fromAll, fromFunnel, fromSplit, from30d *cardFrom
+	fromAll = eventsFrom(rangeStart, rangeEnd)
+	if !dashboard.FunnelFromHourly(ctx, site, hosts, hours, siteDeclared) {
+		fromFunnel = fromAll
+	}
+	if !dashboard.FromHourly(ctx, site, hosts, hours) {
+		fromSplit = fromAll
+	}
+	if site != "" || len(hosts) > 0 {
+		from30d = eventsFrom(now.AddDate(0, 0, -30), now)
+	}
 	// Custom-range calendar: pre-fill the date inputs with the current window's
 	// dates (operator TZ) and bound them to [oldest event, today] so the operator
 	// can only pick a period that actually has data behind it.
@@ -2553,6 +2582,10 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		"DailyBlockedSum":     blockedSum,
 		"DailyBlockedFromLog": blockedFromLog,
 		"LogAllHosts":         len(hosts) > 0,
+		"EventsFrom":          fromAll,
+		"EventsFromFunnel":    fromFunnel,
+		"EventsFromSplit":     fromSplit,
+		"EventsFrom30d":       from30d,
 		"Countries":           countries,
 		"CountriesJSON":       template.JS(countriesJSON),
 		"CountriesAll":        countriesAll,

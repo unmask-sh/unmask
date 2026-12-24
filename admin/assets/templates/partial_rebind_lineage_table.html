@@ -27,6 +27,7 @@
        table nobody knows how to read is a table nobody reads.  The column
        meanings move into a "?" popover so the card stays short. */}}
   <h3>{{ t .Lang "hunt.rebind.head" }} ({{ len .RebindLineages }})<span class="info-tip" tabindex="0" aria-label="help">?<span class="info-popup lineage-help">{{ safeHTML (t .Lang "hunt.rebind.col_help") }}</span></span></h3>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   <p class="lineage-purpose">{{ safeHTML (t .Lang "hunt.rebind.purpose") }}</p>
   <table class="rank lineage-table cp-rankable">
     <thead><tr>

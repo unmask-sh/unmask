@@ -44,14 +44,36 @@ func OldestAggregateTS(ctx context.Context, d *db.DB) (int64, error) {
 		`SELECT COALESCE(MIN(bucket_hour), '') FROM unmask_aggregate_hourly`).Scan(&b); err != nil {
 		return 0, err
 	}
-	if b == "" {
-		return 0, nil
+	return bucketHourTS(b), nil
+}
+
+// FirstCountedHour returns the unix time of the first hour of a range in which
+// the hourly table counted an event, 0 when there is none.  An hour the range
+// begins within is left out: what it counted may lie before the range.
+//
+// Against the oldest event it tells events that are gone from events that
+// never were: the table keeps a month, the events a week by default.
+// OldestAggregateTS cannot, for the table has the access log's counts as well.
+// An install in monitor mode has those from its first day and writes no event.
+func FirstCountedHour(ctx context.Context, d *db.DB, from, to time.Time) (int64, error) {
+	const hour = "2006-01-02 15"
+	var b string
+	if err := d.QueryRowContext(ctx, `SELECT COALESCE(MIN(bucket_hour), '') FROM unmask_aggregate_hourly
+		WHERE bucket_kind = '`+hkPhase+`' AND bucket_hour >= ? AND bucket_hour <= ?`,
+		from.UTC().Add(time.Hour-1).Format(hour), to.UTC().Format(hour)).Scan(&b); err != nil {
+		return 0, err
 	}
-	t, err := time.Parse("2006-01-02 15", b)
+	return bucketHourTS(b), nil
+}
+
+// bucketHourTS is the unix time a bucket_hour text begins at, 0 for "" and for
+// what does not parse: no history rather than a bogus bound.
+func bucketHourTS(bucketHour string) int64 {
+	t, err := time.Parse("2006-01-02 15", bucketHour)
 	if err != nil {
-		return 0, nil // unparseable = treat as no history rather than a bogus bound
+		return 0
 	}
-	return t.Unix(), nil
+	return t.Unix()
 }
 
 // windowCtxKey carries a request's resolved Window through context so the query
@@ -195,6 +217,20 @@ func hourlyAggUsable(ctx context.Context, hours int) bool {
 	}
 	w := windowOr(ctx, hours)
 	return w.End-w.Start >= 24*3600
+}
+
+// FromHourly reports whether the cards of the unfiltered view answer this
+// window from the hourly table, which keeps a month (hourlyKeep), or from the
+// events, which go after events_retention_days.  The cards decide by it, and
+// the page asks it to say on a card how far back the figure reaches.
+func FromHourly(ctx context.Context, site string, hosts []string, hours int) bool {
+	return site == "" && len(hosts) == 0 && hourlyAggUsable(ctx, hours)
+}
+
+// FunnelFromHourly is FromHourly for the funnel, which has a declared site's
+// rows in the hourly table as well.
+func FunnelFromHourly(ctx context.Context, site string, hosts []string, hours int, siteAggregated bool) bool {
+	return len(hosts) == 0 && hourlyAggUsable(ctx, hours) && (site == "" || siteAggregated)
 }
 
 // HourClause is the window predicate for a 'YYYY-MM-DD HH' string column

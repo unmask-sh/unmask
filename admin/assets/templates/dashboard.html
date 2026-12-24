@@ -288,6 +288,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 1) challenge funnel -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.funnel" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.funnel.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFromFunnel }}
   <div style="overflow-x:auto">
   <table class="bcd-table funnel-grouped">
     <colgroup>
@@ -388,6 +389,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 {{ define "captcha_report_card" }}
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.captcha_report" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.captcha_report.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   {{ with .CaptchaReport }}
   <div class="cp-kpis">
     <div><div class="cp-kpi-label">{{ t $.Lang "captcha_report.total" }}</div><div class="cp-kpi-num">{{ comma .Total }}</div></div>
@@ -551,6 +553,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
        "Heading" (t .Lang "rebind_reuse.rank_heading") "Help" (t .Lang "rebind_reuse.help") "Empty" (t .Lang "rebind_reuse.empty") }}
   {{ end }}
   <p class="muted cr-note">{{ safeHTML (t .Lang "pow_reuse.note") }}</p>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom "Key" "pow_reuse.capped_from" }}
   {{/* The passes behind the reuse: how many distinct cookies each address
        presented in a day, and the busiest hour one of them had -- the two
        figures a per-cookie limit is read against.  The peak ranking only
@@ -611,6 +614,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
   <!-- 3) flags distribution -->
   <div class="bcd-card">
     <h2>{{ t .Lang "dashboard.card.flags" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "help.flags.flags") }}</span></span></h2>
+    {{ template "card_from" dict "Lang" .Lang "From" .EventsFromSplit }}
     <table class="bcd-table">
       <thead><tr><th>{{ t .Lang "th.flags_bin" }}</th><th class="bcd-num">{{ t .Lang "th.count" }}</th><th class="bcd-num">{{ t .Lang "th.uniq_ip" }}</th><th>{{ t .Lang "th.meaning" }}</th></tr></thead>
       <tbody>
@@ -629,6 +633,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
   <!-- 4) JA4 verdict distribution -->
   <div class="bcd-card">
     <h2>{{ t .Lang "dashboard.card.verdict_dist" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.verdict_dist.desc") }}</span></span></h2>
+    {{ template "card_from" dict "Lang" .Lang "From" .EventsFromSplit }}
     <table class="bcd-table">
       <thead><tr><th>{{ t .Lang "th.verdict" }}</th><th class="bcd-num">{{ t .Lang "th.count" }}</th><th class="bcd-num">{{ t .Lang "th.uniq_ip" }}</th></tr></thead>
       <tbody>
@@ -650,6 +655,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 5) forced-CAPTCHA decisions (by reason) -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.captcha_force" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.captcha_force.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFromSplit }}
   <table class="bcd-table">
     <thead><tr><th>{{ t .Lang "th.kind" }}</th><th class="bcd-num">{{ t .Lang "th.count" }}</th><th class="bcd-num">{{ t .Lang "th.uniq_ip" }}</th><th>{{ t .Lang "th.meaning" }}</th></tr></thead>
     <tbody>
@@ -717,6 +723,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 7) CAPTCHA failure IP ranking -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.captcha_fail" }} <span class="cp-count">{{ len .VerifyNG }}</span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.captcha_fail.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   {{ if .VerifyNGByReason }}
   <div class="cp-reasons">
     <span class="cp-reasons-label">{{ t .Lang "captcha_report.by_reason" }}</span>
@@ -759,6 +766,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 10) stealth bypass -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.stealth" }} <span class="cp-count">{{ len .Stealth }}</span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.stealth.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   <table class="bcd-table bcd-cliptable cp-rankable" data-no-zero-toggle>
     <thead><tr><th>{{ t .Lang "th.ip" }}</th><th>{{ t .Lang "th.verdict" }}</th><th class="bcd-num">{{ t .Lang "th.count" }}</th><th>{{ t .Lang "th.ua" }}</th><th>{{ t .Lang "th.last_seen" }}</th></tr></thead>
     <tbody>
@@ -781,6 +789,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 2) rate-limit hits (= serves arriving via rl=1) -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.rate_limit" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.rate_limit.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   <p class="desc">
     {{if .RLSummary.From}}{{ safeHTML (tf .Lang "dashboard.rl.summary_period" .RLSummary.From .RLSummary.To) }} / {{end}}{{ safeHTML (tf .Lang "dashboard.rl.summary_total" (comma .RLSummary.Total)) }}
   </p>
@@ -837,6 +846,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 8) JS error -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.js_error" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.js_error.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   <div class="bcd-cliptable-scroll">
   <table class="bcd-table bcd-cliptable bcd-twoflex" data-no-zero-toggle>
     <thead><tr><th>{{ t .Lang "th.ip" }}</th><th>{{ t .Lang "th.ua" }}</th><th class="bcd-num">{{ t .Lang "th.flags" }}</th><th>{{ t .Lang "th.error" }}</th><th>{{ t .Lang "th.date" }}</th></tr></thead>
@@ -893,6 +903,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 9) Cookie error -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.cookie_err" }} <span class="cp-count">{{ len .CookieFails }}</span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.cookie_err.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   <table class="bcd-table bcd-cliptable cp-rankable" data-no-zero-toggle>
     <thead><tr><th>{{ t .Lang "th.ip" }}</th><th class="bcd-num">{{ t .Lang "th.count" }}</th><th>{{ t .Lang "th.ua" }}</th><th>{{ t .Lang "th.last_seen" }}</th></tr></thead>
     <tbody>
@@ -914,6 +925,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 6) reload-loop detection -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.reload_loops" }} <span class="cp-count">{{ len .LoopRows }}</span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.reload_loops.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   <table class="bcd-table bcd-cliptable cp-rankable" data-no-zero-toggle>
     <thead><tr><th>{{ t .Lang "th.ip" }}</th><th class="bcd-num">{{ t .Lang "th.count" }}</th><th class="bcd-num">{{ t .Lang "th.max_reload" }}</th><th class="bcd-num">{{ t .Lang "th.max_flags" }}</th><th>{{ t .Lang "th.ua" }}</th><th>{{ t .Lang "th.last_seen" }}</th></tr></thead>
     <tbody>
@@ -1006,6 +1018,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
      DailyBlockedByDay (events) and DailyPassByDay (the access log's not-pass count as "fired"). -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.trend_blocked" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.trend_blocked.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom30d }}
   <div class="kpi-row" style="margin-bottom:.8rem">
     <div class="kpi">
       <div style="font-size:.7rem;color:#64748b;font-weight:600">{{ t .Lang "kpi.blocked_30d" }}</div>
@@ -1045,6 +1058,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 <!-- 11b) 30-day trend (= phase=serve grouped by classify.IsBot kind as a stacked bar.  Breakdown of challenge displays) -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.trend_serve" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.trend_serve.desc") }}</span></span></h2>
+  {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom30d }}
   <div style="display:grid;grid-template-columns:3fr 1fr auto;gap:1rem;align-items:start">
     <div>
       <h6 style="font-size:.85rem;margin:0 0 .4rem;color:#0f172a;font-weight:600">{{ t .Lang "chart.day_isbot" }}</h6>

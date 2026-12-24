@@ -141,6 +141,14 @@ func TestMariaDB_CardsReadAsOnSQLite(t *testing.T) {
 			if err != nil || passed != 2 || left != 1 {
 				t.Errorf("%s, folded %v: the days hold %d passed and %d left there (%v), want 2 and 1", d.Driver, folded, passed, left, err)
 			}
+			// The hour the events were counted in, which only the table has.
+			hour := int64(0)
+			if folded {
+				hour = at.Truncate(time.Hour).Unix()
+			}
+			if first, err := FirstCountedHour(ctx, d, at.AddDate(0, 0, -7), at); err != nil || first != hour {
+				t.Errorf("%s, folded %v: events were first counted at %d (%v), want %d", d.Driver, folded, first, err, hour)
+			}
 		}
 	}
 }

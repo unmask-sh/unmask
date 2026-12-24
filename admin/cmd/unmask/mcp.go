@@ -335,6 +335,9 @@ func (s *mcpServer) toolStats(ctx context.Context, kind, since, site string, lim
 	}
 	opts := statsOpts{minutes: minutes, site: site, limit: limit}
 	out := map[string]any{"window": since, "site": site}
+	if from := eventsBegin(ctx, s.conn, minutes); from != "" && kind != "traffic" {
+		out["events_begin_utc"] = from // the reports of events count from here, not from the window's start
+	}
 	for _, k := range chosen {
 		var buf bytes.Buffer
 		w := &statsWriter{w: &buf, tsv: true}

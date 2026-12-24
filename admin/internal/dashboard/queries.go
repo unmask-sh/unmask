@@ -655,7 +655,7 @@ func canonVerdict(reg *nginxconf.VerdictRegistry, id int64, raw string) string {
 // Undeclared-site or host-filtered views, and the brief pre-backfill window
 // after a restart, fall back to scanning raw events (bounded by events_retention).
 func Funnel(ctx context.Context, d *db.DB, site string, hosts []string, hours int, botVerdicts []string, reg *nginxconf.VerdictRegistry, siteAggregated bool) ([]FunnelRow, error) {
-	if len(hosts) == 0 && hourlyAggUsable(ctx, hours) && (site == "" || siteAggregated) {
+	if FunnelFromHourly(ctx, site, hosts, hours, siteAggregated) {
 		return funnelAgg(ctx, d, site, hours, botVerdicts, reg)
 	}
 	return funnelScan(ctx, d, site, hosts, hours, botVerdicts, reg)
@@ -1380,7 +1380,7 @@ type VerdictCount struct {
 // view (no site / no host filter) reads the hourly aggregate; filtered views
 // and the pre-backfill window fall back to scanning raw events.
 func VerdictDistribution(ctx context.Context, d *db.DB, site string, hosts []string, hours int) ([]VerdictCount, error) {
-	if site == "" && len(hosts) == 0 && hourlyAggUsable(ctx, hours) {
+	if FromHourly(ctx, site, hosts, hours) {
 		return verdictDistAgg(ctx, d, hours)
 	}
 	return verdictDistScan(ctx, d, site, hosts, hours)
@@ -1609,7 +1609,7 @@ var flagsNotes = map[int]string{
 }
 
 func FlagsDistribution(ctx context.Context, d *db.DB, site string, hosts []string, hours int) ([]FlagsRow, error) {
-	if site == "" && len(hosts) == 0 && hourlyAggUsable(ctx, hours) {
+	if FromHourly(ctx, site, hosts, hours) {
 		return flagsDistributionAgg(ctx, d, hours)
 	}
 	return flagsDistributionScan(ctx, d, site, hosts, hours)
@@ -1823,7 +1823,7 @@ type CaptchaForceRuleRow struct {
 // its count there: a load the page beaconed without an entry (an older
 // challenge page) counts there and not here.  Busiest first within a reason.
 func CaptchaForceRules(ctx context.Context, d *db.DB, site string, hosts []string, hours int) ([]CaptchaForceRuleRow, error) {
-	if site == "" && len(hosts) == 0 && hourlyAggUsable(ctx, hours) {
+	if FromHourly(ctx, site, hosts, hours) {
 		return captchaForceRulesAgg(ctx, d, hours)
 	}
 	return captchaForceRulesScan(ctx, d, site, hosts, hours)
@@ -2153,7 +2153,7 @@ func orderAITrafficRows(by map[string]AITrafficRow) []AITrafficRow {
 }
 
 func CaptchaForceBreakdown(ctx context.Context, d *db.DB, site string, hosts []string, hours int) ([]CaptchaForceRow, error) {
-	if site == "" && len(hosts) == 0 && hourlyAggUsable(ctx, hours) {
+	if FromHourly(ctx, site, hosts, hours) {
 		return captchaForceBreakdownAgg(ctx, d, hours)
 	}
 	return captchaForceBreakdownScan(ctx, d, site, hosts, hours)

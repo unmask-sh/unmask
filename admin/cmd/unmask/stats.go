@@ -122,6 +122,14 @@ func cmdStats(args []string) error {
 		}
 		fmt.Fprintf(os.Stdout, "window: last %s (until now, UTC)   site: %s\n", *since, scope)
 	}
+	if from := eventsBegin(ctx, conn, minutes); from != "" && *kind != "traffic" {
+		msg := "the events on hand begin at " + from + " UTC (events_retention_days is how long they are kept)"
+		if *tsv {
+			fmt.Fprintln(os.Stderr, "note: "+msg)
+		} else {
+			fmt.Fprintln(os.Stdout, msg)
+		}
+	}
 	for i, k := range chosen {
 		if !*tsv && i > 0 {
 			fmt.Fprintln(os.Stdout)
@@ -436,6 +444,22 @@ func parseLookback(s string) (int, error) {
 		mins = 1
 	}
 	return mins, nil
+}
+
+// eventsBegin is the oldest event's time (UTC) when the window reaches back
+// further than the events do, "" when they cover it: every report but
+// traffic's, whose counters keep a month, counts from there.
+func eventsBegin(ctx context.Context, conn *db.DB, minutes int) string {
+	oldest, err := dashboard.OldestEventTS(ctx, conn)
+	if err != nil || oldest == 0 {
+		return ""
+	}
+	at := time.Unix(oldest, 0).UTC()
+	// An hour or a quiet night short of it is the prune's pace, not a gap.
+	if time.Duration(minutes)*time.Minute-time.Since(at) < 12*time.Hour {
+		return ""
+	}
+	return at.Format("2006-01-02 15:04")
 }
 
 // statsSiteCond returns the optional site predicate and the hosts an operator

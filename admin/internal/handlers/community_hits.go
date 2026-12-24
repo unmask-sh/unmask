@@ -24,6 +24,21 @@ type communityHitStats struct {
 	UniqueIP int
 }
 
+// communityHitsMaxDays is how far back the impact query looks.
+const communityHitsMaxDays = 30
+
+// communityHitsDays is how many days the figure speaks of: the query asks for
+// thirty, the events may be kept for fewer (events_retention_days).  Rounded:
+// the prune runs by the hour, so a week's retention holds a little over seven
+// days at most times.  oldestEvent is 0 where there is no event at all.
+func communityHitsDays(oldestEvent int64, now time.Time) int {
+	if oldestEvent == 0 {
+		return communityHitsMaxDays
+	}
+	days := int((now.Sub(time.Unix(oldestEvent, 0)) + 12*time.Hour) / (24 * time.Hour))
+	return min(communityHitsMaxDays, max(1, days))
+}
+
 const communityHitsTTL = 15 * time.Minute
 
 // communityHitsBudget is how long one 30-day scan may run.  Generous: it runs

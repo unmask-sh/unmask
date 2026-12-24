@@ -300,8 +300,8 @@ table.feed tbody tr.row-bypassed:hover{background:#fef9c3}
         this install. Surfaces the value-add of subscribing -- "the shared
         feed prevented N hits in 30 days" -- alongside the list itself. */ -}}
   <div class="impact-panel">
-    <span class="impact-stat" data-info="{{ t .Lang "community_bans.hits30d_tip" }}">
-      📊 <strong>{{ t .Lang "community_bans.hits30d_label" }}</strong>
+    <span class="impact-stat" data-info="{{ t .Lang "community_bans.hits_tip" }}">
+      📊 <strong>{{ tf .Lang "community_bans.hits_label" .CommunityBansHitsDays }}</strong>
       <span id="cb-impact-figure" data-computing="{{ if and (not .CommunityBansHitsKnown) .CommunityBansHitsComputing }}1{{ end }}" data-poll-url="{{ .BasePath }}/admin/api/community-bans/impact" data-unavailable-tip="{{ t .Lang "community_bans.hits_unavailable_tip" }}">
       {{- if .CommunityBansHitsKnown }}<span class="impact-num">{{ comma .CommunityBansHits30d }}</span> 件
       {{ if gt .CommunityBansHitsUniqueIP30d 0 }}<span class="impact-sub">(uniq IP: {{ comma .CommunityBansHitsUniqueIP30d }})</span>{{ end }}

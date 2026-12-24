@@ -30,6 +30,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/cdn"
 	"github.com/unmask-sh/unmask/admin/internal/communitybans"
+	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -308,6 +309,7 @@ func (h *Handler) AdminCommunityBansIndex(w http.ResponseWriter, r *http.Request
 	// window and must not run per page load (see community_hits.go).  When no
 	// figure is known yet the template renders an em dash, never a fake zero.
 	hitStats, hitsKnown, hitsComputing, hitsUnavailable := h.communityHitsFigure()
+	hitsDays := communityHitsMaxDays
 	var hitsFromHub int
 	if h.DB != nil {
 		// Rows currently in the local BAN list sourced from the hub (= shown
@@ -315,6 +317,8 @@ func (h *Handler) AdminCommunityBansIndex(w http.ResponseWriter, r *http.Request
 		// is small (the live ban list), so this stays a direct query.
 		_ = h.DB.QueryRowContext(r.Context(),
 			`SELECT COUNT(*) FROM unmask_ban WHERE source = 'community_bans'`).Scan(&hitsFromHub)
+		oldest, _ := dashboard.OldestEventTS(r.Context(), h.DB)
+		hitsDays = communityHitsDays(oldest, time.Now())
 	}
 
 	// "Next fetch" estimate: the pull loop re-fetches every
@@ -351,6 +355,7 @@ func (h *Handler) AdminCommunityBansIndex(w http.ResponseWriter, r *http.Request
 		"CommunityBansVersion":         doc.Version,
 		"CommunityBansNextPullAt":      nextPullAt,
 		"CommunityBansHits30d":         hitStats.Count,
+		"CommunityBansHitsDays":        hitsDays,
 		"CommunityBansHitsUniqueIP30d": hitStats.UniqueIP,
 		"CommunityBansHitsKnown":       hitsKnown,
 		// Computing: the figure is not known yet but a background scan is in
