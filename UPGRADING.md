@@ -171,6 +171,18 @@ render.
   lower, as the challenge page's own calls leave them.  Hours counted before
   the upgrade keep their figures, so a chart across it shows a step that is
   no change in traffic.
+- **A host disabled under Settings > Sites is no longer counted** in the
+  figures made of events, on any page or by `unmask stats`, from the upgrade
+  on.  What the statistics had counted by the hour before it stays in them
+  until it is a month old.  The figures made from the access log (requests,
+  challenges fired, bot requests blocked) are not kept per host and still have
+  it.  The setting belongs to one instance, and any of the instances that
+  share a database may do the hourly aggregation: disable the host on each of
+  them.
+- **In monitor mode, "bot access unmask would have stopped" can rise** once
+  nginx runs the new configuration: it takes in the requests a ban or a deny
+  rule would have stopped.  Those a rate limit would stop are still not in
+  it, as this mode counts nobody against a limit.
 - **A form sent without a pass is answered with the challenge page** (403)
   where it was sent to; since 0.1.53 it was sent back to the form's page
   (303) and recorded nowhere.  These challenges are counted and listed like

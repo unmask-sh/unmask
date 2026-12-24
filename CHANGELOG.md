@@ -54,6 +54,58 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-24) **A host you disabled is left out everywhere.**  With several machines on one database, "Disable" in the list of hosts (Settings > Sites) took a machine out of the picker and out of narrowed views only: the statistics as they open, the landing page, the bot hunt, `unmask stats` and the MCP tools went on counting it.  They leave it out now.
+
+- (2026-12-24) **"Blocked" is right with a host picked.**  Where several machines share a database, picking one showed every machine's challenges less that one's passes, so visitors who had passed on another machine counted as blocked bots.  The figure now comes from the picked hosts' events alone.  Figures only the access log has are not kept per host, and the pages say so instead of showing everybody's.
+
+- (2026-12-24) **The bot hunt's top lists follow the site and the hosts you picked.**  They ranked the clients of every site above a log narrowed to one, so a BAN pressed there could hit visitors of a site you were not looking at.  The ASN filter and the statistics page's re-bind table follow the pick too, and the realtime page says that its figures cover every site.
+
+- (2026-12-24) **A card that has only a week of its month says so.**  Cards that count events reach back as far as events are kept, 7 days by default, whatever period stands over them.  Where earlier events of the period are gone, each now says from when it counts, and so do `unmask stats` and the MCP tools.  The shared bans' figure, headed "past 30 days", names the days it really counts.
+
+- (2026-12-24) **Monitor mode counts what a ban or a deny rule would have stopped.**  The headline "bot access unmask would have stopped" had only the requests a challenge was due for.  A client that is banned, or on a rule that denies, counted as let through when it held a pass, came from a bypass address or asked for a path without the gate.  Going live stops those too.
+
+- (2026-12-24) **A figure that could not be read is a dash, not a 0.**  The overview's tiles, the crawler card, the funnel and the marks on the let-through page took a failed read for an empty one, and the overview called the access-log feed off.  The 30-day chart of stopped bots counts a day without an access log from the challenge events, and says so.
+
+- (2026-12-24) **On MariaDB, a query a page gave up on ends on the server too.**  When a card of the statistics ran out of time, unmask stopped waiting and MariaDB went on with the query to its end.  On a large event table these piled up, beyond the number of connections unmask keeps to.  The query is now ended with the connection it ran on.
+
+- (2026-12-24) **On MariaDB, the list of hosts no longer depends on counting the whole event log.**  On a large database the sites tab waited ten seconds and then showed a notice in place of the hosts, and `unmask doctor` could not say whether a renamed machine had split its history.  A count that does not end in time is a dash beside the host.
+
+- (2026-12-24) **The crawler card says when it has no count of challenged requests.**  With a host picked, and for a while after a start, every row of "Challenged only" was 0, as if no crawler had been challenged.  The tab now gives the reason instead of a table, and after a brief restart it shows what had been counted before.
+
+- (2026-12-24) **The statistics recover from a clock that was ahead when the daemon started.**  A machine whose hardware clock is kept in local time runs hours ahead until the time service corrects it.  Those hours were summed up before they came, and stayed empty on the overview and in the 30-day charts.
+
+- (2026-12-24) **The let-through page no longer calls an address "never checked" that was challenged early in the first hour of the list.**  The lists hold whole hours, and the challenges were looked for from the start of the window only.  On a range of less than a day, that page and the statistics say from when the figures made of hourly totals count.
+
+- (2026-12-24) **A solve that stopped travelling days ago is no longer marked as at its hourly cap.**  The table of solves carried to other addresses showed the count of the last busy hour until the next re-bind.  Its last column is in your time zone now, and a solve at its limit in all says so.
+
+- (2026-12-24) **The rate-limit card shows its first and last hit in your time zone.**  The line over its tables printed them in UTC, in the database's own format, and called them the period that was counted, beside a table whose times were already in yours.
+
+- (2026-12-24) **A reason on the dashboard's 7-day tab opens those seven days in bot hunt.**  It opened the last 24 hours, so a reason that had fired earlier in the week showed its count beside an empty list.  "Browse all events" under the table follows the tab as well.
+
+- (2026-12-24) **The charts by day on the statistics page show their dates.**  Each date was written up across the axis and its bar painted over it, so with thirty days only the last digits showed between the bars, and with a few days nothing.  The dates now stand below the bars, also after a click on the legend has drawn the chart again.
+
+- (2026-12-24) **After the window is resized, the 30-day charts name the day under the pointer.**  The bars are drawn once and stretched with the window, but the pointer was matched to where they had been: on a page narrowed by a third the last bar, today, showed the date and figures of ten days before.
+
+- (2026-12-24) **The statistics page opens sooner after a restart.**  Opened from the menu, it first counted the events of every site, for a list it then did not show.  Until the first hourly count after a start that meant reading all of the period's events: seconds on a large table, before the first card was begun.
+
+- (2026-12-24) **The statistics page's heading names the dates you picked.**  For a period chosen by dates it read "last custom (since …)", which left out the day it ends on.  It now gives the two dates, as the range bar and the crawler card write them.
+
+- (2026-12-24) **The column headings of the cookie-reuse and per-address tables open their explanations.**  They had the dotted underline of a heading that explains itself, but hovering over or clicking one did nothing, so what the reuse cap counts could not be read beside the figures.
+
+- (2026-12-24) **On the shared-ban list, a comment balloon no longer changes to another row's.**  With two open, closing one tied the other to the wrong row: it filled with that row's comments, and the next comment sent from it went to the wrong address.  Opening the reporters' comments no longer closes a comment being typed on the same row.
+
+- (2026-12-24) **Report and comment times on the shared-ban list are in the time zone you picked.**  The list's own dates already were; the times in a row's details and balloons were in the browser's, so one page could name two different hours for the same moment.
+
+- (2026-12-24) **"Copy URL" on the statistics page works on an admin opened over http.**  A browser offers its clipboard to a page only over https or on localhost, and elsewhere the button did nothing and said nothing.  It falls back to the older way of copying, as the other copy buttons do.
+
+- (2026-12-24) **The ban candidates page comes back to the view you were working in.**  After a ban, a dismissal or a restore it opened with the default period, and without the full list or the dismissed ones you had chosen to see, so the next candidate had to be found again.  All its buttons now return to the same view.
+
+- (2026-12-24) **The bot hunt says how many page reports were dropped for a network or an ASN too.**  The line that explains a thin trail, the beacons the per-address limit refused, came up only with a single address in the filter.  It now adds up the addresses of a network or an ASN, and a count starts over once a day has passed without a drop.
+
+- (2026-12-24) **The realtime map's help says how the width of a stream is drawn.**  It spoke of a log scale.  Width and glow follow the square root of the count: a country with four times the requests is drawn about twice as wide.
+
+- (2026-12-24) **The admin pages no longer mix the two languages.**  The English shared-ban page counted in Japanese units, and the Japanese pages said "looking up", "no data" and "sort by likes"; so did the hints under a popover.  The sites tab now points to the card where this host's id is really changed.
+
 - (2026-12-24) **A new length for a trap's ban asks for a restart.**  The length set under Settings > Honeypot is read when unmask starts.  A change was saved and went unused until the next restart, and nothing said so.  The page names the restart now, as it does after a change of the address unmask listens on; so do a restore from the audit log and a change of config.yml by hand.
 
 - (2026-12-24) **Audit log: with several nodes on one MariaDB, a settings change names its node.**  The nodes write into one log, and "Restore this state" on another node's row put that node's whole configuration on this one, with its name, its listening address and its database connection.  The row and the question before the restore name the other node now, and those three stay as they are, with the directory this server's nginx reads and the address it reaches the daemon at.
