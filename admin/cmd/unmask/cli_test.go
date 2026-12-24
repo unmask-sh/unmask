@@ -48,6 +48,7 @@ func TestAWordThatIsNoFlagIsRefused(t *testing.T) {
 	// with a space in it made an account whose password was its first word.
 	refused("user create", cmdUserCreate, []string{"ann", "-config", config, "-password", "correct-horse", "battery"}, `"battery"`)
 	refused("user set-role", cmdUserSetRole, []string{"ann", "admin", "-config", config, "x"}, `"x"`)
+	refused("user", cmdUser, []string{"remove", "ann", "-config", config}, "unknown user sub-command: remove")
 }
 
 // To open a SQLite file that is not there is to create it.  A command that

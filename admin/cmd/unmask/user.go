@@ -44,7 +44,7 @@ func cmdUser(args []string) error {
 	case "delete":
 		return cmdUserDelete(rest)
 	default:
-		return fmt.Errorf("unknown user sub-command: %s", sub)
+		return usageError("unknown user sub-command: " + sub)
 	}
 }
 
