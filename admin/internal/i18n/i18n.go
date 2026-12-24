@@ -1567,7 +1567,7 @@ var dict = map[Lang]map[string]string{
 		"dashboard.rl.desc": `app path で 1 IP / 100 req/min を超過したリクエスト (専用 CAPTCHA に直行し PoW をスキップ)。
 除外: 過去 3 日に CAPTCHA 通過済み / 検索 bot UA / ホワイトリスト IP。`,
 		"dashboard.card_from":         "%s 以降のイベントだけを数えています。それより前のイベントは、保持期間を過ぎて残っていません (設定 &gt; ログ管理)。",
-		"dashboard.rl.summary_period": "<b>集計対象期間</b>: %s 〜 %s",
+		"dashboard.rl.summary_period": "<b>最初と最後のヒット</b>: %s 〜 %s",
 		"dashboard.rl.summary_total":  "<b>合計ヒット数</b>: %s",
 		"dashboard.rl.ip_top":         "IP 別 (top 30)",
 		"dashboard.rl.path_top":       "path 別 (top 30)",
@@ -4944,7 +4944,7 @@ var dict = map[Lang]map[string]string{
 		"dashboard.rl.desc": `Requests exceeding 1 IP / 100 req/min on app paths (forced to CAPTCHA, skipping PoW).
 Excluded: clients passed CAPTCHA in last 3 days / search bot UA / bypass IPs.`,
 		"dashboard.card_from":         "Counts the events from %s on: earlier ones are past their retention and gone (Settings &gt; Log management).",
-		"dashboard.rl.summary_period": "<b>Period</b>: %s – %s",
+		"dashboard.rl.summary_period": "<b>First and last hit</b>: %s – %s",
 		"dashboard.rl.summary_total":  "<b>Total hits</b>: %s",
 		"dashboard.rl.ip_top":         "By IP (top 30)",
 		"dashboard.rl.path_top":       "By path (top 30)",

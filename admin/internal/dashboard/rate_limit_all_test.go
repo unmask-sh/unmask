@@ -45,6 +45,9 @@ func TestRateLimitAllSingleScan(t *testing.T) {
 	if summary.Total != 7 {
 		t.Errorf("summary total = %d, want 7 rl=1 serves", summary.Total)
 	}
+	if apart, err := RateLimitSummary(ctx, d, "", nil, 24); err != nil || apart != summary {
+		t.Errorf("read on its own the summary is %+v (%v), with the rest %+v", apart, err, summary)
+	}
 	// IPs ranked by count: ip1=4, ip2=2, ip3=1.
 	if len(ips) != 3 || ips[0].IP != "10.0.0.1" || ips[0].Count != 4 || ips[1].Count != 2 || ips[2].Count != 1 {
 		t.Errorf("ip ranking = %+v, want ip1(4), ip2(2), ip3(1)", ips)
@@ -78,6 +81,9 @@ func TestRateLimitAllEmpty(t *testing.T) {
 	summary, ips, paths, byPath, err := RateLimitAll(context.Background(), d, "", nil, 24, 30, 30, 5)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if summary.FirstTS != 0 || summary.LastTS != 0 {
+		t.Errorf("empty DB: the first hit at %d, the last at %d", summary.FirstTS, summary.LastTS)
 	}
 	if summary.Total != 0 || len(ips) != 0 || len(paths) != 0 || byPath == nil {
 		t.Errorf("empty DB: got total=%d ips=%d paths=%d byPathNil=%v", summary.Total, len(ips), len(paths), byPath == nil)

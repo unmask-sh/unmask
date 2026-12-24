@@ -2386,11 +2386,12 @@ type RLPathRow struct {
 	Port   int
 }
 
-// RLSummary: aggregation period + total hit count (= header description text).
+// RLSummary: the number of hits and the moments of the first and the last one
+// (unix seconds, 0 without a hit) -- the line under the card's heading.
 type RLSummary struct {
-	From  string
-	To    string
-	Total int
+	FirstTS int64
+	LastTS  int64
+	Total   int
 }
 
 // HasRateLimited reports whether any phase=serve+rl=1 events landed in the
@@ -2526,7 +2527,7 @@ func RateLimitAll(ctx context.Context, d *db.DB, site string, hosts []string, ho
 		return RLSummary{}, nil, nil, nil, err
 	}
 
-	summary := RLSummary{Total: total, From: minDate, To: maxDate}
+	summary := RLSummary{Total: total, FirstTS: parseDateTimeToUnix(minDate), LastTS: parseDateTimeToUnix(maxDate)}
 
 	ipRows := make([]RLIPRow, 0, len(ipm))
 	for ip, a := range ipm {
@@ -3136,8 +3137,8 @@ func RateLimitSummary(ctx context.Context, d *db.DB, site string, hosts []string
 		return s, err
 	}
 	s.Total = int(n.Int64)
-	s.From = f.String
-	s.To = t.String
+	s.FirstTS = parseDateTimeToUnix(f.String)
+	s.LastTS = parseDateTimeToUnix(t.String)
 	return s, nil
 }
 

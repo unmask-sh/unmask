@@ -792,7 +792,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
   <h2>{{ t .Lang "dashboard.card.rate_limit" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.rate_limit.desc") }}</span></span></h2>
   {{ template "card_from" dict "Lang" .Lang "From" .EventsFrom }}
   <p class="desc">
-    {{if .RLSummary.From}}{{ safeHTML (tf .Lang "dashboard.rl.summary_period" .RLSummary.From .RLSummary.To) }} / {{end}}{{ safeHTML (tf .Lang "dashboard.rl.summary_total" (comma .RLSummary.Total)) }}
+    {{if .RLSummary.FirstTS}}{{ tf .Lang "dashboard.rl.summary_period" .RLFirst .RLLast }} / {{end}}{{ safeHTML (tf .Lang "dashboard.rl.summary_total" (comma .RLSummary.Total)) }}
   </p>
   <div style="display:grid;grid-template-columns:7fr 5fr;gap:1rem">
     <div>

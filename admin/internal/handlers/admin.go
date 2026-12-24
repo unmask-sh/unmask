@@ -2555,6 +2555,8 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		"Funnel":              funnel,
 		"CookieRows":          cookieRows,
 		"RLSummary":           rlSummary,
+		"RLFirst":             timeTag(rlSummary.FirstTS, loc),
+		"RLLast":              timeTag(rlSummary.LastTS, loc),
 		"RLIPs":               rlIPs,
 		"RLPaths":             rlPaths,
 		"RLPathQueriesJSON":   template.JS(rlPathQueriesJSON),
