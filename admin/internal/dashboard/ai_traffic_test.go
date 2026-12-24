@@ -144,43 +144,67 @@ func TestAITrafficBreakdown_PerSite(t *testing.T) {
 	}
 }
 
-// TestAITrafficBreakdown_HostFilterAndUnready: host filter or an
-// un-bootstrapped aggregate must yield zero rows rather than fall back
-// to a raw scan that times out the dashboard.  Mirrors the contract in
-// AITrafficBreakdown's docstring.
-func TestAITrafficBreakdown_HostFilterAndUnready(t *testing.T) {
+// TestAITrafficBreakdown_NoFigure: where the table cannot answer -- a host is
+// picked, or nothing has been aggregated yet -- there are no rows, which the
+// card tells from a count of 0.  After a restart what an earlier process
+// aggregated is there, and is read.
+func TestAITrafficBreakdown_NoFigure(t *testing.T) {
 	d := openTestDB(t)
 	seedAITrafficEvents(t, d, "alice", []seedEvent{
 		{"1.1.1.1", "Mozilla/5.0 (compatible; GPTBot/1.0; +https://openai.com/gptbot)"},
 	})
-
 	ctx := context.Background()
-
-	// agg not ready yet → all-zero rows even though events exist.
-	rows, err := AITrafficBreakdown(ctx, d, "", nil, 36)
-	if err != nil {
-		t.Fatalf("unready breakdown: %v", err)
+	counted := func(site string, hosts []string) int {
+		t.Helper()
+		rows, err := AITrafficBreakdown(ctx, d, site, hosts, 36)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows == nil {
+			return -1 // no figure
+		}
+		n := 0
+		for _, r := range rows {
+			n += r.Count
+		}
+		return n
 	}
-	for _, r := range rows {
-		if r.Count != 0 || r.UniqIP != 0 {
-			t.Errorf("unready path must return zeros, got %+v", r)
+	for _, site := range []string{"", "alice"} {
+		if got := counted(site, nil); got != -1 {
+			t.Errorf("site %q, nothing aggregated yet: a figure of %d", site, got)
 		}
 	}
-
 	if err := AggregateHourly(ctx, d, nil); err != nil {
 		t.Fatalf("rollup: %v", err)
 	}
 	defer hourlyReady.Store(false)
-
-	// host filter → zeros (= no host dimension on the aggregate).
-	rows, err = AITrafficBreakdown(ctx, d, "", []string{"someHost"}, 36)
-	if err != nil {
-		t.Fatalf("host-filtered breakdown: %v", err)
-	}
-	for _, r := range rows {
-		if r.Count != 0 || r.UniqIP != 0 {
-			t.Errorf("host-filter path must return zeros, got %+v", r)
+	for _, ready := range []bool{true, false} { // false: the process was restarted
+		hourlyReady.Store(ready)
+		for _, site := range []string{"", "alice"} {
+			if got := counted(site, nil); got != 1 {
+				t.Errorf("site %q, a pass finished in this process: %v: %d, want 1", site, ready, got)
+			}
+			if got := counted(site, []string{"someHost"}); got != -1 {
+				t.Errorf("site %q, a host picked: a figure of %d", site, got)
+			}
 		}
+	}
+	// A process that starts with hours of events still to fold fills the table
+	// from the oldest on: half a figure is none.
+	hourlyReady.Store(false)
+	seedAITrafficEvents(t, d, "alice", []seedEvent{
+		{"1.1.1.2", "Mozilla/5.0 (compatible; GPTBot/1.0; +https://openai.com/gptbot)"},
+	})
+	if _, err := d.Exec(`UPDATE unmask_event SET date_created = datetime('now', '-5 hours') WHERE ip_address = '1.1.1.2'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := counted("", nil); got != -1 {
+		t.Errorf("with five hours still to be folded: a figure of %d", got)
+	}
+	// Nothing to count is a count, once a pass has looked.
+	hourlyReady.Store(true)
+	if got := counted("nobody.example", nil); got != 0 {
+		t.Errorf("a site no crawler asked: %d, want 0", got)
 	}
 }
 

@@ -1956,18 +1956,19 @@ type AITrafficRow struct {
 // AITrafficBreakdown returns per-crawler-tag counts + distinct IP for the
 // last `hours` window.
 //
-// Path selection:
+// It reads the hourly table alone: the install-wide buckets (hkAITag /
+// hkAITagIP), or a site's own (hkAITagSite / hkAITagSiteIP, keyed
+// '<site>|<tag>').  No rows (nil) mean there is no figure to give, and the
+// card says so -- a row of 0 would read "none of these was challenged":
 //
-//   - site == "" && len(hosts) == 0 && agg ready → install-wide aggregate
-//     (hkAITag / hkAITagIP)
-//   - site != ""                     && agg ready → per-site aggregate
-//     (hkAITagSite / hkAITagSiteIP, keyed '<site>|<tag>')
-//   - host filter (= len(hosts) > 0) || agg not ready → zero rows
+//   - a host is picked: the table has no host, and a raw scan of the events
+//     would take the dashboard's whole budget;
+//   - no pass of the aggregate has finished in this process, and an earlier
+//     one did not come within aiTrafficBehind of now.  (Where it did, what it
+//     left is read as it stands: the first pass after a restart has little to
+//     add.  After a long backlog the table is filled from its oldest hour on,
+//     and what it holds is a part of the figure.)
 //
-// Host scoping isn't a dimension on this aggregate; the operator filtering
-// by host sees an honest empty card instead of a 30s raw scan.  Same
-// principle for the post-restart window where the aggregate hasn't caught
-// up yet — better to render zeros than to time out the entire dashboard.
 // Note: unlike the funnel / verdict / flags cards, this one stays on the
 // hourly rollup even for a sub-day window (hourlyAggUsable).  It has no raw
 // path to fall through to -- by design, per the paragraph above -- so honouring
@@ -1975,14 +1976,24 @@ type AITrafficRow struct {
 // slightly over-inclusive one.  A crawler breakdown reads the same either way;
 // it is not the card anyone judges a just-changed rule by.
 func AITrafficBreakdown(ctx context.Context, d *db.DB, site string, hosts []string, hours int) ([]AITrafficRow, error) {
-	if len(hosts) > 0 || !HourlyAggReady() {
-		return orderAITrafficRows(nil), nil
+	if len(hosts) > 0 {
+		return nil, nil
+	}
+	if !HourlyAggReady() {
+		_, boundary, ok, err := hourlySettledBoundary(ctx, d)
+		if err != nil || !ok || time.Since(boundary) > aiTrafficBehind {
+			return nil, err
+		}
 	}
 	if site == "" {
 		return aiTrafficBreakdownAgg(ctx, d, hours)
 	}
 	return aiTrafficBreakdownAggSite(ctx, d, site, hours)
 }
+
+// aiTrafficBehind is how far back the first hour still to be folded may lie
+// for the crawler card to have a figure: the hour before this one.
+const aiTrafficBehind = 2 * time.Hour
 
 // aiTrafficBreakdownAgg reads the hkAITag count + hkAITagIP HLL bucket
 // kinds.  Order is classify.CrawlerTagOrder (= AI tags first) so the
