@@ -33,8 +33,9 @@ type crawlersCSVLink struct {
 	To    string
 }
 
-// name is what the card's heading calls the window: the two dates as the range
-// bar writes them (one date for a single day), else the preset.
+// name is what the card's heading calls the window, and the page's own: the
+// two dates as the range bar writes them (one date for a single day), else the
+// preset.
 func (l crawlersCSVLink) name(lang i18n.Lang) string {
 	switch {
 	case l.From != "" && l.From == l.To:

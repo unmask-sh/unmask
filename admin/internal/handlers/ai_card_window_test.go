@@ -80,3 +80,52 @@ func TestCrawlerCardNamesTheRangeOfItsPage(t *testing.T) {
 		}
 	}
 }
+
+// The statistics page's own heading names the period the same way: the two
+// dates of a range picked by them, which say where it begins, and otherwise
+// the preset with the time it reaches back to.  The key of the range bar's
+// custom entry is not a period ("last custom").
+func TestStatsPageNamesItsPeriod(t *testing.T) {
+	h := crawlerHandler(t)
+	heading := regexp.MustCompile(`(?s)<h1>.*?</h1>\s*<p class="meta">(.*?)</p>`)
+	tag := regexp.MustCompile(`<[^>]*>`)
+	const stats, list = "/unmask/admin/stats/default/", "/unmask/admin/stats/"
+	for _, c := range []struct {
+		target string
+		ja, en string // the period's name
+		since  bool   // followed by the time it begins at
+	}{
+		{stats, "直近 24h", "last 24h", true},
+		{stats + "?range=7d", "直近 7d", "last 7d", true},
+		{stats + "?range=all", "全期間", "All", true},
+		{stats + "?range=custom&from=2026-06-01&to=2026-06-10", "2026-06-01 – 2026-06-10", "2026-06-01 – 2026-06-10", false},
+		{stats + "?range=custom&from=2026-06-01&to=2026-06-01", "2026-06-01", "2026-06-01", false},
+		{stats + "?range=custom&from=2026-06-10&to=2026-06-01", "直近 24h", "last 24h", true}, // back to front
+		{list + "?list=1&range=30d", "直近 30d", "last 30d", true},
+	} {
+		for lang, want := range map[i18n.Lang]string{i18n.LangJA: c.ja, i18n.LangEN: c.en} {
+			req := asRole(httptest.NewRequest(http.MethodGet, c.target, nil), user.RoleViewer)
+			req.AddCookie(&http.Cookie{Name: i18n.CookieName, Value: string(lang)})
+			serve := h.AdminSiteList
+			if strings.HasPrefix(c.target, stats) {
+				req.SetPathValue("site", "default")
+				serve = h.AdminStats
+			}
+			rr := httptest.NewRecorder()
+			serve(rr, req)
+			m := heading.FindStringSubmatch(rr.Body.String())
+			if rr.Code != http.StatusOK || m == nil {
+				t.Fatalf("%s: status %d, heading found: %v", c.target, rr.Code, m != nil)
+			}
+			got := html.UnescapeString(tag.ReplaceAllString(m[1], ""))
+			if c.since {
+				since := map[i18n.Lang]string{i18n.LangJA: " (2", i18n.LangEN: " (since 2"}[lang]
+				if !strings.HasPrefix(got, want+since) {
+					t.Errorf("%s (%s): the page is headed %q, want %q and the time it begins at", c.target, lang, got, want)
+				}
+			} else if got != want {
+				t.Errorf("%s (%s): the page is headed %q, want %q", c.target, lang, got, want)
+			}
+		}
+	}
+}

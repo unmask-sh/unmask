@@ -1313,7 +1313,7 @@ var dict = map[Lang]map[string]string{
 		"dashboard.range_to":        "終了",
 		"dashboard.range_cancel":    "キャンセル",
 		"dashboard.range_all":       "全期間",
-		"dashboard.range_prefix":    "直近 %s (",
+		"dashboard.range_prefix":    "%s (",
 		"dashboard.range_suffix":    "〜)",
 
 		// KPI strip (= 30 日推移 chart 1 上部)
@@ -4677,7 +4677,7 @@ var dict = map[Lang]map[string]string{
 		"dashboard.range_to":        "To",
 		"dashboard.range_cancel":    "Cancel",
 		"dashboard.range_all":       "All",
-		"dashboard.range_prefix":    "last %s (since ",
+		"dashboard.range_prefix":    "%s (since ",
 		"dashboard.range_suffix":    ")",
 
 		"kpi.total":   "total reqs",

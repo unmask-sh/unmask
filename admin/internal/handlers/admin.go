@@ -1638,6 +1638,7 @@ func (h *Handler) AdminSiteList(w http.ResponseWriter, r *http.Request) {
 		"Lang":       i18n.Resolve(r),
 		"TZ":         resolveTZ(r),
 		"Range":      rng,
+		"RangeName":  crawlersCSVLink{Range: rng}.name(i18n.Resolve(r)),
 		"GhostSites": h.ghostSiteSet(siteNames),
 		// RangeStartTS = epoch sec UTC.  Emit in the template as <time class="js-datetime"
 		// data-ts="...">; JS reformats in the browser TZ.
@@ -2476,10 +2477,10 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request, site strin
 		customTo = rangeEnd.In(loc).Format("2006-01-02")
 	}
 
-	// The crawler card's CSV link hands the page's range over as it is.  A
-	// custom range goes by its two dates; one that did not parse is not a
-	// window, and the cards above read the last day instead, so the link says
-	// that.
+	// The crawler card's CSV link hands the page's range over as it is, and
+	// the page's heading and the card's name it from there.  A custom range
+	// goes by its two dates; one that did not parse is not a window, and the
+	// cards above read the last day instead, so all three say that.
 	csvLink := crawlersCSVLink{Range: rng}
 	if rng == "custom" {
 		if customValid {
@@ -2505,6 +2506,10 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request, site strin
 		"Site":       site,
 		"GhostSites": h.ghostSiteSet(ghostNames),
 		"Range":      rng,
+		// The heading's period: two dates say where it begins themselves,
+		// anything else is followed by the time it reaches back to.
+		"RangeName":    csvLink.name(i18n.Resolve(r)),
+		"RangeByDates": csvLink.From != "",
 		// RangeStartTS = epoch sec UTC.  JS reformats in the browser TZ.
 		"RangeStartTS":       rangeStart.Unix(),
 		"RangeStartFallback": rangeStart.In(resolveLocation(r)).Format("2006-01-02 15:04 MST"),
