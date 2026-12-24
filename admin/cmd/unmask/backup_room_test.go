@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -55,13 +57,36 @@ func TestBackupLooksAtTheFreeSpaceFirst(t *testing.T) {
 func TestBackupNamesTheUserWhoCannotWrite(t *testing.T) {
 	t.Cleanup(func(was string) func() { return func() { droppedFromRoot = was } }(droppedFromRoot))
 	droppedFromRoot = "unmask"
-	err := notWritable("/backup/unmask", &fs.PathError{Op: "mkdir", Path: "/backup/unmask/x", Err: fs.ErrPermission})
-	if !strings.Contains(err.Error(), "`sudo install -d -m 0700 -o unmask /backup/unmask`") {
+	err := notWritable(&fs.PathError{Op: "mkdir", Path: "/root/x", Err: fs.ErrPermission})
+	if !strings.Contains(err.Error(), "`sudo install -d -m 0700 -o unmask /var/backups/unmask`") || !strings.Contains(err.Error(), "-out /var/backups/unmask") {
 		t.Errorf("no way out: %v", err)
 	}
 	full := &fs.PathError{Op: "mkdir", Path: "/backup/unmask/x", Err: fs.ErrExist}
-	if got := notWritable("/backup/unmask", full); got != error(full) {
+	if got := notWritable(full); got != error(full) {
 		t.Errorf("another error: %v", got)
+	}
+}
+
+// The way out never is to hand a directory that is there to the daemon's
+// user: on MariaDB the archive goes to the current directory, root's home as
+// a rule, and `install -d -o unmask .` there ends every login with a key.
+func TestBackupLeavesTheDirectoriesThatAreThereAlone(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	config := migratedConfig(t)
+	home := t.TempDir() // root's home, say: there, and not this user's to write to
+	if err := os.Chmod(home, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{home, filepath.Join(home, "backup")} {
+		_, err := runBackup(context.Background(), config, dir, true, time.Now(), func(string, ...any) {})
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		if _, advice, _ := strings.Cut(err.Error(), " -- "); strings.Contains(advice, home) || !strings.Contains(advice, "/var/backups/unmask") {
+			t.Errorf("%s: %v", dir, err)
+		}
 	}
 }
 

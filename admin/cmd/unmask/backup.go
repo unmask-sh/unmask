@@ -78,7 +78,8 @@ write-ahead log is in the copy).  On MariaDB the archive holds the rest
 alone: back the database up with mysqldump.
 
 Started as root, it works as the daemon's user (unmask), so DIR has to be one
-that user can write to: install -d -m 0700 -o unmask DIR
+that user can write to.  Give it one of its own, never root's home or one that
+others use:  install -d -m 0700 -o unmask /var/backups/unmask
 
 Take one before a package upgrade -- the schema only moves forward, so going back to the
 older version needs the database from before it.
@@ -122,7 +123,7 @@ func runBackup(ctx context.Context, configPath, outDir string, skipSpace bool, n
 		}
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return "", notWritable(outDir, err)
+		return "", notWritable(err)
 	}
 	stamp := now.UTC().Format("20060102-150405")
 	path := filepath.Join(outDir, "unmask-backup-"+stamp+".tar.gz")
@@ -137,7 +138,7 @@ func runBackup(ctx context.Context, configPath, outDir string, skipSpace bool, n
 	// complete or not.
 	work, err := os.MkdirTemp(outDir, ".unmask-backup-"+stamp+"-")
 	if err != nil {
-		return "", notWritable(outDir, err)
+		return "", notWritable(err)
 	}
 	defer os.RemoveAll(work)
 	// Written under a temporary name and renamed when complete, so a run
@@ -246,15 +247,21 @@ var backupDirFree = db.DirFree
 func backupDiskNeed(live int64) int64 { return live + live/2 }
 
 // notWritable says, of a directory the archive cannot go to, whose right to
-// write there is missing: root started this, and is not who it runs as.
-func notWritable(dir string, err error) error {
+// write there is missing: root started this, and is not who it runs as.  The
+// command it gives makes a new directory: install -d takes one that is there
+// as well, and handing root's home to the daemon's user would lock out whoever
+// logs in with a key (sshd refuses one in a home that is not its owner's).
+func notWritable(err error) error {
 	if !errors.Is(err, iofs.ErrPermission) {
 		return err
 	}
 	who := runsAs()
-	return fmt.Errorf("%w -- this command works as %s, the daemon's user: make the directory that user's (`sudo install -d -m 0700 -o %s %s`), or name another with -out",
-		err, who, who, dir)
+	return fmt.Errorf("%w -- this command works as %s, the daemon's user, who may not write there: make a directory for the backups (`sudo install -d -m 0700 -o %s %s`) and name it with `-out %s`",
+		err, who, who, backupOwnDir, backupOwnDir)
 }
+
+// backupOwnDir: a directory for the backups alone, as the messages name it.
+const backupOwnDir = "/var/backups/unmask"
 
 // backupKeyFiles: where the two keys are that config.yml may leave out.  A
 // restored install without them makes up new ones: every visitor proves
