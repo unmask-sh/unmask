@@ -1496,7 +1496,7 @@ func buildRouter(s settings.Settings, h *handlers.Handler) *http.ServeMux {
 	mux.HandleFunc("POST "+base+"/admin/setup/install", h.AdminHeadersMiddleware(h.SetupGate(h.AdminSetupInstall)))
 	mux.HandleFunc("GET "+base+"/admin/setup/done", h.AdminHeadersMiddleware(h.AdminSetupDone))
 	// admin: /admin/ renders the top dashboard (summary).
-	// /admin/stats/ shows the site list (or jumps straight to chart when site<=1).  /admin/stats/{site}/ shows per-site chart.
+	// /admin/stats/ and /admin/stats/{site}/ are the statistics page; the first shows the list of sites with ?list=1.
 	mux.HandleFunc("GET "+base+"/admin/{$}",
 		h.AuthMiddleware(h.AdminTopOverview))
 	mux.HandleFunc("GET "+base+"/admin/live/{$}",

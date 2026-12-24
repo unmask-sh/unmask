@@ -1578,13 +1578,13 @@ func (h *Handler) AdminLogout(w http.ResponseWriter, r *http.Request) {
 // (AdminDocs) is removed.  The router (main.go) 302-redirects /admin/docs/
 // to https://unmask.sh/docs/.
 
-// AdminSiteList: GET {base}/admin/  — list observed sites, or if site<=1, jump
-// straight into that site's dashboard (URL stays /admin/).
-//
-// Most deployments have only the default site, so the intermediate "site list"
-// is unnecessary; internally dispatch directly to the dashboard.  ?list=1
-// forces the list view (useful for verifying once more sites are added).
+// AdminSiteList: GET {base}/admin/stats/ — the statistics page, for the site
+// the picker names.  With ?list=1 it is the list of the sites that were seen.
 func (h *Handler) AdminSiteList(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("list") != "1" {
+		h.renderStats(w, r)
+		return
+	}
 	rng := r.URL.Query().Get("range")
 	switch rng {
 	case "1h", "3h", "6h", "12h", "7d", "30d":
@@ -1596,27 +1596,9 @@ func (h *Handler) AdminSiteList(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	sites, err := dashboard.Sites(ctx, h.DB, hours)
-	// Site list is informational on this entry handler.  When the listing
-	// query times out (= 30d range on a large operator DB), still hand off
-	// to renderStats with the default site so the page is not blocked
-	// behind it.  list=1 is the only path that actually depends on the site
-	// summary rows, so keep its strict error there.
 	if err != nil {
 		log.Printf("sites: %v", err)
-		if r.URL.Query().Get("list") == "1" {
-			http.Error(w, "db error", http.StatusInternalServerError)
-			return
-		}
-		h.renderStats(w, r, defaultSite)
-		return
-	}
-	// site <= 1 -> internally dispatch and render the dashboard directly.  list=1 forces the list.
-	if r.URL.Query().Get("list") != "1" {
-		target := defaultSite
-		if len(sites) == 1 {
-			target = sites[0].Site
-		}
-		h.renderStats(w, r, target)
+		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
 	tmpl, err := loadDashboardTemplate()
@@ -1658,12 +1640,11 @@ func (h *Handler) AdminSiteList(w http.ResponseWriter, r *http.Request) {
 // called before is the landing overview (AdminTopOverview, /admin/), a
 // different page — the mismatch caused repeated confusion.
 func (h *Handler) AdminStats(w http.ResponseWriter, r *http.Request) {
-	site, ok := pickSite(r)
-	if !ok {
+	if _, ok := pickSite(r); !ok {
 		http.Error(w, "invalid site id", http.StatusBadRequest)
 		return
 	}
-	h.renderStats(w, r, site)
+	h.renderStats(w, r)
 }
 
 // dashboardHosts resolves the stats-dashboard host filter, collapsing a
@@ -1704,17 +1685,15 @@ func (h *Handler) dashboardHosts(r *http.Request) []string {
 	return nil // every host with events is selected and enabled → not a real filter
 }
 
-// renderStats renders the stats template for the result of pickSite.  Called
-// by both AdminStats (/admin/stats/{site}/) and AdminSiteList (/admin/stats/
-// when site<=1).
 // funnelQueryTimeout is the funnel card's own budget inside the page's
 // overall deadline.  A variable so a test can make the card fail at once.
 var funnelQueryTimeout = 5 * time.Second
 
-func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request, site string) {
-	// The stats page scopes by the shared site_picker (single-select), not by
-	// the legacy /admin/stats/{site}/ path segment.  cookie / ?site=; "" = all sites.
-	site = resolveSiteFilter(r)
+// renderStats renders the statistics page, for AdminStats
+// (/admin/stats/{site}/) and AdminSiteList (/admin/stats/) alike: it is scoped
+// by the shared site_picker (single-select), not by the legacy path segment.
+func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
+	site := resolveSiteFilter(r) // cookie / ?site=; "" = all sites
 	tmpl, err := loadDashboardTemplate()
 	if err != nil {
 		log.Printf("dashboard tmpl load: %v", err)
