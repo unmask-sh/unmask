@@ -480,6 +480,52 @@ func TestAIRowsOfAnHourAreBounded(t *testing.T) {
 	}
 }
 
+// The lists of pages stay for the day, and each holds a sketch: a client that
+// varies its Host gets no more of them than aiPageListsMax, and the reads past
+// it are listed together.
+func TestAIPageListsOfADayAreBounded(t *testing.T) {
+	defer func(n int) { aiPageListsMax = n }(aiPageListsMax)
+	aiPageListsMax = 10
+	r, d := aiReader(t)
+	now := time.Now().Unix()
+	const hosts = 200
+	for i := 0; i < hosts; i++ {
+		aiFeed(t, r, aiLine{ts: now, site: fmt.Sprintf("s%d.example", i), why: "name", lp: "/", ua: uaCC})
+		if i%50 == 49 {
+			r.flushOnce(true)
+		}
+	}
+	if n := len(r.ai.pages); n > 12 { // OtherSite's, and one more if the day turned
+		t.Errorf("%d lists are held, want 11", n)
+	}
+	if n := aiCount(t, d, `SELECT COUNT(DISTINCT site) FROM unmask_ai_page_daily`); n > 12 {
+		t.Errorf("rows of %d sites, want 11", n)
+	}
+	if n := aiCount(t, d, `SELECT SUM(cnt) FROM unmask_ai_page_daily`); n != hosts {
+		t.Errorf("%d reads of pages, want %d", n, hosts)
+	}
+}
+
+// Where an hour's rows are all taken, the page goes where its read went.
+func TestAIPageIsListedUnderTheSiteItsReadCountsFor(t *testing.T) {
+	defer func(n int) { aiReadKeysMax = n }(aiReadKeysMax)
+	aiReadKeysMax = 10
+	r, d := aiReader(t)
+	now := time.Now().Unix()
+	for i := 0; i < 40; i++ {
+		aiFeed(t, r, aiLine{ts: now, site: fmt.Sprintf("s%d.example", i), why: "name", lp: "/", ua: uaCC})
+	}
+	r.flushOnce(true)
+	for _, q := range []string{
+		`SELECT SUM(page_reads) FROM unmask_ai_read_hourly WHERE site = ?`,
+		`SELECT SUM(cnt) FROM unmask_ai_page_daily WHERE site = ?`,
+	} {
+		if n := aiCount(t, d, q, OtherSite); n != 30 {
+			t.Errorf("%s: %d, want 30", q, n)
+		}
+	}
+}
+
 // A flush that fails loses nothing, and counts nothing twice.
 func TestAICountsSurviveAFailedFlush(t *testing.T) {
 	r, d := aiReader(t)

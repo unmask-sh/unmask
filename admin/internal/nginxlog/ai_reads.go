@@ -93,6 +93,11 @@ var (
 	// catch-all vhost takes any Host a client sends.  Past it a line with no
 	// row yet is counted under OtherSite.
 	aiReadKeysMax = 3000
+	// aiPageListsMax bounds the (day, site) lists of pages.  One stays until
+	// its day is over and holds a sketch of 1 KiB, and the minute's bound on
+	// the sites (siteCapPerMinute) lets a client that varies its Host have
+	// 370,000 of them in a day.  Past it a page is listed under OtherSite.
+	aiPageListsMax = 3000
 	// aiPagesPerSite: the pages kept for one day and site.  The page lists
 	// the most read ones; how many there were it can tell without a row each.
 	aiPagesPerSite = 200
@@ -388,7 +393,7 @@ func (r *Reader) bumpAI(site string, p parsed, crawler bool) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b := r.aiReadBucketLocked(aiReadKey{hour: ts / 3600, site: site, crawler: c.Name, ident: ident})
+	b, site := r.aiReadBucketLocked(aiReadKey{hour: ts / 3600, site: site, crawler: c.Name, ident: ident})
 	b.n[outcome]++
 	if outcome != aiRead {
 		return
@@ -401,11 +406,12 @@ func (r *Reader) bumpAI(site string, p parsed, crawler bool) {
 	}
 }
 
-// aiReadBucketLocked is the bucket a line is counted in: its own, or, when
-// its hour has aiReadKeysMax of them and none for it, OtherSite's.
-func (r *Reader) aiReadBucketLocked(key aiReadKey) *aiReadBucket {
+// aiReadBucketLocked is the bucket a line is counted in -- its own, or, when
+// its hour has aiReadKeysMax of them and none for it, OtherSite's -- and the
+// site of that bucket.
+func (r *Reader) aiReadBucketLocked(key aiReadKey) (*aiReadBucket, string) {
 	if b := r.ai.reads[key]; b != nil {
-		return b
+		return b, key.site
 	}
 	if r.ai.reads == nil {
 		r.ai.reads = map[aiReadKey]*aiReadBucket{}
@@ -417,20 +423,24 @@ func (r *Reader) aiReadBucketLocked(key aiReadKey) *aiReadBucket {
 		if len(r.ai.keys) >= aiReadKeysMax && key.site != OtherSite {
 			key.site = OtherSite // a handful of rows more: the crawlers there are
 			if b := r.ai.reads[key]; b != nil {
-				return b
+				return b, key.site
 			}
 		}
 		r.ai.keys[key] = true
 	}
 	b := &aiReadBucket{}
 	r.ai.reads[key] = b
-	return b
+	return b, key.site
 }
 
 // bumpAIPageLocked counts one read of a page (the caller holds r.mu).
 func (r *Reader) bumpAIPageLocked(site, path, crawler string, ts int64) {
 	key := aiPageKey{day: ts / 86400, site: site}
 	b := r.ai.pages[key]
+	if b == nil && len(r.ai.pages) >= aiPageListsMax {
+		key.site = OtherSite // one list more, for each of the two days
+		b = r.ai.pages[key]
+	}
 	if b == nil {
 		if r.ai.pages == nil {
 			r.ai.pages = map[aiPageKey]*aiPageBucket{}
@@ -629,7 +639,7 @@ func (r *Reader) collectAILocked(now time.Time) aiEntries {
 // merged with what has been counted since.
 func (r *Reader) restoreAILocked(e aiEntries) {
 	for _, re := range e.reads {
-		b := r.aiReadBucketLocked(re.key)
+		b, _ := r.aiReadBucketLocked(re.key)
 		for i, n := range re.b.n {
 			b.n[i] += n
 		}
