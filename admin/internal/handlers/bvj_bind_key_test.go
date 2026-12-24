@@ -146,8 +146,8 @@ func TestIssueBVJ_BindKey(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: "_bvj", Value: bvj})
 	rr := httptest.NewRecorder()
 	h.ServeChallengeOrJSON(rr, req)
-	if rr.Code != http.StatusOK || rr.Header().Get("X-Unmask-Mode") != "rebind" {
-		t.Fatalf("left the relay: status %d mode %q, want the rebind bounce", rr.Code, rr.Header().Get("X-Unmask-Mode"))
+	if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("X-Unmask-Mode") != "rebind" || rr.Header().Get("Location") != "/order/form" {
+		t.Fatalf("left the relay: status %d mode %q location %q, want the 307 back to /order/form", rr.Code, rr.Header().Get("X-Unmask-Mode"), rr.Header().Get("Location"))
 	}
 	var rebound string
 	for _, c := range rr.Result().Cookies() {

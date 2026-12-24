@@ -10,6 +10,14 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
+// maxBVValues: how many `_bv` values of one request are verified.
+// MatchingEntryKind caps the entries inside one value
+// (cookies.maxVerifyEntries), but a client can send any number of `_bv=`
+// pairs, and each one costs an HMAC and a SHA-256 per entry; the native plugin
+// bounds the same work with one per-request budget.  Four values is more than
+// a browser carrying a stale cookie beside the fresh one ever presents.
+const maxBVValues = 4
+
 // pickValidBV returns the first `_bv` cookie value on the request that
 // verifies against the configured secret / validity windows; "" if none do.
 //
@@ -35,13 +43,7 @@ import (
 func pickValidBV(r *http.Request, cfg settings.Settings, ip, site string) (string, string) {
 	ch := cfg.Challenge.Resolve(site)
 	host := requestHost(r) // must match the host the cookie was issued for
-	// How many `_bv` values this request may still verify.  MatchingEntryKind
-	// caps the entries inside one value (cookies.maxVerifyEntries), but a
-	// client can send any number of `_bv=` pairs, and each one costs an HMAC
-	// and a SHA-256 per entry; the native plugin bounds the same work with one
-	// per-request budget.  Four values is more than a browser carrying a stale
-	// cookie beside the fresh one ever presents.
-	budget := 4
+	budget := maxBVValues
 	for _, c := range r.Cookies() {
 		if c.Name != "_bv" {
 			continue

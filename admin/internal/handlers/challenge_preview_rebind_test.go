@@ -11,10 +11,9 @@ import (
 // TestPreviewSkipsRebind pins the theme-tab preview against a regression: an
 // operator whose browser already holds a valid _bvj cookie (they solved the
 // challenge on the site) must still get the challenge markup in the preview
-// iframe, not the silent roaming-rebind redirect.  The rebind path serves a
-// 200 page whose <script> does location.replace("/"), so the iframe would
-// navigate to the actual site — which is exactly what "the preview shows the
-// normal site" was.  The rebind response is identified by X-Unmask-Mode:rebind.
+// iframe, not the silent roaming-rebind redirect: the iframe would go to the
+// actual site — which is exactly what "the preview shows the normal site" was.
+// The rebind response is identified by X-Unmask-Mode:rebind.
 func TestPreviewSkipsRebind(t *testing.T) {
 	const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
 	const ja4 = "t13d1516h2_8daaf6152771_d8a2da3f94cd"

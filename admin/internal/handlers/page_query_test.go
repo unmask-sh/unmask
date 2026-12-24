@@ -18,9 +18,13 @@ var (
 	bounceTargetRe = regexp.MustCompile(`var o=("(?:[^"\\]|\\.)*")`)
 )
 
-// bounceTargetOf is where the hand-over's page sends the visitor.
+// bounceTargetOf is where the hand-over sends the visitor: the address its
+// redirect names, or its page.
 func bounceTargetOf(t *testing.T, w *httptest.ResponseRecorder) (to string) {
 	t.Helper()
+	if w.Code == http.StatusTemporaryRedirect {
+		return w.Header().Get("Location")
+	}
 	m := bounceTargetRe.FindStringSubmatch(w.Body.String())
 	if m == nil || json.Unmarshal([]byte(m[1]), &to) != nil {
 		t.Fatalf("no hand-over page (%d): %.300s", w.Code, w.Body.String())
@@ -70,13 +74,13 @@ func TestAPagesOwnQueryIsNoSwitchOfTheChallenges(t *testing.T) {
 	h := passHandler(t)
 	for _, q := range []string{"_preview=1", "_test_ja4=1", "_force=x"} {
 		page := "/cart?" + q
-		if r := asked(http.MethodPost, "/unmask/challenge/?_orig="+url.QueryEscape("/cart"), "/cart", "document"); !h.bodyRebindEligible(r, "example.com") {
+		if r := asked(http.MethodPost, "/unmask/challenge/?_orig="+url.QueryEscape("/cart"), "/cart", "document"); !h.rebindInPlaceEligible(r, "example.com") {
 			t.Fatal("a plain page's form is not eligible; the test's premise is gone")
 		}
-		if r := asked(http.MethodPost, "/unmask/challenge/?_orig="+url.QueryEscape(page)+"&"+q, page, "document"); !h.bodyRebindEligible(r, "example.com") {
+		if r := asked(http.MethodPost, "/unmask/challenge/?_orig="+url.QueryEscape(page)+"&"+q, page, "document"); !h.rebindInPlaceEligible(r, "example.com") {
 			t.Errorf("a form posted to %s is not handed over in place: the page's own argument was read as the challenge's", page)
 		}
-		if r := asked(http.MethodPost, "/unmask/challenge/?"+q, "/unmask/challenge/?"+q, "document"); h.bodyRebindEligible(r, "example.com") {
+		if r := asked(http.MethodPost, "/unmask/challenge/?"+q, "/unmask/challenge/?"+q, "document"); h.rebindInPlaceEligible(r, "example.com") {
 			t.Errorf("?%s said to the challenge page itself is not its switch any more", q)
 		}
 	}

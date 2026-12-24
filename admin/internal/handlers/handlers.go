@@ -283,6 +283,9 @@ type Handler struct {
 	adminSeen atomic.Bool
 	// setupGate: closed until this install is set up (setup_gate.go).
 	setupGate setupGate
+	// moves: the changes of address of the last minute, each counted once
+	// against its solve's rebind budget (moves.go).  Zero value is ready.
+	moves moves
 
 	// communityHits caches the "Community Bans impact" 30-day figures -- the
 	// query scans the whole 30-day serve window, far too slow per page load.
@@ -789,14 +792,19 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// A request that carries a body -- a form posted, a fetch -- cannot take
-	// the page's silent rebind: the bounce comes back as a GET and the body
-	// is gone with it, which is how a form posted through a proxy that moves
-	// the visitor's address between requests ended as a JSON error with the
-	// input lost.  So the roaming gates run here, in place: passed, the
-	// cookie is re-bound and the same request is sent again (307); refused,
-	// a browser's form gets the challenge page and a fetch the JSON below as
-	// before.  A forced reason keeps its challenge.
+	// The roaming gates for what is not a page asked for: a request that
+	// carries a body (a form posted, a fetch), and one no page is shown for
+	// (a picture, a script, a fetch, the site's icon).  Passed, the cookie is
+	// re-bound and the same request is sent again (307); refused, a browser's
+	// form gets the challenge page and the others the JSON below.  A forced
+	// reason keeps its challenge.  (A page's own gates are in ServeChallenge,
+	// behind everything that decides which screen it gets.)
+	//
+	// A part of a page used to have only the refusal.  A visitor whose
+	// address changed while a page was open got nothing of what it loaded
+	// from then on -- the next stretch of a list, the pictures further down
+	// -- until they opened a page anew, while a form or a fetch posted from
+	// the same page went through.
 	//
 	// The page is served here, where the form was sent, and not by way of the
 	// form's own page: that one may be a page no challenge is asked for (a
@@ -804,19 +812,20 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 	// visitor sent back to it had nothing to pass, however often they sent
 	// the form.  What was typed is kept by the browser, one entry back, and
 	// that is where a pass takes the visitor (withFormBack).
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	navigation := isHTMLNavigation(r)
+	if body := r.Method != http.MethodGet && r.Method != http.MethodHead; body || (!navigation && partMayRoam(r)) {
 		site := siteFromRequest(r)
-		if h.bodyRebindEligible(r, site) {
+		if h.rebindInPlaceEligible(r, site) {
 			bt := issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
-			if h.rebindBody(w, r, site, bt) {
+			if h.rebindInPlace(w, r, site, bt) {
 				return
 			}
-			if page, ok := sentFromThisHost(r, h.basePath()); ok && isHTMLNavigation(r) {
+			if page, ok := sentFromThisHost(r, h.basePath()); ok && body && navigation {
 				r = withFormBack(r, formBack{token: bt, page: page})
 			}
 		}
 	}
-	if isHTMLNavigation(r) {
+	if navigation {
 		h.ServeChallenge(w, r)
 		return
 	}
@@ -1781,7 +1790,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		}
 		status := http.StatusFound
 		if isForm {
-			// The form again, as rebindBody has it sent: a 302 comes back as
+			// The form again, as rebindInPlace has it sent: a 302 comes back as
 			// a GET of the address it was sent to, without it.
 			status = http.StatusTemporaryRedirect
 		}

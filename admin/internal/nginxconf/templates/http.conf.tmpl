@@ -739,11 +739,12 @@ map "$unmask_ua_captcha_eff:$protected_mode:$unmask_cb_captcha:$unmask_geo_captc
 # "<needs captcha grade>:<kind the cookie verified as>" -> is this request
 # holding a pass that satisfies its rule?
 #
-# A re-bound credential does NOT satisfy a CAPTCHA requirement even though it
-# descends from a solve: the re-bind is what carries one solve onto addresses
+# A re-bound credential does NOT satisfy a CAPTCHA requirement, even one that
+# descends from a CAPTCHA: the re-bind is what carries one solve onto addresses
 # that never solved anything, and honouring it here would leave exactly the
-# hole this closes.  The rebind path checks the LINEAGE's own grade instead, so
-# a person who really did clear a CAPTCHA still roams silently.
+# hole this closes.  The daemon knows (X-Unmask-Needs-Captcha) and hands no
+# pass over for such a request: the visitor whose address changed solves the
+# CAPTCHA at the new one.
 map "$unmask_needs_captcha_grade:$bv_kind" $bv_pass_ok {
     default     1;   # no requirement + some verified kind -> a pass, as before
     "0:"        0;   # no requirement, no cookie

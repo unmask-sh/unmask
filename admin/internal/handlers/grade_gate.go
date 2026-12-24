@@ -94,6 +94,22 @@ func gateNeedsCaptchaGrade(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("X-Unmask-Needs-Captcha")) == "1"
 }
 
+// tierNeedsCaptcha reports whether one of the tiers that judge the browser
+// itself fires for a request nginx challenged -- a stale one, the header
+// check, the UA-TLS check -- with a screen that ends in a CAPTCHA.  nginx asks
+// for that CAPTCHA in the tier and not in $unmask_needs_captcha_grade, so the
+// header gateNeedsCaptchaGrade reads does not say it, and takes nothing for it
+// but one solved at this address ($bv_captcha_valid).
+//
+// Of the header check, what nginx says and not the daemon's own reading
+// (headerAxisFiresForServe): this decides whether the visitor is asked at all.
+func tierNeedsCaptcha(r *http.Request, cfg settings.Settings) bool {
+	g := cfg.Global
+	return staleBrowserFiresForServe(r, g) && chainEndsInCaptcha(g.StaleBrowserResolvedAction()) ||
+		g.HeaderIntegrity && r.Header.Get("X-Header-Mismatch") == "1" && chainEndsInCaptcha(g.HeaderIntegrityResolvedAction()) ||
+		uaTLSFiresForServe(r, cfg) && chainEndsInCaptcha(g.UATLSResolvedAction())
+}
+
 // posturePick resolves the chain the Operating-mode posture serves a UA the
 // black list does not name: its bucket's action (known browser / unknown UA;
 // an unset bucket is pow_only), replaced by the stale-browser tier's action

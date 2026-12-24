@@ -37,7 +37,7 @@ const (
 	PhaseCookieErr        Phase = "cookie_err"
 	PhaseCheck            Phase = "check"            // a forward-auth /api/check verdict; written up to 0.1.61, old rows still display
 	PhaseBVRebind         Phase = "bv_rebind"        // _bv silently re-bound to a new IP on the challenge route (roaming client, no PoW shown)
-	PhaseBVRebindReject   Phase = "bv_rebind_reject" // a silent roaming rebind was refused; payload.reason gives the cause (no_bvj / bvj_invalid / ja4_mismatch / ua_mismatch / asn_mismatch / cap) and the client falls through to a real challenge
+	PhaseBVRebindReject   Phase = "bv_rebind_reject" // a silent roaming rebind was refused; payload.reason gives the cause (no_bvj / bvj_invalid / no_ja4 / ja4_mismatch / ua_mismatch / asn_mismatch / grade / cap / not_taken) and the client falls through to a real challenge
 )
 
 // allowedPhases gates which beacon phase strings the server accepts on
@@ -1016,11 +1016,11 @@ type Row struct {
 	// is honored.  Nothing writes it now; old rows keep it.
 	LBWarning string `json:"lb_warning,omitempty"`
 	// Reason: roaming-rebind decision sourced from payload "reason".  On
-	// phase=bv_rebind_reject it is the refusal cause (no_bvj / bvj_invalid /
-	// ja4_mismatch / ua_mismatch / asn_mismatch / cap); on phase=bv_rebind it is
-	// how the rebind passed (ja4_relaxed / asn / match).  Lets the hunt log render
-	// "bv_rebind_reject(ja4_mismatch)" / "bv_rebind(ja4_relaxed)" so an operator
-	// sees WHY/HOW a roaming rebind went the way it did.
+	// phase=bv_rebind_reject it is the refusal cause (PhaseBVRebindReject lists
+	// them); on phase=bv_rebind it is how the rebind passed (ja4_relaxed / asn /
+	// match).  Lets the hunt log render "bv_rebind_reject(ja4_mismatch)" /
+	// "bv_rebind(ja4_relaxed)" so an operator sees WHY/HOW a roaming rebind went
+	// the way it did.
 	Reason string `json:"reason,omitempty"`
 	// ForceReason: why a challenge was forced, sourced from payload
 	// "force_reason" (rate_limit / ja4_bot / honeypot / banned / protected /
@@ -1143,8 +1143,8 @@ func extractRef(payload string) string {
 }
 
 // extractReason pulls "reason" out of payload_json -- the rebind-refusal cause
-// on phase=bv_rebind_reject (no_bvj / bvj_invalid / ja4_mismatch / ua_mismatch /
-// asn_mismatch / cap).  Empty on phases that don't carry it.
+// on phase=bv_rebind_reject (PhaseBVRebindReject lists them).  Empty on phases
+// that don't carry it.
 func extractReason(payload string) string {
 	return extractStringField(payload, "reason", 24)
 }

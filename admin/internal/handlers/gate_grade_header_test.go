@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,10 +64,13 @@ func TestServeMeetsTheGatesGradeForAnUnplacedAddress(t *testing.T) {
 	}
 }
 
-// The re-bind half of the same disagreement: carrying a proof-of-work solve
-// onto a new address for a request the gate asks a CAPTCHA of mints a pass
-// the gate refuses, and the challenge route re-binds it again.  When the gate
-// says it asks for one, only a lineage born of a CAPTCHA roams.
+// The re-bind half of the same disagreement: carrying a solve onto a new
+// address for a request the gate asks a CAPTCHA of mints a pass the gate
+// refuses, and the challenge route re-binds it again.  That holds of a solve
+// that was a CAPTCHA as well: $bv_pass_ok takes the kind "captcha" there and
+// no other, and a visitor who had solved one went round ten times -- the
+// hour's budget -- before the CAPTCHA was shown.  When the gate says it asks
+// for one, nobody is re-bound.
 func TestRebindHonoursTheGatesGrade(t *testing.T) {
 	now := time.Now().Unix()
 	rebind := func(grade, gate string) bool {
@@ -89,7 +93,66 @@ func TestRebindHonoursTheGatesGrade(t *testing.T) {
 	if rebind("pow", "1") {
 		t.Error("a proof-of-work lineage was re-bound for a request the gate asks a CAPTCHA of")
 	}
-	if !rebind("captcha", "1") {
-		t.Error("a CAPTCHA lineage no longer roams where the gate asks for a CAPTCHA")
+	if rebind("captcha", "1") {
+		t.Error("a CAPTCHA lineage was re-bound for a request whose gate takes no re-bound pass")
+	}
+	if !rebind("captcha", "") {
+		t.Error("a CAPTCHA lineage no longer roams where nothing asks for a CAPTCHA")
+	}
+}
+
+// The tiers that judge the browser ask for their CAPTCHA by themselves, and
+// the gate's answer does not say so.  A visitor who had solved one was handed
+// a pass there, sent back, and shown the CAPTCHA on the second try: the
+// budget was one less, and the log said they had been let on.
+func TestRebindHonoursTheTiersGrade(t *testing.T) {
+	const oldUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.0.0 Safari/537.36"
+	for name, tier := range map[string]struct {
+		ua     string
+		hdr    string // what nginx says of the request
+		value  string
+		config func(g *settings.GlobalConfig, action string)
+	}{
+		"a stale browser": {ua: oldUA, config: func(g *settings.GlobalConfig, action string) {
+			g.StaleBrowserChallenge, g.CurrentChromeMajor, g.StaleBrowserAction = true, 150, action
+		}},
+		"the header check": {ua: expiryUA, hdr: "X-Header-Mismatch", value: "1", config: func(g *settings.GlobalConfig, action string) {
+			g.HeaderIntegrity, g.HeaderIntegrityAction = true, action
+		}},
+		"the UA-TLS check": {ua: expiryUA, hdr: "X-UA-TLS-Mismatch", value: "family", config: func(g *settings.GlobalConfig, action string) {
+			g.UATLSConsistencyAction = action
+		}},
+	} {
+		roams := func(action string, fires bool) bool {
+			h := newRebindTestHandler(t)
+			s := settings.Settings{Secret: settings.Secret{BVSecret: expirySecret}}
+			tier.config(&s.Global, action)
+			h.SetSettings(s)
+			ua := tier.ua
+			if !fires && tier.hdr == "" {
+				ua = strings.Replace(ua, "Chrome/100.", "Chrome/150.", 1)
+			}
+			req := httptest.NewRequest(http.MethodGet, "https://example.com/unmask/challenge/", nil)
+			req.Host = expiryHost
+			req.Header.Set("X-Real-IP", expiryAddr)
+			req.Header.Set("User-Agent", ua)
+			req.Header.Set("X-Client-JA4", expiryJA4)
+			if fires && tier.hdr != "" {
+				req.Header.Set(tier.hdr, tier.value)
+			}
+			req.AddCookie(&http.Cookie{Name: "_bvj", Value: expiryBVJ(time.Now().Unix()-day, "captcha", ua)})
+			return h.tryRebind(httptest.NewRecorder(), req, "default", "bt-test")
+		}
+		for _, action := range []string{settings.RateChallengeCaptchaOnly, settings.RateChallengePoWThenCaptcha} {
+			if roams(action, true) {
+				t.Errorf("%s, %s: handed a pass the tier does not take", name, action)
+			}
+		}
+		if !roams(settings.RateChallengePoWOnly, true) {
+			t.Errorf("%s with the proof of work alone: no longer handed the pass it takes", name)
+		}
+		if !roams(settings.RateChallengeCaptchaOnly, false) {
+			t.Errorf("%s says nothing of the request: no longer handed a pass", name)
+		}
 	}
 }

@@ -44,6 +44,16 @@ func TestRebindAllowLifetimeCap(t *testing.T) {
 	}
 }
 
+// A budget of nothing is nothing, in an hour that has just begun as well.
+func TestRebindAllowNothing(t *testing.T) {
+	conn := rebindTestConn(t)
+	for _, c := range [][2]int{{0, 10}, {16, 0}, {-1, -1}} {
+		if ok, err := RebindAllow(context.Background(), conn, "lin-none", "example.com", c[0], c[1], 1_700_000_000); ok || err != nil {
+			t.Errorf("a budget of %d, %d an hour: allowed %v (%v)", c[0], c[1], ok, err)
+		}
+	}
+}
+
 func TestRebindAllowHourlyWindow(t *testing.T) {
 	conn := rebindTestConn(t)
 	ctx := context.Background()

@@ -15,12 +15,13 @@
 // a visit without one leaves as it always did (no reload); and a visit from
 // another site, which steps back to the entry it arrived on, keeps it too.
 //
-// Two more pages send a visitor on and have to do the same.  A visitor whose
+// Two more answers send a visitor on and have to do the same.  A visitor whose
 // address changed since the pass is handed over without a challenge: the
-// daemon re-binds the pass and answers with a small page that asks for the
-// address again (the request here carries another address, as nginx would
-// name it).  And the relay of a step back, where the entry before it is not
-// the page, loads the page itself.
+// daemon re-binds the pass and answers with a redirect to the same address
+// (the request here carries another address, as nginx would name it), or,
+// where that is too long for a header, with a small page that asks for it
+// again.  And the relay of a step back, where the entry before it is not the
+// page, loads the page itself.
 //
 // Driven by run.sh. Env: UI_E2E_BASE, CHROME_BIN.
 const puppeteer = require('puppeteer-core');
@@ -103,7 +104,7 @@ async function visit(browser, name, start, target) {
 }
 
 // A visitor who holds a pass, at an address the pass is not bound to: each
-// visit is answered with the daemon's hand-over page, then with the page.
+// visit is answered with the daemon's hand-over, then with the page.
 // The last visit goes through the relay, from an entry that is not the page.
 async function onTheMove(browser) {
   const ctx = await browser.createBrowserContext();
@@ -116,10 +117,12 @@ async function onTheMove(browser) {
   const jar = async () => (await ctx.cookies()).map(c => c.name + '=' + c.value).join('; ');
   const ask = async (orig, extra) => {
     const r = await fetch(BASE + '/challenge/?_orig=' + encodeURIComponent(orig), {
+      redirect: 'manual', // the redirect is the browser's to follow
       headers: Object.assign({ 'Sec-Fetch-Dest': 'document', Accept: 'text/html', 'User-Agent': ua }, extra),
     });
     return { status: r.status, contentType: 'text/html; charset=utf-8', body: await r.text(),
       headers: Object.assign({ 'Cache-Control': 'no-store', 'X-Unmask-Mode': r.headers.get('x-unmask-mode') || '' },
+        r.headers.get('location') ? { Location: r.headers.get('location') } : {},
         r.headers.getSetCookie().length ? { 'Set-Cookie': r.headers.getSetCookie() } : {}) };
   };
   await page.setRequestInterception(true);
@@ -138,7 +141,7 @@ async function onTheMove(browser) {
         if (moved) {
           moved = false;
           const a = await ask(orig, { Cookie: await jar(), 'X-Real-IP': '203.0.113.' + (40 + hop++), 'X-Client-JA4': 't13d1516h2_8daaf6152771_d8a2da3f94cd' });
-          seen.push(a.headers['X-Unmask-Mode'] === 'rebind' ? 'hand-over' : 'answered ' + a.status + ' ' + a.body.slice(0, 60));
+          seen.push(a.headers['X-Unmask-Mode'] === 'rebind' ? 'hand-over ' + a.status : 'answered ' + a.status + ' ' + a.body.slice(0, 60));
           return req.respond(a);
         }
         seen.push('page');
@@ -165,16 +168,17 @@ async function onTheMove(browser) {
   await landed('a pass');
   for (let i = 0; i < 50 && !(await ctx.cookies()).some(c => c.name === '_bvj'); i++) await new Promise(r => setTimeout(r, 100));
 
-  for (const [name, url, atAnchor] of [
-    ['a changed address, a section', PAGE + '#sec2', true],
-    ['a changed address, an app route on a plain path', ORIGIN + '/__frag/page#/orders/12', false],
-    ['a changed address, no fragment', PAGE, false],
+  for (const [name, url, atAnchor, status] of [
+    ['a changed address, a section', PAGE + '#sec2', true, 307],
+    ['a changed address, an app route on a plain path', ORIGIN + '/__frag/page#/orders/12', false, 307],
+    ['a changed address, no fragment', PAGE, false, 307],
+    ['a changed address, too long for a header', PAGE + '&q=' + 'a'.repeat(2100) + '#sec2', true, 200],
   ]) {
     await page.goto('about:blank');
     seen = []; moved = true;
     await page.goto(url).catch(() => {});
     const at = await landed(name);
-    ok(JSON.stringify(seen) === '["hand-over","page"]', `${name}: the requests were ${JSON.stringify(seen)}`);
+    ok(JSON.stringify(seen) === `["hand-over ${status}","page"]`, `${name}: the requests were ${JSON.stringify(seen)}`);
     ok(at.href === url, `${name}: landed on ${at.href}`);
     ok(!atAnchor || at.y > 1000, `${name}: the page is not at the anchor: ${JSON.stringify(at)}`);
   }

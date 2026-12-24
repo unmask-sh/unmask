@@ -5,6 +5,11 @@ import (
 	"fmt"
 )
 
+// LineageParts, behind a lineage, names the row that counts what the solve's
+// open pages ask for by themselves: a budget beside the one of the pages
+// (handlers/moves.go).  The column takes 32 characters, a lineage has 24.
+const LineageParts = "+part"
+
 // RebindAllow atomically consumes one rebind slot for lineage, returning
 // whether the rebind may proceed.  Two bounds apply: maxLifetime (total
 // rebinds one solve can ever perform) and maxPerHour (a rolling-window rate).
@@ -14,7 +19,7 @@ import (
 // counter could not do this: every fanned-out copy would present the same
 // pristine count.  now is unix seconds (UTC).
 func RebindAllow(ctx context.Context, conn *DB, lineage, host string, maxLifetime, maxPerHour int, now int64) (bool, error) {
-	if lineage == "" {
+	if lineage == "" || maxLifetime <= 0 || maxPerHour <= 0 {
 		return false, nil
 	}
 	// A daemon that runs without its database has no slot to consume: the

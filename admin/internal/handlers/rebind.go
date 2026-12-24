@@ -6,26 +6,34 @@
 // "~"-list absorbs a stable wifi/office/home set but not a 5G address churn.
 // The _bvj companion cookie (package cookies) carries a host-bound, signed
 // proof of the original solve plus the solve-time JA4/UA fingerprints and ASN;
-// when its holder lands on the challenge route from a new IP, tryRebind
-// re-issues a fresh _bv entry and bounces straight back, gated by:
+// when its holder lands on the challenge route from a new IP, the daemon
+// re-issues a fresh _bv entry and has the browser ask again, gated by:
 //
 //   - _bvj signature + solve window (host-bound)
 //   - JA4 + UA fingerprint match (same client stack that solved)
 //   - ASN veto when an ASN db is loaded (same carrier/network as the solve;
 //     kills datacenter replay of a residential solve)
 //   - a per-lineage cap in the DB (lifetime + hourly, atomic; the only bound
-//     left when no ASN db is present)
+//     left when no ASN db is present), counted once per change of address
+//     (moves.go)
 //
 // Anubis dropped IP binding entirely after it broke roaming clients (their PR
 // #365), trading replay resistance for UX.  This keeps the binding and narrows
 // the re-challenge to genuinely new clients instead.
 //
-// A request that carries a body (a form posted, a fetch) cannot take the
-// bounce page: the bounce comes back as a GET and the body is gone with it.
-// rebindBody runs the same gates and answers with a 307 to the original URL
-// instead, so the browser repeats the request -- body and all -- with the
-// re-bound cookie (the case of a proxy that sends one visitor's requests from
-// several addresses: the page from one, its form post from another).
+// The answer is a 307 to the URL that was asked for, with the re-bound cookie:
+// the browser repeats the request -- a form's body and all -- and the visitor
+// sees nothing but what they asked for.  It is the answer to everything the
+// browser asks: a page (tryRebind), a form or a fetch that carries a body, a
+// picture, a script (rebindInPlace).
+//
+// A page used to be handed over by a page of the daemon's own, whose script
+// opened the one asked for.  A redirect does what that script could not:
+// the browser keeps the page the visitor came from as the Referer (a site's
+// statistics named the site itself), carries the part of the address after "#"
+// along, and stays where it was when the address turns out to be a download
+// (an empty page was left behind).  The page (serveBounce) is left for an
+// address too long to name in a header, or one the daemon cannot name.
 package handlers
 
 import (
@@ -302,12 +310,17 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 }
 
 // rebind runs the silent rebind's gates for the request; when they pass it
-// issues the re-bound _bv entry, records the bv_rebind event and returns true,
-// leaving the answer to the caller: the bounce page for a page (tryRebind),
-// a 307 for a request carrying a body (rebindBody).  The caller must skip it
-// for every forced path (ja4_bot / honeypot / banned / protected / rate-limit
-// / test): those are deliberate challenges, not roaming.
-func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string) bool {
+// sets the re-bound _bv entry, records the bv_rebind event (once per change of
+// address, moves.go) and returns true, leaving the answer to the caller
+// (tryRebind, rebindInPlace).  The caller must skip it for every forced path
+// (ja4_bot / honeypot / banned / protected / rate-limit / test): those are
+// deliberate challenges, not roaming.
+//
+// part: the request is for a part of an open page.  A refusal is not recorded
+// then -- a page's parts are refused by the dozen, each for the reason the next
+// page asked for has a row of its own about -- and it is counted against a
+// budget of the parts' own (partShare).
+func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string, part bool) bool {
 	cfg := h.cfg()
 	if !cfg.Rebind.RebindEnabled() {
 		return false
@@ -321,6 +334,12 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	// bvj_invalid) still records the fingerprint -- the request carries
 	// X-Client-JA4 regardless of whether a valid _bvj accompanied it.
 	ja4 := safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))
+	refuse := func(reason, lineage string, solveASN, curASN uint) bool {
+		if !part {
+			h.logRebindReject(r, site, ip, ja4, reason, lineage, bt, solveASN, curASN)
+		}
+		return false
+	}
 	claims, ok := h.validBVJ(r, host, site)
 	if !ok {
 		// A roaming visitor still carries a (now stale) _bv; a first-time visitor
@@ -333,16 +352,18 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 			if jc, _ := r.Cookie("_bvj"); jc != nil && jc.Value != "" {
 				reason = "bvj_invalid"
 			}
-			h.logRebindReject(r, site, ip, ja4, reason, "", bt, 0, 0)
+			return refuse(reason, "", 0, 0)
 		}
 		return false
+	}
+	if h.handedOverInVain(r, host, site) {
+		return refuse("not_taken", claims.Lineage, claims.ASN, 0)
 	}
 	if ja4 == "" && !cfg.Rebind.AllowNoJA4 {
 		// No JA4 reaches this deployment (a front that does not forward
 		// X-Client-JA4): the fingerprint gate would degenerate to
 		// empty==empty, so refuse unless the operator opted in.
-		h.logRebindReject(r, site, ip, ja4, "no_ja4", claims.Lineage, bt, claims.ASN, 0)
-		return false
+		return refuse("no_ja4", claims.Lineage, claims.ASN, 0)
 	}
 	verdict := h.resolvedVerdictName(ja4) // unmask-derived (not the X-JA4-Verdict header)
 	// Match the JA4 against the SET the _bvj accumulated.  A device legitimately
@@ -356,14 +377,12 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	ja4Relaxed := false
 	if !claims.JA4Matches(cookies.FingerprintHash(ja4)) {
 		if h.verdictIsBot(verdict) {
-			h.logRebindReject(r, site, ip, ja4, "ja4_mismatch", claims.Lineage, bt, claims.ASN, 0)
-			return false
+			return refuse("ja4_mismatch", claims.Lineage, claims.ASN, 0)
 		}
 		ja4Relaxed = true
 	}
 	if cookies.FingerprintHash(r.Header.Get("User-Agent")) != claims.UAHash {
-		h.logRebindReject(r, site, ip, ja4, "ua_mismatch", claims.Lineage, bt, claims.ASN, 0)
-		return false
+		return refuse("ua_mismatch", claims.Lineage, claims.ASN, 0)
 	}
 	// A rule that ends in a CAPTCHA is not satisfied by silently carrying a
 	// proof-of-work solve onto another address.  Without this the gate and the
@@ -371,21 +390,24 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	// route re-binds it again, and the client loops between them forever --
 	// so the two halves of this policy only make sense together.
 	//
-	// A lineage born of a real CAPTCHA still roams silently, which is the
-	// point: the person who solved it keeps their pass across a network
-	// change, and the fleet that solved a proof-of-work does not.
+	// Where nginx says that it asks for one (gateNeedsCaptchaGrade), or a tier
+	// that judges the browser does (tierNeedsCaptcha), nobody is re-bound: the
+	// gate takes a CAPTCHA solved at this address and nothing else
+	// ($bv_pass_ok), a re-bound entry of whichever lineage included.  One born
+	// of a CAPTCHA used to be handed over here all the same, and refused, and
+	// handed over again: a visitor who had solved the CAPTCHA and changed
+	// address was sent round until the hour's budget was gone, and solved it
+	// once more after that.
 	//
-	// The site's posture asks the same where it ends in a CAPTCHA
-	// (postureNeedsCaptchaGrade): this path runs only for a request no
-	// stronger axis claimed, which is exactly where the posture decides.
-	// And so does nginx's gate when it says so itself (gateNeedsCaptchaGrade):
-	// a country or network default that ends in a CAPTCHA falls on addresses
-	// the daemon's lookups place under no rule, and the gate refuses a
-	// re-bound proof-of-work pass there all the same.
-	if ua := r.Header.Get("User-Agent"); (gateNeedsCaptchaGrade(r) || uaRequiresCaptchaGrade(ua, *cfg) || postureNeedsCaptchaGrade(ua, *cfg)) &&
-		!gradeSatisfies(claims.Kind) {
-		h.logRebindReject(r, site, ip, ja4, "grade", claims.Lineage, bt, claims.ASN, 0)
-		return false
+	// The site's posture (postureNeedsCaptchaGrade) and the UA's rule, as the
+	// daemon reads them, ask the same.  They stand in for a gate that has not
+	// said so -- an nginx that runs with the settings of before -- and there a
+	// lineage born of a CAPTCHA is worth trying.  This path runs only for a
+	// request no stronger axis claimed, which is exactly where the posture
+	// decides.
+	if ua := r.Header.Get("User-Agent"); gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *cfg) ||
+		((uaRequiresCaptchaGrade(ua, *cfg) || postureNeedsCaptchaGrade(ua, *cfg)) && !gradeSatisfies(claims.Kind)) {
+		return refuse("grade", claims.Lineage, claims.ASN, 0)
 	}
 	asnVeto := cfg.Rebind.ASNVetoResolved() == "auto" && h.IPGeo != nil && h.IPGeo.ASNLoaded()
 	var curASN uint
@@ -399,27 +421,15 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 			// carrier.  An unmappable side is a data gap, not a block, so it stays
 			// quiet to keep the signal high-value.
 			if curASN != 0 && claims.ASN != 0 {
-				h.logRebindReject(r, site, ip, ja4, "asn_mismatch", claims.Lineage, bt, claims.ASN, curASN)
+				return refuse("asn_mismatch", claims.Lineage, claims.ASN, curASN)
 			}
 			return false
 		}
 	}
-	allowed, err := db.RebindAllow(r.Context(), h.DB, claims.Lineage, host,
-		cfg.Rebind.MaxRebindsResolved(), cfg.Rebind.MaxRebindsPerHourResolved(), time.Now().Unix())
-	if err != nil || !allowed {
-		// nil err + !allowed is the per-lineage cap (lifetime or hourly); a non-nil
-		// err is a DB fault, not a policy decision, so don't log it as a reject.
-		if err == nil {
-			h.logRebindReject(r, site, ip, ja4, "cap", claims.Lineage, bt, claims.ASN, curASN)
-		}
-		return false
-	}
-
-	// Mint the new entry (bound to this request's key: the address, or a
-	// relay's range) as kind "rebind", NOT "captcha".  Both verify identically
-	// everywhere (the kind segment is free-form and HMAC-bound; the C plugin
-	// recomputes it verbatim), but IssueBVJ refuses to seed a fresh lineage off
-	// a rebound entry.
+	// The new entry is bound to this request's key (the address, or a relay's
+	// range) and of kind "rebind", NOT "captcha": IssueBVJ refuses to seed a
+	// fresh lineage off a re-bound entry, and a gate that asks for a CAPTCHA
+	// does not take one.
 	//
 	// It ends where the solve it stands for ends.  Both verifiers honour a
 	// re-bound entry for the CAPTCHA window counted from the time it carries
@@ -434,8 +444,40 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 		entryWindow = sw
 	}
 	solveEnds := claims.Issued + int64(h.bvjWindowSeconds(site, claims.Kind))
-	h.setBVCookie(w, r, cookies.IssueValueAtH(h.sigHash(), cfg.Secret.BVSecret, bindKeyFor(r), host, "rebind",
-		reboundIssuedAt(time.Now().Unix(), solveEnds, entryWindow)))
+	bindKey := bindKeyFor(r)
+	budget, most, mostPerHour := claims.Lineage, cfg.Rebind.MaxRebindsResolved(), cfg.Rebind.MaxRebindsPerHourResolved()
+	if part {
+		budget, most, mostPerHour = budget+db.LineageParts, most/partShare, mostPerHour/partShare
+	}
+	entry, answer, err := h.moves.hand(r.Context(), moveAsk{
+		solve: claims.Lineage, addr: cookies.BindToken(bindKey), url: r.Method + " " + visitorOrigURI(r, h.basePath()),
+		page: isHTMLNavigation(r), part: part,
+	}, func() (string, error) {
+		// Not under the request's own end: the other requests of this
+		// change of address wait for the answer, and the visitor may have
+		// given up on this one alone.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), moveCountTimeout)
+		defer cancel()
+		now := time.Now().Unix()
+		allowed, err := db.RebindAllow(ctx, h.DB, budget, host, most, mostPerHour, now)
+		if err != nil || !allowed {
+			return "", err
+		}
+		return cookies.IssueValueAtH(h.sigHash(), cfg.Secret.BVSecret, bindKey, host, "rebind",
+			reboundIssuedAt(now, solveEnds, entryWindow)), nil
+	})
+	switch {
+	case answer == moveInVain:
+		return refuse("not_taken", claims.Lineage, claims.ASN, curASN)
+	case err != nil:
+		return false // a fault of the database, or a visitor who left: no decision to record
+	case answer == moveRefused:
+		return refuse("cap", claims.Lineage, claims.ASN, curASN) // the per-lineage cap, lifetime or hourly
+	}
+	h.setBVCookie(w, r, entry)
+	if answer == moveKnown {
+		return true // counted and recorded with the first request of this change of address
+	}
 
 	origPath := truncateAt(visitorOrigPath(r, h.basePath()), 200)
 	if !isLocalRedirect(origPath) {
@@ -494,14 +536,72 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	return true
 }
 
-// tryRebind: the silent rebind on the challenge route.  Returns true when it
-// handled the response (cookie + bounce page written).
-func (h *Handler) tryRebind(w http.ResponseWriter, r *http.Request, site, bt string) bool {
-	if !h.rebind(w, r, site, bt) {
+// handedOverInVain reports whether nginx sent the request here although it
+// brings a re-bound entry that is good for this address.  Handing over another
+// changes nothing then: nginx has just refused the like.  It runs with other
+// settings than this daemon (a secret changed and not reloaded), or a tier of
+// its own takes nothing but a CAPTCHA solved at this address -- a stale
+// browser's, the header check's -- and the browser would be sent back and
+// forth.  What gets the visitor on is the challenge.
+//
+// Only for a request nginx routed here from a page.  Who opened the challenge
+// at its own address was refused nothing.
+func (h *Handler) handedOverInVain(r *http.Request, host, site string) bool {
+	if _, asSent := visitorOrig(r, h.basePath()); !asSent {
 		return false
 	}
-	h.serveRebindRedirect(w, rebindBounceTarget(h.askedPage(r)))
+	cfg := h.cfg()
+	ch := cfg.Challenge.Resolve(site)
+	budget := maxBVValues
+	for _, c := range r.Cookies() {
+		if c.Name != "_bv" {
+			continue
+		}
+		if budget--; budget < 0 {
+			break
+		}
+		if c.Value == "" || len(c.Value) > 1024 {
+			continue
+		}
+		var rebound []string
+		for _, e := range strings.Split(c.Value, "~") {
+			if strings.HasSuffix(e, ".rebind") {
+				rebound = append(rebound, e)
+			}
+		}
+		if cookies.Verify(strings.Join(rebound, "~"), cfg.Secret.BVSecret, bindKeyFor(r), host,
+			ch.PowCookieValidSecondsResolved(), ch.CaptchaCookieValidSecondsResolved(), ch.ResolvedPowDifficulty()) {
+			return true
+		}
+	}
+	return false
+}
+
+// tryRebind: the silent rebind for a page asked for.  Returns true when it
+// handled the response: the cookie, and the way back to the page.
+func (h *Handler) tryRebind(w http.ResponseWriter, r *http.Request, site, bt string) bool {
+	if !h.rebind(w, r, site, bt, false) {
+		return false
+	}
+	page := h.askedPage(r)
+	if len(page) <= locationMax && isLocalRedirect(page) {
+		sendAgain(w, page)
+		return true
+	}
+	h.serveRebindRedirect(w, rebindBounceTarget(page))
 	return true
+}
+
+// sendAgain answers a re-bound request with a 307 to page, an address of this
+// site (the caller has checked it: isLocalRedirect, locationMax).  The browser
+// asks for it with the method, the body and the Referer of the request it had
+// sent, now with the re-bound cookie.
+func sendAgain(w http.ResponseWriter, page string) {
+	w.Header().Set("Location", page)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	w.Header().Set("X-Unmask-Mode", "rebind")
+	w.WriteHeader(http.StatusTemporaryRedirect)
 }
 
 // rebindOrigMax: the longest _orig the bounce names as its target.  nginx
@@ -535,15 +635,29 @@ func rebindBounceTarget(orig string) string {
 	return orig
 }
 
-// bodyRebindEligible reports whether a request carrying a body may be
-// re-bound in place: the plain path only, as the page's rebind is.  Mirrors
+// partMayRoam reports whether a request no page is shown for can be handed
+// over at all: it brings the credential, and follows a redirect.  A WebSocket
+// handshake follows none, and the browser drops the cookies of a refused one:
+// a page that connects again by itself would spend the hour's budget on
+// answers that change nothing.
+func partMayRoam(r *http.Request) bool {
+	if r.Header.Get("Sec-WebSocket-Key") != "" || r.Header.Get("Sec-Fetch-Mode") == "websocket" {
+		return false
+	}
+	c, err := r.Cookie("_bvj")
+	return err == nil && c.Value != ""
+}
+
+// rebindInPlaceEligible reports whether a request that is not a page asked for
+// may be re-bound: the plain path only, as the page's rebind is.  Mirrors
 // the reasons the head of ServeChallenge names before it tries the page's
 // rebind -- a JA4 bot verdict, a trap, a ban, a protected path (the header,
 // or the rule resolved from the original URI), a community-list hit, the rate
-// path, the reuse cap, a test or preview -- and, on top, a custom rule nginx
-// named for the request: each of those is a challenge meant for this visitor,
-// not roaming.
-func (h *Handler) bodyRebindEligible(r *http.Request, site string) bool {
+// path, the reuse cap, a test or preview -- and, on top, a custom rule that
+// challenges: each of those is a challenge meant for this visitor, not
+// roaming.  (nginx names a rule that only watches or limits a rate too, with no
+// action.  Nothing is asked of the visitor for it.)
+func (h *Handler) rebindInPlaceEligible(r *http.Request, site string) bool {
 	if strings.Contains(r.URL.Path, "/_rl/") || strings.Contains(r.URL.Path, "/admin/test/") {
 		return false
 	}
@@ -558,7 +672,7 @@ func (h *Handler) bodyRebindEligible(r *http.Request, site string) bool {
 	case nginxconf.ProtectedModePoW, nginxconf.ProtectedModeCaptcha, nginxconf.ProtectedModePoWThenCaptcha:
 		return false
 	}
-	if strings.TrimSpace(r.Header.Get("X-Unmask-Rule")) != "" {
+	if strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")) != "" {
 		return false
 	}
 	cfg := h.cfg()
@@ -583,29 +697,26 @@ func (h *Handler) bodyRebindEligible(r *http.Request, site string) bool {
 	return !reuseCapped(r)
 }
 
-// rebindBody answers a request carrying a body whose pass cookie is bound to
-// another address.  When the roaming gates pass, the cookie is re-bound and
-// the answer is a 307 to the original URL: the browser repeats the same
-// request, body and all, now with the re-bound cookie, and the visitor sees
-// nothing but the page they asked for.  false when the gates refused or there
-// is no local URL to send the request back to -- none, or one longer than a
-// Location may be (locationMax; a body has no bounce page to carry it
-// instead).  Tested before the gates run: a rebind that cannot be answered
-// spends nothing of the lineage's budget and sets no cookie.  bt is the
-// session token of the rows this request writes, a refusal's among them.
-func (h *Handler) rebindBody(w http.ResponseWriter, r *http.Request, site, bt string) bool {
+// rebindInPlace answers a request that is not a page asked for -- one carrying
+// a body, or a page's part -- whose pass cookie is bound to another address.
+// When the roaming gates pass, the cookie is re-bound and the same request is
+// sent again (sendAgain).  false when the gates refused or there is no local
+// URL to send the request back to -- none, or one longer than a Location may
+// be (locationMax; the bounce page is no answer here: it comes back as a GET,
+// the body gone with it, and nothing but a page runs its script).  Tested
+// before the gates run: a rebind that cannot be answered spends nothing of the
+// lineage's budget and sets no cookie.  bt is the session token of the rows
+// this request writes, a refusal's among them.
+func (h *Handler) rebindInPlace(w http.ResponseWriter, r *http.Request, site, bt string) bool {
 	orig := visitorOrigURI(r, h.basePath())
 	if len(orig) > locationMax || !isLocalRedirect(orig) {
 		return false
 	}
-	if !h.rebind(w, r, site, bt) {
+	part := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if !h.rebind(w, r, site, bt, part) {
 		return false
 	}
-	w.Header().Set("Location", orig)
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	w.Header().Set("X-Unmask-Mode", "rebind")
-	w.WriteHeader(http.StatusTemporaryRedirect)
+	sendAgain(w, orig)
 	return true
 }
 
@@ -669,10 +780,13 @@ func formBackOf(r *http.Request) (fb formBack, ok bool) {
 // indistinguishable from a fresh visitor.  reason is one of: asn_mismatch (new
 // IP's ASN != solve ASN), bvj_invalid (_bvj sent but failed to verify), no_bvj
 // (carries a stale _bv but no _bvj at all), ja4_mismatch, ua_mismatch, cap
-// (per-lineage rebind budget exhausted), grade (the UA's rule requires a
-// CAPTCHA and this lineage was born of a lesser solve).  Kept off PhaseBVRebind so it never
-// inflates the "successfully re-bound" count.  Best-effort: an unpackable IP
-// skips the row (the refusal already happened at the call site).
+// (per-lineage rebind budget exhausted), grade (the rule in force takes a
+// CAPTCHA solved at this address, which a re-bound pass is not), not_taken (a
+// pass was handed over for this address already and did not get the client
+// through: nginx refuses it, or the client does not keep it).  Kept off
+// PhaseBVRebind so it never inflates the "successfully re-bound" count.
+// Best-effort: an unpackable IP skips the row (the refusal already happened at
+// the call site).
 func (h *Handler) logRebindReject(r *http.Request, site, ip, ja4, reason, lineage, bt string, solveASN, curASN uint) {
 	pkt := events.PackIP(ip)
 	if pkt == nil {
@@ -715,12 +829,11 @@ func (h *Handler) logRebindReject(r *http.Request, site, ip, ja4, reason, lineag
 	})
 }
 
-// serveRebindRedirect bounces the just-rebound client back to its original
-// page.  An arrival that carries ?_orig= (the browser sits on the
-// challenge URL) goes there; native arrivals carry nothing (the plugin rewrote the
-// request internally, the browser still shows the original URL), so the script
-// falls back to re-requesting the browser's own location -- and to "/" when
-// the browser really is parked on a challenge/test URL (direct access), which
+// serveRebindRedirect hands the just-rebound client over by a page, where a
+// 307 cannot name the page asked for (sendAgain): its address is longer than
+// a Location may be, or there is none to trust.  Without one (origPath "") the
+// script asks again for the browser's own location -- and for "/" when the
+// browser really is parked on a challenge/test URL (direct access), which
 // would otherwise re-enter this handler in a loop.  Mirrors challenge.js
 // passAndRedirect; same two-tier meta-refresh + location.replace shape as the
 // observe-only bounce.  The script navigates to an absolute URL on this

@@ -3068,8 +3068,10 @@ type RebindConfig struct {
 	// is loaded and skips it otherwise; "off" never applies it (cap-only, e.g.
 	// to avoid splitting a CGNAT carrier that spans multiple AS numbers).
 	ASNVeto string `yaml:"asn_veto,omitempty"`
-	// MaxRebinds caps how many times one solve (one lineage) is ever re-bound.
-	// Default 16.
+	// MaxRebinds caps how many times one solve (one lineage) is ever re-bound,
+	// counted once per change of address (handlers/moves.go).  Default 16.
+	// What an open page asks for by itself is counted apart, up to half of
+	// this and of the next (partShare).
 	MaxRebinds int `yaml:"max_rebinds,omitempty"`
 	// MaxRebindsPerHour caps re-binds per lineage within a rolling hour (a phone
 	// roaming naturally re-binds a few times; a stolen cookie fanned out across a

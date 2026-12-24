@@ -157,7 +157,7 @@ fi
 #    network (the e2e geo override gives IP-B and IP_MOVED one ASN, so the
 #    roaming ASN gate passes, as it does for a relay that moves its visitors
 #    within one provider).  The stale pass fails the plugin there, and the
-#    _bvj re-binds it: the bounce, no challenge.
+#    _bvj re-binds it: the same URL again, no challenge.
 IP_MOVED=198.51.100.69   # outside every fixture range, same ASN as IP-B
 if [ -n "$pow_range" ]; then
     bvj=$(bvj_for "$IP_B" "$pow_range")

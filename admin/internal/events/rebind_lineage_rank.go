@@ -133,6 +133,10 @@ func RankByRebindLineage(ctx context.Context, d *db.DB, sinceMin, limit int, sit
 // count of a lineage that has stopped stays in its row for good.  One whose
 // hour is over has spent nothing, as the check has it (db.RebindAllow).
 //
+// The counters are those of the pages.  What an open page asks for by itself
+// has a row of its own (db.LineageParts), and a lineage with that one alone
+// has spent nothing here.
+//
 // Returns an empty map rather than an error when the table is absent -- an
 // install that has never had a roaming client has no rows, and a missing cap
 // reading must not blank the ranking beside it.
@@ -141,11 +145,11 @@ func RebindLineageCaps(ctx context.Context, d *db.DB, lineages []string) map[str
 	if d == nil || len(lineages) == 0 {
 		return out
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(lineages)), ",")
-	args := make([]any, 0, len(lineages)+1)
+	ph := strings.TrimSuffix(strings.Repeat("?,?,", len(lineages)), ",")
+	args := make([]any, 0, 2*len(lineages)+1)
 	args = append(args, time.Now().Unix())
 	for _, l := range lineages {
-		args = append(args, l)
+		args = append(args, l, l+db.LineageParts)
 	}
 	rows, err := d.QueryContext(ctx,
 		"SELECT lineage, `count`, CASE WHEN ? - window_start >= 3600 THEN 0 ELSE window_count END FROM unmask_rebind_lineage "+
@@ -159,6 +163,12 @@ func RebindLineageCaps(ctx context.Context, d *db.DB, lineages []string) map[str
 		var total, window int
 		if err := rows.Scan(&l, &total, &window); err != nil {
 			return out
+		}
+		if pages, parts := strings.CutSuffix(l, db.LineageParts); parts {
+			if _, known := out[pages]; !known {
+				out[pages] = [2]int{}
+			}
+			continue
 		}
 		out[l] = [2]int{total, window}
 	}

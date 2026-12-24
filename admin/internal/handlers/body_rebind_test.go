@@ -142,7 +142,7 @@ func TestBodyRebind(t *testing.T) {
 		"honeypot":  {"X-Honeypot-Hit": "1"},
 		"banned":    {"X-Banned": "1"},
 		"protected": {"X-Protected-Mode": "captcha"},
-		"rule":      {"X-Unmask-Rule": "r1"},
+		"rule":      {"X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": "pow_only"},
 		"bot":       {"X-JA4-Action": "bot"},
 	} {
 		_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", true, hdr)
@@ -153,6 +153,12 @@ func TestBodyRebind(t *testing.T) {
 			t.Errorf("%s: a forced challenge is served as before, not on the way back to a form", name)
 		}
 	}
+	// nginx names a rule that only watches, or limits a rate, as well -- with
+	// no action.  Nothing is asked of the visitor for it.
+	_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", true, map[string]string{"X-Unmask-Rule": "r1"})
+	if rr.Code != http.StatusTemporaryRedirect || newBV(rr) == "" {
+		t.Errorf("under a rule that watches: status %d, want the form sent on with its new pass", rr.Code)
+	}
 	_, rr = post("https://example.com/unmask/_rl/order/check", true, nav)
 	if rr.Code == http.StatusTemporaryRedirect || rr.Code == http.StatusSeeOther {
 		t.Errorf("rate path: status %d, must not be re-bound", rr.Code)
@@ -162,7 +168,7 @@ func TestBodyRebind(t *testing.T) {
 		t.Errorf("off-site _orig: status %d, must not redirect", rr.Code)
 	}
 
-	// A GET is the page's business: the bounce page, as before.
+	// A page asked for is sent again the same way, by the page's own gates.
 	h := newRebindTestHandler(t)
 	req := httptest.NewRequest(http.MethodGet, "https://example.com/unmask/challenge/?_orig=%2Forder%2Fform", nil)
 	req.Host = "example.com"
@@ -174,8 +180,8 @@ func TestBodyRebind(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: "_bvj", Value: bvj})
 	rr = httptest.NewRecorder()
 	h.ServeChallengeOrJSON(rr, req)
-	if rr.Code != http.StatusOK || rr.Header().Get("X-Unmask-Mode") != "rebind" || !strings.Contains(rr.Body.String(), "/order/form") {
-		t.Errorf("GET: status %d mode %q, want the bounce page", rr.Code, rr.Header().Get("X-Unmask-Mode"))
+	if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("X-Unmask-Mode") != "rebind" || rr.Header().Get("Location") != "/order/form" {
+		t.Errorf("GET: status %d mode %q location %q, want the 307 to /order/form", rr.Code, rr.Header().Get("X-Unmask-Mode"), rr.Header().Get("Location"))
 	}
 }
 

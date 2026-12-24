@@ -2,8 +2,8 @@
 # 36: silent roaming rebind (_bvj).  A client that solved the PoW on IP-A and
 # fetched its _bvj credential gets its _bv silently re-bound when it reappears
 # from a new IP (= a 5G cell handoff) instead of being re-challenged: the
-# challenge route answers with a bounce page (X-Unmask-Mode: rebind) + a fresh
-# per-IP _bv entry, no PoW.
+# challenge route sends the browser to the same URL again (307, X-Unmask-Mode:
+# rebind) with a fresh per-IP _bv entry, no PoW.
 #
 # Why a curl UA on a normal path: rebind only fires on forceReason="none" (the
 # plain default-challenge path), NOT on a forced challenge (honeypot / ja4_bot /
@@ -18,7 +18,9 @@
 #     (= free-form kind segment, cross-language HMAC)
 #   - a different UA must NOT rebind (fingerprint gate) -- still a curl variant
 #     so the challenge fires, but a different fingerprint than the solver's
-#   - the per-lineage hourly cap refuses the 5th rebind (default 4/h)
+#   - a picture and a fetch of an open page are handed over like the page, and
+#     all of them, from one address, count as one rebind
+#   - the per-lineage hourly cap refuses the 5th address (this config: 4/h)
 #   - /api/bvj refuses to seed a fresh lineage off a kind="rebind" entry
 #     (= the budget-refill recursion stays closed)
 #
@@ -80,12 +82,14 @@ rebind_resp() {
 }
 
 # 2. From IP-B the stale _bv fails plugin verification, but the _bvj rebinds:
-#    bounce page (200 + X-Unmask-Mode: rebind) + a fresh _bv entry, no PoW.
+#    a 307 to the same URL + a fresh _bv entry, no PoW.
 resp=$(rebind_resp "$IP_B" "$UA_SOLVER")
-assert_eq 200 "$(printf '%s' "$resp" | head -1 | grep -oE '[0-9]{3}' | head -1)" \
-    "roaming to IP-B answers the rebind bounce (200)"
+assert_eq 307 "$(printf '%s' "$resp" | head -1 | grep -oE '[0-9]{3}' | head -1)" \
+    "roaming to IP-B is sent to the same URL again (307)"
+assert_eq "$PATH_NORMAL" "$(printf '%s' "$resp" | sed -n 's/^[Ll]ocation: *//p' | tr -d '\r' | head -1)" \
+    "the 307 names the URL that was asked for"
 printf '%s' "$resp" | grep -qi '^x-unmask-mode: rebind' \
-    && log_pass "rebind bounce carries X-Unmask-Mode: rebind" \
+    && log_pass "the 307 carries X-Unmask-Mode: rebind" \
     || log_fail "X-Unmask-Mode: rebind header missing"
 bvB=$(printf '%s' "$resp" | sed -n 's/^[Ss]et-[Cc]ookie: _bv=\([^;]*\).*/\1/p' | head -1)
 [ -n "$bvB" ] || { log_fail "rebind set no fresh _bv"; exit 1; }
@@ -102,6 +106,35 @@ esac
 assert_eq 200 "$(curl -sk -A "$UA_SOLVER" -H "X-Forwarded-For: $IP_B" \
     -H "Cookie: _bv=$bvB" -o /dev/null -w '%{http_code}' "${BASE_URL}${PATH_NORMAL}")" \
     "rebound kind=rebind entry passes the native plugin from IP-B (200)"
+
+# 3b. A page left open on IP-A asks from IP-B for a picture and by a fetch,
+#     both still with the old cookie: each is handed over in place.  They used
+#     to get a 403 until the visitor opened a page anew.  Six of them and the
+#     page of step 2 are one change of address: counted one by one they would
+#     be over the hour's four, and step 6 still has the other three.  (Not
+#     more than six: this config's rate limit takes eleven from one address.)
+part_resp() { # <path> <Sec-Fetch-Dest> <Sec-Fetch-Mode>
+    curl -sk -D - -o /dev/null -A "$UA_SOLVER" -H "X-Forwarded-For: $IP_B" \
+        -H "Cookie: _bv=$bvA; _bvj=$bvj" -H "Sec-Fetch-Dest: $2" -H "Sec-Fetch-Mode: $3" \
+        -H 'Accept: */*' "${BASE_URL}$1"
+}
+handed=0
+for i in 1 2 3; do
+    for kind in "/img/$i.png image no-cors" "/api/items?page=$i empty cors"; do
+        # shellcheck disable=SC2086 # three words, on purpose
+        resp=$(part_resp $kind)
+        printf '%s' "$resp" | head -1 | grep -q ' 307' \
+            && printf '%s' "$resp" | tr -d '\r' | grep -qix "location: ${kind%% *}" \
+            && printf '%s' "$resp" | grep -qi '^set-cookie: _bv=[^;]*\.rebind' \
+            && handed=$((handed+1))
+    done
+done
+assert_eq 6 "$handed" "six parts of an open page are sent again, each to its own URL, with the re-bound cookie"
+#     A WebSocket handshake follows no redirect, so it is not offered one.
+resp=$(curl -sk -D - -o /dev/null -A "$UA_SOLVER" -H "X-Forwarded-For: $IP_B" -H "Cookie: _bv=$bvA; _bvj=$bvj" \
+    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "${BASE_URL}/live")
+assert_eq 403 "$(printf '%s' "$resp" | head -1 | grep -oE '[0-9]{3}' | head -1)" \
+    "a WebSocket handshake with the old cookie is refused, not redirected (403)"
 
 # 4. A different UA must NOT rebind (fingerprint gate).  UA_OTHER is still a curl
 #    variant so the challenge fires, but its fingerprint != the solver's, so
@@ -121,7 +154,7 @@ printf '%s' "$body" | grep -q 'rebound_entry' \
     && log_pass "/api/bvj refuses a fresh lineage off a rebound entry" \
     || log_fail "expected skip=rebound_entry, got: $body"
 
-# 6. Hourly cap: IP-B consumed slot 1 (step 2); IPs C-E consume 2-4; the 5th
+# 6. Hourly cap: IP-B consumed slot 1 (steps 2 and 3b); IPs C-E consume 2-4; the 5th
 #    distinct rebind is refused (the e2e config pins max_rebinds_per_hour=4;
 #    the shipped default is 10, which five fixture addresses cannot reach).  The UA gate
 #    in step 4 refused before charging, so IP-C still has its slot here.

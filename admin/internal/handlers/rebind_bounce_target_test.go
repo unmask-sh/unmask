@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -13,11 +11,12 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// The bounce after a silent rebind sends the visitor to the page they asked
-// for, whole.  It sent them to the first 200 bytes of its URL -- the length
-// the event row keeps -- so a page with a longer query came back as another
-// page, and a URL cut inside a percent escape as nginx's 400.
-func TestRebindBouncesToTheWholeURL(t *testing.T) {
+// A silent rebind sends the visitor to the page they asked for, whole.  It
+// sent them to the first 200 bytes of its URL -- the length the event row
+// keeps -- so a page with a longer query came back as another page, and a URL
+// cut inside a percent escape as nginx's 400.  A redirect names the page; one
+// whose address is too long for a header is named in the body of a page.
+func TestRebindSendsTheVisitorToTheWholeURL(t *testing.T) {
 	const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
 	const ja4 = "t13d1516h2_8daaf6152771_d8a2da3f94cd"
 	// 190 bytes of path and query, then a percent-escaped character across
@@ -27,7 +26,7 @@ func TestRebindBouncesToTheWholeURL(t *testing.T) {
 		t.Fatalf("the test's URL is %d bytes; it has to be well past 200", len(long))
 	}
 
-	bounce := func(t *testing.T, orig string) (target string, body string) {
+	handOver := func(t *testing.T, orig string) *httptest.ResponseRecorder {
 		t.Helper()
 		h := newRebindTestHandler(t)
 		req := httptest.NewRequest(http.MethodGet, "https://example.com/unmask/challenge/?_orig="+url.QueryEscape(orig), nil)
@@ -43,35 +42,39 @@ func TestRebindBouncesToTheWholeURL(t *testing.T) {
 		if !h.tryRebind(rr, req, "default", "bttest00.bounce") {
 			t.Fatal("the rebind was refused; this test needs one that passes")
 		}
-		body = rr.Body.String()
-		m := regexp.MustCompile(`var o=("(?:[^"\\]|\\.)*")`).FindStringSubmatch(body)
-		if m == nil {
-			t.Fatalf("the bounce page names no target: %s", body)
-		}
-		target, err := strconv.Unquote(m[1])
-		if err != nil {
-			t.Fatalf("the bounce page's target %s: %v", m[1], err)
-		}
-		return target, body
+		return rr
 	}
 
-	target, body := bounce(t, long)
-	if target != long {
-		t.Errorf("the bounce sends the visitor to %d bytes of a %d-byte URL:\n  got  %s\n  want %s", len(target), len(long), target, long)
+	for _, page := range []string{long, "/" + strings.Repeat("a", locationMax-1)} {
+		rr := handOver(t, page)
+		if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != page {
+			t.Errorf("a page of %d bytes: status %d, Location of %d bytes, want the 307 to the whole of it", len(page), rr.Code, len(rr.Header().Get("Location")))
+		}
+		if rr.Header().Get("Cache-Control") != "no-store" || rr.Header().Get("X-Unmask-Mode") != "rebind" {
+			t.Errorf("a page of %d bytes: Cache-Control %q, X-Unmask-Mode %q", len(page), rr.Header().Get("Cache-Control"), rr.Header().Get("X-Unmask-Mode"))
+		}
 	}
-	if !strings.Contains(body, `content="0; url=`) {
-		t.Error("the bounce page's meta refresh names no URL")
+	for _, page := range []string{"/" + strings.Repeat("a", locationMax), "/" + strings.Repeat("a", rebindOrigMax-1)} {
+		rr := handOver(t, page)
+		if rr.Code != http.StatusOK || rr.Header().Get("Location") != "" || bounceTargetOf(t, rr) != page {
+			t.Errorf("a page of %d bytes: status %d, Location of %d bytes, want the page that names it in its body", len(page), rr.Code, len(rr.Header().Get("Location")))
+		}
+		if !strings.Contains(rr.Body.String(), `content="0; url=`) {
+			t.Error("the bounce page's meta refresh names no URL")
+		}
 	}
 
 	// Still never off this site, and nothing absurd echoed into the page.
-	for _, orig := range []string{"https://evil.example/x", "//evil.example/x", "/\t/evil.example", "/" + strings.Repeat("a", rebindOrigMax)} {
-		if target, _ := bounce(t, orig); target != "" {
-			t.Errorf("_orig=%.40q…: the bounce names %.60q as its target, want none", orig, target)
+	for _, orig := range []string{"https://evil.example/x", "//evil.example/x", `/\evil.example`, "/\t/evil.example", "/" + strings.Repeat("a", rebindOrigMax)} {
+		rr := handOver(t, orig)
+		if target := bounceTargetOf(t, rr); rr.Code != http.StatusOK || rr.Header().Get("Location") != "" || target != "" {
+			t.Errorf("_orig=%.40q…: status %d, Location %.60q, the page names %.60q as its target, want none", orig, rr.Code, rr.Header().Get("Location"), target)
 		}
 	}
 }
 
-// The bounce sends the browser on by a script, and the part of the address
+// Where a page does the handing over (an address too long for a redirect's
+// header), it sends the browser on by a script, and the part of the address
 // after "#" -- a section of the page, a single-page app's route -- is on the
 // browser's side only: the script takes it along, or the visitor comes out at
 // the top of the page, or on the app's first screen.  An address that differs

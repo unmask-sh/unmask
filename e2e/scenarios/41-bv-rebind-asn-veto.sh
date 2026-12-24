@@ -59,10 +59,10 @@ rebind_resp() {
 }
 
 # 2. Roam to a NEW IP on the SAME carrier (ASN 64500): the veto passes (shared
-#    AS), so the client is silently re-bound -- 200 + X-Unmask-Mode: rebind.
+#    AS), so the client is silently re-bound -- 307 + X-Unmask-Mode: rebind.
 resp=$(rebind_resp "$IP_SAME_ASN")
-assert_eq 200 "$(printf '%s' "$resp" | head -1 | grep -oE '[0-9]{3}' | head -1)" \
-    "same-ASN roam answers the rebind bounce (200)"
+assert_eq 307 "$(printf '%s' "$resp" | head -1 | grep -oE '[0-9]{3}' | head -1)" \
+    "same-ASN roam is sent to the same URL again (307)"
 printf '%s' "$resp" | grep -qi '^x-unmask-mode: rebind' \
     && log_pass "same-ASN roam is silently re-bound (asn veto passes within one carrier)" \
     || log_fail "same-ASN roam should rebind but the X-Unmask-Mode: rebind marker is missing"

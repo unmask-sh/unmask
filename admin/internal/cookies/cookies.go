@@ -76,6 +76,11 @@ func bindIP(ip string) string {
 	return hex.EncodeToString(b[:8]) // IPv6 /64 prefix
 }
 
+// BindToken is the part of a bind key that a pass bound to it names: the /64
+// of an IPv6 address, any other key as it is.  Two addresses with the same
+// token share one pass.
+func BindToken(key string) string { return bindIP(key) }
+
 // futureSkewToleranceSeconds: a cookie whose issued_unix is up to this many
 // seconds in the future is still accepted.  Server clocks (admin + nginx +
 // PoW seed) are normally within ms of each other, but NTP slewing or a small

@@ -23,6 +23,8 @@
 //     for a request protect.inc (or server.inc's ban / deny rewrite) saw, so
 //     a location without protect.inc -- which serves its content whatever the
 //     judgement says -- logs fc=0 and bp=1, passed without judgement.
+//   - "rebind"           : let in on a pass that was moved to the client's new
+//     address, and the request the move was made on (fc=1, handedOver).
 //   - extensibility: if the plugin returns a new kind ("signature" /
 //     "webauthn" / "passkey" etc.), it gets recorded as a new
 //     row automatically with no schema change.
@@ -60,6 +62,7 @@ import (
 	"context"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1371,6 +1374,16 @@ func (r *Reader) SetRequestObserver(f func(Request)) {
 	r.mu.Unlock()
 }
 
+// handedOver: what answered the request was no refusal and no challenge, but
+// a 307 that has the client send it again.  The daemon sends one to a client
+// whose address has changed, with the pass of the old address moved to the
+// new one (handlers, rebindInPlace; the event is "bv_rebind"), and one to a
+// form the over-block breaker lets through.  A redirect of the site's own
+// has a reason in why=.
+func (p parsed) handedOver() bool {
+	return p.st == http.StatusTemporaryRedirect && p.why == ""
+}
+
 // request is p as an observer is handed it.
 func (p parsed) request() Request {
 	why := p.why
@@ -1421,6 +1434,8 @@ func (r *Reader) onLine(line string) {
 			// own kind, so the composition card can name it and the landing
 			// page can say what going live would have stopped.
 			kind = "observe_pass"
+		} else if p.handedOver() {
+			kind = "rebind"
 		}
 	}
 	r.bumpLine(site, kind)
@@ -1521,13 +1536,13 @@ func (r *Reader) onLine(line string) {
 	r.bumpAI(site, p, isCrawler)
 	// Crawler funnel: every request carries a UA.  fc=1 (= a challenge was the
 	// final action) counts as "served"; otherwise the request passed straight
-	// through (rescued / valid cookie / a site in monitor mode, where nothing
-	// is served).
+	// through (rescued / valid cookie, or a pass moved to a new address / a
+	// site in monitor mode, where nothing is served).
 	// A line with sb=1 and nothing else passing it -- no challenge, no cookie,
 	// no bypass -- went through on the crawler's name alone.  The per-site
 	// rows are kept under the site the buckets above use.
 	if cat != "" && r.d != nil {
-		r.countCrawler(site, cat, p.uaClass, p.fc && !p.observe, p.sb && !p.pv && !p.fc && !p.bypassed && p.kind == "", p.ip)
+		r.countCrawler(site, cat, p.uaClass, kind == "challenge_served", p.sb && !p.pv && !p.fc && !p.bypassed && p.kind == "", p.ip)
 	}
 	// Native rDNS post-pass: verify a crawler-claiming visitor and auto-ban a
 	// forgery.  Cheap for the common (non-crawler) UA -- the callback short-
@@ -1614,7 +1629,7 @@ func (r *Reader) bumpKind(site, kind string) {
 // sketches.  ip="" (= the log line carried no ip= field) is a no-op.
 //
 //	ipAll  <- every request
-//	ipChal <- fc == 1 (= the request was stopped)
+//	ipChal <- fc == 1 (= the request was stopped), one handed over aside
 //	ipPass <- kind is pow / captcha (= let in on a pass cookie)
 //
 // kind is what the request is counted under (onLine), not the pass it carried.
@@ -1632,7 +1647,7 @@ func (r *Reader) bumpTrafficHLL(site, ip string, fc bool, kind, ua string) {
 		r.buckets[key] = b
 	}
 	b.ipAll.Add(ipb)
-	if fc {
+	if fc && kind != "rebind" {
 		b.ipChal.Add(ipb)
 	}
 	if kind == "pow" || kind == "captcha" {

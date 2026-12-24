@@ -454,13 +454,16 @@ location @unmask_rate_challenge {
     # (This nginx was built without the cache, and knows no directive for it.)
 {{- end }}
     # Nor is what the site says of its own answers meant for the daemon's.
-    # "expires 1h" had the browser keep the page that hands a pass on to a
-    # visitor's new address -- all it does is open the same URL again, which
-    # then came out of the browser's cache without end.  HttpOnly put on every
-    # cookie makes the pass one the challenge page cannot replace: the visitor
-    # was told to enable cookies for as long as that cookie lived, a year.
-    # And with Set-Cookie hidden a solved CAPTCHA came back.
+    # "expires 1h" had the browser keep the answer that hands a pass on to a
+    # visitor's new address -- all it does is send the browser to the same URL
+    # again, which then came out of the browser's cache without end.  A
+    # proxy_redirect written for the site's own backend sends it somewhere
+    # else.  HttpOnly put on every cookie makes the pass one the challenge
+    # page cannot replace: the visitor was told to enable cookies for as long
+    # as that cookie lived, a year.  And with Set-Cookie hidden a solved
+    # CAPTCHA came back.
     expires            off;
+    proxy_redirect     off;
     proxy_cookie_path  off;
 {{- if .CookieFlags }}
     proxy_cookie_flags off;
