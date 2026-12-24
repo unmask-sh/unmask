@@ -109,6 +109,9 @@ func cmdStats(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
+	// The figures leave out the hosts the admin UI's do (Settings > Sites).
+	events.SetDisabledHosts(s.Hosts.Disabled)
+
 	out := &statsWriter{w: os.Stdout, tsv: *tsv}
 	opts := statsOpts{minutes: minutes, site: *site, limit: *limit}
 
@@ -435,14 +438,16 @@ func parseLookback(s string) (int, error) {
 	return mins, nil
 }
 
-// statsSiteCond returns the optional site predicate plus the value to bind.
-// Bound rather than interpolated: -site is a string off the command line, and
-// there is no reason for it to reach the statement text.
+// statsSiteCond returns the optional site predicate and the hosts an operator
+// disabled, with the values to bind.  Bound rather than interpolated: -site is
+// a string off the command line, and there is no reason for it to reach the
+// statement text.
 func statsSiteCond(site string) (string, []any) {
+	cond, args := events.HostFilter(nil)
 	if site == "" {
-		return "", nil
+		return cond, args
 	}
-	return " AND site = ?", []any{site}
+	return " AND site = ?" + cond, append([]any{site}, args...)
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

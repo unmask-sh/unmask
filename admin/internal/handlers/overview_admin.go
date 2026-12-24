@@ -24,6 +24,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/hll"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
@@ -967,14 +968,10 @@ func countUnruledPoW(ctx context.Context, h *Handler, minutes int, phase, site s
 		stmt += " AND site = ?"
 		args = append(args, site)
 	}
-	if len(hosts) > 0 {
-		stmt += " AND host IN (" + sqlPlaceholders(len(hosts)) + ")"
-		for _, hh := range hosts {
-			args = append(args, hh)
-		}
-	}
+	hostCond, hostArgs := events.HostFilter(hosts)
+	stmt, args = stmt+hostCond, append(args, hostArgs...)
 	var n int
-	if err := h.DB.QueryRowContext(ctx, stmt, args...).Scan(&n); err != nil {
+	if err := h.DB.QueryRowContext(ctx, stmt, args...).Scan(&n); err != nil { //nolint:gosec // the hosts are bound, hostCond is placeholders
 		log.Printf("countUnruledPoW (phase=%q): %v", phase, err)
 		return 0
 	}
@@ -997,13 +994,9 @@ func countEvents(ctx context.Context, h *Handler, minutes int, phase, site strin
 		stmt += " AND site = ?"
 		args = append(args, site)
 	}
-	if len(hosts) > 0 {
-		stmt += " AND host IN (" + sqlPlaceholders(len(hosts)) + ")"
-		for _, hh := range hosts {
-			args = append(args, hh)
-		}
-	}
-	row := h.DB.QueryRowContext(ctx, stmt, args...)
+	hostCond, hostArgs := events.HostFilter(hosts)
+	stmt, args = stmt+hostCond, append(args, hostArgs...)
+	row := h.DB.QueryRowContext(ctx, stmt, args...) //nolint:gosec // the hosts are bound, hostCond is placeholders
 	var n int
 	if err := row.Scan(&n); err != nil {
 		log.Printf("countEvents (phase=%q): %v", phase, err)
@@ -1032,14 +1025,9 @@ func countEventsPhases(ctx context.Context, h *Handler, minutes int, phases []st
 		stmt += " AND site = ?"
 		args = append(args, site)
 	}
-	if len(hosts) > 0 {
-		ph := sqlPlaceholders(len(hosts))
-		stmt += " AND host IN (" + ph + ")"
-		for _, hh := range hosts {
-			args = append(args, hh)
-		}
-	}
-	row := h.DB.QueryRowContext(ctx, stmt, args...)
+	hostCond, hostArgs := events.HostFilter(hosts)
+	stmt, args = stmt+hostCond, append(args, hostArgs...)
+	row := h.DB.QueryRowContext(ctx, stmt, args...) //nolint:gosec // the hosts are bound, hostCond is placeholders
 	var n int
 	if err := row.Scan(&n); err != nil {
 		log.Printf("countEventsPhases (%v): %v", phases, err)

@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1428,7 +1429,7 @@ func fetchSinceSQL(driver db.Driver, sinceID, upTo int64, site, phase string, ho
 		stmt += " AND phase = ?"
 		args = append(args, phase)
 	}
-	if hf, hargs := buildHostFilter(hosts); hf != "" {
+	if hf, hargs := HostFilter(hosts); hf != "" {
 		stmt += hf
 		args = append(args, hargs...)
 	}
@@ -1748,10 +1749,14 @@ func filterClause(ctx context.Context, d *db.DB, ipSubstr, ja4Substr, uaSubstr, 
 		stmt += " AND site = ?"
 		args = append(args, site)
 	}
-	if hf, hargs := buildHostFilter(hosts); hf != "" {
-		stmt += hf
-		args = append(args, hargs...)
+	hf, hargs := HostFilter(hosts)
+	if ref != "" {
+		// A ref names the one page a visitor was shown, whatever became of
+		// the host that showed it.
+		hf, hargs = hostInList(" AND host IN (", hosts)
 	}
+	stmt += hf
+	args = append(args, hargs...)
 	if win != "" {
 		stmt += " AND " + win
 	}
@@ -1961,7 +1966,7 @@ func rankScope(site string, hosts []string) (string, []any) {
 	if site != "" {
 		cond, args = " AND site = ?", append(args, site)
 	}
-	hostCond, hostArgs := buildHostFilter(hosts)
+	hostCond, hostArgs := HostFilter(hosts)
 	return cond + hostCond, append(args, hostArgs...)
 }
 
@@ -2102,10 +2107,12 @@ func RankServes(ctx context.Context, d *db.DB, kind string, sinceMin, limit int)
 		limit = 30
 	}
 	win := dateCreatedWindow(ctx, d, sinceMin)
+	cond, args := rankScope("", nil)
+	args = append(args, limit)
 	query := func(hint string) (*sql.Rows, error) {
 		return d.QueryContext(ctx, `SELECT `+col+`, COUNT(*) AS c FROM unmask_event`+hint+`
-		         WHERE `+win+` AND phase = 'serve'
-		         GROUP BY `+col+` ORDER BY c DESC LIMIT ?`, limit)
+		         WHERE `+win+` AND phase = 'serve'`+cond+`
+		         GROUP BY `+col+` ORDER BY c DESC LIMIT ?`, args...)
 	}
 	rows, err := query(d.EventDateIndexHint(win))
 	if err != nil && strings.Contains(err.Error(), "idx_unmask_event_date") {
@@ -2327,11 +2334,40 @@ func DistinctHosts(ctx context.Context, d *db.DB) ([]string, error) {
 	return out, rows.Err()
 }
 
-// buildHostFilter converts a hosts slice into " AND host IN (?, ?, ...)" plus args.
-// nil / empty returns empty (no filter).  Duplicates and empty strings are
-// dropped.  Capped at 64 entries as a safety guard (the dashboard never
-// generates that many choices).
-func buildHostFilter(hosts []string) (string, []any) {
+// disabledHosts are the host ids an operator took out of the figures (a
+// retired machine, an instance that wrote to the shared database by mistake:
+// settings.Hosts.Disabled).
+var disabledHosts atomic.Pointer[[]string]
+
+// SetDisabledHosts hot-swaps the hosts left out of what is read from the event
+// log.  Called on startup and after the host inventory's toggle saves; the
+// next query applies it.
+func SetDisabledHosts(hosts []string) {
+	off := slices.Clone(hosts)
+	disabledHosts.Store(&off)
+}
+
+// DisabledHosts is the list SetDisabledHosts holds.
+func DisabledHosts() []string {
+	if off := disabledHosts.Load(); off != nil {
+		return *off
+	}
+	return nil
+}
+
+// HostFilter converts a hosts slice into " AND host IN (?, ?, ...)" plus args,
+// followed by the disabled hosts as " AND host NOT IN (...)": those stay out
+// whatever is picked.
+func HostFilter(hosts []string) (string, []any) {
+	cond, args := hostInList(" AND host IN (", hosts)
+	off, offArgs := hostInList(" AND host NOT IN (", DisabledHosts())
+	return cond + off, append(args, offArgs...)
+}
+
+// hostInList is one IN list of HostFilter.  nil / empty returns empty (no
+// filter).  Duplicates and empty strings are dropped.  Capped at 64 entries as
+// a safety guard (the dashboard never generates that many choices).
+func hostInList(op string, hosts []string) (string, []any) {
 	if len(hosts) == 0 {
 		return "", nil
 	}
@@ -2353,7 +2389,7 @@ func buildHostFilter(hosts []string) (string, []any) {
 	}
 	placeholders := strings.Repeat("?,", len(args))
 	placeholders = placeholders[:len(placeholders)-1]
-	return " AND host IN (" + placeholders + ")", args
+	return op + placeholders + ")", args
 }
 
 // MaxID returns the largest id currently in unmask_event (= start point for

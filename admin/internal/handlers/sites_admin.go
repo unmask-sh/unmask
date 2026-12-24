@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -305,7 +306,7 @@ func (h *Handler) AdminHostToggle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// hot-swap the aggregation exclusion (= applied from the next query).
-	dashboard.SetDisabledHosts(h.cfg().Hosts.Disabled)
+	events.SetDisabledHosts(h.cfg().Hosts.Disabled)
 
 	// audit trail: who disabled / enabled which host.
 	if pay := SessionFromContext(r); pay != nil && h.UserRepo != nil {

@@ -51,7 +51,7 @@ func TestARestoreReachesTheLiveParts(t *testing.T) {
 	}
 	right, wrong := hook("the restored address"), hook("the address from before the restore")
 	// One event of a node the restored settings leave out of the statistics.
-	t.Cleanup(func() { dashboard.SetDisabledHosts(nil) })
+	t.Cleanup(func() { events.SetDisabledHosts(nil) })
 	if err := events.Insert(context.Background(), h.DB, &events.Event{Site: "default", Host: "retired-node", OccurredAt: time.Now().Add(-time.Minute), IPPacked: events.PackIP("198.51.100.9"), Phase: string(events.PhaseServe), JA4Verdict: "none"}); err != nil {
 		t.Fatal(err)
 	}

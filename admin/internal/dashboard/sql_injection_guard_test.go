@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -14,7 +15,7 @@ import (
 // (CRUD goes through the ORM; the dashboard's GROUP BY / window queries do not,
 // because the ORM forms are unreadable and this is a hot path).  The site and
 // host filters arrive from the query string, so what keeps that safe is the
-// charset guard in siteCond / hostCond / SetDisabledHosts: a value that is not
+// charset guard in siteCond / hostCond, for the picked and the disabled hosts: a value that is not
 // [A-Za-z0-9._:-]+ is dropped rather than escaped.
 //
 // CodeQL flags these queries (go/sql-injection), each new one as it is written,
@@ -45,9 +46,9 @@ func TestFilterValuesCannotReachSQL(t *testing.T) {
 		}
 	})
 
-	t.Run("SetDisabledHosts drops them too", func(t *testing.T) {
-		t.Cleanup(func() { SetDisabledHosts(nil) })
-		SetDisabledHosts(hostile)
+	t.Run("the disabled hosts are held to it too", func(t *testing.T) {
+		t.Cleanup(func() { events.SetDisabledHosts(nil) })
+		events.SetDisabledHosts(hostile)
 		if got := hostCond(nil); got != "" {
 			t.Errorf("hostCond emitted %q from a hostile disabled-host list", got)
 		}

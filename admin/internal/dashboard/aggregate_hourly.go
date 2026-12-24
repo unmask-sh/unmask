@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -723,14 +724,20 @@ func hourlyLastID(ctx context.Context, d *db.DB) (int64, error) {
 	return id, err
 }
 
+// aggregateHourlyChunk folds the next chunk of rows after afterID and moves
+// the cursor past it.  A disabled host's rows are passed over, not counted:
+// the table has no host to leave them out by when it is read, so an hour
+// keeps what was folded into it before the host was disabled, and does not get
+// back what was passed over when it is enabled again.
 func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afterID, fence int64) (int, int64, error) {
 	rows, err := d.QueryContext(ctx, `
-        SELECT id, `+hourColExpr(d, "date_created")+`, site, ja4_verdict, ja4_verdict_id, phase, flags, payload_json, user_agent, ip_address
+        SELECT id, `+hourColExpr(d, "date_created")+`, host, site, ja4_verdict, ja4_verdict_id, phase, flags, payload_json, user_agent, ip_address
         FROM unmask_event WHERE id > ? AND id <= ? ORDER BY id LIMIT ?`, afterID, fence, currentHourlyChunk())
 	if err != nil {
 		return 0, 0, err
 	}
 	geo := gip != nil && gip.Loaded()
+	disabled := events.DisabledHosts()
 	batch := newAggBatch()
 	// classify cache: serve-phase events feed the per-kind daily chart, so
 	// every event ends up running classify.IsBot.  Memoize per-ua so backfill
@@ -752,6 +759,7 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 		var (
 			id      int64
 			hour    string
+			host    string
 			site    string
 			verdict sql.NullString
 			vid     sql.NullInt64
@@ -761,7 +769,7 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 			ua      sql.NullString
 			ip      []byte
 		)
-		if err := rows.Scan(&id, &hour, &site, &verdict, &vid, &phase, &flags, &payload, &ua, &ip); err != nil {
+		if err := rows.Scan(&id, &hour, &host, &site, &verdict, &vid, &phase, &flags, &payload, &ua, &ip); err != nil {
 			rows.Close()
 			return 0, 0, err
 		}
@@ -769,6 +777,9 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 		maxID = id
 		if len(hour) < 13 {
 			continue // unparseable date_created: skip rather than mis-bucket
+		}
+		if slices.Contains(disabled, host) {
+			continue
 		}
 		day := hour[:10]
 		// verdict key part mirrors Funnel's COALESCE(ja4_verdict,'(none)'); the

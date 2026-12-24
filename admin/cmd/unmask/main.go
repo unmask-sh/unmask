@@ -656,7 +656,7 @@ func cmdServe(args []string) error {
 
 	// host inventory: apply the persisted disabled-host list so retired /
 	// mis-configured instances are excluded from aggregation from the start.
-	dashboard.SetDisabledHosts(s.Hosts.Disabled)
+	events.SetDisabledHosts(s.Hosts.Disabled)
 
 	// The dashboard's "right now" strip: a ring of the last five minutes, fed
 	// by the access-log reader below and by every event as it is written.

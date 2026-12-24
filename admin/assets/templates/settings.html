@@ -7718,6 +7718,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       {{ end }}
     </tbody>
   </table>
+  {{ if gt (len .HostInventory) 1 }}<p class="note" style="margin:.6rem 0 0">{{ t .Lang "settings.sites.host_disable_note" }}</p>{{ end }}
   {{ else if $.SitesTimedOut }}
   <p class="note" style="margin:0;padding:.4rem .6rem;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:.25rem">⚠ {{ t .Lang "settings.sites.timeout_warn" }}</p>
   {{ else }}

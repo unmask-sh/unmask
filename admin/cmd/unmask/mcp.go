@@ -64,6 +64,9 @@ func cmdMCP(args []string) error {
 	}
 	defer conn.Close()
 
+	// The tools leave out the hosts the admin UI does (Settings > Sites).
+	events.SetDisabledHosts(s.Hosts.Disabled)
+
 	srv := &mcpServer{conn: conn, settings: s, configPath: *configPath, logw: os.Stderr}
 	return srv.serve(os.Stdin, os.Stdout)
 }

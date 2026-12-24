@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
-	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/outbound"
@@ -218,7 +217,7 @@ func (h *Handler) applyLiveSettings(cur settings.Settings) {
 		h.Mailer.SetConfig(MailConfigFrom(cur.SMTP, h.HostID))
 	}
 	// the hosts left out of the statistics
-	dashboard.SetDisabledHosts(cur.Hosts.Disabled)
+	events.SetDisabledHosts(cur.Hosts.Disabled)
 	// how many events are written at a time, and how often
 	events.GlobalFlusherSetConfig(cur.EventsBatchSize, cur.EventsBatchIntervalMs)
 	// nginx's ban file: the default actions, the CDN ranges whose bans are

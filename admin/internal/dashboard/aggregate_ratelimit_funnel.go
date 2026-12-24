@@ -69,20 +69,22 @@ func rollupRateLimitFunnelRange(ctx context.Context, d *db.DB, fromHour, toHour 
 	// The set is read from the rate-limited serves' own index (migration 0037)
 	// where the database has it, which takes naming its terms; without it every
 	// serve of the hour is read from the table for its payload.
+	// Both leave out the hosts an operator disabled, as the hourly fold does.
+	off := hostCond(nil)
 	innerSub := `ip_address IN (
 	        SELECT ip_address FROM unmask_event` + d.CardIndexHint(db.IdxEventRateLimited) + `
 	        WHERE date_created >= ? AND date_created < ?
-	          AND phase = 'serve'` + d.CardPayloadTerm() + ` AND ` + jsonRL + ` IN ('1', 1))`
+	          AND phase = 'serve'` + d.CardPayloadTerm() + ` AND ` + jsonRL + ` IN ('1', 1)` + off + `)`
 	// The hour's events are read from the date cover index (migration 0038)
 	// where the database has it: their address, phase, flags and verdict are
 	// in it, so the hour is read in index order, not a table seek per event.
 	// Without it the planner seeks the set's addresses, as before.
 	outer := d.EventDateCoverHint()
 	phaseStmt := `SELECT phase, COUNT(*) FROM unmask_event` + outer + `
-	    WHERE date_created >= ? AND date_created < ? AND ` + innerSub + `
+	    WHERE date_created >= ? AND date_created < ?` + off + ` AND ` + innerSub + `
 	    GROUP BY phase`
 	stealthStmt := `SELECT ja4_verdict, COUNT(*) FROM unmask_event` + outer + `
-	    WHERE date_created >= ? AND date_created < ? AND phase = 'load' AND flags = 0 AND ` + innerSub + `
+	    WHERE date_created >= ? AND date_created < ? AND phase = 'load' AND flags = 0` + off + ` AND ` + innerSub + `
 	    GROUP BY ja4_verdict`
 
 	type key struct{ bucket, subkey string }

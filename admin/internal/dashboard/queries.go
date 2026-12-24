@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
@@ -183,56 +182,35 @@ func siteCond(site string) string {
 // Values containing anything else are ignored in hostCond (= SQL injection guard).
 var hostValRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// disabledHosts holds the SQL-quoted, charset-validated host ids excluded from
-// every aggregation query (= retired / mis-configured instances, from
-// settings.Hosts.Disabled).  Set via SetDisabledHosts; read by hostCond.
-var (
-	disabledHostsMu sync.RWMutex
-	disabledHosts   []string
-)
-
-// SetDisabledHosts hot-swaps the list of host ids excluded from aggregation.
-// Called on startup and after the host inventory toggle saves; applied by
-// hostCond on the next query.  Ids failing the charset guard are dropped.
-func SetDisabledHosts(hosts []string) {
-	q := make([]string, 0, len(hosts))
-	for _, h := range hosts {
-		if hostValRE.MatchString(h) {
-			q = append(q, "'"+h+"'")
-		}
-	}
-	disabledHostsMu.Lock()
-	disabledHosts = q
-	disabledHostsMu.Unlock()
-}
-
 // hostCond: SQL fragment for the host multi-select filter. Returns "" if empty
 // or all-invalid (= all hosts). unmask_event has a host column (= identifies
 // machine of origin in shared DB). Note: unmask_cookie_minute lacks a host
 // column, so the host filter has no effect on CookieStatus / DailyPassByDay
 // (= they remain aggregated across all hosts).
 //
-// Disabled hosts (= SetDisabledHosts) are always excluded with an extra
+// Disabled hosts (= events.SetDisabledHosts) are always excluded with an extra
 // "host NOT IN (...)" so a retired / mis-configured instance drops out of
 // every aggregation regardless of the picker selection.
 func hostCond(hosts []string) string {
+	cond := ""
+	if in := quotedHosts(hosts); in != "" {
+		cond = " AND host IN (" + in + ")"
+	}
+	if off := quotedHosts(events.DisabledHosts()); off != "" {
+		cond += " AND host NOT IN (" + off + ")"
+	}
+	return cond
+}
+
+// quotedHosts is the SQL list of the host ids that pass the charset guard.
+func quotedHosts(hosts []string) string {
 	valid := make([]string, 0, len(hosts))
 	for _, h := range hosts {
 		if hostValRE.MatchString(h) {
 			valid = append(valid, "'"+h+"'")
 		}
 	}
-	cond := ""
-	if len(valid) > 0 {
-		cond = " AND host IN (" + strings.Join(valid, ",") + ")"
-	}
-	disabledHostsMu.RLock()
-	dh := disabledHosts
-	disabledHostsMu.RUnlock()
-	if len(dh) > 0 {
-		cond += " AND host NOT IN (" + strings.Join(dh, ",") + ")"
-	}
-	return cond
+	return strings.Join(valid, ",")
 }
 
 // SiteSummary: per-site summary for the /admin/ index.
@@ -372,8 +350,8 @@ func sitesScan(ctx context.Context, d *db.DB, hours int) ([]SiteSummary, error) 
                COUNT(DISTINCT ip_address) AS uniq,
                MAX(date_created) AS last_seen
         FROM unmask_event
-        WHERE %s
-        GROUP BY site`, tsWindow(ctx, hours, "date_created"))
+        WHERE %s%s
+        GROUP BY site`, tsWindow(ctx, hours, "date_created"), hostCond(nil))
 	rows, err := d.QueryContext(ctx, stmt)
 	if err != nil {
 		return nil, err
@@ -3817,20 +3795,22 @@ func dailyServeByKindSettled(ctx context.Context, d *db.DB, days int, botVerdict
 // of the window (folded or not -- the boundary hour's bucket is partial and
 // is not read), plus the rows before it the cursor has not folded.  Each
 // clause is indexable on its own (the date index, the primary key), which is
-// why they are two queries and not one OR.
+// why they are two queries and not one OR.  They leave the disabled hosts out,
+// as the fold does.
 func settledRemainderClauses(w Window, cursor int64, boundary time.Time) []string {
 	lo := time.Unix(w.Start, 0).UTC()
 	hi := time.Unix(w.End, 0).UTC()
 	const layout = "2006-01-02 15:04:05"
+	off := hostCond(nil)
 	if !boundary.After(lo) {
 		// Nothing settled inside the window: scan all of it.
-		return []string{fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", lo.Format(layout), hi.Format(layout))}
+		return []string{fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", lo.Format(layout), hi.Format(layout)) + off}
 	}
 	out := []string{}
 	if !boundary.After(hi) {
-		out = append(out, fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", boundary.Format(layout), hi.Format(layout)))
+		out = append(out, fmt.Sprintf("date_created >= '%s' AND date_created <= '%s'", boundary.Format(layout), hi.Format(layout))+off)
 	}
-	out = append(out, fmt.Sprintf("id > %d AND date_created >= '%s' AND date_created < '%s'", cursor, lo.Format(layout), boundary.Format(layout)))
+	out = append(out, fmt.Sprintf("id > %d AND date_created >= '%s' AND date_created < '%s'", cursor, lo.Format(layout), boundary.Format(layout))+off)
 	return out
 }
 
