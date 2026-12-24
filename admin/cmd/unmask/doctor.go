@@ -531,7 +531,7 @@ func cmdDoctor(args []string) error {
 	checkForwardAuthRemoved(conf, s, addWarn, addErr)
 	checkNativeFailsafe(s.Nginx.OutputDir, addWarn, addErr)
 	checkNginxRuns(addWarn)
-	checkNginxConfTest(addOK, addSkip, addErr)
+	checkNginxConfTest(conf, addOK, addSkip, addErr)
 	checkSelfBuiltNginx(addOK, addWarn)
 	checkSitesWired(conf, s, addWarn, addErr)
 	checkNginxStaleLibs(addSkip, addWarn)
@@ -1348,7 +1348,12 @@ func checkNginxRuns(addWarn func(t, m string)) {
 // "syntax is ok" came before it, the configuration was read to its end, by
 // every module: nginx says so and only then opens its pid file, the logs and
 // the addresses.
-func checkNginxConfTest(addOK, addSkip, addErr func(t, m string)) {
+//
+// To its end, as far as that user sees it: an include with a wildcard passes
+// over a directory he may not list and says nothing.  What nginx found, good
+// or bad, is then said of a part (conf.unread): a fault in there goes unseen,
+// and a map or a module that is in there is missed elsewhere.
+func checkNginxConfTest(conf nginxConfig, addOK, addSkip, addErr func(t, m string)) {
 	nginxBin, err := exec.LookPath("nginx")
 	if err != nil {
 		return // no nginx on this host -> nothing to validate
@@ -1356,16 +1361,20 @@ func checkNginxConfTest(addOK, addSkip, addErr func(t, m string)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, terr := exec.CommandContext(ctx, nginxBin, "-t").CombinedOutput()
-	if terr == nil {
-		addOK("nginx -t", "live host config valid")
-		return
-	}
 	msg := nginxErrLine(string(out))
 	read := strings.Contains(string(out), " syntax is ok")
 	denied := os.Geteuid() != 0 && deniedByOS(msg)
 	switch {
 	case ctx.Err() != nil:
 		addSkip("nginx -t", "no answer within 5 seconds.  `nginx -t` as root tells whether the configuration loads.")
+	case os.Geteuid() != 0 && len(conf.unread) > 0:
+		stopped := ""
+		if terr != nil && !read {
+			stopped = " (it stopped at: " + msg + ")"
+		}
+		addSkip("nginx -t", fmt.Sprintf("not validated: %s, the user these checks run as, may not read all that nginx.conf includes (named above), and nginx passes over that without a word%s.  `nginx -t` as root tells whether the configuration loads.", runsAs(), stopped))
+	case terr == nil:
+		addOK("nginx -t", "live host config valid")
 	case read && pidDirMissing(msg):
 		addOK("nginx -t", "nginx reads the whole configuration (\"syntax is ok\").  It stops there because the directory of its pid file is missing, which nginx's service makes when it starts.")
 	case read && denied:
@@ -1382,11 +1391,23 @@ func checkNginxConfTest(addOK, addSkip, addErr func(t, m string)) {
 // deniedByOS: the system did not let this process do what the line reports,
 // which root may.  "Read-only file system" is what the daemon's unit makes of
 // it, for a doctor the admin starts (ProtectSystem=strict).
+//
+// The last four are of modules that open files through a library of their own
+// and do not say why they could not: ModSecurity's rules, its debug log and
+// its Unicode map, the GeoIP databases.  Such a file may be missing as well,
+// and that is for root to find out.
 func deniedByOS(line string) bool {
 	line = strings.ToLower(line)
-	return strings.Contains(line, "permission denied") ||
-		strings.Contains(line, "operation not permitted") ||
-		strings.Contains(line, "read-only file system")
+	for _, why := range []string{
+		"permission denied", "operation not permitted", "read-only file system",
+		"failed to open ", "failed to locate the unicode map file",
+		"error opening the specified maxmind db file", "geoip_open(",
+	} {
+		if strings.Contains(line, why) {
+			return true
+		}
+	}
+	return false
 }
 
 // pidDirMissing: the line is about a pid file whose directory in /run is not

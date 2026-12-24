@@ -27,7 +27,7 @@ func TestDoctorNeverTellsTheOperatorToSudoItself(t *testing.T) {
 	for _, dropped := range []string{"unmask", ""} {
 		droppedFromRoot = dropped
 		var got string
-		checkNginxConfTest(fail, func(_, m string) { got = m }, fail)
+		checkNginxConfTest(nginxConfig{}, fail, func(_, m string) { got = m }, fail)
 		if strings.Contains(got, "sudo unmask doctor") {
 			t.Errorf("doctor tells the operator to re-run itself under sudo, which cannot help: %q", got)
 		}

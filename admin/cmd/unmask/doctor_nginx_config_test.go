@@ -56,6 +56,10 @@ func TestNginxTestIsJudgedByWhereItStopped(t *testing.T) {
 		{"a fault of the site's", "", `unknown directive "limit_rq_zone" in /etc/nginx/conf.d/site.conf:12`, "err", "FAILS to load"},
 		{"a fault in unmask's files", "", `duplicate location "/unmask/" in /var/lib/unmask/nginx/server.inc:7`, "err", "references unmask"},
 		{"an address nginx cannot have", read, `bind() to 192.0.2.1:80 failed (99: Cannot assign requested address)`, "err", "FAILS to load"},
+		// What modules say of a file that root alone reads, in full.
+		{"ModSecurity's rules", "", `"modsecurity_rules_file" directive Failed to open the file: /etc/nginx/modsec/main.conf in /etc/nginx/nginx.conf:20`, "skip", "`nginx -t` as root"},
+		{"ModSecurity's debug log", "", `"modsecurity_rules_file" directive Rules error. File: /etc/nginx/modsec/main.conf. Line: 9. Column: 34. Failed to start DebugLog: Failed to open file: /var/log/modsec_debug.log  in /etc/nginx/nginx.conf:20`, "skip", "`nginx -t` as root"},
+		{"a GeoIP2 database", "", `MMDB_open("/etc/nginx/geo/x.mmdb") failed - Error opening the specified MaxMind DB file in /etc/nginx/nginx.conf:9`, "skip", "`nginx -t` as root"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			nginxAsDaemonUser(t, "/etc/nginx/nginx.conf", c.emerg, c.said)
@@ -63,9 +67,51 @@ func TestNginxTestIsJudgedByWhereItStopped(t *testing.T) {
 			add := func(level string) func(t, m string) {
 				return func(_, m string) { got = append(got, level+": "+m) }
 			}
-			checkNginxConfTest(add("ok"), add("skip"), add("err"))
+			checkNginxConfTest(nginxConfig{}, add("ok"), add("skip"), add("err"))
 			if len(got) != 1 || !strings.HasPrefix(got[0], c.level+": ") || !strings.Contains(got[0], c.want) {
 				t.Errorf("got %q, want one %s with %q", got, c.level, c.want)
+			}
+		})
+	}
+}
+
+// nginx passes over an include directory it may not list and says "syntax is
+// ok", or stops elsewhere for want of what is in there: neither is a word on
+// the configuration.  Doctor called the first well, and the second a fault.
+func TestNginxTestOfAPartIsNotJudged(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root lists every directory")
+	}
+	dir := t.TempDir()
+	conf, closed := filepath.Join(dir, "nginx.conf"), filepath.Join(dir, "vhosts")
+	if err := os.WriteFile(conf, []byte("events { }\nhttp {\n    include "+closed+"/*.conf;\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) // for TempDir's own
+	var s settings.Settings
+	s.Nginx.ConfPath = conf
+	for _, c := range []struct {
+		name, emerg string
+		said        []string
+	}{
+		{"read to its end", `open() "/run/nginx.pid" failed (13: Permission denied)`, []string{"nginx: the configuration file " + conf + " syntax is ok"}},
+		{"a map in there", `unknown "unmask_rq_log" variable`, nil},
+		{"a module in there", `unknown directive "brotli" in ` + conf + `:12`, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			nginxAsDaemonUser(t, conf, c.emerg, c.said...)
+			read := readNginxConfig(s)
+			if !slices.Equal(read.unread, []string{closed}) {
+				t.Fatalf("unread: %q, want %s", read.unread, closed)
+			}
+			said := ""
+			judged := func(_, m string) { t.Errorf("judged by a part: %s", m) }
+			checkNginxConfTest(read, judged, func(_, m string) { said = m }, judged)
+			if !strings.Contains(said, "`nginx -t` as root") || c.said == nil && !strings.Contains(said, c.emerg) {
+				t.Errorf("it says %q", said)
 			}
 		})
 	}
