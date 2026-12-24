@@ -103,7 +103,7 @@ func renderFiles(t *testing.T, degraded bool, mutate func(*settings.Settings)) (
 func withLogAndBans(s *settings.Settings) {
 	s.NginxLog.Enabled = true
 	s.NginxLog.SocketPath = "/run/unmask/log.sock"
-	s.Nginx.Honeypot.BanFilePath = "/var/lib/unmask/banned.txt"
+	s.Nginx.Honeypot.BanFilePath = settings.DefaultBanFilePath
 }
 
 // The fail-safe marker in the output dir means the module is not loaded.

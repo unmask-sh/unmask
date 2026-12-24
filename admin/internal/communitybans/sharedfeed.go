@@ -165,7 +165,7 @@ func MapDir(cur settings.Settings) string {
 			return d
 		}
 	}
-	return "/var/lib/unmask/nginx"
+	return settings.DefaultOutputDir
 }
 
 // Matcher returns the current enforceable-feed matcher.  Never nil-unsafe:

@@ -62,6 +62,8 @@ func TestMain(m *testing.M) {
 	}
 	nginxconf.FailsafePackageDir = pkgDir
 	settings.DefaultBanFilePath = filepath.Join(pkgDir, "banned.txt")
+	// And as the directory a save renders into, where its config names none.
+	settings.DefaultOutputDir = pkgDir
 	// The tests' servers listen on loopback, which the outbound policy
 	// refuses by default (internal/outbound); the suite opens it -- as a
 	// test-only allowance, which a settings save in the suite cannot take

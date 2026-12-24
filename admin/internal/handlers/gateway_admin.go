@@ -396,7 +396,7 @@ func nginxOutDir(s settings.Settings) string {
 	if s.Nginx.OutputDir != "" {
 		return s.Nginx.OutputDir
 	}
-	return "/var/lib/unmask/nginx"
+	return settings.DefaultOutputDir
 }
 
 // dnLabel names a certificate party the way an operator reads it: the common

@@ -164,7 +164,7 @@ func (h *Handler) AdminCommunityBansIndex(w http.ResponseWriter, r *http.Request
 		mapDir = strings.TrimSpace(cur.Nginx.OutputDir)
 	}
 	if mapDir == "" {
-		mapDir = "/var/lib/unmask/nginx"
+		mapDir = settings.DefaultOutputDir
 	}
 	var doc communitybans.FeedDocument
 	if h.CommunityBans != nil {

@@ -195,13 +195,13 @@ func TestPreviewRenderLeavesTheLiveBypassListAlone(t *testing.T) {
 func TestIsLiveOutputDir(t *testing.T) {
 	var s settings.Settings
 	for dir, want := range map[string]bool{
-		"":                             true,
-		DefaultOutputDir:               true,
-		DefaultOutputDir + "/":         true,
-		DefaultOutputDir + "/../nginx": true,
-		DefaultOutputDir + "/preview":  false,
-		"/tmp/unmask-render-123":       false,
-		"/etc/unmask":                  false,
+		"":                                      true,
+		settings.DefaultOutputDir:               true,
+		settings.DefaultOutputDir + "/":         true,
+		settings.DefaultOutputDir + "/../nginx": true,
+		settings.DefaultOutputDir + "/preview":  false,
+		"/tmp/unmask-render-123":                false,
+		"/etc/unmask":                           false,
 	} {
 		if got := IsLiveOutputDir(s, dir); got != want {
 			t.Errorf("no output_dir set: IsLiveOutputDir(%q) = %v, want %v", dir, got, want)
@@ -213,10 +213,10 @@ func TestIsLiveOutputDir(t *testing.T) {
 	for _, written := range []string{"/srv/unmask/out", " /srv/unmask/out ", "/srv/unmask/out/"} {
 		s.Nginx.OutputDir = written
 		for dir, want := range map[string]bool{
-			"":                 true,
-			"/srv/unmask/out":  true,
-			"/srv/unmask/out/": true,
-			DefaultOutputDir:   false,
+			"":                        true,
+			"/srv/unmask/out":         true,
+			"/srv/unmask/out/":        true,
+			settings.DefaultOutputDir: false,
 		} {
 			if got := IsLiveOutputDir(s, dir); got != want {
 				t.Errorf("output_dir %q: IsLiveOutputDir(%q) = %v, want %v", written, dir, got, want)
@@ -224,7 +224,7 @@ func TestIsLiveOutputDir(t *testing.T) {
 		}
 	}
 	s.Nginx.OutputDir = "   "
-	if got := LiveOutputDir(s); got != DefaultOutputDir {
+	if got := LiveOutputDir(s); got != settings.DefaultOutputDir {
 		t.Errorf("an output_dir of spaces renders into %q, want the default", got)
 	}
 }

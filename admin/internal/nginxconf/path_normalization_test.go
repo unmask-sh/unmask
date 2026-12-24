@@ -64,7 +64,7 @@ func TestPathPolicyMapsKeyedOnNormalizedURI(t *testing.T) {
 // A deny ban answered 200, and a deny rule became the ordinary challenge.
 func TestBanAndDenyMasksKeyedOnNormalizedURI(t *testing.T) {
 	deny := func(s *settings.Settings) {
-		s.Nginx.Honeypot.BanFilePath = "/var/lib/unmask/banned.txt"
+		s.Nginx.Honeypot.BanFilePath = settings.DefaultBanFilePath
 		s.Nginx.ChallengeTargets.Extra = []string{"contains:Bytespider"}
 		s.Nginx.ChallengeTargets.ExtraAction = []string{settings.RateChallengeDeny}
 	}
@@ -114,7 +114,7 @@ func TestBanAndDenyMasksKeyedOnNormalizedURI(t *testing.T) {
 // the hit was recorded only if it followed.
 func TestBanAndDenyPagesAskedForByNormalizedURI(t *testing.T) {
 	server := renderServerInc(t, func(s *settings.Settings) {
-		s.Nginx.Honeypot.BanFilePath = "/var/lib/unmask/banned.txt"
+		s.Nginx.Honeypot.BanFilePath = settings.DefaultBanFilePath
 		s.Nginx.ChallengeTargets.Extra = []string{"contains:Bytespider"}
 		s.Nginx.ChallengeTargets.ExtraAction = []string{settings.RateChallengeDeny}
 	})

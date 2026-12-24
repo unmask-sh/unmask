@@ -2,10 +2,12 @@ package nginxconf
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/outbound"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // The auto-from-UA derivation (autobypass.go) and the names held to their
@@ -23,6 +25,10 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	FailsafePackageDir = pkgDir
+	// A render writes the module's bypass list beside the ban file, and the
+	// ban file a test names none of is the installed daemon's: run as root on
+	// a host with unmask, the suite would replace the list its nginx reads.
+	settings.DefaultBanFilePath = filepath.Join(pkgDir, "banned.txt")
 	// The tests' servers listen on loopback, which the outbound policy
 	// refuses by default (internal/outbound); the suite opens it -- as a
 	// test-only allowance, which a settings save in the suite cannot take

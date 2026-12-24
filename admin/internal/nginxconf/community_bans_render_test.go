@@ -1,6 +1,7 @@
 package nginxconf
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ func cbSettings(mode, action string) settings.Settings {
 	var s settings.Settings
 	s.CommunityBans.SubscribeMode = mode
 	s.CommunityBans.Action = action
+	// The render lays empty map files where the feed's go; not on this host.
+	s.CommunityBans.MapDir = filepath.Dir(settings.DefaultBanFilePath)
 	return s
 }
 

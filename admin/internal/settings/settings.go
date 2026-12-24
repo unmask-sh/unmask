@@ -5022,6 +5022,10 @@ func cachedPathRe(pat string) *regexp.Regexp {
 // reads.
 var DefaultBanFilePath = "/var/lib/unmask/nginx/banned.txt"
 
+// DefaultOutputDir is nginx.output_dir when config.yml names none.  A variable
+// for the same reason: a suite that saves settings renders there.
+var DefaultOutputDir = "/var/lib/unmask/nginx"
+
 func defaults() Settings {
 	return Settings{
 		EventsRetentionDays:   7,
@@ -5158,7 +5162,7 @@ func defaults() Settings {
 			// is admin-rendered (= DO NOT EDIT) -- /etc/ is reserved for the
 			// hand-edited config.yml per FHS.  Future apache support will live
 			// at /var/lib/unmask/apache/ alongside /var/lib/unmask/nginx/.
-			OutputDir: "/var/lib/unmask/nginx",
+			OutputDir: DefaultOutputDir,
 			// UpstreamAddr stays empty so buildUpstreamServer derives the
 			// upstream from server.bind (TCP or unix:).  An operator deploys
 			// admin and nginx in separate network namespaces (= docker

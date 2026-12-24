@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // RenderedBVSecret reads <outDir>/http.inc and returns the bv_secret value
@@ -17,7 +19,7 @@ import (
 // root cause, which went unnoticed for hours because nothing surfaced it.
 func RenderedBVSecret(outDir string) string {
 	if outDir == "" {
-		outDir = "/var/lib/unmask/nginx"
+		outDir = settings.DefaultOutputDir
 	}
 	body, err := os.ReadFile(filepath.Join(outDir, "http.inc"))
 	if err != nil {

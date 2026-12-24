@@ -565,7 +565,7 @@ func RenderSignature(s settings.Settings, outDir, version string) (string, error
 		outDir = s.Nginx.OutputDir
 	}
 	if outDir == "" {
-		outDir = "/var/lib/unmask/nginx"
+		outDir = settings.DefaultOutputDir
 	}
 	data, err := buildRenderData(s, outDir, version)
 	if err != nil {
@@ -679,10 +679,6 @@ func BypassRuntimePath(banFilePath string) string {
 	return banFilePath[:i+1] + BypassRuntimeFile
 }
 
-// DefaultOutputDir is where the files are rendered when nginx.output_dir
-// names no directory.
-const DefaultOutputDir = "/var/lib/unmask/nginx"
-
 // LiveOutputDir is the directory the configuration renders into, and nginx is
 // set up to read: nginx.output_dir, or the default.  The value is read the
 // way the daemon reads it before it hands it to RenderFor, space around it
@@ -691,7 +687,7 @@ func LiveOutputDir(s settings.Settings) string {
 	if d := strings.TrimSpace(s.Nginx.OutputDir); d != "" {
 		return d
 	}
-	return DefaultOutputDir
+	return settings.DefaultOutputDir
 }
 
 // IsLiveOutputDir reports whether dir is the directory s renders into
@@ -2818,7 +2814,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// CommunityBans: render the 3 map includes only in fetch_apply mode.
 	// "fetch" pulls for the browse list but never enforces, so it gets no
 	// nginx include; "off" likewise.  MapDir priority:
-	// CommunityBans.MapDir > Nginx.OutputDir > "/var/lib/unmask/nginx".
+	// CommunityBans.MapDir > Nginx.OutputDir > the package's own.
 	// OutputDir is already the nginx-specific dir, so the maps land right
 	// next to http.inc / banned.txt -- no extra sub-directory.
 	if s.CommunityBans.ApplyActive() {
@@ -2828,7 +2824,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			md = strings.TrimSpace(s.Nginx.OutputDir)
 		}
 		if md == "" {
-			md = "/var/lib/unmask/nginx"
+			md = settings.DefaultOutputDir
 		}
 		d.CommunityBansMapDir = sanitizeConfPath(md)
 

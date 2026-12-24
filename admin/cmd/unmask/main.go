@@ -728,7 +728,7 @@ func cmdServe(args []string) error {
 		if d := strings.TrimSpace(h.SnapshotSettings().Nginx.OutputDir); d != "" {
 			return d
 		}
-		return "/var/lib/unmask/nginx"
+		return settings.DefaultOutputDir
 	}
 	// renderNow re-renders nginx's configuration from the live settings: what
 	// the IP-range pull and the GeoIP update call when their data changed.

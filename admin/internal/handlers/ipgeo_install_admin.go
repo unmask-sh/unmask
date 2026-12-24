@@ -119,7 +119,7 @@ func (h *Handler) AdminIPGeoInstall(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) renderAfterIPGeoInstall(cur settings.Settings) (bool, error) {
 	out := strings.TrimSpace(cur.Nginx.OutputDir)
 	if out == "" {
-		out = "/var/lib/unmask/nginx"
+		out = settings.DefaultOutputDir
 	}
 	before, _ := nginxconf.RenderIDOnDisk(out)
 	if err := nginxconf.RenderFor(cur, out, h.Version, nginxconf.RenderCause{Kind: nginxconf.RenderByGeoIP}); err != nil {

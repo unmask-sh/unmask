@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -235,7 +234,7 @@ func checkForwardAuthRemoved(conf nginxConfig, s settings.Settings, addWarn, add
 		if len(nginxFiles) > 0 {
 			dir := strings.TrimSpace(s.Nginx.OutputDir)
 			if dir == "" {
-				dir = nginxconf.DefaultOutputDir
+				dir = settings.DefaultOutputDir
 			}
 			where = append(where, "nginx: "+strings.Join(nginxFiles, ", "))
 			fix = append(fix, fmt.Sprintf("Move nginx to the module -- install unmask-plugin-nginx, then include %s/server.inc and %s/protect.inc in place of the forward-auth ones -- or put the gateway container in front of it (https://unmask.sh/install/#gateway).", dir, dir))

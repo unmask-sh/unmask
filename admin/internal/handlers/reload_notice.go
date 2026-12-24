@@ -11,6 +11,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/initsys"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // ReloadNotice: the notice that nginx has not loaded the configuration the
@@ -165,7 +166,7 @@ func (h *Handler) renderOutDir() string {
 	if d := strings.TrimSpace(h.cfg().Nginx.OutputDir); d != "" {
 		return d
 	}
-	return "/var/lib/unmask/nginx"
+	return settings.DefaultOutputDir
 }
 
 // renderCauseText: the cause in the operator's words -- the settings tab a
