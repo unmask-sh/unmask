@@ -26,9 +26,13 @@ import (
 // serve now takes an exclusive lock first, on a file beside the SQLite
 // database and on one beside the access-log socket, and refuses to start when
 // another serve holds either: a config of one's own, tried beside the
-// installed one, names another database and rarely another socket.  The locks
-// go with the process, however it ends, so a crash leaves nothing to clean
-// up.  Where a file cannot be made, serve says so and starts unguarded.
+// installed one, names another database and rarely another socket.  The
+// socket's lock bears the socket's name, not the directory's: two daemons on
+// purpose keep their sockets side by side in /run/unmask, and one daemon
+// whose database and socket share a directory, under two spellings of it,
+// would be refused over its own lock.  The locks go with the process, however
+// it ends, so a crash leaves nothing to clean up.  Where a file cannot be
+// made, serve says so and starts unguarded.
 
 // serveLock: a file the running serve holds its lock on, and what a second
 // one is told of the serve that has it.
@@ -46,13 +50,11 @@ func serveLocks(s settings.Settings) []serveLock {
 	}
 	// On MariaDB the socket's stands for the database's as well.
 	if p := strings.TrimSpace(s.NginxLog.SocketPath); p != "" && (s.NginxLog.Enabled || !sqlite) {
-		if at := filepath.Join(filepath.Dir(p), ".serve.lock"); len(locks) == 0 || locks[0].path != at {
-			// Made here where it is not there yet, as nginxlog.StartWith
-			// would a moment later.
-			_ = os.MkdirAll(filepath.Dir(p), 0o750)
-			locks = append(locks, serveLock{at, "receives nginx's access log at " + p,
-				"stop it before starting this one, or give this one an nginx_log.socket_path of its own"})
-		}
+		// Made here where it is not there yet, as nginxlog.StartWith would a
+		// moment later.
+		_ = os.MkdirAll(filepath.Dir(p), 0o750)
+		locks = append(locks, serveLock{p + ".lock", "receives nginx's access log at " + p,
+			"stop it before starting this one, or give this one an nginx_log.socket_path of its own"})
 	}
 	return locks
 }

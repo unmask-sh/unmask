@@ -77,6 +77,46 @@ func TestLockServeKeepsTheLogSocketWithTheFirst(t *testing.T) {
 	}
 }
 
+// Two daemons on purpose, each with a database and a log socket of its own:
+// the sockets are side by side, in the directory a unit lets them write to.
+func TestLockServeTwoSocketsInOneDirectory(t *testing.T) {
+	run := t.TempDir()
+	of := func(sock string) (s settings.Settings) {
+		s.DB.SQLitePath = filepath.Join(t.TempDir(), "unmask.sqlite")
+		s.NginxLog.Enabled, s.NginxLog.SocketPath = true, filepath.Join(run, sock)
+		return s
+	}
+	first, err := lockServe(of("log.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first()
+	second, err := lockServe(of("log2.sock"))
+	if err != nil {
+		t.Fatalf("a socket of its own, and refused: %v", err)
+	}
+	second()
+}
+
+// One daemon, its database and its log socket in one directory that the
+// configuration names in two ways (a symbolic link; in a container, one
+// volume mounted twice), is not refused over a lock it holds itself.
+func TestLockServeOneDirectoryUnderTwoNames(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "run")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	var s settings.Settings
+	s.DB.SQLitePath = filepath.Join(dir, "unmask.sqlite")
+	s.NginxLog.Enabled, s.NginxLog.SocketPath = true, filepath.Join(link, "log.sock")
+	release, err := lockServe(s)
+	if err != nil {
+		t.Fatalf("refused over its own lock: %v", err)
+	}
+	release()
+}
+
 func TestServeLocks(t *testing.T) {
 	t.Chdir(t.TempDir())
 	var s settings.Settings
@@ -92,11 +132,11 @@ func TestServeLocks(t *testing.T) {
 		log                  bool
 		want                 []string
 	}{
-		{"sqlite", "", "run/log.sock", true, []string{"lib/.serve.lock", "run/.serve.lock"}},
+		{"sqlite", "", "run/log.sock", true, []string{"lib/.serve.lock", "run/log.sock.lock"}},
 		{"sqlite, no access log", "sqlite", "run/log.sock", false, []string{"lib/.serve.lock"}},
-		{"both in one directory", "sqlite", "lib/log.sock", true, []string{"lib/.serve.lock"}},
-		{"mariadb", "mysql", "run/log.sock", true, []string{"run/.serve.lock"}},
-		{"mariadb, no access log", "mysql", "run/log.sock", false, []string{"run/.serve.lock"}},
+		{"both in one directory", "sqlite", "lib/log.sock", true, []string{"lib/.serve.lock", "lib/log.sock.lock"}},
+		{"mariadb", "mysql", "run/log.sock", true, []string{"run/log.sock.lock"}},
+		{"mariadb, no access log", "mysql", "run/log.sock", false, []string{"run/log.sock.lock"}},
 		{"nowhere", "mysql", "", true, nil},
 	} {
 		s.DB.Driver, s.NginxLog.SocketPath, s.NginxLog.Enabled = c.driver, c.socket, c.log
