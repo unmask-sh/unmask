@@ -190,6 +190,9 @@ type AIPages struct {
 // thousand rows here in a month, and a database made to group them by page
 // sorts them all first.
 func AIPagesRead(ctx context.Context, d *db.DB, site string, w AIWindow, limit int) (AIPages, error) {
+	if site == "default" {
+		site = "" // every site, as siteCond has it for the page's other reads
+	}
 	out := AIPages{Best: map[string]AIBestPage{}}
 	first, last := w.From/24, w.To/24
 	// A day the window takes a part of is read by its hours: the first one

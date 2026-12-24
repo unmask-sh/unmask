@@ -506,3 +506,48 @@ func TestAIReadsPageLongLists(t *testing.T) {
 	hasWords(t, "the rest of the people", visits, "Show 4 more")
 	hasWords(t, "ties", words(t, body, `data-crawler="GPTBot"`, "</tr>"), "207 pages, 1 each")
 }
+
+// "default" in the site picker is every site, to the pages as to the reads.
+func TestAIReadsOfTheDefaultSite(t *testing.T) {
+	p := newAIPage(t)
+	at := time.Now().Add(-time.Minute)
+	p.began(at.AddDate(0, 0, -80))
+	p.read(at, "a.example", "GPTBot", "range", "/only-a", 2)
+	body := p.get("viewer", "", func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: "unmask_site", Value: "default"})
+	})
+	const end = "</div>\n    </div>"
+	hasWords(t, "reads", words(t, body, `data-tile="reads"`, end), "2 reads")
+	hasWords(t, "pages", words(t, body, `data-tile="pages"`, end), "1 page")
+}
+
+// The sites that are counted together have no address: no path of theirs
+// opens https://(other)/.
+func TestAIReadsLinkNoPageOfTheOtherSites(t *testing.T) {
+	p := newAIPage(t)
+	at := time.Now().Add(-time.Minute)
+	p.began(at.AddDate(0, 0, -80))
+	for i, site := range []string{"(other)", "default", "a.example"} {
+		p.read(at, site, "GPTBot", "range", fmt.Sprintf("/p%d", i), 2)
+	}
+	body := p.get("viewer", "")
+	for site, linked := range map[string]bool{"(other)": false, "default": false, "a.example": true} {
+		if got := strings.Contains(body, `cellpop url" data-site="`+site+`"`); got != linked {
+			t.Errorf("%s: linked %v, want %v", site, got, linked)
+		}
+	}
+}
+
+// A crawler that came and was stopped is not one that stayed away: the list
+// under the table says that no page went to it.
+func TestAIReadsSaysOfAStoppedCrawlerThatItGotNoPage(t *testing.T) {
+	p := newAIPage(t)
+	at := time.Now().Add(-time.Minute)
+	p.began(at.AddDate(0, 0, -80))
+	p.exec(`INSERT INTO unmask_ai_read_hourly (bucket_hour, site, crawler, ident, held) VALUES (?,?,?,?,?)`,
+		at.Unix()/3600, "a.example", "Amzn-SearchBot", "claim", 132)
+	for lang, want := range map[string]string{"ja": "ページを渡さなかった", "en": "No page went to these"} {
+		body := p.get("viewer", "", func(r *http.Request) { r.Header.Set("Accept-Language", lang) })
+		hasWords(t, lang, words(t, body, `id="ai-quiet"`, "</p>"), want, "Amzn-SearchBot")
+	}
+}

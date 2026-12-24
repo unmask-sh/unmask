@@ -161,8 +161,9 @@ ul.ai-after{padding-left:1.2rem}
 {{- /* One of the four figures: its number, and the period before. */ -}}
 {{ define "ai_value" }}<div class="value">{{ if .F.Unread }}—{{ else }}{{ if .F.Estimated }}<small class="about">{{ t .Lang "ai_reads.about" }}</small>{{ end }}{{ comma .F.N }}<small class="unit">{{ .F.Unit }}</small>{{ end }}</div><div class="grow"></div>{{ end }}
 {{- /* A page's path, with its site beside it where the list holds several.
-       The whole address, to open or to copy, is in the popover. */ -}}
-{{ define "ai_path" }}{{ if and .Show .Site }}<span class="cp-site cellpop{{ if and .Ghosts (index .Ghosts .Site) }} cp-ghost{{ end }}">{{ .Site }}</span>{{ end }}{{ if .Path }}<span class="path clamp-v cellpop{{ if .Whole }} url{{ end }}" data-site="{{ .Site }}" data-full-value="{{ .Full }}">{{ .Path }}</span>{{ else }}<span class="muted">—</span>{{ end }}{{ end }}
+       The whole address, to open or to copy, is in the popover; the sites
+       that are counted together, and a request without a Host, have none. */ -}}
+{{ define "ai_path" }}{{ if and .Show .Site }}<span class="cp-site cellpop{{ if and .Ghosts (index .Ghosts .Site) }} cp-ghost{{ end }}">{{ .Site }}</span>{{ end }}{{ if .Path }}<span class="path clamp-v cellpop{{ if and .Whole (not (eq .Site "(other)" "default")) }} url{{ end }}" data-site="{{ .Site }}" data-full-value="{{ .Full }}">{{ .Path }}</span>{{ else }}<span class="muted">—</span>{{ end }}{{ end }}
 {{ $v := .V }}{{ $L := .Lang }}
 <main class="unmask-main">
   <h1>{{ t $L "ai_reads.title" }}<span class="info-tip" tabindex="0" aria-label="help">?<span class="info-popup">{{ t $L "ai_reads.help" }}</span></span></h1>
