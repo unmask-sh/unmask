@@ -54,6 +54,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-24) **doctor no longer takes a restarted worker for a reload.**  A worker that dies is started again by nginx's master from the configuration in its memory.  doctor and `render-nginx` read that start as a reload, and said that nothing waited while a saved change still did.  They now go by the oldest worker that takes requests, and where there is only one, by the log lines nginx has written since.
+
+- (2026-12-24) **doctor names Web Bot Auth and Privacy Pass where nginx is too old for them.**  On an nginx before 1.11.7 nothing of the two is written into the configuration, so neither does anything there.  Their settings pages said so, and doctor did not.  It warns now, with the version they need and the one the host runs.
+
 - (2026-12-24) **A host you disabled is left out everywhere.**  With several machines on one database, "Disable" in the list of hosts (Settings > Sites) took a machine out of the picker and out of narrowed views only: the statistics as they open, the landing page, the bot hunt, `unmask stats` and the MCP tools went on counting it.  They leave it out now.
 
 - (2026-12-24) **"Blocked" is right with a host picked.**  Where several machines share a database, picking one showed every machine's challenges less that one's passes, so visitors who had passed on another machine counted as blocked bots.  The figure now comes from the picked hosts' events alone.  Figures only the access log has are not kept per host, and the pages say so instead of showing everybody's.
