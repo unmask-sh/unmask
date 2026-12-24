@@ -36,6 +36,9 @@ import (
 //
 //	stopped > pass cookie > listed crawler > bypassed
 //
+// (stopped being two of them: a challenge served, or a page's own part
+// refused).
+//
 // Pass cookie ahead of stopped counted a banned client, or one over a rate
 // limit, as a visitor who passed for as long as its cookie was good.  Bypass
 // ahead of crawler filed a listed crawler fetching a bypassed path as "passed
@@ -52,10 +55,12 @@ func TestKindCountersAreMutuallyExclusive(t *testing.T) {
 		}
 		return ""
 	})
-	filed := func(kind string, stopped, watched, crawler, bypassed bool) (string, live.Kind) {
+	filed := func(kind string, stopped, watched, crawler, bypassed, part bool) (string, live.Kind) {
 		switch {
 		case stopped && watched:
 			return "observe_pass", live.Bypass
+		case stopped && part:
+			return "part_refused", live.Requests
 		case stopped:
 			return "challenge_served", live.Requests // the serve event names the answer
 		case kind != "":
@@ -75,19 +80,27 @@ func TestKindCountersAreMutuallyExclusive(t *testing.T) {
 	}
 	n := 0
 	for _, kind := range []string{"", "pow", "captcha", "rebind", "passthrough"} {
-		for bits := 0; bits < 1<<5; bits++ {
-			stopped, watched, crawler, bypassed, trap := bits&1 != 0, bits&2 != 0, bits&4 != 0, bits&8 != 0, bits&16 != 0
-			ua := "visitor"
+		// Each case has a site of its own, and they are more than a minute
+		// keeps apart (siteCapPerMinute).
+		r.mu.Lock()
+		r.sitesSeen = nil
+		r.mu.Unlock()
+		for bits := 0; bits < 1<<6; bits++ {
+			stopped, watched, crawler, bypassed, trap, part := bits&1 != 0, bits&2 != 0, bits&4 != 0, bits&8 != 0, bits&16 != 0, bits&32 != 0
+			ua, pa := "visitor", ""
 			if crawler {
 				ua = "crawler"
+			}
+			if part {
+				pa = "1"
 			}
 			n++
 			site := fmt.Sprintf("s%d.example", n)
 			before := strip.Snapshot(time.Now()).Last30
-			line := fmt.Sprintf("1754000000.000 site=%s kind=%s fc=%d hp=%d ip=192.0.2.1 ja4=- hpuri=- bp=%d scheme=https cr= ob=%d ua=%s",
-				site, kind, flag(stopped), flag(trap), flag(bypassed), flag(watched), ua)
+			line := fmt.Sprintf("1754000000.000 site=%s kind=%s fc=%d hp=%d ip=192.0.2.1 ja4=- hpuri=- bp=%d scheme=https cr= ob=%d pa=%s ua=%s",
+				site, kind, flag(stopped), flag(trap), flag(bypassed), flag(watched), pa, ua)
 			r.onLine(line)
-			wantKind, wantLive := filed(kind, stopped, watched, crawler, bypassed)
+			wantKind, wantLive := filed(kind, stopped, watched, crawler, bypassed, part)
 
 			total, kinds := 0, map[string]int{}
 			r.mu.Lock()
@@ -126,23 +139,27 @@ func TestKindCountersAreMutuallyExclusive(t *testing.T) {
 // client held: the overview's composition and its count of the addresses
 // behind it, the statistics page's daily chart, its countries and its cookie
 // card, and the realtime page all read what the reader filed for the line.
+// And the part of a page that was refused -- the web app manifest, which a
+// browser asks for without the pass its visitor has -- is blocked on none of
+// them: it has a share of its own, and its address is no bot's.
 func TestAStoppedPassHolderIsBlockedOnEveryPage(t *testing.T) {
 	d := handoverDB(t)
 	r := Start("", d)
 	t.Cleanup(r.Close)
 	strip := live.New()
 	r.SetLive(strip)
-	visit := func(times int, ip, kind, fc string) {
+	visit := func(times int, ip, kind, fc, pa string) {
 		for i := 0; i < times; i++ {
 			r.onLine("1754000000.000 site=shop.example kind=" + kind + " fc=" + fc + " hp=0 ip=" + ip +
-				" ja4=- hpuri=- bp=0 scheme=https ua=Mozilla/5.0 Chrome/140")
+				" ja4=- hpuri=- bp=0 scheme=https pa=" + pa + " ua=Mozilla/5.0 Chrome/140")
 		}
 	}
-	visit(4, "192.0.2.1", "pow", "0") // a visitor on a pass...
-	visit(1, "192.0.2.1", "pow", "1") // ...who went over a rate limit once
-	visit(3, "192.0.2.2", "pow", "1") // a banned client whose pass is still good
-	visit(2, "192.0.2.3", "", "1")    // a client that solved nothing
-	const passed, stopped, all = 4, 6, 10
+	visit(4, "192.0.2.1", "pow", "0", "") // a visitor on a pass...
+	visit(1, "192.0.2.1", "pow", "1", "") // ...who went over a rate limit once
+	visit(3, "192.0.2.2", "pow", "1", "") // a banned client whose pass is still good
+	visit(2, "192.0.2.3", "", "1", "")    // a client that solved nothing
+	visit(5, "192.0.2.4", "", "1", "1")   // the parts of pages open at another visitor's
+	const passed, stopped, parts, all = 4, 6, 5, 15
 	r.flushOnce(true)
 	ctx := context.Background()
 
@@ -150,18 +167,19 @@ func TestAStoppedPassHolderIsBlockedOnEveryPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if comp.Total != all || comp.Passed != passed || comp.Challenged != stopped || comp.Unchallenged != 0 {
-		t.Errorf("the overview: %+v; want %d passed and %d stopped of %d", comp, passed, stopped, all)
+	if comp.Total != all || comp.Passed != passed || comp.Challenged != stopped || comp.Parts != parts || comp.Unchallenged != 0 {
+		t.Errorf("the overview: %+v; want %d passed, %d stopped and %d parts refused of %d", comp, passed, stopped, parts, all)
 	}
 	// The addresses behind the blocked requests: the one that was let in on
-	// its pass is a visitor, the other two are not.
+	// its pass is a visitor, and the one refused nothing but parts was not
+	// blocked; the other two were.
 	if _, blocked, ok, err := dashboard.TrafficUniqueAgg(ctx, d, 60); err != nil || !ok || blocked != 2 {
 		t.Errorf("the overview's blocked addresses: %d (known %v, %v), want 2", blocked, ok, err)
 	}
 
 	perKind := func(name string, got map[int]int) {
 		t.Helper()
-		if want := map[int]int{dashboard.KindPoWPass: passed, dashboard.KindNotPass: stopped}; !reflect.DeepEqual(got, want) {
+		if want := map[int]int{dashboard.KindPoWPass: passed, dashboard.KindNotPass: stopped, dashboard.KindPartRefused: parts}; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %v by kind, want %v", name, got, want)
 		}
 	}
@@ -191,7 +209,7 @@ func TestAStoppedPassHolderIsBlockedOnEveryPage(t *testing.T) {
 	for _, row := range cookies {
 		byRow[row.Kind] = row.Count
 	}
-	if want := map[string]int{"total": all, "captcha_passed": 0, "pow_passed": passed, "none": stopped}; !reflect.DeepEqual(byRow, want) {
+	if want := map[string]int{"total": all, "captcha_passed": 0, "pow_passed": passed, "none": stopped + parts}; !reflect.DeepEqual(byRow, want) {
 		t.Errorf("the cookie card: %v, want %v", byRow, want)
 	}
 	last := strip.Snapshot(time.Now()).Last30

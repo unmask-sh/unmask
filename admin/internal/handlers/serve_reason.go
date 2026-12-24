@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -155,6 +156,44 @@ func recordedReason(r *http.Request, axis string) string {
 		}
 	}
 	return axis
+}
+
+// refusalPhase is what the JSON answer is recorded as: a challenge served, or
+// a page's own part refused (events.PhasePartRefused).  It is a part unless
+//
+//   - the request came off the rate path (rl): the rate-limit cards count
+//     those;
+//   - the reason names the client itself as unwanted -- a ban, a trap, the
+//     shared list, a bot's fingerprint: the cards by reason count those; or
+//   - nothing in it says that a page asked for it: a script that posts to an
+//     API is a client that was challenged and never passed.
+//
+// The access log makes the same split of the same requests: $unmask_part_log
+// in http.conf.tmpl, which has to follow a change here.
+func refusalPhase(r *http.Request, rl int, reason string) events.Phase {
+	if rl == 1 || !asksForPagePart(r) {
+		return events.PhaseServe
+	}
+	switch reason {
+	case "ja4_bot", "honeypot", "banned", "community_bans":
+		return events.PhaseServe
+	}
+	return events.PhasePartRefused
+}
+
+// asksForPagePart: is r, which is no navigation (isHTMLNavigation), a request
+// a browser makes for a part of a page?  Sec-Fetch-Dest says what the part is
+// for, and no script in a page can set it.  A WebSocket handshake is told by
+// its key, as Chromium sends no Sec-Fetch-* with one.  Sec-Fetch-Mode without
+// the destination is what browsers sent before they had the other header --
+// but "cors" on its own is no sign of one: the fetch of Node.js sends it with
+// every request, and that is a script that never passed.
+func asksForPagePart(r *http.Request) bool {
+	if r.Header.Get("Sec-WebSocket-Key") != "" || r.Header.Get("Sec-Fetch-Dest") != "" {
+		return true
+	}
+	mode := r.Header.Get("Sec-Fetch-Mode")
+	return mode == "no-cors" || mode == "websocket"
 }
 
 // rateRouteURI: the page a request that nginx sent off the rate path asked

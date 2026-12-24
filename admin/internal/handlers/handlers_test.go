@@ -732,11 +732,11 @@ func TestChallengeStatusByPath(t *testing.T) {
 			}
 		})
 	}
-	// Each answer records its serve event from a goroutine of its own; wait
-	// for the four so none is still writing when the test's database goes.
+	// Each answer records its event from a goroutine of its own; wait for the
+	// four so none is still writing when the test's database goes.
 	deadline := time.Now().Add(5 * time.Second)
 	for n := 0; n < 4 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if err := h.DB.QueryRow(`SELECT COUNT(*) FROM unmask_event WHERE phase = 'serve'`).Scan(&n); err != nil {
+		if err := h.DB.QueryRow(`SELECT COUNT(*) FROM unmask_event`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 	}

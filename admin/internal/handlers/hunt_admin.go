@@ -139,6 +139,22 @@ func huntQuery(parts []huntFilter) string {
 	return strings.Join(q, "&")
 }
 
+// huntPeriod is a period of the statistics page (rng, from start to end) as the
+// bot-hunt page takes one.  That page has presets of an hour, six hours and a
+// day; a shorter period opens on the next of them, and a longer one on its
+// days.
+func huntPeriod(rng string, start, end time.Time) []huntFilter {
+	switch rng {
+	case "1h", "6h", "24h":
+		return []huntFilter{{"range", rng}}
+	case "3h":
+		return []huntFilter{{"range", "6h"}}
+	case "12h":
+		return []huntFilter{{"range", "24h"}}
+	}
+	return []huntFilter{{"range", "custom"}, {"from", start.Format("2006-01-02")}, {"to", end.Format("2006-01-02")}}
+}
+
 // huntBackQuery is the query of the hunt page a form was posted from, for the
 // way back to it: the "back" field the page put in the form.  Read again part
 // by part, so that nothing but what the page knows is carried on.  A form

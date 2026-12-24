@@ -94,6 +94,9 @@ func TestLiveAndMinuteBucketsFileALineAlike(t *testing.T) {
 		{"a crawler known by its name", "", "0", "0", "0", googlebot, "crawler_pass", live.Crawler},
 		{"a crawler from its vendor's own addresses, a bypass", "", "0", "1", "0", googlebot, "crawler_pass", live.Crawler},
 		{"a bypassed address with no such name", "", "0", "1", "0", "curl/8.0", "bypass_pass", live.Bypass},
+		// pa= rides behind ob= here: the fields between them are optional.
+		{"a page's own part, refused", "", "1", "0", "0 pa=1", chrome, "part_refused", live.Requests},
+		{"the same for want of the CAPTCHA the path asks for", "pow", "1", "0", "0 pa=1", chrome, "part_refused", live.Requests},
 		{"nothing special", "", "0", "0", "0", chrome, "", live.Requests},
 	}
 	site := func(i int) string { return fmt.Sprintf("s%d.example", i) }

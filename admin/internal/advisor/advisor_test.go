@@ -3,6 +3,7 @@ package advisor
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,6 +101,63 @@ func TestCandidatesSignals(t *testing.T) {
 	}
 	if herd.DistinctIPs != 4 || herd.Scope != "ja4_only" {
 		t.Errorf("herd evidence off: %+v", herd)
+	}
+}
+
+// A page's own part that comes without a pass is refused with no challenge.
+// A page left open asks for the same one all day: its address is served no
+// challenges and hammers none.  What was asked for is told as it was: the
+// requests, the paths, and a scanner's probes whatever headers they carry.
+func TestRefusedPagePartsAreRequestsAndNoServes(t *testing.T) {
+	d := newTestDB(t)
+	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3, Limit: 50}
+	const tab, probe = "203.0.113.50", "203.0.113.51"
+	insertEvents(t, d, tab, "t13d_tab", "serve", "Mozilla/5.0", `{"orig_path":"/","force_reason":"none"}`, 1)
+	insertEvents(t, d, tab, "t13d_tab", "part_refused", "Mozilla/5.0", `{"orig_path":"/api/poll","force_reason":"none"}`, 20)
+	for _, p := range []string{"/.env", "/wp-config.php.save", "/.git/config"} {
+		insertEvent(t, d, probe, "t13d_scan", "part_refused", "Mozilla/5.0", `{"orig_path":"`+p+`"}`)
+	}
+	ctx := context.Background()
+	cands, err := Candidates(ctx, d, nil, Exclusions{}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *Candidate
+	for i, c := range cands {
+		switch c.Target {
+		case tab:
+			t.Errorf("a page left open is a candidate: %+v", c)
+		case probe:
+			found = &cands[i]
+		}
+	}
+	if found == nil {
+		t.Fatal("a scanner whose requests carry a browser's headers for an image is no candidate")
+	}
+	if !hasSignal(*found, "scanner_paths") || hasSignal(*found, "challenge_hammering") || found.Requests != 3 || found.Serves != 0 || found.DistinctPaths != 3 {
+		t.Errorf("the scanner: %+v, want its three probes and no challenges served", *found)
+	}
+
+	pool, err := BuildPool(ctx, d, nil, Exclusions{}, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok := pool.ipRow(tab)
+	if !ok {
+		t.Fatal("the address of the open page is not in the pool")
+	}
+	if row.Requests != 21 || row.Serves != 1 || row.JSNotRun != 1 {
+		t.Errorf("the open page in the pool: %d requests, %d served, %d whose script did not run; want 21, 1, 1", row.Requests, row.Serves, row.JSNotRun)
+	}
+	if want := []ReasonCount{{Serves: 1}}; !slices.Equal(row.Reasons, want) {
+		t.Errorf("the reasons of its challenges: %+v, want %+v", row.Reasons, want)
+	}
+	paths, err := keyPaths(ctx, d, "ip_address", packedIPs([]string{tab}), 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []PathCount{{Path: "/api/poll", Hits: 20}, {Path: "/", Hits: 1}}; !slices.Equal(paths[tab].Top, want) {
+		t.Errorf("the open page's paths: %+v, want %+v", paths[tab].Top, want)
 	}
 }
 

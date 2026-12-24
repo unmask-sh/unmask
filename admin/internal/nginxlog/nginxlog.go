@@ -25,6 +25,9 @@
 //     judgement says -- logs fc=0 and bp=1, passed without judgement.
 //   - "rebind"           : let in on a pass that was moved to the client's new
 //     address, and the request the move was made on (fc=1, handedOver).
+//   - "part_refused"     : fc=1 and pa=1 (= a page's own part, an image or a
+//     fetch, got the 403 its page would have been a challenge for).  Not a
+//     challenge served: the daemon records it under the phase of that name.
 //   - extensibility: if the plugin returns a new kind ("signature" /
 //     "webauthn" / "passkey" etc.), it gets recorded as a new
 //     row automatically with no schema change.
@@ -716,7 +719,8 @@ type bucket struct {
 	// Per-minute HyperLogLog sketches of client IPs, persisted to
 	// unmask_traffic_hll so the overview can show non-human traffic by unique
 	// client (not request volume).  ipAll = every request; ipChal = fc=1
-	// (stopped); ipPass = let in on a pow/captcha _bv cookie.
+	// (stopped), a refused page part and a request handed over aside; ipPass =
+	// let in on a pow/captcha _bv cookie.
 	ipAll  hll.Sketch
 	ipChal hll.Sketch
 	ipPass hll.Sketch
@@ -1018,7 +1022,9 @@ var lineRE = regexp.MustCompile(
 		// rq: what was asked for and what went back (doc, file, head,
 		// other); ai: the AI service that sent the visitor ("" for none).
 		// Absent from configurations rendered before 0.1.64.
-		`(?: st=([0-9]{3}))?(?: bx=([01]))?(?: og=(1?))?(?: rq=([a-z]*))?(?: ai=([a-z0-9]*))?(?: ua=(.*))?` +
+		// pa: the challenge refused a page's own part ("1"; "" for any other
+		// line).  Absent from configurations rendered before the field.
+		`(?: st=([0-9]{3}))?(?: bx=([01]))?(?: og=(1?))?(?: rq=([a-z]*))?(?: ai=([a-z0-9]*))?(?: pa=(1?))?(?: ua=(.*))?` +
 		// The match runs to the end of the line.  Unanchored, a line whose
 		// Host carried a space and fields of its own (nginx before 1.21.1
 		// passes such a Host through) parsed as those fields, the line's
@@ -1131,7 +1137,14 @@ type parsed struct {
 	// $unmask_ai_log, an aiagents.Service ID); "" for none, or from a
 	// configuration that predates the field.
 	ai string
-	ua string
+	// part: what the challenge answered was a page's own part -- an image, a
+	// fetch, the web app manifest -- refused with a 403 where a page would
+	// have been served (http.inc $unmask_part_log, which makes the split the
+	// daemon makes in its events).  false on a line from a configuration that
+	// predates the field: the line then counts as a challenge served, as it
+	// did.
+	part bool
+	ua   string
 	// uaClass: the head of ua the classifiers are handed (classUA).
 	uaClass string
 }
@@ -1250,8 +1263,9 @@ func (r *Reader) parse(line string) (parsed, bool) {
 		og:       m[28] == "1",
 		rq:       m[29],
 		ai:       m[30],
-		ua:       wholeOr(uaWhole, m[31]),
-		uaClass:  classUA(m[31]),
+		part:     m[31] == "1",
+		ua:       wholeOr(uaWhole, m[32]),
+		uaClass:  classUA(m[32]),
 	}
 	if long {
 		p.ownFields()
@@ -1429,6 +1443,11 @@ func (r *Reader) onLine(line string) {
 		// What came of the request, not what it carried: a pass that did not
 		// get it past a ban, a deny rule or a rate limit let nobody in.
 		kind = "challenge_served"
+		if p.part {
+			// Refused, and no challenge shown: nobody could have answered one
+			// in an image's place, so it is no bot stopped either.
+			kind = "part_refused"
+		}
 		if p.observe {
 			// Monitor mode: the judgement fired and nothing was served.  Its
 			// own kind, so the composition card can name it and the landing
@@ -1514,8 +1533,8 @@ func (r *Reader) onLine(line string) {
 	r.bumpTrafficHLL(site, p.ip, p.fc, kind, p.ua)
 	// Country-hourly aggregation for the 30-day chart's country breakdown.
 	// The kind passed here matches the unmask_cookie_minute kind: "" / pow /
-	// captcha / challenge_served — keep the catalogue aligned so the two
-	// tables can be compared 1:1.
+	// captcha / challenge_served / part_refused — keep the catalogue aligned
+	// so the two tables can be compared 1:1.
 	r.bumpCountryHourly(site, p.ip, kind)
 	// Per-IP cookie-reuse ranking: only lines carrying a valid _bv cookie
 	// (kind="captcha" / "pow") are recorded; bumpCookieIP no-ops for every other
@@ -1537,11 +1556,13 @@ func (r *Reader) onLine(line string) {
 	// Crawler funnel: every request carries a UA.  fc=1 (= a challenge was the
 	// final action) counts as "served"; otherwise the request passed straight
 	// through (rescued / valid cookie, or a pass moved to a new address / a
-	// site in monitor mode, where nothing is served).
+	// site in monitor mode, where nothing is served).  A refused page part is
+	// neither, so it is not in the funnel at all: in its total alone it would
+	// read as passed.
 	// A line with sb=1 and nothing else passing it -- no challenge, no cookie,
 	// no bypass -- went through on the crawler's name alone.  The per-site
 	// rows are kept under the site the buckets above use.
-	if cat != "" && r.d != nil {
+	if cat != "" && r.d != nil && kind != "part_refused" {
 		r.countCrawler(site, cat, p.uaClass, kind == "challenge_served", p.sb && !p.pv && !p.fc && !p.bypassed && p.kind == "", p.ip)
 	}
 	// Native rDNS post-pass: verify a crawler-claiming visitor and auto-ban a
@@ -1565,8 +1586,9 @@ func (r *Reader) liveHit(p parsed, kind string) {
 	}
 	m := live.Of(live.Requests)
 	switch kind {
-	case "":
-		// Judged and let through, on nothing the strip has a tile for.
+	case "", "part_refused":
+		// Judged and let through, on nothing the strip has a tile for; or a
+		// page's own part refused, which it has none for either.
 	case "challenge_served":
 		// Answered by the daemon, and with which page the line does not say:
 		// its serve event does, and live.ObserveEvent counts it as a challenge
@@ -1629,7 +1651,9 @@ func (r *Reader) bumpKind(site, kind string) {
 // sketches.  ip="" (= the log line carried no ip= field) is a no-op.
 //
 //	ipAll  <- every request
-//	ipChal <- fc == 1 (= the request was stopped), one handed over aside
+//	ipChal <- fc == 1 (= the request was stopped), but for one handed over and
+//	          a page's own part: an address that was refused nothing else is
+//	          no client blocked
 //	ipPass <- kind is pow / captcha (= let in on a pass cookie)
 //
 // kind is what the request is counted under (onLine), not the pass it carried.
@@ -1647,7 +1671,7 @@ func (r *Reader) bumpTrafficHLL(site, ip string, fc bool, kind, ua string) {
 		r.buckets[key] = b
 	}
 	b.ipAll.Add(ipb)
-	if fc && kind != "rebind" {
+	if fc && kind != "rebind" && kind != "part_refused" {
 		b.ipChal.Add(ipb)
 	}
 	if kind == "pow" || kind == "captcha" {
@@ -1658,7 +1682,8 @@ func (r *Reader) bumpTrafficHLL(site, ip string, fc bool, kind, ua string) {
 
 // bumpCountryHourly: resolve client country via ipgeo and increment the
 // per-(hour, site, country) request bucket.  kind matches the
-// unmask_cookie_minute catalogue ("" / pow / captcha / challenge_served).
+// unmask_cookie_minute catalogue ("" / pow / captcha / challenge_served /
+// part_refused).
 // "" only bumps total (= the "no signal" share is back-computed on read as
 // total - SUM(kinds), same as cookie_minute).
 //

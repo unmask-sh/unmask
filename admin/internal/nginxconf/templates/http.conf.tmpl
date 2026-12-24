@@ -2835,6 +2835,52 @@ map "$unmask_ref_host$unmask_ref_app" $unmask_ai_log {
 {{- end }}
 {{- end }}
 }
+# pa=1: what the challenge answered was a page's own part -- an image, a
+# script, a fetch, the web app manifest, a WebSocket.  It gets a 403 in JSON,
+# where a page gets the challenge, and the daemon writes its event under a
+# phase of its own ("part_refused").  A browser whose visitor has passed asks
+# for the manifest without cookies, and for an image on another host name of
+# the site without the pass: no challenge was served there and no bot stopped,
+# and the line has to say so for the two counts to agree.
+#
+# These maps are the daemon's rules on the headers it is handed
+# (isHTMLNavigation and refusalPhase, admin/internal/handlers), and follow
+# them.  The log reads the last one, by the address that answered, so a line
+# no challenge is about costs that one lookup: nginx works out a map's value
+# only where it is read.  Optional to the daemon's parser, like every field
+# after bp.
+map $http_sec_websocket_key $unmask_part_ws {
+    default w;
+    ""      "";
+}
+# What was asked for: 1 for a part of a page.  In the order of the lines.
+map "$unmask_part_ws:$http_sec_fetch_mode:$http_sec_fetch_dest:$http_accept" $unmask_part_asked {
+    default                       1;    # an image, a script, a fetch, a WebSocket ("w")
+    "~^:navigate:"                "";   # a page
+    "~^:(?:no-cors|websocket)::"  1;    # no destination, from a browser that does not send one yet
+    "~^:[^:]*::"                  "";   # no destination: a page, or a script outside of one (Node.js says "cors")
+    "~^:[^:]*:(?:document|iframe|frame|nested-document):"     "";   # a page
+    "~^:same-origin:empty:text/html.*application/xhtml\+xml"  "";   # a page a service worker asks for anew
+}
+# Whether the reason names the client itself as unwanted: such a refusal is
+# counted by its reason, whatever was asked for.  A protected path is the
+# reason before a ban, a trap or a bot's fingerprint, and a shared list before
+# all of them, as in the daemon.
+map "$community_bans_hit:$protected_mode:$unmask_banned$serve_bot_challenge:$ja4_action" $unmask_part_client {
+    default                  "";
+    "~^1:"                   1;
+    "~^0::(?:1|01|00:bot$)"  1;
+}
+# Answered with the 403, or gone before it came (499).  A visitor whose
+# address has changed is handed over (307) and not refused.
+map "$unmask_part_client:$unmask_part_asked:$status" $unmask_part_answer {
+    default              "";
+    "~^:1:(?:403|499)$"  1;
+}
+map $uri $unmask_part_log {
+    default               "";
+    "/unmask/challenge/"  $unmask_part_answer;
+}
 # bv=: the pass cookie as the request carried it, for the daemon's count of
 # the distinct passes behind each address (unmask_pass_ip_day).  Only once the
 # plugin verified it (kind set), and only the cookie's own alphabet -- digits,
@@ -2901,7 +2947,7 @@ map $http_user_agent $unmask_ua_log {
 map "" $unmask_module_caps {
     default "";
 }
-log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$unmask_hp_log ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }} rt=$request_time{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$unmask_ua_log';
+log_format unmask_minimal '$msec site=$unmask_site_log kind=$bv_kind fc=$unmask_fc_log hp=$unmask_hp_log ip=$remote_addr ja4=$unmask_ja4_log hpuri=$unmask_hp_uri_log bp=$unmask_bp_log scheme=$unmask_forwarded_proto cr=$unmask_cr_id{{ if .MonitorMode }} ob=$unmask_observe{{ end }}{{ if .RenderID }} rv={{ .RenderID }} rt=$request_time{{ end }} pv=$unmask_preview_verified sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log pa=$unmask_part_log ua=$unmask_ua_log';
 {{- if .NginxLogEnabled }}
 # if=$unmask_log_keep drops nginx.stats_exclude_ips from the dashboard feed.
 access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_log_keep;

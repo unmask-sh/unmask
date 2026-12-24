@@ -47,15 +47,15 @@ func TestDailyPassByDay_RollupMatchesLiveScan(t *testing.T) {
 		kinds      map[string]int
 	}
 	seeds := []seed{
-		{4000, "s1", map[string]int{"total": 100, "captcha": 10, "pow": 20, "challenge_served": 5}},
+		{4000, "s1", map[string]int{"total": 100, "captcha": 10, "pow": 20, "challenge_served": 5, "part_refused": 7}},
 		{4000, "s2", map[string]int{"total": 50, "captcha": 5}},
 		{2600, "s1", map[string]int{"total": 30, "challenge_served": 3}},
 		{200, "s1", map[string]int{"total": 40, "captcha": 4, "pow": 8, "challenge_served": 2}},
-		{30, "s2", map[string]int{"total": 25, "pow": 5, "challenge_served": 1}}, // live tail
-		{3, "s1", map[string]int{"total": 15, "captcha": 2}},                     // live tail
+		{30, "s2", map[string]int{"total": 25, "pow": 5, "challenge_served": 1, "part_refused": 2}}, // live tail
+		{3, "s1", map[string]int{"total": 15, "captcha": 2}},                                        // live tail
 	}
 
-	type cacc struct{ total, bv, bp, fc int }
+	type cacc struct{ total, bv, bp, fc, parts int }
 	ref := map[string]*cacc{}
 	for _, s := range seeds {
 		bm := nowMin - s.minutesAgo
@@ -76,6 +76,7 @@ func TestDailyPassByDay_RollupMatchesLiveScan(t *testing.T) {
 		a.bv += s.kinds["captcha"]
 		a.bp += s.kinds["pow"]
 		a.fc += s.kinds["challenge_served"]
+		a.parts += s.kinds["part_refused"]
 	}
 
 	assertMatch := func(label string) {
@@ -100,7 +101,7 @@ func TestDailyPassByDay_RollupMatchesLiveScan(t *testing.T) {
 		}
 		for date, a := range ref {
 			notPass := a.fc
-			white := a.total - a.bv - a.bp - a.fc
+			white := a.total - a.bv - a.bp - a.fc - a.parts
 			if white < 0 {
 				white = 0
 			}
@@ -119,6 +120,9 @@ func TestDailyPassByDay_RollupMatchesLiveScan(t *testing.T) {
 			}
 			if notPass > 0 {
 				want[KindNotPass] = notPass
+			}
+			if a.parts > 0 {
+				want[KindPartRefused] = a.parts
 			}
 			for k, v := range want {
 				if gotKind[date][k] != v {
@@ -249,15 +253,15 @@ func TestDailyPassByCountry_RollupMatchesLiveScan(t *testing.T) {
 		kinds    map[string]int
 	}
 	seeds := []seed{
-		{100, "s1", "US", map[string]int{"total": 100, "captcha": 10, "pow": 20, "challenge_served": 5}},
+		{100, "s1", "US", map[string]int{"total": 100, "captcha": 10, "pow": 20, "challenge_served": 5, "part_refused": 7}},
 		{100, "s2", "US", map[string]int{"total": 50, "captcha": 5}},          // same hour+country, other site -> summed
 		{100, "s1", "JP", map[string]int{"total": 30, "challenge_served": 3}}, // same hour, other country
 		{60, "s1", "US", map[string]int{"total": 40, "pow": 8}},
-		{60, "s1", "", map[string]int{"total": 12}},                                   // unresolved country
-		{1, "s2", "DE", map[string]int{"total": 25, "pow": 5, "challenge_served": 1}}, // live tail
+		{60, "s1", "", map[string]int{"total": 12}},                                                      // unresolved country
+		{1, "s2", "DE", map[string]int{"total": 25, "pow": 5, "challenge_served": 1, "part_refused": 2}}, // live tail
 	}
 
-	type cacc struct{ total, bv, bp, fc int }
+	type cacc struct{ total, bv, bp, fc, parts int }
 	ref := map[[2]string]*cacc{} // key {date, country}
 	for _, s := range seeds {
 		bh := nowHour - s.hoursAgo
@@ -279,6 +283,7 @@ func TestDailyPassByCountry_RollupMatchesLiveScan(t *testing.T) {
 		a.bv += s.kinds["captcha"]
 		a.bp += s.kinds["pow"]
 		a.fc += s.kinds["challenge_served"]
+		a.parts += s.kinds["part_refused"]
 	}
 
 	assertMatch := func(label string) {
@@ -297,7 +302,7 @@ func TestDailyPassByCountry_RollupMatchesLiveScan(t *testing.T) {
 		}
 		for key, a := range ref {
 			notPass := a.fc
-			white := a.total - a.bv - a.bp - a.fc
+			white := a.total - a.bv - a.bp - a.fc - a.parts
 			if white < 0 {
 				white = 0
 			}
@@ -313,6 +318,9 @@ func TestDailyPassByCountry_RollupMatchesLiveScan(t *testing.T) {
 			}
 			if notPass > 0 {
 				want[KindNotPass] = notPass
+			}
+			if a.parts > 0 {
+				want[KindPartRefused] = a.parts
 			}
 			for k, v := range want {
 				if gotKind[key][k] != v {

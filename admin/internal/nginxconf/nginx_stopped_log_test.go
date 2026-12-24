@@ -28,6 +28,11 @@ import (
 // the daemon answers CHALLENGE and the site answers SITE, so the answer itself
 // tells which of the two the line has to say.
 //
+// And pa=1 is one of those whose answer was the 403 a page's own part gets, an
+// image or a fetch: no challenge was served there, and the daemon records it
+// apart.  Not where the client itself is what was refused, and not over a
+// rate limit: the daemon records those as it does a page.
+//
 // In both rate modes, where the nginx under test has both, and with
 // protect.inc in a location and in the server block.  In the server block it
 // sees unmask's own files as well, and a visitor fetching the challenge page's
@@ -86,6 +91,10 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		fc, bp   string
 		only     int  // the one server it is asked at; 0 is both
 		counted  bool // stopped by a rate limit
+		image    bool // asked for as an image of a page
+		gone     bool // hangs up without waiting for the answer
+		pa       string
+		st       string // st=, where the case is about it
 	}
 	visits := []visit{
 		// Let through.
@@ -114,16 +123,34 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "no pass", from: 20, path: "/page", answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "a trap, no pass", from: 21, path: "/trap-zz/a", ua: browser, answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "the admin UI, no pass", from: 20, path: "/unmask/admin/", answer: "CHALLENGE", fc: "1", bp: "0"},
+		// A page's own parts.
+		{what: "an image, no pass", from: 20, path: "/a.png", image: true, answer: "CHALLENGE", fc: "1", bp: "0", pa: "1"},
+		{what: "an image, a pass", from: 3, path: "/a.png", image: true, answer: "SITE", kind: "pow", fc: "0", bp: "0"},
+		{what: "an image, a path that asks for a CAPTCHA, a proof-of-work pass", from: 3, path: "/members/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", pa: "1"},
+		{what: "an image, that path and a ban that challenges", from: 2, path: "/members/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", pa: "1"},
+		{what: "an image, a ban that challenges", from: 2, path: "/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "an image, a ban that denies", from: 1, path: "/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "an image, a trap", from: 23, path: "/trap-zz/a.png", image: true, answer: "CHALLENGE", fc: "1", bp: "0"},
+		{what: "an image, a denied User-Agent", from: 3, path: "/a.png", ua: "DenyBot/1.0", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "an image, a custom rule that denies", from: 3, path: "/ruled/x.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "an image, the reuse cap of a pass, still over it", from: 4, path: "/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
 		// unmask's own files, which nobody is kept from.
 		{what: "the challenge page's script, no pass", from: 20, path: "/unmask/static/challenge.js", answer: "CHALLENGE", fc: "0", bp: "1"},
 		{what: "the challenge page's own call, a pass", from: 3, path: "/unmask/api/event", answer: "CHALLENGE", kind: "pow", fc: "0", bp: "1"},
 	}
+	// Two more ways an image's request can end.  A visitor whose address has
+	// changed is handed over, not refused: the answer has the browser ask
+	// again.  One who left before the answer was refused all the same, and the
+	// daemon has it on record.
+	moved := visit{what: "an image, a visitor whose address has changed", from: 20, path: "/a.png", image: true, answer: "HANDOVER", fc: "1", bp: "0", st: "307"}
+	left := visit{what: "an image, a visitor who left before the answer", from: 20, path: "/a.png", image: true, gone: true, fc: "1", bp: "0", pa: "1", st: "499"}
 	// The daemon gone: what is only judged goes to the site, and a ban and a
 	// deny rule hold.  The first is asked where protect.inc is in a location,
 	// which the request passes again on its way to the site.  A gate in the
 	// server block has run by the time the daemon is found gone.
 	down := []visit{
 		{what: "no pass, the daemon down", from: 22, path: "/page", answer: "SITE", fc: "0", bp: "1", only: 1},
+		{what: "an image, the daemon down", from: 22, path: "/a.png", image: true, answer: "SITE", fc: "0", bp: "1", only: 1},
 		{what: "a ban that denies, a pass, the daemon down", from: 1, path: "/shop", answer: "403 Forbidden", kind: "pow", fc: "1", bp: "0"},
 		{what: "a denied User-Agent, a pass, the daemon down", from: 3, path: "/shop", ua: "DenyBot/1.0", answer: "unmask admin temporarily unavailable", kind: "pow", fc: "1", bp: "0"},
 	}
@@ -228,30 +255,36 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 			// visitor in X-Forwarded-For, and returns the answer's body and the
 			// line nginx wrote for it, found by the end of its User-Agent.
 			sent := 0
-			ask := func(port int, from, path, ua string) (body, line string) {
+			ask := func(port int, from string, v visit) (body, line string) {
 				t.Helper()
 				sent++
-				tag := fmt.Sprintf("t-stop-%s-%d", mode, sent)
-				if ua != "" {
-					tag = ua + " " + tag
+				path, tag := v.path, fmt.Sprintf("t-stop-%s-%d", mode, sent)
+				if v.ua != "" {
+					tag = v.ua + " " + tag
 				}
-				cookie := ""
+				more := ""
 				if p := passes[from]; p != "" {
-					cookie = "Cookie: _bv=" + p + "\r\n"
+					more = "Cookie: _bv=" + p + "\r\n"
+				}
+				if v.image {
+					more += "Sec-Fetch-Mode: no-cors\r\nSec-Fetch-Dest: image\r\nAccept: image/webp,*/*\r\n"
 				}
 				c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 5*time.Second)
 				if err != nil {
 					t.Fatalf("GET %s: %v", path, err)
 				}
 				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-				fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nX-Forwarded-For: %s\r\nUser-Agent: %s\r\n%sConnection: close\r\n\r\n", path, host, from, tag, cookie)
-				raw, _ := io.ReadAll(c)
+				fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\nX-Forwarded-For: %s\r\nUser-Agent: %s\r\n%sConnection: close\r\n\r\n", path, host, from, tag, more)
+				var raw []byte
+				if !v.gone {
+					raw, _ = io.ReadAll(c)
+				}
 				// Hung up before the line is looked for: nginx writes it once
 				// the connection is done with, and an old one waits seconds
 				// for the client to go first.
 				_ = c.Close()
 				_, body, ok := strings.Cut(string(raw), "\r\n\r\n")
-				if !ok {
+				if !ok && !v.gone {
 					t.Fatalf("GET %s: nginx answered %q", path, raw)
 				}
 				for i := 0; i < 80; i++ {
@@ -277,17 +310,22 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 					if v.counted {
 						v.fc = "0"
 					}
+					v.pa = "" // the daemon was not asked
 				}
 				for i := 1; i < v.times; i++ {
-					if body, line := ask(ports[server-1], addrIn(server, v.from), v.path, v.ua); !strings.Contains(body, "SITE") || !strings.Contains(line, " fc=0 ") {
+					if body, line := ask(ports[server-1], addrIn(server, v.from), v); !strings.Contains(body, "SITE") || !strings.Contains(line, " fc=0 ") {
 						t.Errorf("%s: visit %d of %d answered %q and logged %q, want the site and fc=0", at, i, v.times, body, line)
 					}
 				}
-				body, line := ask(ports[server-1], addrIn(server, v.from), v.path, v.ua)
+				body, line := ask(ports[server-1], addrIn(server, v.from), v)
 				if !strings.Contains(body, v.answer) {
 					t.Errorf("%s: answered %q, want %s", at, body, v.answer)
 				}
-				for _, want := range []string{" kind=" + v.kind + " fc=" + v.fc + " ", " bp=" + v.bp + " "} {
+				wants := []string{" kind=" + v.kind + " fc=" + v.fc + " ", " bp=" + v.bp + " ", " pa=" + v.pa + " ua="}
+				if v.st != "" {
+					wants = append(wants, " st="+v.st+" ")
+				}
+				for _, want := range wants {
 					if !strings.Contains(line, want) {
 						t.Errorf("%s: the line is %q, want%s", at, line, want)
 					}
@@ -306,6 +344,15 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 			}
 			if watched {
 				return // the daemon is asked for no page there
+			}
+			for _, how := range []struct {
+				script string
+				visit
+			}{{"handover", moved}, {"late", left}} {
+				d.reset(how.script, how.script)
+				for server := 1; server <= 2; server++ {
+					check(server, how.visit)
+				}
 			}
 			d.reset("", "")
 			for server := 1; server <= 2; server++ {

@@ -9,8 +9,8 @@ import (
 )
 
 // The beacon endpoint takes the phases the challenge page reports.  serve,
-// check and the rebinds are the daemon's own records, and the statistics
-// count a serve under whatever reason it carries: with a page's token a
+// part_refused, check and the rebinds are the daemon's own records, and the
+// statistics count a serve under whatever reason it carries: with a page's token a
 // client could write "serve" rows with a reason of its choosing, each new
 // reason a rollup row kept for a month.  And the flags are a few known bits,
 // not any number the client sends: the rollup keys a row and a sketch by the
@@ -26,7 +26,7 @@ func TestBeaconTakesThePagesPhasesAndTheKnownFlags(t *testing.T) {
 		return rr.Code
 	}
 	bt := issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
-	for _, phase := range []string{"serve", "check", "bv_rebind", "bv_rebind_reject"} {
+	for _, phase := range []string{"serve", "part_refused", "check", "bv_rebind", "bv_rebind_reject"} {
 		if code := post(`{"phase":"` + phase + `","force_reason":"made_up_1","bt":"` + bt + `"}`); code != http.StatusBadRequest {
 			t.Errorf("a beacon claiming the daemon's phase %q: %d, want 400", phase, code)
 		}

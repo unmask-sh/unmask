@@ -2044,8 +2044,9 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		return func(c *statsCards) { c.aiTrafficDetail, c.aiTrafficPreSplit = v, pre }, ctx.Err()
 	})
 	// 30-day trend chart 1: aggregate all nginx requests from unmask_cookie_minute
-	// into a stacked bar with 3 categories: white / PoW / not pass (only
-	// available when the nginx access_log includes the rendered conf).
+	// into a stacked bar by how each passed, or did not (dashboard.KindWhitePass
+	// and the ones after it; only available when the nginx access_log includes
+	// the rendered conf).
 	run("DailyPassByDay", func() (func(*statsCards), error) {
 		dctx, dcancel := queryCtx(15 * time.Second)
 		defer dcancel()
@@ -2336,7 +2337,7 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		Req  int    `json:"req"`
 	}
 	kindPts := make([]kindPt, 0, len(dailyKind))
-	var sumWhite, sumCaptcha, sumPow, sumNot int
+	var sumWhite, sumCaptcha, sumPow, sumNot, sumParts int
 	for _, b := range dailyKind {
 		kindPts = append(kindPts, kindPt{b.Date, b.Kind, b.Req})
 		switch b.Kind {
@@ -2348,9 +2349,11 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 			sumPow += b.Req
 		case dashboard.KindNotPass:
 			sumNot += b.Req
+		case dashboard.KindPartRefused:
+			sumParts += b.Req
 		}
 	}
-	sumTotal := sumWhite + sumCaptcha + sumPow + sumNot
+	sumTotal := sumWhite + sumCaptcha + sumPow + sumNot + sumParts
 	dailyKindJSON, _ := json.Marshal(kindPts)
 	// Chart 3: blocked per day.  The access log's not-pass count is "fired"
 	// when the feed is on (the hero's ruler: a deny page serves no challenge
@@ -2508,6 +2511,17 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 			csvLink.Range = "24h"
 		}
 	}
+	// The parts of pages that were refused, for the line under the funnel, and
+	// the bot-hunt page on them over the same period.
+	partsRefused := 0
+	for _, f := range funnel {
+		if f.Verdict == "TOTAL" {
+			partsRefused = f.PartsRefused
+		}
+	}
+	partsHunt := h.cfg().Server.BasePath + "/admin/hunt/?" + huntQuery(append(
+		huntPeriod(csvLink.Range, rangeStart.In(loc), rangeEnd.In(loc)),
+		huntFilter{"phase", string(events.PhasePartRefused)}, huntFilter{"site", site}))
 	var hourly template.HTML // the days of a custom range begin on the hour
 	if csvLink.From == "" {
 		hourly = hourlyFrom(now, hours, loc)
@@ -2553,6 +2567,8 @@ func (h *Handler) renderStats(w http.ResponseWriter, r *http.Request) {
 		"ServeAggregating":    aggregating,
 		"DailyCountryFailed":  failedSet["DailyPassByCountry"],
 		"Funnel":              funnel,
+		"PartsRefused":        partsRefused,
+		"PartsRefusedHunt":    partsHunt,
 		"CookieRows":          cookieRows,
 		"RLSummary":           rlSummary,
 		"RLFirst":             timeTag(rlSummary.FirstTS, loc),

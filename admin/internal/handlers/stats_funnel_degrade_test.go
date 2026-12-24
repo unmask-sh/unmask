@@ -48,6 +48,12 @@ func TestStatsPageSurvivesFunnelFailure(t *testing.T) {
 	if list := failedCards(body); !strings.Contains(list, "funnel") {
 		t.Errorf("the banner does not name the funnel as a card that could not be loaded: %q", list)
 	}
+	// The line under the table is the funnel's own number: with none read it
+	// is not there, and says no 0.
+	const parts = `<p class="funnel-parts">`
+	if strings.Contains(body, parts) {
+		t.Error("the page gives a number of refused page parts from a funnel that could not be read")
+	}
 
 	code, body = render()
 	if code != http.StatusOK {
@@ -55,5 +61,8 @@ func TestStatsPageSurvivesFunnelFailure(t *testing.T) {
 	}
 	if list := failedCards(body); strings.Contains(list, "funnel") {
 		t.Errorf("the funnel is still reported as failed after it could be read again: %q", list)
+	}
+	if !strings.Contains(body, parts) {
+		t.Error("the refused page parts are missing under a funnel that could be read")
 	}
 }

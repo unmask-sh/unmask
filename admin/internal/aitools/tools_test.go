@@ -96,11 +96,17 @@ func TestToolsReadTheInstall(t *testing.T) {
 	if _, err := d.Run(ctx, "lookup_ip", map[string]any{"ip": "not-an-ip"}); err == nil {
 		t.Error("a non-address must be refused")
 	}
+	for kind, n := range map[string]int{"total": 9, "challenge_served": 2, "part_refused": 4} {
+		if _, err := d.DB.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt) VALUES (?, 'a', ?, ?)`, time.Now().Unix()/60, kind, n); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ov, err := d.Run(ctx, "overview", map[string]any{"window_hours": float64(48)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if js = MarshalResult(ov, 1<<20); !strings.Contains(js, `"banned_now":1`) || !strings.Contains(js, `"window_hours":48`) || !strings.Contains(js, "last_minute") {
+	if js = MarshalResult(ov, 1<<20); !strings.Contains(js, `"banned_now":1`) || !strings.Contains(js, `"window_hours":48`) || !strings.Contains(js, "last_minute") ||
+		!strings.Contains(js, `"challenge_served":2`) || !strings.Contains(js, `"page_parts_refused":4`) {
 		t.Errorf("overview: %s", js)
 	}
 	ln := MarshalResult(d.Run2(ctx, "live_now"), 1<<20)

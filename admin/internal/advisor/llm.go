@@ -146,7 +146,10 @@ is a scraper, a fingerprint herd spread over many is a pool of browsers. paths
 lists the most requested ones with their hits and distinct_paths how many
 different ones there were: thousands is a crawler walking the site, a handful
 of admin, login or backup paths hit again and again is a scanner or a
-password guesser. reverse_dns and network name the operator; a hosting or
+password guesser. A page's own parts (images, scripts, fetches) that come
+without a pass are refused with no challenge: requests and paths count them,
+challenges_served does not, and one page a person left open can make many.
+reverse_dns and network name the operator; a hosting or
 cloud network with a browser user agent is a strong sign of automation.
 relay names a privacy relay the address belongs to (iCloud Private Relay):
 many people leave from one such address, so never nominate it -- a ban

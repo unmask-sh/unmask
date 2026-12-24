@@ -1,0 +1,25 @@
+[
+  {"name": "an image", "headers": {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image", "Accept": "image/avif,image/webp,*/*;q=0.8"}, "part": true},
+  {"name": "a script", "headers": {"Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "script", "Accept": "*/*"}, "part": true},
+  {"name": "the web app manifest", "headers": {"Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "manifest", "Accept": "*/*"}, "part": true},
+  {"name": "a fetch", "headers": {"Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Accept": "*/*"}, "part": true},
+  {"name": "a fetch that posts", "method": "POST", "headers": {"Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Accept": "application/json"}, "part": true},
+  {"name": "a fetch for a piece of HTML", "headers": {"Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "empty", "Accept": "text/html"}, "part": true},
+  {"name": "a purpose alone", "headers": {"Sec-Fetch-Dest": "image"}, "part": true},
+  {"name": "a purpose this list has never heard of", "headers": {"Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "hologram"}, "part": true},
+  {"name": "a WebSocket of Chromium", "headers": {"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}, "part": true},
+  {"name": "a WebSocket of Firefox", "headers": {"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-Fetch-Mode": "websocket", "Sec-Fetch-Dest": "empty", "Accept": "*/*"}, "part": true},
+  {"name": "an image of a browser that names no purpose yet", "headers": {"Sec-Fetch-Mode": "no-cors", "Accept": "image/webp,*/*"}, "part": true},
+  {"name": "the mode websocket alone", "headers": {"Sec-Fetch-Mode": "websocket"}, "part": true},
+
+  {"name": "a page", "headers": {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}, "part": false},
+  {"name": "a page in a frame", "headers": {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Accept": "text/html,*/*;q=0.8"}, "part": false},
+  {"name": "a page a service worker passed on", "headers": {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty", "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}, "part": false},
+  {"name": "a page a service worker asked for anew", "headers": {"Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "empty", "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}, "part": false},
+  {"name": "a page whose mode is not said", "headers": {"Sec-Fetch-Dest": "document"}, "part": false},
+  {"name": "a page of an old browser", "headers": {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}, "part": false},
+  {"name": "a client that says nothing", "headers": {}, "part": false},
+  {"name": "a script that posts", "method": "POST", "headers": {"Accept": "application/json"}, "part": false},
+  {"name": "the fetch of Node.js", "headers": {"Sec-Fetch-Mode": "cors", "Accept": "*/*"}, "part": false},
+  {"name": "the same, a POST", "method": "POST", "headers": {"Sec-Fetch-Mode": "cors", "Accept": "*/*"}, "part": false}
+]

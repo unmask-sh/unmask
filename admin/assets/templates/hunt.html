@@ -253,6 +253,7 @@ table.rank td.actions{text-align:right;white-space:nowrap}
 .muted{color:#94a3b8}
 .filter-bar{display:flex;gap:.5rem;align-items:center;margin-bottom:.75rem;flex-wrap:wrap}
 .filter-bar input,.filter-bar select{padding:.3rem .5rem;font-size:.85rem;border:1px solid #cbd5e1;border-radius:.2rem;background:#fff}
+.filter-bar select{max-width:100%} /* as wide as its longest option: a group's, on a phone */
 .filter-bar input{width:14rem}
 .filter-bar button{padding:.3rem .8rem;font-size:.85rem;border:1px solid #0f172a;background:#0f172a;color:#fff;border-radius:.2rem;cursor:pointer;font-weight:600}
 .filter-bar button.reset{background:#fff;color:#475569;border-color:#cbd5e1;font-weight:normal}
@@ -668,11 +669,12 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
       <optgroup label="{{ t .Lang "hunt.filter.phase_groups" }}">
         <option value="bv_pow_only,bv_captcha_only,bv_pow_then_captcha,bv_rebind" {{ if eq .Phase "bv_pow_only,bv_captcha_only,bv_pow_then_captcha,bv_rebind" }}selected{{ end }}>{{ t .Lang "hunt.filter.phase_group_passed" }}</option>
         <option value="serve,load,pow_pass,captcha" {{ if eq .Phase "serve,load,pow_pass,captcha" }}selected{{ end }}>{{ t .Lang "hunt.filter.phase_group_inflight" }}</option>
-        <option value="verify_ng,cookie_err,bv_rebind_reject,error" {{ if eq .Phase "verify_ng,cookie_err,bv_rebind_reject,error" }}selected{{ end }}>{{ t .Lang "hunt.filter.phase_group_failed" }}</option>
+        <option value="part_refused,verify_ng,cookie_err,bv_rebind_reject,error" {{ if eq .Phase "part_refused,verify_ng,cookie_err,bv_rebind_reject,error" }}selected{{ end }}>{{ t .Lang "hunt.filter.phase_group_failed" }}</option>
         <option value="abandon" {{ if eq .Phase "abandon" }}selected{{ end }}>{{ t .Lang "hunt.filter.phase_group_left" }}</option>
       </optgroup>
       <optgroup label="{{ t .Lang "hunt.filter.phase_individual" }}">
       <option value="serve"               {{ if eq .Phase "serve"               }}selected{{ end }}>serve</option>
+      <option value="part_refused"        {{ if eq .Phase "part_refused"        }}selected{{ end }}>part_refused</option>
       <option value="load"                {{ if eq .Phase "load"                }}selected{{ end }}>load</option>
       <option value="pow_pass"            {{ if eq .Phase "pow_pass"            }}selected{{ end }}>pow_pass</option>
       <option value="captcha"             {{ if eq .Phase "captcha"             }}selected{{ end }}>captcha</option>

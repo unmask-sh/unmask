@@ -7,7 +7,9 @@
 // wider than the viewport, each page link stays on one line, and every
 // tool of the bar -- ask, the host and site pickers, the bell, the account
 // menu -- lies inside the viewport.  The same is read once more at 700 px,
-// the narrow desktop the settings test uses.
+// the narrow desktop the settings test uses.  On the bot hunt the filters of
+// the log stay in their card too: a select is as wide as its longest option,
+// and the phase filter names whole groups of phases.
 const puppeteer = require('puppeteer-core');
 const path = require('path');
 
@@ -74,6 +76,12 @@ const PAGES = ['/admin/', '/admin/stats/', '/admin/hunt/', '/admin/bans/', '/adm
     ok(m.overflow <= 0 && m.right <= m.vw + 0.5, p + ': the bar is wider than the viewport: ' + JSON.stringify(m));
     ok(m.outside.length === 0, p + ': tools of the bar outside the viewport: ' + JSON.stringify(m));
     ok(m.links === 5 && m.tallLinks.length === 0, p + ': a page link wraps inside itself: ' + JSON.stringify(m));
+    if (p === '/admin/hunt/') {
+      const wide = await page.$$eval('.filter-bar select', els => els
+        .map(e => [e.name, e.getBoundingClientRect().right, e.closest('.bcd-card').getBoundingClientRect().right])
+        .filter(([, right, card]) => right > card).map(a => a.join(' ')));
+      ok(wide.length === 0, p + ': a filter runs out of its card (its right edge, the card\'s): ' + wide.join(', '));
+    }
     if (SHOTS && p === '/admin/') {
       try { await page.screenshot({ path: path.join(SHOTS, 'header-narrow-390.png'), clip: { x: 0, y: 0, width: 390, height: 220 } }); } catch (e) {}
     }

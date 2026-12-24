@@ -64,6 +64,13 @@ func seedStuck(t *testing.T, d *db.DB) {
 	ins("203.0.113.7", "s1", "bv_pow_only", "/h", "", now.Add(-2*time.Hour))
 	ins("203.0.113.7", "s1", "serve", "/h", "none", now.Add(-2*time.Hour+time.Second))
 	ins("203.0.113.7", "s1", "verify_ng", "/h", "", now.Add(-2*time.Hour))
+	// .8: passed /i, whose script then asks for the same address without the
+	// cookie and is refused, again and again: the page is open, so not stuck,
+	// and no challenge was served for any of them.
+	ins("203.0.113.8", "s1", "bv_pow_only", "/i", "", now)
+	for i := 1; i <= 5; i++ {
+		ins("203.0.113.8", "s1", "part_refused", "/i", "none", now.Add(time.Duration(i)*time.Second))
+	}
 	// A challenge served to an address that never ran it: volume only.
 	ins("198.51.100.9", "s1", "serve", "/", "none", now)
 }
@@ -77,8 +84,8 @@ func checkStuck(t *testing.T, d *db.DB) {
 	if r.Stuck != 2 || r.Rechallenged != 1 || r.VerifyFailed != 1 {
 		t.Errorf("stuck %d (re-challenged %d, verify failed %d), want 2 (1, 1): %+v", r.Stuck, r.Rechallenged, r.VerifyFailed, r.Examples)
 	}
-	if r.Loaders != 10 || r.Passed != 5 {
-		t.Errorf("loaders %d passed %d, want 10 and 5", r.Loaders, r.Passed)
+	if r.Loaders != 10 || r.Passed != 6 {
+		t.Errorf("loaders %d passed %d, want 10 and 6", r.Loaders, r.Passed)
 	}
 	if r.StuckShare() != 20 {
 		t.Errorf("share %d%%, want 20%%", r.StuckShare())

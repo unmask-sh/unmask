@@ -42,6 +42,7 @@ func TestServeReasonsMatchTheRawDefinition(t *testing.T) {
 	add("a.example", "serve", `{"force_reason":"Not A Reason; DROP"}`) // never a key as written
 	add("a.example", "load", `{"force_reason":"ja4_bot"}`)             // not a serve
 	add("a.example", "bv_pow_only", `{"force_reason":"none"}`)         // not a serve
+	add("a.example", "part_refused", `{"force_reason":"none"}`)        // nor is a page's own part that was refused
 
 	want := map[string]int{"ja4_bot": 2, "none": 1, "rate_limit": 1, "geo_deny": 1, "custom_rule": 1, "unknown": 2}
 	wantA := map[string]int{"ja4_bot": 2, "rate_limit": 1, "custom_rule": 1, "unknown": 2}

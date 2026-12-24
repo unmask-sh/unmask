@@ -313,7 +313,7 @@ func keyIndexHint(conn *db.DB, col string) string {
 }
 
 // PathCount: one path a client requested, how many times, and where -- the
-// site, scheme and port the module recorded on the serve, so the row can
+// site, scheme and port the module recorded with it, so the row can
 // offer the full address (Open / Copy) the way the hunt log does.
 // Operator (2026-09-13): "パスもヒット数があるといいかも".
 type PathCount struct {
@@ -335,13 +335,13 @@ type pathFacet struct {
 	Distinct int
 }
 
-// keyPaths tallies the serve events of the given keys by the path served
-// (the module's orig_path; path is the older / test shape), keeping each
-// key's most requested topPaths with the origin of the latest-sorting serve
-// and how many different paths there were.  Each row is one path of one
-// key, offered to the key's topN as it passes: a client that asks for a new
-// URL on every request has as many paths as requests, and none but the
-// first few are held.
+// keyPaths tallies the stopped requests of the given keys (requestPhases) by
+// the path asked for (the module's orig_path; path is the older / test shape),
+// keeping each key's most requested topPaths with the origin of the
+// latest-sorting row and how many different paths there were.  Each row is
+// one path of one key, offered to the key's topN as it passes: a client that
+// asks for a new URL on every request has as many paths as requests, and none
+// but the first few are held.
 func keyPaths(ctx context.Context, conn *db.DB, col string, keys []any, windowMinutes int) (map[string]pathFacet, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -351,7 +351,7 @@ func keyPaths(ctx context.Context, conn *db.DB, col string, keys []any, windowMi
 	q := `SELECT ` + col + `, ` + path + `, COUNT(*), MAX(COALESCE(site, '')), MAX(COALESCE(scheme, '')), MAX(COALESCE(port, 0))
 	      FROM unmask_event` + keyIndexHint(conn, col) + `
 	      WHERE date_created > ` + conn.NowMinusMinutes(windowMinutes) + `
-	        AND phase='serve' AND ` + col + ` IN (` + ph + `)
+	        AND phase IN ` + requestPhases + ` AND ` + col + ` IN (` + ph + `)
 	      GROUP BY 1, 2`
 	rows, err := conn.QueryContext(ctx, q, keys...)
 	if err != nil {

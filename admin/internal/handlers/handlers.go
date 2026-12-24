@@ -915,9 +915,10 @@ func challengeRetryAfter(r *http.Request) int {
 
 // serveChallengeJSON returns a JSON body to an API client: 403, or 429 Too
 // Many Requests when the request came off the rate path (/_rl/), as the HTML
-// challenge does.  Records the same event as ServeChallenge (= dashboard sees
-// the challenge fire), so operators can tell which paths are blocking real
-// XHR / fetch traffic.
+// challenge does.  Records an event with the reason and the path, so operators
+// can tell which paths are blocking real XHR / fetch traffic: a serve, as
+// ServeChallenge writes, or -- for a part a page asked for -- part_refused
+// (refusalPhase).
 //
 // The body shape is small and stable:
 //
@@ -977,8 +978,9 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 		chURL += "?" + back.Encode()
 	}
 
-	// Event recording so the dashboard funnel still counts this as a serve
-	// (= distinguishable via payload.non_html_client=1).
+	// Recorded under the phase the statistics count it by; either way
+	// payload.non_html_client=1 says that the answer was this JSON.
+	phase := refusalPhase(r, rl, reason)
 	ip := clientIP(r)
 	if pkt := events.PackIP(ip); pkt != nil {
 		payload := map[string]any{
@@ -1015,7 +1017,7 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 			JA4:          safeJA4(ja4),
 			JA4Verdict:   verdict,
 			JA4VerdictID: h.VerdictNameToID(verdict),
-			Phase:        string(events.PhaseServe),
+			Phase:        string(phase),
 			Payload:      payload,
 		})
 	}
@@ -1039,7 +1041,11 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 		"reason":        reason,
 	})
 
-	h.Notifier.ChallengeServed()
+	// The burst alert counts challenges: a page whose parts are refused by
+	// the dozen is no attack.
+	if phase == events.PhaseServe {
+		h.Notifier.ChallengeServed()
+	}
 }
 
 // serveRateDeny writes the hard-cap response for a "deny"-mode rate-limit zone.

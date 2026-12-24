@@ -173,8 +173,8 @@ func TestNginxLogsWhatAnAIReadAndWhomItSent(t *testing.T) {
 		tag := fmt.Sprintf("t-%d", n)
 		ask(c.method, c.target, tag, c.withPass, c.hdr)
 		line := lineOf(tag)
-		if !strings.HasSuffix(line, c.tail+" ua="+tag) {
-			t.Errorf("%s: the line ends %q, want %q", c.what, line[strings.Index(line, " why="):], c.tail+" ua="+tag)
+		if !strings.HasSuffix(line, c.tail+" pa= ua="+tag) {
+			t.Errorf("%s: the line ends %q, want %q", c.what, line[strings.Index(line, " why="):], c.tail+" pa= ua="+tag)
 		}
 	}
 	for _, c := range []visit{

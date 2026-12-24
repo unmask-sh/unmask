@@ -32,7 +32,7 @@ func TestNamedRescueRender(t *testing.T) {
 		`map "$is_search_bot:$bv_any_valid:$is_bypass_ip:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {`,
 		`limit_req_zone $unmask_named_rate_key zone=unmask_named_rate:10m rate=30r/m;`,
 		// the log carries the claim ...
-		` sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log ua=$unmask_ua_log'`,
+		` sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log pa=$unmask_part_log ua=$unmask_ua_log'`,
 		// ... and a request the rate route answered is served, not passed
 		`map $uri $unmask_answered {`,
 		`"~^/unmask/_rl"              1;`,

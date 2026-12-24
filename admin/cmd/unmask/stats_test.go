@@ -208,6 +208,41 @@ func TestEveryReportRunsAgainstSQLite(t *testing.T) {
 	}
 }
 
+// A page's own part that was refused has a line of its own in the traffic and
+// the phase reports: it is neither challenged nor what was let through.
+func TestTrafficAndPhaseReportsNameTheRefusedParts(t *testing.T) {
+	d := openStatsTestDB(t)
+	for kind, n := range map[string]int{"total": 10, "challenge_served": 4, "part_refused": 3, "pow": 2} {
+		if _, err := d.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt)
+			VALUES (strftime('%s','now')/60 - 5, 'a.example', ?, ?)`, kind, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, phase := range []string{"serve", "part_refused", "part_refused", "part_refused"} {
+		if _, err := d.Exec(`INSERT INTO unmask_event (site, ip_address, phase, date_created)
+			VALUES ('a.example', x'c0000207', ?, datetime('now','-5 minutes'))`, phase); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := func(run func(context.Context, *statsWriter, *db.DB, statsOpts) error) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run(context.Background(), &statsWriter{w: &out, tsv: true}, d, statsOpts{minutes: 60, limit: 10}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	traffic := report(statsTraffic)
+	for _, want := range []string{"traffic\tchallenged\t4\t40.0%\n", "traffic\tpart_refused\t3\t30.0%\n", "traffic\tunchallenged\t1\t10.0%\n"} {
+		if !strings.Contains(traffic, want) {
+			t.Errorf("the traffic report lacks %q:\n%s", want, traffic)
+		}
+	}
+	if got, want := report(statsPhase), "phase\tpart_refused\t3\t75.0%\nphase\tserve\t1\t25.0%\n"; got != want {
+		t.Errorf("the phase report:\n got %q\nwant %q", got, want)
+	}
+}
+
 // The script report counts the serves a browser asked for again with the
 // script inside the page -- the ones whose event carries js_in_page -- apart
 // from every other serve, of the site asked about and within the window.

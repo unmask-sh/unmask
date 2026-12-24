@@ -42,6 +42,7 @@ func TestTrafficRequestsSplitsRebindFromHuman(t *testing.T) {
 		{"captcha", 5},
 		{"rebind", 25},
 		{"passthrough", 3},
+		{"part_refused", 1},
 	} {
 		if _, err := d.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt)
 			VALUES (?, 'default', ?, ?)`, minute, r.kind, r.cnt); err != nil {
@@ -69,7 +70,7 @@ func TestTrafficRequestsSplitsRebindFromHuman(t *testing.T) {
 	// The segments are shares of one total, and this is the invariant that
 	// breaks first when a new kind is added without being placed: the residue
 	// silently absorbs it, or goes negative.
-	sum := c.Benign + c.Bypassed + c.Challenged + c.Passed + c.Rebound + c.Passthrough + c.Unchallenged
+	sum := c.Benign + c.Bypassed + c.Challenged + c.Passed + c.Rebound + c.Passthrough + c.Parts + c.Unchallenged
 	if sum != c.Total {
 		t.Fatalf("parts %d != total %d (rebind unplaced in the composition)", sum, c.Total)
 	}
@@ -77,7 +78,12 @@ func TestTrafficRequestsSplitsRebindFromHuman(t *testing.T) {
 		t.Errorf("passthrough = %d, want 3 (a cookie handed out while enforcement was off "+
 			"is not a solve and not an exemption)", c.Passthrough)
 	}
-	if c.Unchallenged != 2 {
-		t.Errorf("residue = %d, want 2", c.Unchallenged)
+	// A page's own part that was refused: no challenge was shown for it, and
+	// nothing was let through.
+	if c.Parts != 1 || c.Challenged != 20 {
+		t.Errorf("refused parts = %d and challenges = %d, want 1 and 20", c.Parts, c.Challenged)
+	}
+	if c.Unchallenged != 1 {
+		t.Errorf("residue = %d, want 1", c.Unchallenged)
 	}
 }

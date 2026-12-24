@@ -181,6 +181,7 @@ func seedCards(t *testing.T, d *db.DB, at time.Time) {
 		{"192.0.2.8", "error", "", 0, 0, p{"kind": "js_exception", "error_msg": "y is not defined", "error_filename": "https://a.example/", "error_lineno": 12}},
 		{"192.0.2.8", "error", "", 0, 0, p{"kind": "js_foreign", "error_msg": "Script error."}},
 		{"192.0.2.9", "load", "", 2, 5, p{"force_reason": "custom_rule", "force_rule": "cr1"}},
+		{"192.0.2.10", "part_refused", "", 0, 0, p{"force_reason": "geo", "force_rule": "XX", "non_html_client": 1, "orig_path": "/logo.png"}},
 	} {
 		if err := events.Insert(context.Background(), d, &events.Event{
 			Site: "a.example", Scheme: "https", Port: 443, Phase: e.phase, IPPacked: events.PackIP(e.ip),
@@ -193,7 +194,7 @@ func seedCards(t *testing.T, d *db.DB, at time.Time) {
 	for _, k := range []struct {
 		kind string
 		n    int
-	}{{"total", 30}, {"pow", 5}, {"captcha", 2}, {"challenge_served", 9}} {
+	}{{"total", 30}, {"pow", 5}, {"captcha", 2}, {"challenge_served", 9}, {"part_refused", 4}} {
 		if _, err := d.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt) VALUES (?, 'a.example', ?, ?)`, at.Unix()/60, k.kind, k.n); err != nil {
 			t.Fatal(err)
 		}

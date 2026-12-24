@@ -161,6 +161,8 @@ func TestNginxFailsOpenOnlyForADaemonItCouldNotReach(t *testing.T) {
 // connections do as told with the requests nginx sends them.
 //
 //	answer   read the request, answer 403 "CHALLENGE", keep the connection
+//	late     the same, two seconds after the request
+//	handover answer 307 "HANDOVER", keep the connection
 //	big      answer with a header block of 6000 bytes
 //	partial  send the status line and half a header line, and close
 //	close    read the request and close without sending anything
@@ -261,8 +263,15 @@ func (d *scriptedDaemon) serve(c net.Conn, first, later string) {
 			do = later
 		}
 		switch do {
+		case "late":
+			time.Sleep(2 * time.Second)
+			fallthrough
 		case "answer":
 			if _, err := io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\nCHALLENGE\n"); err != nil {
+				return
+			}
+		case "handover":
+			if _, err := io.WriteString(c, "HTTP/1.1 307 Temporary Redirect\r\nContent-Type: text/plain\r\nLocation: /\r\nContent-Length: 9\r\n\r\nHANDOVER\n"); err != nil {
 				return
 			}
 		case "big":

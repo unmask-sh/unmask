@@ -558,6 +558,11 @@ type FunnelRow struct {
 	CaptchaPassed    int     // = BVCaptchaOnly + BVPowThenCaptcha (= _bv issued after a CAPTCHA was shown; PoW-only is excluded)
 	PowRate          float64 // = PowSolved / Load
 	CaptchaRate      float64 // = Captcha / Load
+	// PartsRefused, on the TOTAL row alone: requests for a page's own parts
+	// that were refused (events.PhasePartRefused).  They are in no column --
+	// no page was served for one, so none is a script that never started --
+	// and the page says their number in a line under the table.
+	PartsRefused int
 }
 
 // Funnel returns one row per verdict in the fixed list plus a rate_limit row
@@ -1152,8 +1157,15 @@ func buildFunnelRowsWithUniq(ctx context.Context, d *db.DB, site string, hosts [
 	for _, v := range order {
 		seen[v] = true
 	}
+	total := FunnelRow{Verdict: "TOTAL"}
 	var unknown []string
-	for k := range byVP {
+	for k, n := range byVP {
+		if k.phase == "part_refused" {
+			// In no column of the table: a verdict seen on nothing else has no
+			// row, and its parts are in the total all the same.
+			total.PartsRefused += n
+			continue
+		}
 		if !seen[k.verdict] {
 			seen[k.verdict] = true
 			unknown = append(unknown, k.verdict)
@@ -1177,7 +1189,6 @@ func buildFunnelRowsWithUniq(ctx context.Context, d *db.DB, site string, hosts [
 	}
 
 	var out []FunnelRow
-	total := FunnelRow{Verdict: "TOTAL"}
 	for _, v := range order {
 		row := FunnelRow{
 			Verdict:          v,
@@ -3375,20 +3386,24 @@ type DailyBucket struct {
 // is_bot kind: same as classify.Category (= 0/1/2/4/5/6) + 99 = rate_limit (= >100r/min).
 const KindRateLimit = 99
 
-// pass kind: 4-way breakdown for the 30-day chart (= derived from unmask_cookie_minute).
+// pass kind: the breakdown for the 30-day chart (= derived from unmask_cookie_minute).
 //
-//	KindWhitePass  : passed through with no signal (= cnt_total - bv - bp - fc)
+//	KindWhitePass  : passed through with no signal (= cnt_total - bv - bp - fc - parts)
 //	KindCaptchaPass: let in on a CAPTCHA-passed cookie (= cnt_bv)
 //	KindPoWPass    : let in on a PoW-passed cookie (= cnt_bp)
 //	KindNotPass    : received a challenge, or was stopped with a pass in hand
 //	                 (= cnt_fc)
+//	KindPartRefused: a page's own part (an image, a fetch) refused for want of
+//	                 a pass: no challenge was shown for it, and it did not pass
 //
-// Numeric order = stacked-bar stack order, so white → captcha → pow → not_pass.
+// Numeric order = stacked-bar stack order, so white → captcha → pow →
+// not_pass → the refused parts.
 const (
 	KindWhitePass   = 1
 	KindCaptchaPass = 2
 	KindPoWPass     = 3
 	KindNotPass     = 4
+	KindPartRefused = 5
 )
 
 // DailyKindBucket: per-(date × is_bot kind) request count.
@@ -3875,8 +3890,8 @@ func dailyServeByKindScan(ctx context.Context, d *db.DB, site string, hosts []st
 }
 
 // DailyPassByDay: aggregate all nginx requests from unmask_cookie_minute by
-// date and return a stacked-bar list with 3 categories: white_pass / pow_pass /
-// not_pass.
+// date and return a stacked-bar list by pass kind (KindWhitePass and the ones
+// after it).
 //
 // Data source: nginx access_log syslog datagram → memory bucket → DB UPSERT.
 // In environments where http.inc is not included in http {}, the
@@ -3892,7 +3907,7 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
 	if tz == nil {
 		tz = time.UTC
 	}
-	type acc struct{ total, bv, bp, fc int }
+	type acc struct{ total, bv, bp, fc, parts int }
 	byDate := map[string]*acc{}
 	var ordered []string // dates in first-seen order; sorted ascending before output
 	get := func(date string) *acc {
@@ -3959,6 +3974,8 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
 					a.bp += cnt
 				case "challenge_served":
 					a.fc += cnt
+				case "part_refused":
+					a.parts += cnt
 				}
 			}
 			if err := hrows.Err(); err != nil {
@@ -3981,7 +3998,8 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
                COALESCE(SUM(CASE WHEN kind = 'total'            THEN cnt ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN kind = 'captcha'          THEN cnt ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN kind = 'pow'              THEN cnt ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN kind = 'challenge_served' THEN cnt ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN kind = 'challenge_served' THEN cnt ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN kind = 'part_refused'     THEN cnt ELSE 0 END), 0)
         FROM unmask_cookie_minute
         WHERE bucket_min >= %d AND bucket_min <= %d%s
         GROUP BY bucket_min`, liveFromMin, untilMin, cond)
@@ -3992,8 +4010,8 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
 	defer rows.Close()
 	for rows.Next() {
 		var bucketMin int64
-		var total, bv, bp, fc int
-		if err := rows.Scan(&bucketMin, &total, &bv, &bp, &fc); err != nil {
+		var total, bv, bp, fc, parts int
+		if err := rows.Scan(&bucketMin, &total, &bv, &bp, &fc, &parts); err != nil {
 			return nil, nil, err
 		}
 		a := get(time.Unix(bucketMin*60, 0).In(tz).Format("2006-01-02"))
@@ -4001,6 +4019,7 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
 		a.bv += bv
 		a.bp += bp
 		a.fc += fc
+		a.parts += parts
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
@@ -4013,7 +4032,7 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
 	for _, date := range ordered {
 		a := byDate[date]
 		notPass := a.fc
-		white := a.total - a.bv - a.bp - notPass
+		white := a.total - a.bv - a.bp - notPass - a.parts
 		if white < 0 {
 			white = 0
 		}
@@ -4030,6 +4049,9 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
 		if notPass > 0 {
 			daily = append(daily, DailyKindBucket{Date: date, Kind: KindNotPass, Req: notPass})
 		}
+		if a.parts > 0 {
+			daily = append(daily, DailyKindBucket{Date: date, Kind: KindPartRefused, Req: a.parts})
+		}
 		totals = append(totals, DailyTotal{Date: date, Req: a.total, UniqIPs: 0})
 	}
 	return daily, totals, nil
@@ -4041,7 +4063,7 @@ func DailyPassByDay(ctx context.Context, d *db.DB, site string, hosts []string, 
 type DailyCountryBucket struct {
 	Date    string
 	Country string // ISO 2-letter; "" = unmappable (rendered as "Unknown")
-	Kind    int    // KindWhitePass / KindCaptchaPass / KindPoWPass / KindNotPass
+	Kind    int    // KindWhitePass / KindCaptchaPass / KindPoWPass / KindNotPass / KindPartRefused
 	Req     int
 }
 
@@ -4065,7 +4087,7 @@ func DailyPassByCountry(ctx context.Context, d *db.DB, site string, days int, tz
 		tz = time.UTC
 	}
 	type dcKey struct{ date, country string }
-	type acc struct{ total, bv, bp, fc int }
+	type acc struct{ total, bv, bp, fc, parts int }
 	byKey := map[dcKey]*acc{}
 	var ordered []dcKey
 	get := func(date, country string) *acc {
@@ -4134,6 +4156,8 @@ func DailyPassByCountry(ctx context.Context, d *db.DB, site string, days int, tz
 					a.bp += cnt
 				case "challenge_served":
 					a.fc += cnt
+				case "part_refused":
+					a.parts += cnt
 				}
 			}
 			if err := srows.Err(); err != nil {
@@ -4154,7 +4178,8 @@ func DailyPassByCountry(ctx context.Context, d *db.DB, site string, days int, tz
                COALESCE(SUM(CASE WHEN kind = 'total'            THEN cnt ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN kind = 'captcha'          THEN cnt ELSE 0 END), 0),
                COALESCE(SUM(CASE WHEN kind = 'pow'              THEN cnt ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN kind = 'challenge_served' THEN cnt ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN kind = 'challenge_served' THEN cnt ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN kind = 'part_refused'     THEN cnt ELSE 0 END), 0)
         FROM unmask_traffic_country_hourly
         WHERE bucket_hour >= %d AND bucket_hour <= %d%s
         GROUP BY bucket_hour, country`, liveFromHour, untilHour, cond)
@@ -4166,8 +4191,8 @@ func DailyPassByCountry(ctx context.Context, d *db.DB, site string, days int, tz
 	for rows.Next() {
 		var bucketHour int64
 		var cc sql.NullString
-		var total, bv, bp, fc int
-		if err := rows.Scan(&bucketHour, &cc, &total, &bv, &bp, &fc); err != nil {
+		var total, bv, bp, fc, parts int
+		if err := rows.Scan(&bucketHour, &cc, &total, &bv, &bp, &fc, &parts); err != nil {
 			return nil, err
 		}
 		country := ""
@@ -4179,6 +4204,7 @@ func DailyPassByCountry(ctx context.Context, d *db.DB, site string, days int, tz
 		a.bv += bv
 		a.bp += bp
 		a.fc += fc
+		a.parts += parts
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -4195,7 +4221,7 @@ func DailyPassByCountry(ctx context.Context, d *db.DB, site string, days int, tz
 	for _, k := range ordered {
 		a := byKey[k]
 		notPass := a.fc
-		white := a.total - a.bv - a.bp - notPass
+		white := a.total - a.bv - a.bp - notPass - a.parts
 		if white < 0 {
 			white = 0
 		}
@@ -4210,6 +4236,9 @@ func DailyPassByCountry(ctx context.Context, d *db.DB, site string, days int, tz
 		}
 		if notPass > 0 {
 			out = append(out, DailyCountryBucket{Date: k.date, Country: k.country, Kind: KindNotPass, Req: notPass})
+		}
+		if a.parts > 0 {
+			out = append(out, DailyCountryBucket{Date: k.date, Country: k.country, Kind: KindPartRefused, Req: a.parts})
 		}
 	}
 	return out, nil
@@ -4703,6 +4732,10 @@ func Pinger(d *db.DB) error {
 //	          Observed: serve events an order of magnitude below the log
 //	          fires, on a site that denies bots outright.
 //	bypassed = requests let through without being judged (a bypass IP or path).
+//	parts   = requests for a page's own parts refused for want of a pass
+//	          ('part_refused'): an image, a fetch, the web app manifest.  No
+//	          challenge was shown for one and none was let through, so they
+//	          are in neither figure.
 //	observe = requests a site in monitor mode let through ('observe_pass'):
 //	          judged, and going live would have challenged or denied them.
 //	benign  = requests from listed crawlers we passed on purpose
@@ -4737,6 +4770,7 @@ type TrafficComposition struct {
 	Rebound      int // these beside the solve counts, which count solves, not
 	Passthrough  int // the requests a solve's cookie then admits.
 	Observe      int // let through by monitor mode: judged, nothing enforced.
+	Parts        int // a page's own parts, refused for want of a pass.
 	Unchallenged int
 	OK           bool
 }
@@ -4806,7 +4840,7 @@ func trafficRequestsFrom(ctx context.Context, d *db.DB, cutoffMin, untilMin int6
 		return TrafficComposition{}, err
 	}
 	c.Passed = c.PowPass + c.CaptchaPass
-	c.Unchallenged = c.Total - c.Benign - c.Bypassed - c.Challenged - c.Passed - c.Rebound - c.Passthrough - c.Observe
+	c.Unchallenged = c.Total - c.Benign - c.Bypassed - c.Challenged - c.Passed - c.Rebound - c.Passthrough - c.Observe - c.Parts
 	if c.Unchallenged < 0 {
 		c.Unchallenged = 0
 	}
@@ -4836,6 +4870,8 @@ func (c *TrafficComposition) addKind(kind string, n int) {
 		c.Passthrough += n
 	case "observe_pass":
 		c.Observe += n
+	case "part_refused":
+		c.Parts += n
 	}
 }
 

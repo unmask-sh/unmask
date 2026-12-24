@@ -489,17 +489,22 @@ func (e Exclusions) IPBanned(ip string) bool {
 	return err == nil && slices.ContainsFunc(e.BannedNets, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
-// scannerCond matches a challenged request for a scanner-signature path.
-// Only serve rows: the requested path rides along on the JS-side phases too
-// (load, bv_*), which double-counted one probe, and the LIKE chain is the
-// expensive part of the pass -- on serve rows it runs over a third of the
-// window instead of all of it.
+// requestPhases is a stopped request's own row: the challenge served to it, or
+// the 403 a page's own part got.  What the advisor calls requested (the paths,
+// the probes among them) is read on both; what it calls served, on the serves.
+const requestPhases = "('serve','part_refused')"
+
+// scannerCond matches a stopped request for a scanner-signature path.
+// Only the request's own row: the requested path rides along on the JS-side
+// phases too (load, bv_*), which double-counted one probe, and the LIKE chain
+// is the expensive part of the pass -- on those rows it runs over a third of
+// the window instead of all of it.
 func scannerCond() string {
 	parts := make([]string, len(scannerLikes))
 	for i, l := range scannerLikes {
 		parts[i] = "payload_json LIKE '" + l + "'"
 	}
-	return "(phase='serve' AND (" + strings.Join(parts, " OR ") + "))"
+	return "(phase IN " + requestPhases + " AND (" + strings.Join(parts, " OR ") + "))"
 }
 
 // Candidates runs the extraction.  gip may be nil (origin columns stay empty).

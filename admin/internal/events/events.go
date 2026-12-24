@@ -25,7 +25,14 @@ import (
 type Phase string
 
 const (
-	PhaseServe            Phase = "serve"
+	PhaseServe Phase = "serve"
+	// PhasePartRefused: a page's own part -- an image, a script, a fetch, the
+	// web app manifest, a WebSocket -- that came without a pass and got the
+	// JSON 403.  No challenge page was served, so it is no serve: a browser
+	// whose visitor has passed asks for the manifest without cookies, and for
+	// an image on another host name of the site without the pass, and as a
+	// serve no script ever followed each of them read as a bot stopped.
+	PhasePartRefused      Phase = "part_refused"
 	PhaseLoad             Phase = "load"
 	PhasePoWPass          Phase = "pow_pass"            // multi-step mode: PoW solved, handing off to the next stage (= _bv NOT yet issued; payload.next records the follow-up)
 	PhaseCaptcha          Phase = "captcha"             // CAPTCHA UI displayed (= still unauthenticated)
@@ -46,6 +53,7 @@ const (
 // matching entry here only — no JSON_EXTRACT, no schema churn.
 var allowedPhases = map[string]bool{
 	"serve":               true,
+	"part_refused":        true,
 	"load":                true,
 	"pow_pass":            true,
 	"captcha":             true,
@@ -72,10 +80,11 @@ var allowedPhases = map[string]bool{
 func IsValidPhase(p string) bool { return allowedPhases[p] }
 
 // beaconPhases is what the challenge page itself reports on /api/debug: the
-// phases challenge.js sends, and no others.  serve, check and the two
-// rebind phases are the daemon's own records -- written where it serves a
-// page, answers a check, re-binds a pass -- and the statistics read them as
-// such: a serve's reason is counted under whatever name it carries.  The
+// phases challenge.js sends, and no others.  serve, part_refused, check and
+// the two rebind phases are the daemon's own records -- written where it
+// serves a page, refuses a part of one, answers a check, re-binds a pass --
+// and the statistics read them as such: a serve's reason is counted under
+// whatever name it carries.  The
 // endpoint took any valid phase, so a page's token was enough to write
 // "serve" rows with a reason of the client's choosing, each new reason a
 // rollup row kept for a month.

@@ -573,9 +573,10 @@ func TestBypassedTrafficIsCountedApart(t *testing.T) {
 }
 
 // "Other" has to say what is in it, or it is a shrug with a number attached.
-// Two things are, both real and neither belonging to a named share: the people
-// who loaded the challenge and left, and requests let through with no challenge
-// at all.  The breakdown has to ADD UP to the segment -- a popover that lists
+// Three things are, all real and none belonging to a named share: the people
+// who loaded the challenge and left, requests let through with no challenge
+// at all, and the parts of pages (an image, a fetch) that were refused with
+// none.  The breakdown has to ADD UP to the segment -- a popover that lists
 // parts summing to something else is worse than no popover, because it invites
 // the reader to trust arithmetic that is not being done.
 func TestOtherSegmentBreaksDownIntoItsParts(t *testing.T) {
@@ -590,9 +591,10 @@ func TestOtherSegmentBreaksDownIntoItsParts(t *testing.T) {
 		PRIMARY KEY (bucket_min, site, kind))`); err != nil {
 		t.Fatal(err)
 	}
-	// 10,000 requests: 1,000 challenged, 6,000 arrived with a pass cookie, and
-	// 3,000 that no counter names -- judged and let through with no challenge.
-	for k, n := range map[string]int{"total": 10000, "challenge_served": 1000, "pow": 6000} {
+	// 10,000 requests: 1,000 challenged, 6,000 arrived with a pass cookie, 200
+	// for a page's own parts that were refused, and 2,800 that no counter
+	// names -- judged and let through with no challenge.
+	for k, n := range map[string]int{"total": 10000, "challenge_served": 1000, "pow": 6000, "part_refused": 200} {
 		if _, err := h.DB.Exec(`INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt)
 			VALUES (strftime('%s','now')/60, ?, ?, ?)`, site, k, n); err != nil {
 			t.Fatal(err)
@@ -618,8 +620,9 @@ func TestOtherSegmentBreaksDownIntoItsParts(t *testing.T) {
 
 	// blocked = 1,000 fired - 200 cleared - 50 abandoned = 750.
 	// human   = 6,000 with a cookie + 200 that cleared one here = 6,200.
-	// other   = 10,000 - 0 - 750 - 0 - 6,200 = 3,050, being the 3,000 nothing
-	//           named plus the 50 who walked away.
+	// other   = 10,000 - 0 - 750 - 0 - 6,200 = 3,050, being the 2,800 nothing
+	//           named, the 50 who walked away and the 200 parts of pages, which
+	//           are no bots stopped.
 	for _, want := range []string{
 		legendEntry("overview.kpi.nonhuman_bad", "750"),
 		legendEntry("overview.kpi.nonhuman_human", "6,200"),
@@ -636,14 +639,16 @@ func TestOtherSegmentBreaksDownIntoItsParts(t *testing.T) {
 	for _, want := range []string{
 		i18n.T(i18n.LangEN, "overview.kpi.other_abandon_label") + " 50",
 		i18n.T(i18n.LangEN, "overview.kpi.other_abandon_desc"),
-		i18n.T(i18n.LangEN, "overview.kpi.other_unchallenged_label") + " 3,000",
+		i18n.T(i18n.LangEN, "overview.kpi.other_unchallenged_label") + " 2,800",
 		i18n.T(i18n.LangEN, "overview.kpi.other_unchallenged_desc"),
+		i18n.T(i18n.LangEN, "overview.kpi.other_parts_label") + " 200",
+		i18n.T(i18n.LangEN, "overview.kpi.other_parts_desc"),
 	} {
 		if !strings.Contains(pop, want) {
 			t.Errorf("the breakdown does not name %q: %q", want, pop)
 		}
 	}
-	// 50 + 3,000 is the whole 3,050, and the balance says so.  Rendered at zero
+	// 50 + 2,800 + 200 is the whole 3,050, and the balance says so.  Rendered at zero
 	// rather than dropped: "0" is the statement that the parts explain the
 	// whole, and a reader cannot tell an absent line from an unwritten one.
 	if !strings.Contains(pop, i18n.T(i18n.LangEN, "overview.kpi.other_skew_label")+" 0") {

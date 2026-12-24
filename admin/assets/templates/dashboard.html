@@ -244,6 +244,8 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 .funnel-grouped thead [data-help-key^="phase.bv_"]{
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
   overflow:hidden;max-width:5rem;word-break:break-all}
+/* the refused page parts, a line under the table */
+.funnel-parts{margin:.6rem 0 0;font-size:.85rem;color:#475569}
 
 </style>
 {{ template "popover_pin_assets" . }}
@@ -383,6 +385,12 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
     </tbody>
   </table>
   </div>
+  {{/* A page's own parts that were refused are in none of the columns: no
+       challenge page was served for them.  Their number is said here, and
+       leads to the rows. */}}
+  {{ if .Funnel }}
+  <p class="funnel-parts"><span class="help-dotted" data-help-key="phase.part_refused">{{ t .Lang "dashboard.funnel.parts" }}</span> <b>{{ if .PartsRefused }}<a href="{{ .PartsRefusedHunt }}">{{ comma .PartsRefused }}</a>{{ else }}0{{ end }}</b></p>
+  {{ end }}
 </div>
 
 <!-- 1b) CAPTCHA pass report (= clients that solved a CAPTCHA + got a reusable cookie).
@@ -949,7 +957,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 
 <div class="bcd-section" style="margin:1.6rem 0 .5rem;border-bottom:1px solid #cbd5e1;padding-bottom:.3rem;font-size:.78rem;color:#475569;font-weight:600">{{ t .Lang "dashboard.group.trend" }}</div>
 
-<!-- 11a) 30-day trend (= aggregate all incoming reqs from access_log -> stacked bar across 4 buckets: white / captcha / pow / not_pass) -->
+<!-- 11a) 30-day trend (= aggregate all incoming reqs from access_log -> stacked bar by pass kind: white / captcha / pow / not_pass / refused page parts) -->
 <div class="bcd-card">
   <h2>{{ t .Lang "dashboard.card.trend_all" }} <span class="src-badge db src-badge-tip" tabindex="0">{{ t .Lang "src_badge.unix" }}<span class="info-popup">{{ safeHTML (t .Lang "src_badge.unix_desc") }}</span></span><span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "dashboard.trend_all.desc") }}</span></span></h2>
   {{ template "all_hosts_note" . }}
@@ -1112,7 +1120,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 {{ template "zero_rows_assets" . }}
 <script{{ nonceAttr . }}>
 // 30-day stacked bar chart (= aggregate all reqs from nginx access_log).
-// data: [{date, kind, req}, ...].  kind = 1(white_pass) / 2(pow_pass) / 3(not_pass).
+// data: [{date, kind, req}, ...].  kind = dashboard.KindWhitePass and the ones after it.
 // Hover shows a popover with each kind's count for the day plus the total.
 const dailyKind = {{.DailyKindJSON}};
 const dailyServeKind = {{.DailyServeKindJSON}};
@@ -1379,15 +1387,15 @@ function renderStackedBarChart(opts){
   c.addEventListener('mouseleave', hide);
 }
 
-// chart 1: all reqs split 3 ways (white / pow / not pass) — sourced from unmask_cookie_minute.
+// chart 1: all reqs by how they passed, or did not — sourced from unmask_cookie_minute.
 // html/template auto-escapes inside <script> (= renders as a JS string literal),
 // so {{ t .Lang "key" }} is sufficient.  Manual quoting with printf "%q" etc. would double-escape.
 renderStackedBarChart({
   canvasId: 'chart',
   legendId: 'chart-legend',
   data: dailyKind,
-  KIND_LABEL: {1:{{ t .Lang "chart.legend.white" }}, 2:{{ t .Lang "chart.legend.captcha" }}, 3:{{ t .Lang "chart.legend.pow" }}, 4:{{ t .Lang "chart.legend.not_pass" }}},
-  KIND_COLOR: {1:'#94a3b8', 2:'#16a34a', 3:'#0ea5e9', 4:'#dc2626'},
+  KIND_LABEL: {1:{{ t .Lang "chart.legend.white" }}, 2:{{ t .Lang "chart.legend.captcha" }}, 3:{{ t .Lang "chart.legend.pow" }}, 4:{{ t .Lang "chart.legend.not_pass" }}, 5:{{ t .Lang "chart.legend.parts" }}},
+  KIND_COLOR: {1:'#94a3b8', 2:'#16a34a', 3:'#0ea5e9', 4:'#dc2626', 5:'#f59e0b'},
   noDataMsg: {{ if .DailyPassFailed }}{{ t .Lang "chart.card_failed" }}{{ else }}{{ t .Lang "chart.no_data_access_log" }}{{ end }},
 });
 

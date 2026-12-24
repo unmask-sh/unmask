@@ -380,7 +380,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// how many addresses ONE solve reached.
 	rRebound := comp.Rebound
 	// ...which leaves a residue, and it gets its own segment rather than being
-	// hidden in a neighbour.  Two things are in it, both real and neither
+	// hidden in a neighbour.  Three things are in it, all real and none
 	// belonging to a named share:
 	//
 	//   - the abandons, per above.
@@ -388,8 +388,12 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	//     Operating-mode bucket set to pass).  Not "bypassed" -- that means
 	//     exempted from judgement -- and not blocked.  Zero on a default
 	//     install, which is why this went unnoticed.
+	//   - a page's own parts that were refused (an image, a fetch, the web app
+	//     manifest without the pass).  Nothing was challenged there, and the
+	//     page they belong to may well be a person's: no bot stopped, and no
+	//     one let through.
 	//
-	// Both are non-negative, so under exclusive counters this cannot go below
+	// All are non-negative, so under exclusive counters this cannot go below
 	// zero.  When it does, the exclusivity has broken again, and "other" is
 	// where that is visible instead of a named segment quietly absorbing it --
 	// so the unknown case lives HERE now, and the human share always renders a
@@ -421,7 +425,7 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// whole, which is worth more than the line's absence, and a skew worth
 	// noticing is exactly what an operator should see rather than a tidied
 	// number.
-	rOtherSkew := rOtherRaw - abandon - disabledLeft - comp.Unchallenged - comp.Passthrough - comp.Observe - rRebound
+	rOtherSkew := rOtherRaw - abandon - disabledLeft - comp.Unchallenged - comp.Passthrough - comp.Observe - comp.Parts - rRebound
 
 	// Which denominator the share is taken against.  Bypassed requests are the
 	// ones the operator exempted from judgement -- package managers, monitors,
@@ -585,13 +589,14 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		"KPIReqHuman":    rHuman,
 		"KPIReqRebound":  rRebound,
 		"KPIReqBypassed": comp.Bypassed,
-		// The residue, with the two things in it named for the popover.
+		// The residue, with the things in it named for the popover.
 		"KPIReqOther":        rOther,
 		"KPIReqPassthrough":  comp.Passthrough,
 		"KPIReqObserve":      comp.Observe,
 		"KPIReqOtherKnown":   rOtherKnown,
 		"KPIReqOtherAbandon": abandon + disabledLeft,
 		"KPIReqOtherUnchall": comp.Unchallenged,
+		"KPIReqOtherParts":   comp.Parts,
 		"KPIReqOtherSkew":    rOtherSkew,
 		// CompState is the canonical name of the enabled-segment set; CompSegs
 		// the denominator its own headline, bar and legend shares are taken

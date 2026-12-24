@@ -49,6 +49,10 @@ func TestForceReasonFunnel_ScanMatchesAgg(t *testing.T) {
 	seed(6, "serve", "stale", h)
 	seed(6, "load", "stale", h)
 	seed(6, "bv_pow_only", "stale", h)
+	// Images a page asked for and was refused: in no column, so header reads
+	// as before, and an axis with nothing else (protected) has no row.
+	seed(7, "part_refused", "header", h)
+	seed(7, "part_refused", "protected", h)
 	// a 'none' challenge must NOT appear in any axis row.
 	seed(5, "serve", "none", h)
 	seed(5, "load", "none", h)

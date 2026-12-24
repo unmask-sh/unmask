@@ -324,11 +324,14 @@ func forceReasonFunnelInList() string {
 
 // forceReasonRowsFromPhaseMaps assembles the header/asn/geo funnel rows from
 // reason->phase->count maps, in forceReasonFunnelKinds order, skipping axes with
-// no events (these axes are off by default, so most installs show none).
+// no events (these axes are off by default, so most installs show none).  A
+// refused page part is in none of the table's columns, so an axis with nothing
+// but those has no row either: it would read 0 all the way across.
 func forceReasonRowsFromPhaseMaps(byRP map[string]map[string]int) []FunnelRow {
 	var out []FunnelRow
 	for _, reason := range forceReasonFunnelKinds {
 		ph := byRP[reason]
+		delete(ph, "part_refused")
 		if len(ph) == 0 {
 			continue
 		}

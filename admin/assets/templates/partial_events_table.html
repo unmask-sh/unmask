@@ -283,6 +283,7 @@
    green=pass / red=reject / yellow=in-progress / gray=meta. */
 .phase-pill{display:inline-block;padding:.05rem .4rem;border-radius:.2rem;font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-family:ui-monospace,Menlo,monospace}
 .ph-serve{background:#fef3c7;color:#92400e}              /* yellow in-progress (= challenge HTML returned) */
+.ph-part_refused{background:#fee2e2;color:#991b1b}       /* red reject (= a page's own part got the 403) */
 .ph-load{background:#fef3c7;color:#92400e}               /* yellow in-progress (= challenge JS started) */
 .ph-captcha{background:#fef3c7;color:#92400e}            /* yellow in-progress (= CAPTCHA shown) */
 .ph-pow_pass{background:#fef3c7;color:#92400e}           /* yellow in-progress (= PoW solved, handing off) */
@@ -546,6 +547,9 @@ function unmaskWireEventsTable(root){
     // rather than renumbering the scale: the two rows can share a millisecond,
     // and then the time-sort alone would order them arbitrarily.
     'bv_rebind_reject':0.5,
+    // A page's own part that was refused has no page after it, and so no
+    // session: named to keep the table an inventory of the phases.
+    'part_refused':1,
     // pow_pass and captcha are emitted by the same JS tick -- the proof of work
     // finishes, then the CAPTCHA is drawn -- so they reach the server as two
     // beacons sent microseconds apart and are stamped on arrival.  Which one
@@ -1492,6 +1496,7 @@ if (document.readyState === 'loading') {
            chain.  15.5rem (248px) covers every run native mode can produce. */}}
       <th style="width:15.5rem">phase <span class="info-tip" tabindex="0" aria-label="phase help">?<span class="info-popup">
         {{ safeHTML (t .Lang "help.phase.serve") }}<br><br>
+        {{ safeHTML (t .Lang "help.phase.part_refused") }}<br><br>
         {{ safeHTML (t .Lang "help.phase.load") }}<br><br>
         {{ safeHTML (t .Lang "help.phase.pow_pass") }}<br><br>
         {{ safeHTML (t .Lang "help.phase.captcha") }}<br><br>

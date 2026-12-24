@@ -39,6 +39,10 @@ func TestFunnelAggSite_MatchesScanForDeclaredSite(t *testing.T) {
 	seed("a.example", 4, "ok", "serve", `{"rl":1}`, h)
 	seed("a.example", 5, "ok", "serve", `{"force_reason":"header"}`, h)
 	seed("a.example", 5, "ok", "load", `{"force_reason":"header"}`, h)
+	// Two parts of a page that were refused, one under a verdict with nothing
+	// else: no row and no column has them, and the total says how many.
+	seed("a.example", 6, "ok", "part_refused", `{}`, h)
+	seed("a.example", 6, "suspect_y", "part_refused", `{}`, h)
 	// undeclared site b.example: also has traffic (must NOT get a per-site agg).
 	seed("b.example", 3, "ok", "serve", `{}`, h)
 	seed("b.example", 3, "ok", "load", `{}`, h)
@@ -88,6 +92,14 @@ func TestFunnelAggSite_MatchesScanForDeclaredSite(t *testing.T) {
 	}
 	if okRow.Serve != 3 || okRow.ServeRL != 1 || okRow.Load != 2 || okRow.BVPowOnly != 1 {
 		t.Errorf("agg ok row: %+v (want serve=3 serve_rl=1 load=2 bv_pow_only=1)", okRow)
+	}
+	for _, r := range agg {
+		switch {
+		case r.Verdict == "TOTAL" && (r.PartsRefused != 2 || r.Serve != 4 || r.Silent != 1):
+			t.Errorf("the total: %+v (want 2 refused parts beside serve=4 silent=1)", r)
+		case r.Verdict == "suspect_y":
+			t.Errorf("a row for a verdict seen on refused parts alone: %+v", r)
+		}
 	}
 	if headerRow.Serve != 1 || headerRow.Load != 1 {
 		t.Errorf("agg header pseudo-row: %+v (want serve=1 load=1)", headerRow)

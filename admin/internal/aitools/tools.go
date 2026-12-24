@@ -114,7 +114,7 @@ var settingsTabNames = []string{
 // List returns the tools in a stable order.
 func (d Deps) List() []Tool {
 	return []Tool{
-		{Name: "overview", Description: "The dashboard's figures for a trailing window: requests, how they were handled (bypassed, challenged, passed on a cookie, rate-limited), the composition (benign bots, malicious bots, humans), today's and yesterday's requests per hour, and how many clients are banned now.",
+		{Name: "overview", Description: "The dashboard's figures for a trailing window: requests, how they were handled (bypassed, challenged, a page's own part refused, passed on a cookie, rate-limited), the composition (benign bots, malicious bots, humans), today's and yesterday's requests per hour, and how many clients are banned now.",
 			Schema: obj(map[string]any{"window_hours": hoursProp("trailing window in hours; 24 by default")})},
 		{Name: "top", Description: "The hunt's rankings: which addresses, TLS fingerprints (JA4) or user agents were served the most challenges in the window.",
 			Schema: obj(map[string]any{
@@ -122,18 +122,18 @@ func (d Deps) List() []Tool {
 				"window_hours": hoursProp("trailing window in hours; 24 by default"),
 				"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "rows to return; 20 by default"},
 			}, "kind")},
-		{Name: "events", Description: "Rows of the event log (challenge served, loaded, solved, abandoned, passed on a cookie...), newest first, with optional filters: the newest `limit` rows of the window, not the window.  ip takes one address or a network, ja4 and ua a substring.  reason narrows serves to why they were forced -- rate_limit for who hit the rate limit, honeypot for what tripped the honeypot.  The result says the span the rows cover (oldest_at, newest_at) and whether the window holds more (has_more); to count anything over a window use events_count, never a page of rows.",
+		{Name: "events", Description: "Rows of the event log (challenge served, loaded, solved, abandoned, passed on a cookie...; part_refused is a page's own part, an image or a fetch, refused without a pass, and no challenge), newest first, with optional filters: the newest `limit` rows of the window, not the window.  ip takes one address or a network, ja4 and ua a substring.  reason narrows serves to why they were forced -- rate_limit for who hit the rate limit, honeypot for what tripped the honeypot.  The result says the span the rows cover (oldest_at, newest_at) and whether the window holds more (has_more); to count anything over a window use events_count, never a page of rows.",
 			Schema: obj(map[string]any{
 				"ip":           map[string]any{"type": "string", "description": "one address, a network with its length (203.0.113.0/24, 2001:db8::/32), or the first octets or groups of an address (203.0.113., 2001:db8:)"},
 				"ja4":          map[string]any{"type": "string", "description": "JA4 fingerprint or its prefix"},
 				"ua":           map[string]any{"type": "string", "description": "a substring of the user agent"},
-				"phase":        map[string]any{"type": "string", "description": "one phase, or several comma-separated: serve, load, abandon, bv_pow_only, bv_captcha_only, bv_pow_then_captcha, bv_rebind, check"},
+				"phase":        map[string]any{"type": "string", "description": "one phase, or several comma-separated: serve, part_refused, load, abandon, bv_pow_only, bv_captcha_only, bv_pow_then_captcha, bv_rebind, check"},
 				"reason":       map[string]any{"type": "string", "description": "why the challenge was forced: rate_limit, honeypot, banned, protected, asn, geo, ja4_bot, ua_target, header, stale, geo_deny, asn_deny, ua_deny, ja4_deny, community_deny; serves only"},
 				"site":         map[string]any{"type": "string", "description": "one site (host name) on a multi-site install"},
 				"window_hours": hoursProp("trailing window in hours; 24 by default"),
 				"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "description": "rows to return; 50 by default"},
 			})},
-		{Name: "events_count", Description: "The event log counted over a window, under the same filters as events: every matching event by phase (serve, load, abandon, bv_pow_only, bv_captcha_only, bv_pow_then_captcha, bv_rebind, check...), the distinct addresses, and the same split hour by hour in the operator's time zone.  The way to say how many challenges a fingerprint, a user agent, a site or a reason drew, how many passed, how many addresses were behind it, and when: it counts the whole window, where events shows a page.  Compare a rule's effect by counting the hours before and after it.  With no filter but phase the answer comes from the hourly rollup at once (folded every minute); a filtered count reads the window's events, and a window of more than about two million events is refused: narrow it.",
+		{Name: "events_count", Description: "The event log counted over a window, under the same filters as events: every matching event by phase (serve, part_refused, load, abandon, bv_pow_only, bv_captcha_only, bv_pow_then_captcha, bv_rebind, check...), the distinct addresses, and the same split hour by hour in the operator's time zone.  The way to say how many challenges a fingerprint, a user agent, a site or a reason drew, how many passed, how many addresses were behind it, and when: it counts the whole window, where events shows a page.  Compare a rule's effect by counting the hours before and after it.  With no filter but phase the answer comes from the hourly rollup at once (folded every minute); a filtered count reads the window's events, and a window of more than about two million events is refused: narrow it.",
 			Schema: obj(map[string]any{
 				"ip":           map[string]any{"type": "string", "description": "one address, a network with its length (203.0.113.0/24, 2001:db8::/32), or the first octets or groups of an address (203.0.113., 2001:db8:)"},
 				"ja4":          map[string]any{"type": "string", "description": "JA4 fingerprint or its prefix"},
@@ -155,7 +155,7 @@ func (d Deps) List() []Tool {
 				"window_hours": hoursProp("trailing window in hours; 24 by default"),
 				"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "countries to return, most challenged first; 15 by default"},
 			})},
-		{Name: "crawlers", Description: "Known crawlers over a trailing window (the dashboard's crawler card): for each category and each crawler in it, the requests that carried its user agent, how many were challenged and how many passed, and whether the crawler passes only from its vendor's published address ranges (range_verified).  The way to say which search engines and AI crawlers came, how much, and whether they got through.",
+		{Name: "crawlers", Description: "Known crawlers over a trailing window (the dashboard's crawler card): for each category and each crawler in it, the requests that carried its user agent (a page's own part that was refused aside), how many were challenged and how many passed, and whether the crawler passes only from its vendor's published address ranges (range_verified).  The way to say which search engines and AI crawlers came, how much, and whether they got through.",
 			Schema: obj(map[string]any{"window_hours": hoursProp("trailing window in hours; 24 by default")})},
 		{Name: "live_now", Description: "What is arriving right now: the last 60 seconds and the minute before, per outcome, with the source countries of the last minute.",
 			Schema: obj(map[string]any{})},
@@ -362,6 +362,7 @@ func (d Deps) overview(ctx context.Context, hours int) (any, error) {
 			"bypassed":           comp.Bypassed,
 			"listed_crawlers":    comp.Benign,
 			"challenge_served":   comp.Challenged,
+			"page_parts_refused": comp.Parts,
 			"passed_pow_cookie":  comp.PowPass,
 			"passed_captcha":     comp.CaptchaPass,
 			"passed_rebind":      comp.Rebound,

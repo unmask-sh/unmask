@@ -232,8 +232,8 @@ EOF
     || { echo "FAIL: render-nginx"; cat "$WORK/render.log"; exit 99; }
 
 # Counters behind the composition card: every segment non-zero so all five
-# chips render, plus rebind/passthrough so the breakdown popover has its
-# conditional rows.
+# chips render, plus rebind/passthrough/part_refused so the breakdown popover
+# has its conditional rows.
 python3 - "$WORK/data/unmask.sqlite" <<'PY'
 import sqlite3, sys, time
 c = sqlite3.connect(sys.argv[1])
@@ -242,7 +242,7 @@ c.execute("""CREATE TABLE IF NOT EXISTS unmask_cookie_minute (
 m = int(time.time()) // 60 - 5
 for kind, n in [("total", 100000), ("bypass_pass", 20000), ("crawler_pass", 8000),
                 ("challenge_served", 25000), ("pow", 30000), ("captcha", 2000),
-                ("rebind", 1500), ("passthrough", 300)]:
+                ("rebind", 1500), ("passthrough", 300), ("part_refused", 400)]:
     c.execute("INSERT INTO unmask_cookie_minute (bucket_min, site, kind, cnt) VALUES (?,?,?,?)",
               (m, "", kind, n))
 

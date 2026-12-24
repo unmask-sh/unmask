@@ -18,8 +18,10 @@ import (
 // is told that reason.  Before, the JSON answer mirrored nginx's headers only,
 // and native nginx sends none for a feed hit, so the serve was recorded as
 // force_reason=none and the Community Bans tab, which counts feed hits by
-// their name, missed it.  The matcher is built through the pull, the map
-// files and the loader -- the path production takes.
+// their name, missed it.  It is a serve even where the request is a page's
+// fetch, which is otherwise recorded as a part refused: the feed is about the
+// client.  The matcher is built through the pull, the map files and the
+// loader -- the path production takes.
 func TestNonHTMLServeNamesAFeedHit(t *testing.T) {
 	h, rt := newCommunityBansSaveHarness(t)
 	s := h.snapshotSettings()
@@ -54,14 +56,14 @@ func TestNonHTMLServeNamesAFeedHit(t *testing.T) {
 		}
 		return rr.Code, body
 	}
-	recorded := func(ip string) map[string]any {
+	recorded := func(ip string, phase events.Phase) map[string]any {
 		t.Helper()
 		var payload map[string]any
-		waitFor(t, "the serve event of "+ip, 3*time.Second, func() bool {
+		waitFor(t, "the "+string(phase)+" event of "+ip, 3*time.Second, func() bool {
 			var raw string
 			err := h.DB.QueryRowContext(context.Background(),
 				`SELECT COALESCE(payload_json, '') FROM unmask_event
-				  WHERE phase = 'serve' AND ip_address = ? ORDER BY id DESC LIMIT 1`, events.PackIP(ip)).Scan(&raw)
+				  WHERE phase = ? AND ip_address = ? ORDER BY id DESC LIMIT 1`, string(phase), events.PackIP(ip)).Scan(&raw)
 			if err != nil || raw == "" {
 				return false
 			}
@@ -75,7 +77,7 @@ func TestNonHTMLServeNamesAFeedHit(t *testing.T) {
 	if code != http.StatusForbidden || body["reason"] != "community_bans" {
 		t.Fatalf("listed client: status %d, body %v; want 403 and reason community_bans", code, body)
 	}
-	if p := recorded(listed); p["force_reason"] != "community_bans" || p["non_html_client"] != float64(1) {
+	if p := recorded(listed, events.PhaseServe); p["force_reason"] != "community_bans" || p["non_html_client"] != float64(1) {
 		t.Errorf("listed client's serve recorded as %v; want force_reason community_bans, non_html_client 1", p)
 	}
 
@@ -83,7 +85,7 @@ func TestNonHTMLServeNamesAFeedHit(t *testing.T) {
 	if code != http.StatusForbidden || body["reason"] != "none" {
 		t.Fatalf("unlisted client: status %d, body %v; want 403 and reason none", code, body)
 	}
-	if p := recorded(unlisted); p["force_reason"] != "none" {
-		t.Errorf("unlisted client's serve recorded as %v; want force_reason none", p)
+	if p := recorded(unlisted, events.PhasePartRefused); p["force_reason"] != "none" {
+		t.Errorf("unlisted client's fetch recorded as %v; want force_reason none", p)
 	}
 }

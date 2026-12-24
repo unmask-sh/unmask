@@ -325,10 +325,13 @@ func TestRefusalsComeOnlyFromServeEvents(t *testing.T) {
 		}
 		c.ObserveEvent(now, phase, "US", payload())
 	}
+	// Nor is a page's own part the daemon refused: an event of its own, no
+	// page and no deny.
+	c.ObserveEvent(now, string(events.PhasePartRefused), "US", payload())
 	sn := c.Snapshot(now)
-	if len(sn.Refused30) != 0 || len(sn.Rules30) != 0 || sn.Last30[Deny] != 0 || sn.Last30[RateLimit] != 0 {
-		t.Fatalf("beacons counted as refusals: refused %v, rules %v, deny %d, rate limit %d",
-			sn.Refused30, sn.Rules30, sn.Last30[Deny], sn.Last30[RateLimit])
+	if len(sn.Refused30) != 0 || len(sn.Rules30) != 0 || sn.Last30[Serve] != 0 || sn.Last30[Deny] != 0 || sn.Last30[RateLimit] != 0 {
+		t.Fatalf("beacons or a refused part counted as refusals: refused %v, rules %v, serve %d, deny %d, rate limit %d",
+			sn.Refused30, sn.Rules30, sn.Last30[Serve], sn.Last30[Deny], sn.Last30[RateLimit])
 	}
 
 	c.ObserveEvent(now, "serve", "US", payload())

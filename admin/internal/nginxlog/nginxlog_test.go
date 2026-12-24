@@ -414,16 +414,21 @@ func TestParseRenderID(t *testing.T) {
 	if !slices.Equal(heard, want) {
 		t.Errorf("render watch heard %q, want %q", heard, want)
 	}
-	if p, ok := r.parse(`1751400000.7 site=shop.example.com kind= fc=0 hp=0 ip=9.9.9.9 ja4=- hpuri=- bp=0 scheme=https cr=- rv=0123456789ab rt=0.012 pv=1 sb=0 sfs= sfd= rh= bv= mo= mc= why=ip lp=/a st=404 bx=1 og=1 rq=doc ai=chatgpt ua=curl/8`); !ok ||
-		p.rt != 0.012 || !p.pv || p.why != "ip" || p.st != 404 || !p.bx || !p.og || p.rq != "doc" || p.ai != "chatgpt" || p.ua != "curl/8" {
+	if p, ok := r.parse(`1751400000.7 site=shop.example.com kind= fc=0 hp=0 ip=9.9.9.9 ja4=- hpuri=- bp=0 scheme=https cr=- rv=0123456789ab rt=0.012 pv=1 sb=0 sfs= sfd= rh= bv= mo= mc= why=ip lp=/a st=404 bx=1 og=1 rq=doc ai=chatgpt pa=1 ua=curl/8`); !ok ||
+		p.rt != 0.012 || !p.pv || p.why != "ip" || p.st != 404 || !p.bx || !p.og || p.rq != "doc" || p.ai != "chatgpt" || !p.part || p.ua != "curl/8" {
 		t.Errorf("the fields after rt=: ok=%v %+v", ok, p)
+	}
+	// A User-Agent that spells the field does not become it.
+	if p, ok := r.parse(`1751400000.8 site=shop.example.com kind= fc=1 hp=0 ip=9.9.9.9 ja4=- hpuri=- bp=0 scheme=https cr=- ai= pa= ua=curl/8 pa=1`); !ok || p.part || p.ua != "curl/8 pa=1" {
+		t.Errorf("a User-Agent with a field in it: ok=%v %+v", ok, p)
 	}
 }
 
 // TestMonitorModeLineIsItsOwnKind: a judged request a watched site let through
 // is filed as observe_pass, not as a served challenge -- nothing was served --
 // and the crawler funnel reads it as passed, not challenged.  The same line
-// from an enforcing site still counts as challenge_served.
+// from an enforcing site still counts as challenge_served, and one for a page's
+// own part, refused there, is in the crawler funnel on neither side.
 func TestMonitorModeLineIsItsOwnKind(t *testing.T) {
 	d, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: t.TempDir() + "/s.sqlite"})
 	if err != nil {
@@ -450,6 +455,8 @@ func TestMonitorModeLineIsItsOwnKind(t *testing.T) {
 	r.onLine(`1751400000.2 site=shop.example.com kind= fc=1 hp=1 ip=9.9.9.10 ja4=- hpuri=/wp-login.php bp=0 scheme=https cr=- ob=1 ua=Mozilla/5.0 (compatible; Googlebot/2.1)`)
 	// enforcing site: the same judgement, served
 	r.onLine(`1751400000.3 site=shop.example.com kind= fc=1 hp=0 ip=9.9.9.11 ja4=- hpuri=- bp=0 scheme=https cr=- ob=0 ua=curl/8`)
+	// and an image of a page, refused
+	r.onLine(`1751400000.4 site=shop.example.com kind= fc=1 hp=0 ip=9.9.9.12 ja4=- hpuri=- bp=0 scheme=https cr=- ob=0 pa=1 ua=Mozilla/5.0 (compatible; Googlebot/2.1)`)
 	r.flushOnce(true)
 
 	counts := map[string]int{}
@@ -466,17 +473,19 @@ func TestMonitorModeLineIsItsOwnKind(t *testing.T) {
 		counts[k] += n
 	}
 	rows.Close()
-	if counts["total"] != 3 || counts["observe_pass"] != 2 || counts["challenge_served"] != 1 {
-		t.Errorf("cookie_minute = %v, want total 3 / observe_pass 2 / challenge_served 1", counts)
+	if counts["total"] != 4 || counts["observe_pass"] != 2 || counts["challenge_served"] != 1 || counts["part_refused"] != 1 {
+		t.Errorf("cookie_minute = %v, want total 4 / observe_pass 2 / challenge_served 1 / part_refused 1", counts)
 	}
-	// The crawler on the watched site passed; nothing was served to it.
+	// The crawler on the watched site passed; nothing was served to it.  The
+	// image it was refused is no challenge, and in the total alone it would
+	// read as passed.
 	var total, served int
 	if err := d.QueryRowContext(context.Background(),
 		`SELECT total, served FROM unmask_crawler_minute WHERE category = 'search'`).Scan(&total, &served); err != nil {
 		t.Fatalf("query crawler_minute: %v", err)
 	}
 	if total != 1 || served != 0 {
-		t.Errorf("search crawler on a watched site: total=%d served=%d, want 1 / 0", total, served)
+		t.Errorf("search crawler let through once and refused an image: total=%d served=%d, want 1 / 0", total, served)
 	}
 }
 
