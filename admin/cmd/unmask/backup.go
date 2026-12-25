@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -30,12 +32,14 @@ import (
 // the write-ahead log included -- which a copy of unmask.sqlite made by hand
 // lacks, so it opens with its last minutes missing or not at all.  The
 // logos uploaded on the Page design tab (settings.DefaultBrandingLogoDir,
-// named by the config's logo_path entries) go in under branding/, and a key
-// that config.yml leaves to a file beside the database (keyFiles) under that
-// file's name.  Nothing else under /var/lib/unmask needs keeping: the nginx
-// snippets come back from `unmask render-nginx`, the GeoIP and IP range
-// files from their update commands.  A MariaDB install backs its database up
-// with mysqldump, and the archive then holds the rest alone.
+// named by the config's logo_path entries) go in under branding/, the
+// certificates pasted on the Gateway tab, with their keys, under nginx/, and
+// a key that config.yml leaves to a file beside the database (backupKeyFiles)
+// under that file's name.  Nothing else under /var/lib/unmask needs keeping:
+// the nginx snippets and a self-signed certificate come back from `unmask
+// render-nginx`, the GeoIP and IP range files from their update commands.  A
+// MariaDB install backs its database up with mysqldump, and the archive then
+// holds the rest alone.
 //
 // Taken before a package upgrade, the archive is what a downgrade restores.
 // The schema only moves forward (internal/db/migrator.go), so the older
@@ -71,11 +75,15 @@ const backupUsage = `usage: unmask backup [-config PATH] [-out DIR] [-skip-space
 
 Writes DIR/unmask-backup-<yyyymmdd-hhmmss, UTC>.tar.gz holding config.yml,
 the logos uploaded on the Page design tab (branding/, from
-/var/lib/unmask/branding), the keys config.yml leaves to a file of their own
-(bv_secret, admin_secret) and, on SQLite, a consistent copy of the database,
-taken with VACUUM INTO while the daemon keeps running (what is still in the
-write-ahead log is in the copy).  On MariaDB the archive holds the rest
-alone: back the database up with mysqldump.
+/var/lib/unmask/branding), the certificates and keys pasted under
+Settings -> Gateway (nginx/, from nginx.output_dir), the keys config.yml leaves
+to a file of their own (bv_secret, admin_secret) and, on SQLite, a consistent
+copy of the database, taken with VACUUM INTO while the daemon keeps running
+(what is still in the write-ahead log is in the copy).  On MariaDB the archive
+holds the rest alone: back the database up with mysqldump.
+
+A certificate nginx reads from a place of your own is yours to keep.  One that
+was pasted and whose file is missing is said, and the archive is made without it.
 
 Started as root, it works as the daemon's user (unmask), so DIR has to be one
 that user can write to.  Give it one of its own, never root's home or one that
@@ -92,6 +100,10 @@ Restore:
                                file to db.sqlite_path from that config, after
                                removing the -wal and -shm files next to it;
                                the branding/ files to /var/lib/unmask/branding/;
+                               the nginx/ files, certificates and keys pasted for
+                               the gateway, to nginx.output_dir from that config
+                               (/etc/unmask/ in the gateway container), before
+                               nginx starts on it (a .key has mode 0600);
                                bv_secret, admin_secret and config_secrets, where
                                the archive has them, to /var/lib/unmask/ (mode
                                0600);
@@ -170,6 +182,23 @@ func runBackup(ctx context.Context, configPath, outDir string, skipSpace bool, n
 			return "", fmt.Errorf("%s: %w", name, err)
 		}
 		say("%s  %s  (%s)", name, humanBytesCLI(n), p)
+	}
+
+	for _, c := range pastedCertFiles(s) {
+		name := "nginx/" + filepath.Base(c.path)
+		n, err := addOwnedFileToTar(tw, c.path, name, now)
+		switch {
+		case errors.Is(err, iofs.ErrNotExist):
+			// nginx does not start on such a configuration, here or restored:
+			// a reason to say so, not to have no backup.
+			say("WARNING: %s is missing, and config.yml has it as the pasted certificate of %s: not in the archive.  Paste it again under Settings -> Gateway", c.path, c.of)
+		case errors.Is(err, iofs.ErrPermission):
+			say("WARNING: %s: %v; not in the archive", name, err)
+		case err != nil:
+			return "", fmt.Errorf("%s: %w", name, err)
+		default:
+			say("%s  %s  (%s)", name, humanBytesCLI(n), c.path)
+		}
 	}
 
 	// This host's own copy of its passwords and keys, while config.yml has
@@ -286,6 +315,26 @@ const backupOwnDir = "/var/backups/unmask"
 // themselves again, and every operator signs in again.  A var for the test.
 var backupKeyFiles = [2]string{settings.BVSecretSidecarPath(), settings.AdminSecretSidecarPath()}
 
+// pastedCertFile is one file of a certificate pasted on the Gateway tab, and
+// what that is for: its domains, or its place in the list.
+type pastedCertFile struct{ path, of string }
+
+// pastedCertFiles: both files of every pasted certificate config.yml has, in
+// the order of the list.  The daemon keeps them beside the rendered includes.
+// A self-signed one is made by the render, and those with paths of their own
+// are the operator's.
+func pastedCertFiles(s settings.Settings) (out []pastedCertFile) {
+	dir := nginxconf.LiveOutputDir(s)
+	for i, c := range s.Gateway.Certificates {
+		if c.ModeResolved() != settings.GatewayTLSUpload || settings.CheckCertificateID(c.ID) != nil {
+			continue
+		}
+		of := cmp.Or(c.Domains, fmt.Sprintf("entry %d", i+1))
+		out = append(out, pastedCertFile{c.CertPathResolved(dir), of}, pastedCertFile{c.KeyPathResolved(dir), of})
+	}
+	return out
+}
+
 // backupBrandingDir: where the uploaded logos are; a var for the test.
 var backupBrandingDir = settings.DefaultBrandingLogoDir
 
@@ -360,6 +409,24 @@ func sqliteSnapshot(ctx context.Context, cfg settings.DB, dst string, skipSpace 
 // name, owner-only (the config holds the secrets, the database the
 // visitors), and returns its size.
 func addFileToTar(tw *tar.Writer, src, name string, modTime time.Time) (int64, error) {
+	return addToTar(tw, src, &tar.Header{Name: name, Mode: 0o600, ModTime: modTime})
+}
+
+// addOwnedFileToTar is addFileToTar with the file's own mode, owner and group.
+func addOwnedFileToTar(tw *tar.Writer, src, name string, modTime time.Time) (int64, error) {
+	st, err := os.Stat(src)
+	if err != nil {
+		return 0, err
+	}
+	hdr, err := tar.FileInfoHeader(st, "") // the owner's and the group's names with their numbers
+	if err != nil {
+		return 0, err
+	}
+	return addToTar(tw, src, &tar.Header{Name: name, Mode: int64(st.Mode().Perm()), ModTime: modTime,
+		Uid: hdr.Uid, Gid: hdr.Gid, Uname: hdr.Uname, Gname: hdr.Gname})
+}
+
+func addToTar(tw *tar.Writer, src string, hdr *tar.Header) (int64, error) {
 	f, err := os.Open(src)
 	if err != nil {
 		return 0, err
@@ -369,13 +436,7 @@ func addFileToTar(tw *tar.Writer, src, name string, modTime time.Time) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	hdr := &tar.Header{
-		Typeflag: tar.TypeReg,
-		Name:     name,
-		Mode:     0o600,
-		Size:     st.Size(),
-		ModTime:  modTime,
-	}
+	hdr.Typeflag, hdr.Size = tar.TypeReg, st.Size()
 	if err := tw.WriteHeader(hdr); err != nil {
 		return 0, err
 	}

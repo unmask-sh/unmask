@@ -63,6 +63,90 @@ func backupOf(t *testing.T, config, more string) (path string, said []string) {
 	return path, said
 }
 
+// The certificates pasted under Settings > Gateway are in no other place: the
+// config.yml that came back from a backup named files nobody had, and nginx
+// does not start on such a configuration.
+func TestBackupArchivesThePastedCertificates(t *testing.T) {
+	ownBackupKeys(t)
+	dir := t.TempDir()
+	rendered := filepath.Join(dir, "nginx")
+	if err := os.Mkdir(rendered, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name string, mode os.FileMode) {
+		t.Helper()
+		p := filepath.Join(rendered, name)
+		if err := os.WriteFile(p, []byte("made up: "+name), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("gateway.crt", 0o644) // pasted before a gateway had several
+	put("gateway.key", 0o600)
+	put("gateway-shop.crt", 0o644)
+	put("gateway-shop.key", 0o600)
+	put("gateway-half.key", 0o600)
+	put("gateway-self.crt", 0o644)
+	put("gateway-self.key", 0o600)
+	put("http.inc", 0o640)
+	path, said := backupOf(t, filepath.Join(dir, "config.yml"), `nginx: {output_dir: "`+rendered+`"}
+gateway:
+  hostnames: {mode: all}
+  certificates:
+    - {mode: upload, domains: old.example}
+    - {id: shop, mode: upload, domains: shop.example www.shop.example}
+    - {id: half, mode: upload, domains: half.example}
+    - {id: self, mode: selfsigned, domains: self.example}
+    - {id: own, mode: files, cert_path: /etc/ssl/own.pem, key_path: /etc/ssl/own.key, domains: own.example}
+`)
+	hdrs, bodies := tarHeaders(t, path)
+	want := map[string]int64{
+		"config.yml":        0o600,
+		"nginx/gateway.crt": 0o644, "nginx/gateway.key": 0o600,
+		"nginx/gateway-shop.crt": 0o644, "nginx/gateway-shop.key": 0o600,
+		"nginx/gateway-half.key": 0o600,
+	}
+	all := strings.Join(said, "\n")
+	for name, mode := range want {
+		h := hdrs[name]
+		if h == nil {
+			t.Errorf("%s is not in the archive (it holds %v)", name, entriesOf(hdrs))
+			continue
+		}
+		if h.Mode != mode {
+			t.Errorf("%s has mode %o in the archive, want %o", name, h.Mode, mode)
+		}
+		if name == "config.yml" {
+			continue
+		}
+		if h.Uid != os.Getuid() {
+			t.Errorf("%s belongs to %d in the archive, want its owner, %d", name, h.Uid, os.Getuid())
+		}
+		if bodies[name] != "made up: "+filepath.Base(name) {
+			t.Errorf("%s holds something else", name)
+		}
+		if !slices.ContainsFunc(said, func(l string) bool { return strings.HasPrefix(l, name+"  ") }) {
+			t.Errorf("the run does not name %s:\n%s", name, all)
+		}
+	}
+	if len(hdrs) != len(want) {
+		t.Errorf("the archive holds %v", entriesOf(hdrs))
+	}
+
+	// The half that is missing: said, and the archive is made.
+	missing := filepath.Join(rendered, "gateway-half.crt")
+	if n := strings.Count(all, "WARNING"); n != 1 || !strings.Contains(all, "WARNING: "+missing+" is missing") || !strings.Contains(all, "half.example") {
+		t.Errorf("%d warnings, want the one about %s:\n%s", n, missing, all)
+	}
+	for _, w := range []string{"nginx/", "Settings -> Gateway"} {
+		if !strings.Contains(backupUsage, w) {
+			t.Errorf("the usage does not name %q", w)
+		}
+	}
+}
+
 func entriesOf(m map[string]*tar.Header) []string {
 	var out []string
 	for k := range m {
