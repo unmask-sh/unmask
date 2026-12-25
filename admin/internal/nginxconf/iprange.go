@@ -69,9 +69,10 @@ const (
 // BypassIPGroup: one source of an official IP range.
 //
 // Enabled per-group via config.yml's nginx.bypass_ip_enabled_presets (= list
-// of IDs to turn ON).  Defaults() ships every group ID in that list so a
-// fresh install rescues crawlers out of the box.  IDs are NOT in the same
-// namespace as the UA whitelist (= managed separately).
+// of IDs to turn ON).  The settings ship with the crawlers' groups of 0.1.63
+// in that list, so a fresh install rescues crawlers out of the box; one of a
+// later release is turned on by the UA filter (settings' defaults say why).
+// IDs are NOT in the same namespace as the UA whitelist (= managed separately).
 type BypassIPGroup struct {
 	ID      string // stable identifier (= "google-common", "bing", "openai-gptbot", etc.)
 	Label   string // UI display name

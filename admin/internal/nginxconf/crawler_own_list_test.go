@@ -114,15 +114,41 @@ func TestStoppingOneCrawlerLeavesItsVendorsOthers(t *testing.T) {
 	}
 }
 
-// A fresh install has their lists on from the start.
-func TestCrawlersWithAListOfTheirOwnAreOnForAFreshInstall(t *testing.T) {
-	s, err := settings.LoadFromYAML("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range ownListCrawlers {
-		if !slices.Contains(s.Nginx.BypassIPEnabledPresets, c.id) {
-			t.Errorf("%s is not in the fresh-install presets", c.id)
+// A fresh install has their lists on as well, by its UA filter and not by the
+// list of presets the settings ship: a config.yml without that key, one written
+// by hand or never saved in the admin, takes what they ship at the upgrade too.
+// There a list new in the release passed the addresses of a crawler that was
+// stopped by its name, or judged like anyone, the day before.
+func TestCrawlersWithAListOfTheirOwnAreLeftToTheUAFilter(t *testing.T) {
+	pinDataAge(t, time.Hour)
+	load := func(yaml string) settings.Nginx {
+		t.Helper()
+		s, err := settings.LoadFromYAML(yaml)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return s.Nginx
+	}
+	fresh := EffectiveBypassIPPresets(load(""))
+	for _, c := range ownListCrawlers {
+		if !slices.Contains(fresh, c.id) {
+			t.Errorf("%s is not on for a fresh install", c.id)
+		}
+		for _, mode := range []string{classify.GroupModeNone, classify.GroupModeBlack} {
+			n := load("nginx: {search_bots: {upstream_pattern_mode: {" + c.pattern + ": " + mode + "}}}\n")
+			if slices.Contains(EffectiveBypassIPPresets(n), c.id) {
+				t.Errorf("no list of presets in config.yml, %s set to %s: its addresses are bypassed all the same", c.pattern, mode)
+			}
+		}
+	}
+
+	// What the settings ship is what 0.1.63 shipped.
+	shipped := []string{
+		"google-common", "google-special", "google-user-triggered", "bing", "duckduckbot", "duckassistbot",
+		"applebot", "amazonbot", "openai-gptbot", "openai-searchbot", "openai-chatgpt-user", "openai-adsbot",
+		"perplexitybot", "perplexity-user", "claude", "chrome-prefetch-proxy",
+	}
+	if got := load("").BypassIPEnabledPresets; !slices.Equal(got, shipped) {
+		t.Errorf("the presets on in the shipped settings are %v; a new one is left to the UA filter (settings.defaults)", got)
 	}
 }

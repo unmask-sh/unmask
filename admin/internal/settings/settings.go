@@ -5179,13 +5179,18 @@ func defaults() Settings {
 			// handlers.AdminIPAllowMiddleware, not in the rendered nginx conf.
 			AdminAllowedIPs:  nil,
 			MetricsAllowFrom: nil,
-			// All shipped crawler IP-range presets are ON by default -- this is
-			// the "search bot rescue" safety net required by the CLAUDE.md
-			// design principle: always let search bots through.  Operators uncheck a row
-			// in the UI to drop its ID from this list.  A preset added in a
-			// later release is opt-in for existing installs (absent from their
-			// saved list until they check it); it is ON only in this
-			// fresh-install default.
+			// The crawler IP-range presets that shipped up to 0.1.63 are ON by
+			// default -- this is the "search bot rescue" safety net required by
+			// the CLAUDE.md design principle: always let search bots through.
+			// Operators uncheck a row in the UI to drop its ID from this list.
+			//
+			// A preset of a later release does not go in here.  A config.yml
+			// without this key, one that was never saved in the admin, takes
+			// the list from here at every upgrade as well, and a new ID would
+			// pass the addresses of a crawler that its operator stops by name.
+			// The UA filter turns such a list on, on a fresh install as on any
+			// other, where it passes every name behind it
+			// (nginxconf/autobypass.go).
 			//
 			// "datadog-synthetics", "ahrefs", "uptimerobot", "pingdom" and
 			// "google-agent" are left out on purpose: what comes from those
@@ -5196,12 +5201,10 @@ func defaults() Settings {
 			BypassIPEnabledPresets: []string{
 				"google-common", "google-special", "google-user-triggered",
 				"bing", "duckduckbot", "duckassistbot",
-				"applebot", "amazonbot", "amzn-searchbot", "amzn-user",
+				"applebot", "amazonbot",
 				"openai-gptbot", "openai-searchbot", "openai-chatgpt-user", "openai-adsbot",
 				"perplexitybot", "perplexity-user",
 				"claude",
-				"mistralai-user", "mistralai-index",
-				"ccbot",
 				"chrome-prefetch-proxy",
 			},
 			ChallengeTargets: ChallengeTargetsConfig{
