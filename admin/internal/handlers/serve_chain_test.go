@@ -157,6 +157,50 @@ func TestServeChainOrder(t *testing.T) {
 			name: "and a test route shows what it asks for",
 			ua:   chainTestChrome, in: serveChainInputs{forceReason: "banned", forceQuery: "pow", banAction: captcha}, want: pow,
 		},
+		{
+			name: "the rate limit's deny is for what goes over a limit, not for whoever no rule names",
+			mutate: func(s *settings.Settings) {
+				s.RateLimit.Default.ChallengeMode = deny
+				s.Global.KnownBrowserAction = "pass"
+			},
+			ua: chainTestChrome, in: serveChainInputs{forceReason: "none"}, want: pow,
+		},
+		{
+			name:   "an operating mode of deny refuses",
+			mutate: func(s *settings.Settings) { s.Global.KnownBrowserAction = deny },
+			ua:     chainTestChrome, in: serveChainInputs{forceReason: "none"}, want: deny,
+		},
+		{
+			name:   "whatever makes the request look worse",
+			mutate: func(s *settings.Settings) { s.Global.KnownBrowserAction = deny },
+			ua:     chainTestChrome, in: serveChainInputs{forceReason: "ja4_bot", verdict: "bot_x"}, want: deny,
+		},
+		{
+			name:   "but where nginx has judged the request and let it come",
+			mutate: func(s *settings.Settings) { s.Global.KnownBrowserAction = deny },
+			ua:     chainTestChrome, headers: map[string]string{"X-Unmask-Refusal": "no"},
+			in: serveChainInputs{forceReason: "none"}, want: pow,
+		},
+		{
+			name:   "and for a banned client, whose page is the ban's",
+			mutate: func(s *settings.Settings) { s.Global.KnownBrowserAction = deny },
+			ua:     chainTestChrome, headers: map[string]string{"X-Banned": "1"},
+			in: serveChainInputs{forceReason: "banned", banAction: captcha}, want: captcha,
+		},
+		{
+			name:   "and for a request over a rate limit",
+			mutate: func(s *settings.Settings) { s.Global.KnownBrowserAction = deny },
+			target: "/unmask/_rl/list", ua: chainTestChrome, in: serveChainInputs{forceReason: "rate_limit"}, want: both,
+		},
+		{
+			name: "none of unmask's own pages is refused",
+			mutate: func(s *settings.Settings) {
+				s.Global.KnownBrowserAction = deny
+				s.CommunityBans.Action = deny
+			},
+			ua: chainTestChrome, headers: map[string]string{"X-Original-URI": "/unmask/admin/"},
+			in: serveChainInputs{forceReason: "none", cbHitKind: "ip"}, want: pow,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var s settings.Settings

@@ -83,10 +83,10 @@ func TestMarkerPatternsMeanTheSameOnBothWires(t *testing.T) {
 	if got := protectedModeForOrig(s.Nginx, "", "/site/wp-admin/edit.php"); got != nginxconf.ProtectedModeCaptcha {
 		t.Errorf("protectedModeForOrig with a contains: rule = %q, want %q", got, nginxconf.ProtectedModeCaptcha)
 	}
-	if act, ok := nginxconf.ResolveHoneypotAction("/trap", "", s.Nginx); !ok || act != "deny" {
+	if act, ok := nginxconf.ResolveHoneypotAction("/trap", "", s); !ok || act != "deny" {
 		t.Errorf("ResolveHoneypotAction(/trap) = (%q, %v), want (deny, true)", act, ok)
 	}
-	if _, ok := nginxconf.ResolveHoneypotAction("/trap/x", "", s.Nginx); ok {
+	if _, ok := nginxconf.ResolveHoneypotAction("/trap/x", "", s); ok {
 		t.Errorf("an exact: honeypot URL must not match a longer path")
 	}
 }

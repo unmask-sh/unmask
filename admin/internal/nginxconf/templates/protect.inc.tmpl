@@ -105,6 +105,33 @@ if ($unmask_is_question) {
     break;
 }
 {{- end }}
+{{- if .GateDenyActive }}
+# Refused outright: "deny" as the action of the Operating mode, of a trap or of
+# the stale-browser tier ($unmask_refused in http.inc).  Ahead of the pass
+# cookie and of the challenge, and of everything below that arms them: with the
+# daemon down the request is not replayed, and stays refused.
+{{- if .ComposeMode }}
+#
+# The module takes the request out, by $unmask_gate below as it does for the
+# challenge, and server.inc sends what is noted here on to the refusal.
+set $unmask_refused_noted $unmask_refused;
+{{- else }}
+#
+# By $unmask_path, the path the request arrived with: $uri may be the script a
+# site hands every URL to by now, and the query that script's.  (The daemon has
+# the address in full in X-Original-URI.)
+if ($unmask_refused != "") {
+    set $unmask_gated "1:";
+    rewrite ^ /unmask/_deny$unmask_path? last;
+}
+{{- end }}
+{{- if .MonitorMode }}
+# A site in monitor mode refuses nobody, and its log counts the request as one
+# going live would stop.  Not an `if`: one that matches inside a location takes
+# the location's try_files away.
+set $unmask_watched $unmask_watched_next;
+{{- end }}
+{{- end }}
 # JA4-verdict bot / honeypot hit / protected path / persistently-banned client:
 # force challenge.  The original URI is passed to the challenge handler via the
 # `_orig` query, so unmask can record "URL the user originally tried" on
@@ -117,7 +144,10 @@ if ($unmask_is_question) {
 # misses ("1:1"), so the replay reaches the real content instead of looping
 # back into the dead challenge endpoint.  $unmask_orig_path / _args feed
 # that replay.
-{{ if .MonitorMode }}
+{{ if and .GateDenyActive .ComposeMode }}
+# $unmask_gate_shut (http.inc): the challenge decision, or a refusal.
+set $unmask_gate "${unmask_gate_shut}:${unmask_failopen}";
+{{ else if .MonitorMode }}
 # Monitor mode is rendered (http.inc): $unmask_enforce is the challenge
 # decision minus the sites the operator is watching, which pass.  fc= in the
 # access log still carries the decision ($unmask_fc_log), so it is counted.

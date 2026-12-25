@@ -710,6 +710,9 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
       <option value="ua_deny"        {{ if eq .ForceReason "ua_deny"        }}selected{{ end }}>ua_deny</option>
       <option value="ja4_deny"       {{ if eq .ForceReason "ja4_deny"       }}selected{{ end }}>ja4_deny</option>
       <option value="community_deny" {{ if eq .ForceReason "community_deny" }}selected{{ end }}>community_deny</option>
+      <option value="honeypot_deny"  {{ if eq .ForceReason "honeypot_deny"  }}selected{{ end }}>honeypot_deny</option>
+      <option value="posture_deny"   {{ if eq .ForceReason "posture_deny"   }}selected{{ end }}>posture_deny</option>
+      <option value="stale_deny"     {{ if eq .ForceReason "stale_deny"     }}selected{{ end }}>stale_deny</option>
       <option value="axis_deny"      {{ if eq .ForceReason "axis_deny"      }}selected{{ end }}>axis_deny</option>
       <option value="test"           {{ if eq .ForceReason "test"           }}selected{{ end }}>test</option>
       <option value="none"       {{ if eq .ForceReason "none"       }}selected{{ end }}>none</option>

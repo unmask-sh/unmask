@@ -161,24 +161,24 @@ func TestSQLInjectionGroupOnByDefault(t *testing.T) {
 	var n settings.Nginx
 	n.SeenVersion = "v0.1" // baseline, as in TestResolveHoneypotAction
 	n.Honeypot.PresetAction = map[string]string{"sql-injection": "captcha_only"}
-	if act, matched := ResolveHoneypotAction(uri, "", n); !matched || act != "captcha_only" {
+	if act, matched := ResolveHoneypotAction(uri, "", settings.Settings{Nginx: n}); !matched || act != "captcha_only" {
 		t.Fatalf("default: got (%q, %v), want (captcha_only, true)", act, matched)
 	}
 
 	off := n
 	off.Honeypot.DisabledPresets = []string{"sql-injection"}
-	if _, matched := ResolveHoneypotAction(uri, "", off); matched {
+	if _, matched := ResolveHoneypotAction(uri, "", settings.Settings{Nginx: off}); matched {
 		t.Fatal("the group matched although disabled_presets names it")
 	}
 
 	held := n
 	held.UpgradeReviewPolicy = settings.UpgradeReviewReview
 	held.EnforcementReviewedVersion = "v0.1.49"
-	if _, matched := ResolveHoneypotAction(uri, "", held); matched {
+	if _, matched := ResolveHoneypotAction(uri, "", settings.Settings{Nginx: held}); matched {
 		t.Fatal("the group matched on a review install that has not reviewed v0.1.50")
 	}
 	held.EnforcementReviewedVersion = "v0.1.50"
-	if _, matched := ResolveHoneypotAction(uri, "", held); !matched {
+	if _, matched := ResolveHoneypotAction(uri, "", settings.Settings{Nginx: held}); !matched {
 		t.Fatal("the group is still held after v0.1.50 was reviewed")
 	}
 
@@ -188,7 +188,7 @@ func TestSQLInjectionGroupOnByDefault(t *testing.T) {
 	consented.UpgradeReviewPolicy = settings.UpgradeReviewReview
 	consented.EnforcementReviewedVersion = "v0.1.49"
 	consented.Honeypot.EnabledPresets = []string{"sql-injection"}
-	if _, matched := ResolveHoneypotAction(uri, "", consented); !matched {
+	if _, matched := ResolveHoneypotAction(uri, "", settings.Settings{Nginx: consented}); !matched {
 		t.Fatal("the group is held on an install that had turned it on while it was opt-in")
 	}
 	g := sqlInjectionGroup(t)

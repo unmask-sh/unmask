@@ -60,7 +60,7 @@ func TestPathMatcherCaseParityWithNativeRender(t *testing.T) {
 	}
 
 	pm := h.exemptPathsFor(h.cfg(), "")
-	_, hpUpper := nginxconf.ResolveHoneypotAction("/TRAP/x", "", s.Nginx)
+	_, hpUpper := nginxconf.ResolveHoneypotAction("/TRAP/x", "", s)
 	for _, c := range []struct {
 		name    string
 		pattern string

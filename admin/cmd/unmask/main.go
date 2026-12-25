@@ -908,7 +908,7 @@ func cmdServe(args []string) error {
 				// resolved here, not by nginx: the line says only that a trap
 				// matched, and the reason names which (and the URL in full,
 				// with the scheme the line carries).
-				rule, _ := nginxconf.ResolveHoneypotRule(uri, site, h.SnapshotSettings().Nginx)
+				rule, _ := nginxconf.ResolveHoneypotRule(uri, site, h.SnapshotSettings())
 				reason := handlers.HoneypotReason(handlers.HoneypotTrip{Scheme: scheme, Host: site, URI: uri, Rule: rule.Rule})
 				banMgr.AddWithSourceAction(context.Background(), ip, ja4, ban.SourceHoneypot, reason, "", rule.Action)
 			})

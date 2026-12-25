@@ -42,19 +42,36 @@ type HoneypotMatch struct {
 	Rule   string
 }
 
-// ResolveHoneypotRule returns the FIRST honeypot rule that uri matches,
-// mirroring render.go's active-set logic (OptIn / DisabledPresets /
+// ResolveHoneypotRule returns the honeypot rule that decides for uri: of the
+// rules it matches, the one whose chain asks the most, and the first of equals.
+// It mirrors render.go's active-set logic (OptIn / DisabledPresets /
 // EnabledPresets) so the resolved rule agrees with what nginx actually rendered
 // as a honeypot.  Preset patterns are global; custom URLs honor their per-row
 // Site (site="" considers only global URLs).
+//
+// The strongest, as with protected paths and rate-limit zones: the client
+// writes the URL.  With the first match deciding, a row of the operator's own
+// that denies did nothing under a preset that challenges, and a query some
+// weaker rule matches as well took the denying rule's place.
 //
 // The action is RAW (un-resolved): "" means "no override" so the caller
 // inherits Honeypot.DefaultAction (and, persisted as a ban's action column,
 // stays dynamic via EffectiveAction); a concrete chain mode pins the per-preset
 // choice.  matched reports whether any honeypot rule hit.
-func ResolveHoneypotRule(uri, site string, n settings.Nginx) (m HoneypotMatch, matched bool) {
+func ResolveHoneypotRule(uri, site string, s settings.Settings) (m HoneypotMatch, matched bool) {
 	if strings.TrimSpace(uri) == "" {
 		return HoneypotMatch{}, false
+	}
+	n, inherited, most := &s.Nginx, s.HoneypotDefaultChain(), 0
+	hit := func(action, rule string) {
+		action = strings.TrimSpace(action)
+		asks := honeypotChainStrength(inherited)
+		if own := honeypotChainStrength(action); own > 0 {
+			asks = own
+		}
+		if !matched || asks > most {
+			m, matched, most = HoneypotMatch{Action: action, Rule: rule}, true, asks
+		}
 	}
 	disabledHP := toSet(n.Honeypot.DisabledPresets)
 	enabledHP := toSet(n.Honeypot.EnabledPresets)
@@ -66,12 +83,13 @@ func ResolveHoneypotRule(uri, site string, n settings.Nginx) (m HoneypotMatch, m
 		} else if disabledHP[g.ID] {
 			continue
 		}
-		if HoneypotGroupHeld(n, g) {
+		if HoneypotGroupHeld(*n, g) {
 			continue // held pending upgrade review -- match native render
 		}
 		for _, p := range g.Patterns {
 			if re := hpCompile("(?i)" + p); re != nil && re.MatchString(uri) {
-				return HoneypotMatch{Action: strings.TrimSpace(n.Honeypot.PresetAction[g.ID]), Rule: g.Name()}, true
+				hit(n.Honeypot.PresetAction[g.ID], g.Name())
+				break
 			}
 		}
 	}
@@ -89,17 +107,44 @@ func ResolveHoneypotRule(uri, site string, n settings.Nginx) (m HoneypotMatch, m
 		// A custom URL may carry the pattern-mode marker (contains: / exact:);
 		// resolve it the way the rendered map does (rx) so both wires agree.
 		if re := hpCompile("(?i)" + settings.PatternRegex(p)); re != nil && re.MatchString(uri) {
-			return HoneypotMatch{Action: strings.TrimSpace(u.Action), Rule: HoneypotURLName(u)}, true
+			hit(u.Action, HoneypotURLName(u))
 		}
 	}
-	return HoneypotMatch{}, false
+	return m, matched
+}
+
+// honeypotChainStrength orders the chains by what they ask of a client; 0 is
+// no chain.
+func honeypotChainStrength(chain string) int {
+	switch chain {
+	case settings.RateChallengeDeny:
+		return 4
+	case settings.RateChallengePoWThenCaptcha:
+		return 3
+	case settings.RateChallengeCaptchaOnly:
+		return 2
+	case settings.RateChallengePoWOnly:
+		return 1
+	}
+	return 0
 }
 
 // ResolveHoneypotAction is the action half of ResolveHoneypotRule, for the
 // callers that only stamp the override onto a ban.
-func ResolveHoneypotAction(uri, site string, n settings.Nginx) (action string, matched bool) {
-	m, ok := ResolveHoneypotRule(uri, site, n)
+func ResolveHoneypotAction(uri, site string, s settings.Settings) (action string, matched bool) {
+	m, ok := ResolveHoneypotRule(uri, site, s)
 	return m.Action, ok
+}
+
+// EffectiveHoneypotChain is the chain a trap runs: raw, the action its rule
+// names (HoneypotMatch.Action), when that is one, and otherwise what the
+// honeypot tab has for its rules (Settings.HoneypotDefaultChain).  The render
+// asks it which traps deny, and the challenge page which screen to show.
+func EffectiveHoneypotChain(raw string, s settings.Settings) string {
+	if act := strings.TrimSpace(raw); settings.IsValidRateChallengeMode(act) {
+		return act
+	}
+	return s.HoneypotDefaultChain()
 }
 
 // HoneypotURLName is what a ban's reason calls a custom honeypot row: its

@@ -13,14 +13,39 @@ import "sort"
 type HoneypotPathRule struct {
 	Pattern string // path-anchored regex, evaluated against $request_uri
 	Site    string // empty = global; non-empty = exact $host match
+	Deny    bool   // the chain the rule resolves to is "deny" (EffectiveHoneypotChain)
 }
 
 // HoneypotHostMaps describes the per-host honeypot map that the
 // http.conf.tmpl renders for a single host with non-empty Site rules.
 type HoneypotHostMaps struct {
-	Host     string   // exact host string (= goes into the dispatcher map key)
-	VarName  string   // nginx-variable-safe identifier derived from Host
-	Patterns []string // path-anchored regex list, evaluated against $request_uri
+	Host         string   // exact host string (= goes into the dispatcher map key)
+	VarName      string   // nginx-variable-safe identifier derived from Host
+	Patterns     []string // path-anchored regex list, evaluated against $request_uri
+	DenyPatterns []string // what denies on this host, where its own rules do (honeypotDenyPatterns)
+}
+
+// honeypotDenyPatterns returns the patterns of the rules that deny, of those
+// host is under: the ones for every host and its own.  A URL one of them
+// matches is denied whatever else it matches (ResolveHoneypotRule).  nil where
+// the host's own rules deny nothing: what goes for every host goes for it.
+func honeypotDenyPatterns(rules []HoneypotPathRule, host string) []string {
+	var out []string
+	seen, own := map[string]bool{}, false
+	for _, r := range rules {
+		if !r.Deny || (r.Site != "" && r.Site != host) {
+			continue
+		}
+		own = own || r.Site == host
+		if !seen[r.Pattern] {
+			seen[r.Pattern] = true
+			out = append(out, r.Pattern)
+		}
+	}
+	if !own {
+		return nil
+	}
+	return out
 }
 
 // splitHoneypotPathsForRender separates merged rules into:

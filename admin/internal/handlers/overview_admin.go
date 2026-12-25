@@ -1390,7 +1390,7 @@ func resolveCompSegs(r *http.Request) map[string]bool {
 var overviewReasonOrder = []string{
 	"ja4_bot", "ua_target", "custom_rule", "protected", "honeypot", "banned", "community_bans",
 	"ua_tls", "header", "stale", "asn", "geo", "rate_limit", "reuse_limit",
-	"ua_deny", "ja4_deny", "asn_deny", "geo_deny", "community_deny", "axis_deny",
+	"ua_deny", "ja4_deny", "asn_deny", "geo_deny", "community_deny", "honeypot_deny", "posture_deny", "stale_deny", "axis_deny",
 	"none", "test",
 }
 
@@ -1408,9 +1408,11 @@ var overviewReasonSettings = map[string]struct{ path, name string }{
 	"header":         {"settings/ua-filter/#ua-header", "settings.tab.ua_filter"},
 	"ua_tls":         {"settings/ua-filter/#ua-tls", "settings.tab.ua_filter"},
 	"stale":          {"settings/ua-filter/#ua-stale", "settings.tab.ua_filter"},
+	"stale_deny":     {"settings/ua-filter/#ua-stale", "settings.tab.ua_filter"},
 	"custom_rule":    {"settings/custom-rules/", "settings.tab.custom_rules"},
 	"protected":      {"settings/protected/", "settings.tab.protected"},
 	"honeypot":       {"settings/honeypot/", "settings.tab.honeypot"},
+	"honeypot_deny":  {"settings/honeypot/", "settings.tab.honeypot"},
 	"banned":         {"bans/", "nav.bans"},
 	"community_bans": {"settings/community-bans/", "settings.tab.community_bans"},
 	"community_deny": {"settings/community-bans/", "settings.tab.community_bans"},
@@ -1421,6 +1423,7 @@ var overviewReasonSettings = map[string]struct{ path, name string }{
 	"rate_limit":     {"settings/rate-limit/", "settings.tab.rate_limit"},
 	"reuse_limit":    {"settings/rate-limit/#rl-reuse-h", "settings.tab.rate_limit"},
 	"none":           {"settings/global/", "settings.tab.global"},
+	"posture_deny":   {"settings/global/", "settings.tab.global"},
 	"test":           {"settings/challenge/#ch-test-pages", "settings.tab.challenge"},
 }
 

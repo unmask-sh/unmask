@@ -24,20 +24,25 @@ type serveChainInputs struct {
 	banAction   string // the page the ban on the client asks for (banPageAction); "" without one
 }
 
-// serveChain picks the chain a challenge serve shows: pow_only, captcha_only,
-// pow_then_captcha or deny.
+// serveChain picks the chain a challenge serve shows -- pow_only, captcha_only
+// or pow_then_captcha -- or deny, for which there is no page: the caller
+// refuses the request (serveRefused).
 //
 // It is ServeChallenge's own code, moved out whole so that the order in which
 // the tiers override one another can be read, and tested, without the page
-// assembly around it.  The order, each step replacing what came before unless
-// it says otherwise:
+// assembly around it.  What the gate refuses (gateRefusal) is a deny whatever
+// else holds.  Then the order, each step replacing what came before unless it
+// says otherwise:
 //
-//  1. the rate-limit default (the fallback every path starts from);
+//  1. the rate-limit default (the fallback every path starts from), or the
+//     proof of work where that is a deny: none named this request;
 //  2. the attributed axis's own chain -- the operating mode's pick for a
 //     plain serve, the protected path's mode, the network / honeypot / JA4
 //     rule's action, the zones of a request over a rate limit, the UA black
 //     list's default, row, group or preset;
-//  3. a community-list hit's action;
+//  3. a community-list hit's action.  A deny ends here, but for a page of
+//     unmask's own and a site in monitor mode, where nothing refuses: they
+//     get the proof of work;
 //  4. the stale-browser, header-integrity and UA-TLS tiers, none of which
 //     softens a deny;
 //  5. a custom rule's action (never softening a deny, never a deny itself);
@@ -52,7 +57,20 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	ppMode, netChMode, verdict := in.ppMode, in.netChMode, in.verdict
 	uaListed, uaRowAction, cbHitKind := in.uaListed, in.uaRowAction, in.cbHitKind
 
-	chMode := h.cfg().RateLimit.Default.ResolvedChallengeMode()
+	if forceQuery == "" && h.gateRefusal(r, in) != "" {
+		return settings.RateChallengeDeny
+	}
+	// From here on a deny of the three the gate acts on is none: nginx has let
+	// the request come for a page, and an answer it has not asked for would
+	// not be the one it gives the next request.
+	page := func(chain string) string {
+		if chain == settings.RateChallengeDeny {
+			return settings.RateChallengePoWOnly
+		}
+		return chain
+	}
+
+	chMode := page(h.cfg().RateLimit.Default.ResolvedChallengeMode())
 	if in.banAction != "" {
 		// Not the fallback for a banned client: one set to deny is no rule
 		// this request matched, and would outrank the ban's own page below.
@@ -60,20 +78,9 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	}
 	if forceReason == "none" {
 		// "no-match" path: split the chain by whether the UA looks like
-		// a real browser.  Empty (= fresh install, never touched the
-		// Operating mode tab) means "strict" — the default protection posture.
-		ua := r.Header.Get("User-Agent")
-		var pick string
-		if classify.IsKnownBrowser(ua) {
-			pick = h.cfg().Global.KnownBrowserAction
-		} else {
-			pick = h.cfg().Global.UnknownUAAction
-		}
-		if pick == "" {
-			pick = "pow_only" // strict default
-		}
-		if pick != "pass" && settings.IsValidRateChallengeMode(pick) {
-			chMode = pick
+		// a real browser.
+		if pick := postureOf(r.Header.Get("User-Agent"), h.cfg().Global); pick != "pass" && settings.IsValidRateChallengeMode(pick) {
+			chMode = page(pick)
 		}
 	}
 	if forceReason == "protected" {
@@ -100,22 +107,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		// used to read only the tab default, so a trap row pinned to
 		// captcha_only or deny was ignored on native: the per-row picker was
 		// decorative.
-		if act := strings.TrimSpace(h.cfg().Nginx.Honeypot.DefaultAction); act != "" && settings.IsValidRateChallengeMode(act) {
-			chMode = act
-		}
-		// The trapped URI reaches the serve the same way the protected axis
-		// resolves its path: as the client sent it (visitorOrigURI), which is
-		// what nginx's trap map matched -- an escaped trap URL included -- else
-		// the URI the native ban rewrite preserved.
-		hpURI := strings.TrimSpace(visitorOrigURI(r, h.basePath()))
-		if hpURI == "" {
-			hpURI = banProbedOrigPath(r, h.basePath())
-		}
-		if act, matched := nginxconf.ResolveHoneypotAction(hpURI,
-			siteFromRequest(r), h.cfg().Nginx); matched &&
-			settings.IsValidRateChallengeMode(act) {
-			chMode = act
-		}
+		chMode = page(h.trapChain(r))
 	} else if forceReason == "reuse_limit" {
 		// Only a CAPTCHA: a PoW would hand the client one more pass to reuse.
 		chMode = settings.RateChallengeCaptchaOnly
@@ -148,9 +140,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		// the transparent PoW was walked into the CAPTCHA leg the operator
 		// only meant for black-listed UAs.
 		if ua := r.Header.Get("User-Agent"); uaListed {
-			if act := strings.TrimSpace(h.cfg().Nginx.ChallengeTargets.DefaultAction); act != "" && settings.IsValidRateChallengeMode(act) {
-				chMode = act
-			}
+			chMode = h.cfg().UABlacklistChain()
 			// The matched row's own chain, when it pinned one.  Same
 			// precedence as the per-preset override below: the more
 			// specific rule wins over the list-wide default.
@@ -201,6 +191,9 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	if cbHitKind != "" {
 		chMode = h.cfg().CommunityBans.ResolvedAction()
 	}
+	if h.ownPage(r) || h.watched(r) {
+		chMode = page(chMode)
+	}
 	// Stale-browser escalation.  A UA whose Chromium-family major is far behind
 	// current stable is a headless-scraper tell (the 2026-07-15 incident);
 	// serve it the operator's stale screen (default captcha_only) so a
@@ -208,14 +201,14 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// stale action REPLACES the base chMode — the operator picked it precisely
 	// for these UAs, so "captcha_only" must win even over a base pow_then_captcha
 	// (skipping the pointless PoW leg is the intent).  The one thing it must not
-	// do is soften a hard deny, so a deny base is left intact.  Safe against
-	// exemptions: a bypass-IP / search-bot request never reaches ServeChallenge
-	// (native protect.inc only redirects a $final_challenge=1 request here), so
-	// monitoring probes are untouched.
-	if g := h.cfg().Global; g.StaleBrowserEnabled() && chMode != settings.RateChallengeDeny {
-		if ua := r.Header.Get("User-Agent"); classify.IsStaleBrowser(ua, g.CurrentChromeMajorResolved(),
-			g.CurrentFirefoxMajorResolved(), g.FirefoxESRMajors(), g.StaleBrowserLagN(), g.FirefoxStaleLagN()) {
-			chMode = g.StaleBrowserResolvedAction()
+	// do is soften a hard deny, so a deny base is left intact.  (A deny of its
+	// own is acted on at the gate, gateRefusal, which has let this request by.)
+	// Safe against exemptions: a bypass-IP / search-bot request never reaches
+	// ServeChallenge (native protect.inc only redirects a $final_challenge=1
+	// request here), so monitoring probes are untouched.
+	if g := h.cfg().Global; chMode != settings.RateChallengeDeny && staleBrowserUA(r.Header.Get("User-Agent"), g) {
+		if act := g.StaleBrowserResolvedAction(); act != settings.RateChallengeDeny {
+			chMode = act
 		}
 	}
 	// Header-integrity escalation: the nginx tier only signals "1" with no

@@ -76,4 +76,43 @@ func TestAxisDenyNamesTheAxisThatFired(t *testing.T) {
 	if got := reasonOf(chal); got != "axis_deny" {
 		t.Errorf("a challenge action is no deny reason, got %q", got)
 	}
+
+	// A deny of the gate's comes with its name, and a rule that denies for the
+	// whole server, which nginx asks first, is named before it.
+	for said, want := range map[string]string{"posture": "posture_deny", "stale": "stale_deny", "honeypot": "honeypot_deny", "no": "axis_deny", "": "axis_deny"} {
+		gate := req("Mozilla/5.0 (innocent)")
+		gate.Header.Set("X-Unmask-Refusal", said)
+		if got := reasonOf(gate); got != want {
+			t.Errorf("X-Unmask-Refusal %q: labelled %q, want %q", said, got, want)
+		}
+	}
+	first := req("BadScraper/1.0")
+	first.Header.Set("X-Unmask-Refusal", "stale")
+	if got := reasonOf(first); got != "ua_deny" {
+		t.Errorf("a UA deny row on an old browser is labelled %q, want ua_deny", got)
+	}
+
+	// A UA list whose rows inherit the rate limit's deny denies as one of its
+	// own does: nginx is given the chain a row ends up with.  A fingerprint is
+	// not denied for the whole server by one it inherits, so something else has
+	// refused this request.
+	cur = *h.cfg()
+	cur.RateLimit.Default.ChallengeMode = settings.RateChallengeDeny
+	cur.Nginx.ChallengeTargets.Extra = []string{`InheritsIt`}
+	cur.Nginx.ChallengeTargets.ExtraAction = []string{""}
+	cur.Nginx.JA4Verdicts.Extra = []settings.JA4VerdictExtraRule{{Pattern: "t13d9999h2_", Verdict: "mine", Action: "bot"}}
+	h.SetSettings(cur)
+	if got := reasonOf(req("InheritsIt/1.0")); got != "ua_deny" {
+		t.Errorf("a UA row that inherits a deny is labelled %q, want ua_deny", got)
+	}
+	print := req("Mozilla/5.0 (innocent)")
+	print.Header.Set("X-Client-JA4", "t13d9999h2_0000")
+	if got := reasonOf(print); got != "axis_deny" {
+		t.Errorf("refused with a JA4 verdict that inherits a deny: labelled %q, want axis_deny", got)
+	}
+	cur.Nginx.JA4Verdicts.DefaultAction = settings.RateChallengeDeny
+	h.SetSettings(cur)
+	if got := reasonOf(print); got != "ja4_deny" {
+		t.Errorf("a JA4 verdict whose tab denies is labelled %q, want ja4_deny", got)
+	}
 }

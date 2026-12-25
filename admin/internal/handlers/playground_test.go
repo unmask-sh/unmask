@@ -61,7 +61,28 @@ global: {stale_browser_challenge: true, stale_browser_action: captcha_only}
 		{"...on the stop list", old + " BadTool/2.0", "", onChrome, "block", "かなり古い版のブラウザ"},
 		{"with a proof of work for bots' fingerprints", chrome, "", "t13d9999h2_0", "block", "PoW です。通れば 5 日間"},
 		{"...on a row that asks for a CAPTCHA", "HeldTool/2.0", "", "t13d9999h2_0", "block", "確認画面 (PoW → CAPTCHA)"},
+		{"with a deny the bots' fingerprints inherit", chrome, "", "t13d9999h2_0", "block", "レート制限の既定 (deny) に従います"},
+		{"...on the stop list", "HeldTool/2.0", "", "t13d9999h2_0", "block", "レート制限の既定 (deny) に従います"},
+		{"...on the pass list", "MyMonitor/1.0", "", "t13d9999h2_0", "ok", "自分で足した行"},
+		{"...without such a fingerprint", chrome, "", "", "human", "PoW"},
+		{"with the operating mode set to deny", chrome, "", "", "block", "動作モードの動作が deny なので 403"},
+		{"...with a bot's fingerprint", chrome, "", "t13d9999h2_0", "block", "動作モードの動作が deny なので 403"},
+		{"...far behind its release", old, "", "", "block", "動作モードの動作が deny なので 403"},
+		{"...on the stop list, whose row decides", "BadTool/2.0", "", "", "block", "自分で足した行) に当たるので"},
+		{"...on the pass list", "MyMonitor/1.0", "", "", "ok", "自分で足した行"},
+		{"...from a bypassed address", chrome, "198.51.100.7", "", "ok", "素通し IP"},
 	} {
+		if c.what == "with the operating mode set to deny" {
+			now := *h.cfg()
+			now.Global.KnownBrowserAction, now.Global.UnknownUAAction = settings.RateChallengeDeny, settings.RateChallengeDeny
+			now.Nginx.JA4Verdicts.DefaultAction, now.RateLimit.Default.ChallengeMode = settings.RateChallengePoWOnly, ""
+			h.SetSettings(now)
+		}
+		if c.what == "with a deny the bots' fingerprints inherit" {
+			now := *h.cfg()
+			now.Nginx.JA4Verdicts.DefaultAction, now.RateLimit.Default.ChallengeMode = "", settings.RateChallengeDeny
+			h.SetSettings(now)
+		}
 		if c.what == "with a proof of work for bots' fingerprints" {
 			now := *h.cfg()
 			now.Nginx.JA4Verdicts.DefaultAction = settings.RateChallengePoWOnly

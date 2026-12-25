@@ -55,7 +55,7 @@ func (h *Handler) forceEntry(r *http.Request, reason, verdict, ja4, origPath, si
 			return entry
 		}
 	case "honeypot":
-		if m, ok := nginxconf.ResolveHoneypotRule(origPath, site, cfg.Nginx); ok {
+		if m, ok := nginxconf.ResolveHoneypotRule(origPath, site, *cfg); ok {
 			return m.Rule
 		}
 	case "protected":
@@ -285,7 +285,11 @@ func (h *Handler) forceEntryName(lang i18n.Lang, reason, entry string) string {
 				}
 			}
 		}
-	case "stale":
+	case "posture_deny": // the bucket of the Operating mode that refuses
+		if entry == "known_browser" || entry == "unknown_ua" {
+			return i18n.T(lang, "force_entry.posture."+entry)
+		}
+	case "stale", "stale_deny":
 		if m, ok := strings.CutPrefix(entry, "chrome "); ok {
 			return "Chrome " + m
 		}

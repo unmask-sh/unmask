@@ -21,12 +21,13 @@ import (
 // unmask stops one and for the ways it lets one through.
 //
 // The dashboards count a request by that line: fc=1 is one unmask stopped,
-// whatever pass it carried (kind=).  A ban, a deny rule, a rate limit and a
-// path that asks for a CAPTCHA stop a client with a valid pass too, and the
-// first three show in no judgement: a line that said what was judged counted
-// a visitor who got a "blocked" page among those who passed.  The stand-in for
-// the daemon answers CHALLENGE and the site answers SITE, so the answer itself
-// tells which of the two the line has to say.
+// whatever pass it carried (kind=).  A ban, a deny rule, a trap or an old
+// browser that is refused, a rate limit and a path that asks for a CAPTCHA
+// stop a client with a valid pass too, and all but the last show in no
+// judgement: a line that said what was judged counted a visitor who got a
+// "blocked" page among those who passed.  The stand-in for the daemon answers
+// CHALLENGE and the site answers SITE, so the answer itself tells which of the
+// two the line has to say.
 //
 // And pa=1 is one of those whose answer was the 403 a page's own part gets, an
 // image or a fetch: no challenge was served there, and the daemon records it
@@ -69,21 +70,23 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		secret  = "0123456789abcdef0123456789abcdef"
 		host    = "test.local"
 		browser = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+		old     = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.0.0 Safari/537.36"
 	)
 	// The two servers of the configuration share the zones and the ban list,
 	// so each has addresses of its own: 10.1.1.x and 10.1.2.x.  Those from .1
-	// to .5 have a pass.
+	// to .5, and .8, have a pass, good for ten visits: with protect.inc in the
+	// server block a refused one counts as well.
 	addrIn := func(server, n int) string { return fmt.Sprintf("10.1.%d.%d", server, n) }
 	passes := map[string]string{}
 	for server := 1; server <= 2; server++ {
-		for n := 1; n <= 5; n++ {
+		for _, n := range []int{1, 2, 3, 4, 5, 8} {
 			passes[addrIn(server, n)] = mintPowPass(t, secret, addrIn(server, n), host, time.Now().Unix())
 		}
 	}
 
 	type visit struct {
 		what     string
-		from     int // the last number of the address; with a pass from 1 to 5
+		from     int // the last number of the address; with a pass from 1 to 5, and 8
 		path, ua string
 		times    int    // the visit under test is the last of these; the ones before it are let in
 		answer   string // what the body says answered: SITE, or the daemon's CHALLENGE
@@ -108,6 +111,8 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "a ban that challenges, a pass", from: 2, path: "/shop", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "a denied User-Agent, a pass", from: 3, path: "/shop", ua: "DenyBot/1.0", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "a custom rule that denies, a pass", from: 3, path: "/ruled/x", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "a trap that denies, a pass", from: 8, path: "/trap-no/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "an old browser, which the tier denies, a pass", from: 8, path: "/shop", ua: old, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "a path that asks for a CAPTCHA, a proof-of-work pass", from: 3, path: "/members/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "the reuse cap of a pass", from: 4, path: "/page", times: 12, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
 		{what: "a rate limit that denies, a pass", from: 5, path: "/capped/x", times: 3, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
@@ -115,10 +120,12 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "a ban on a browser the Operating mode lets through", from: 6, path: "/shop", ua: browser, answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "a custom rule that denies such a browser", from: 21, path: "/ruled/x", ua: browser, answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "a ban on a bypass address", from: 7, path: "/shop", answer: "CHALLENGE", fc: "1", bp: "1"},
-		// Where no gate is: a ban and a deny rule answer ahead of every location.
+		// Where no gate is: a ban and a deny rule answer ahead of every location,
+		// and a trap or an old browser is judged by the gate alone.
 		{what: "no pass, no gate", from: 20, path: "/open/a", answer: "SITE", fc: "0", bp: "1", only: 1},
 		{what: "a ban, no gate", from: 1, path: "/open/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", only: 1},
 		{what: "a denied User-Agent, no gate", from: 3, path: "/open/a", ua: "DenyBot/1.0", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", only: 1},
+		{what: "a trap that denies, no gate", from: 8, path: "/open/trap-no", ua: old, answer: "SITE", kind: "pow", fc: "0", bp: "1", only: 1},
 		// And where it does.
 		{what: "no pass", from: 20, path: "/page", answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "a trap, no pass", from: 21, path: "/trap-zz/a", ua: browser, answer: "CHALLENGE", fc: "1", bp: "0"},
@@ -132,6 +139,8 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "an image, a ban that denies", from: 1, path: "/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an image, a trap", from: 23, path: "/trap-zz/a.png", image: true, answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "an image, a denied User-Agent", from: 3, path: "/a.png", ua: "DenyBot/1.0", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "an image, a trap that denies", from: 8, path: "/trap-no/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "an image, an old browser", from: 20, path: "/a.png", ua: old, image: true, answer: "CHALLENGE", fc: "1", bp: "0"},
 		{what: "an image, a custom rule that denies", from: 3, path: "/ruled/x.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an image, the reuse cap of a pass, still over it", from: 4, path: "/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
 		// unmask's own files, which nobody is kept from.
@@ -144,15 +153,17 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 	// daemon has it on record.
 	moved := visit{what: "an image, a visitor whose address has changed", from: 20, path: "/a.png", image: true, answer: "HANDOVER", fc: "1", bp: "0", st: "307"}
 	left := visit{what: "an image, a visitor who left before the answer", from: 20, path: "/a.png", image: true, gone: true, fc: "1", bp: "0", pa: "1", st: "499"}
-	// The daemon gone: what is only judged goes to the site, and a ban and a
-	// deny rule hold.  The first is asked where protect.inc is in a location,
-	// which the request passes again on its way to the site.  A gate in the
-	// server block has run by the time the daemon is found gone.
+	// The daemon gone: what is only judged goes to the site, and a ban, a deny
+	// rule and a refusal at the gate hold.  The first is asked where protect.inc
+	// is in a location, which the request passes again on its way to the site.
+	// A gate in the server block has run by the time the daemon is found gone.
 	down := []visit{
 		{what: "no pass, the daemon down", from: 22, path: "/page", answer: "SITE", fc: "0", bp: "1", only: 1},
 		{what: "an image, the daemon down", from: 22, path: "/a.png", image: true, answer: "SITE", fc: "0", bp: "1", only: 1},
 		{what: "a ban that denies, a pass, the daemon down", from: 1, path: "/shop", answer: "403 Forbidden", kind: "pow", fc: "1", bp: "0"},
 		{what: "a denied User-Agent, a pass, the daemon down", from: 3, path: "/shop", ua: "DenyBot/1.0", answer: "unmask admin temporarily unavailable", kind: "pow", fc: "1", bp: "0"},
+		{what: "a trap that denies, a pass, the daemon down", from: 8, path: "/trap-no/a", answer: "unmask admin temporarily unavailable", kind: "pow", fc: "1", bp: "0"},
+		{what: "an old browser, no pass, the daemon down", from: 22, path: "/page", ua: old, answer: "unmask admin temporarily unavailable", fc: "1", bp: "0"},
 	}
 
 	runs := slices.Clone(modes)
@@ -176,11 +187,11 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 			s, err := settings.LoadFromYAML("secret:\n  bv_secret: \"" + secret + "\"\nnginx_log:\n  enabled: false\ncommunity_bans:\n  subscribe_mode: \"off\"\n" +
 				"server:\n  bind: 127.0.0.1\n  port: " + strconv.Itoa(d.port) + "\n" +
 				"challenge:\n  default:\n    observe_only: " + strconv.FormatBool(watched) + "\n" +
-				"global:\n  known_browser_action: pass\n  unknown_ua_action: pow_only\n  header_integrity: false\n  stale_browser_challenge: false\n" +
+				"global:\n  known_browser_action: pass\n  unknown_ua_action: pow_only\n  header_integrity: false\n  stale_browser_challenge: true\n  stale_browser_action: deny\n" +
 				"rate_limit:\n  reuse:\n    per_day: 1440\n    burst: 10\n" +
 				"  zones:\n    - name: capped\n      requests_per_min: 1\n      burst: 1\n      path_patterns: [\"^/capped/\"]\n      challenge_mode: deny\n" +
 				"nginx:\n  rate_compose_mode: " + mode + "\n" +
-				"  honeypot:\n    ban_file_path: \"" + banFile + "\"\n    urls:\n      - path: \"trap-zz\"\n" +
+				"  honeypot:\n    ban_file_path: \"" + banFile + "\"\n    urls:\n      - path: \"trap-zz\"\n      - path: \"trap-no\"\n        action: deny\n" +
 				"  bypass_ips: [\"" + addrIn(1, 7) + "\", \"" + addrIn(2, 7) + "\"]\n" +
 				"  bypass_paths:\n    paths:\n      - path: \"^/static/\"\n" +
 				"  protected_paths:\n    paths:\n      - path: \"^/members/\"\n        mode: captcha\n" +

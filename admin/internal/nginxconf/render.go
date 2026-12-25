@@ -1145,6 +1145,22 @@ type renderData struct {
 	// by a fingerprint, which matters because a JA4 is far easier to share
 	// between a crawler and a real browser than a UA string is.
 	HardDenyJA4Patterns []string
+	// GateDenyActive: the Operating mode (PostureDeny: a bucket's action), a
+	// trap (HoneypotDenyActive) or the stale-browser tier (StaleBrowserDeny) is
+	// set to "deny", so protect.inc refuses (http.inc, "Refusals at the gate").
+	// The three are not in the hard deny above, which acts for the whole server.
+	// Off, none of it is rendered.
+	GateDenyActive   bool
+	PostureDeny      bool
+	StaleBrowserDeny bool
+	// HoneypotDenyAll: every trap denies, and the page asks for no pattern a
+	// second time.  Otherwise HoneypotDenyPatterns is what denies on every host,
+	// and HoneypotDenyPerHost says that some host has rules of its own that do
+	// (HoneypotHostMaps.DenyPatterns).
+	HoneypotDenyActive   bool
+	HoneypotDenyAll      bool
+	HoneypotDenyPatterns []string
+	HoneypotDenyPerHost  bool
 	// CaptchaGradeJA4Patterns: the subset of JA4 verdict rows (preset + extra)
 	// whose resolved chain ends in a CAPTCHA -- the by-fingerprint source of
 	// $unmask_needs_captcha_grade, sibling of HardDenyJA4Patterns above.  Only
@@ -2153,6 +2169,11 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// Which of those verdicts the operator set to deny.  Resolved per verdict
 	// name with the same precedence the daemon uses (tab default -> preset ->
 	// row), so both wires agree on which fingerprints are denied outright.
+	// Not one inherited from the rate limit's default (EffectiveJA4BotChain),
+	// which was picked for whoever goes over a limit: from here it would refuse
+	// the fingerprint everywhere, an API's clients and a crawler that passes on
+	// its name included.  It takes the challenge's place where there is one
+	// (serveChain).
 	for _, r := range d.JA4Verdicts {
 		if r.Action != JA4ActionBot {
 			continue // only a bot verdict can escalate to deny
@@ -2184,7 +2205,18 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// Custom URLs carry a per-row Site (= empty = global, non-empty = only
 	// fires when $host matches).  Preset rules are always global.
 	hpRules := []HoneypotPathRule{}
-	hpSeen := map[string]bool{} // dedup key = "site|pattern"
+	hpSeen := map[string]int{} // dedup key = "site|pattern" -> its place in hpRules
+	hpAdd := func(r HoneypotPathRule) {
+		key := r.Site + "|" + r.Pattern
+		if i, ok := hpSeen[key]; ok {
+			// The same pattern twice, of which one denies: that one decides.
+			hpRules[i].Deny = hpRules[i].Deny || r.Deny
+			return
+		}
+		hpSeen[key] = len(hpRules)
+		hpRules = append(hpRules, r)
+	}
+	hpDenies := func(raw string) bool { return EffectiveHoneypotChain(raw, s) == settings.RateChallengeDeny }
 	disabledHP := toSet(s.Nginx.Honeypot.DisabledPresets)
 	enabledHP := toSet(s.Nginx.Honeypot.EnabledPresets)
 	for _, g := range HoneypotPresetGroups {
@@ -2202,12 +2234,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			continue
 		}
 		for _, p := range g.Patterns {
-			key := "|" + p
-			if hpSeen[key] {
-				continue
-			}
-			hpSeen[key] = true
-			hpRules = append(hpRules, HoneypotPathRule{Pattern: p})
+			hpAdd(HoneypotPathRule{Pattern: p, Deny: hpDenies(s.Nginx.Honeypot.PresetAction[g.ID])})
 		}
 	}
 	for _, u := range s.Nginx.Honeypot.URLs {
@@ -2222,12 +2249,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// with a warning (dropUnkeyableSites), never widened to every host --
 		// trimSpaceAndQuotes turned a quoted one into "" (global).
 		site := strings.TrimSpace(u.Site)
-		key := site + "|" + p
-		if hpSeen[key] {
-			continue
-		}
-		hpSeen[key] = true
-		hpRules = append(hpRules, HoneypotPathRule{Pattern: p, Site: site})
+		hpAdd(HoneypotPathRule{Pattern: p, Site: site, Deny: hpDenies(u.Action)})
 	}
 	sort.Slice(hpRules, func(i, j int) bool {
 		if hpRules[i].Site != hpRules[j].Site {
@@ -2242,6 +2264,24 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	}
 	d.HoneypotPatterns = hp
 	d.HoneypotPatternsGlobal, d.HoneypotPatternsPerHost = splitHoneypotPathsForRender(hpRules)
+
+	// What refuses at the gate (GateDenyActive).
+	d.HoneypotDenyAll = len(hpRules) > 0
+	for _, r := range hpRules {
+		d.HoneypotDenyActive = d.HoneypotDenyActive || r.Deny
+		d.HoneypotDenyAll = d.HoneypotDenyAll && r.Deny
+	}
+	if d.HoneypotDenyActive && !d.HoneypotDenyAll {
+		d.HoneypotDenyPatterns = honeypotDenyPatterns(hpRules, "")
+		for i := range d.HoneypotPatternsPerHost {
+			h := &d.HoneypotPatternsPerHost[i]
+			h.DenyPatterns = honeypotDenyPatterns(hpRules, h.Host)
+			d.HoneypotDenyPerHost = d.HoneypotDenyPerHost || h.DenyPatterns != nil
+		}
+	}
+	d.PostureDeny = d.KnownBrowserAction == settings.RateChallengeDeny || d.UnknownUAAction == settings.RateChallengeDeny
+	d.StaleBrowserDeny = d.StaleBrowserEnabled && s.Global.StaleBrowserResolvedAction() == settings.RateChallengeDeny
+	d.GateDenyActive = d.HoneypotDenyActive || d.PostureDeny || d.StaleBrowserDeny
 
 	pp := EffectiveProtectedPathRules(s)
 	d.ProtectedPaths = pp

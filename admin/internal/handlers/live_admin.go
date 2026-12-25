@@ -11,7 +11,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/live"
-	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // The dashboard's "right now" strip: one tile per entry of liveTiles, each
@@ -331,12 +330,11 @@ func (h *Handler) AdminNowJSON(w http.ResponseWriter, r *http.Request) {
 			"last": jl, "last30": jl30, "minutes": jm, "series": js,
 			"tps_text": i18n.Tf(lang, "overview.live.tps", rate(jt), rate(jp), rate(ja)),
 		}
-		cfg := h.cfg()
 		rules := map[string][]refusedRule{}
 		reasonNames := map[string]string{}
 		for reason := range sn.Refused30 {
 			reasonNames[reason] = reasonLabel(lang, reason)
-			rules[reason] = topRules(reason, sn.Rules30[reason], 3, cfg.Nginx.CustomRules)
+			rules[reason] = topRules(sn.Rules30[reason], 3, func(rule string) string { return h.forceEntryName(lang, reason, rule) })
 		}
 		out["refused30"] = sn.Refused30
 		out["refused_rules30"] = rules
@@ -363,11 +361,9 @@ type refusedRule struct {
 	Label string `json:"label"`
 }
 
-// topRules: the n busiest rules of one reason, busiest first (ties by rule,
-// so the order holds still between readings).  A custom rule is called by its
-// name where it has one: its id is what the log carries, not what the operator
-// typed.
-func topRules(reason string, m map[string]uint32, n int, custom []settings.CustomRule) []refusedRule {
+// topRules: the n busiest of one reason's rules, busiest first (ties by rule,
+// so the order holds still between readings), each called what label has for it.
+func topRules(m map[string]uint32, n int, label func(rule string) string) []refusedRule {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
@@ -383,15 +379,7 @@ func topRules(reason string, m map[string]uint32, n int, custom []settings.Custo
 	}
 	out := make([]refusedRule, 0, len(keys))
 	for _, k := range keys {
-		label := k
-		if reason == "custom_rule" {
-			for _, cr := range custom {
-				if cr.ID == k && strings.TrimSpace(cr.Label) != "" {
-					label = strings.TrimSpace(cr.Label)
-				}
-			}
-		}
-		out = append(out, refusedRule{Rule: k, N: m[k], Label: label})
+		out = append(out, refusedRule{Rule: k, N: m[k], Label: label(k)})
 	}
 	return out
 }

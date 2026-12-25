@@ -262,6 +262,15 @@ nginx:
 		{name: "path-zones-compose", compose: true, yaml: pathZonesYAML},
 		{name: "path-zones-failsafe", degraded: true, yaml: pathZonesYAML},
 		{name: "path-zones-failsafe-compose", degraded: true, compose: true, yaml: pathZonesYAML},
+		// "deny" for everything the gate acts on (http.inc, "Refusals at the
+		// gate"): the maps of a trap list for one host among them, whose name
+		// is too long for a plain key, and those a signed agent and monitor
+		// mode add.
+		{name: "gate-denies", mutate: everyGateDeny},
+		{name: "gate-denies-after-a-host-map", hostMapBlock: true, mutate: everyGateDeny},
+		{name: "gate-denies-compose", compose: true, mutate: everyGateDeny},
+		{name: "gate-denies-failsafe", degraded: true, mutate: everyGateDeny},
+		{name: "gate-denies-failsafe-compose", degraded: true, compose: true, mutate: everyGateDeny},
 		// Address data as an install that syncs has it.  Every case above
 		// renders on data dated too old to verify by (the package's
 		// TestMain), where the crawler names checked by range stay on the UA
@@ -354,6 +363,19 @@ func everyPresetOn(s *settings.Settings) {
 	for _, g := range RedirectExemptPresetGroups {
 		s.Nginx.HTTPSRedirectExempt.EnabledPresets = append(s.Nginx.HTTPSRedirectExempt.EnabledPresets, g.ID)
 	}
+}
+
+func everyGateDeny(s *settings.Settings) {
+	const deny = settings.RateChallengeDeny
+	s.Global.KnownBrowserAction, s.Global.UnknownUAAction = deny, deny
+	s.Global.StaleBrowserChallenge, s.Global.StaleBrowserAction = true, deny
+	s.Nginx.Honeypot.URLs = []settings.HoneypotURL{
+		{Path: `^/trap-no`, Action: deny},
+		{Path: `^/trap-yes`, Action: settings.RateChallengeCaptchaOnly},
+		{Path: `^/shop-trap`, Site: "very-long-subdomain-name.marketing.example-company.co.jp", Action: deny},
+	}
+	s.Nginx.AdvancedEnabled, s.Nginx.WebBotAuth.Enabled, s.Nginx.PrivacyPass.Enabled = true, true, true
+	s.Challenge.Sites = map[string]settings.ChallengeValues{"watched.example.com": {ObserveOnly: settings.BoolPtr(true)}}
 }
 
 // nginxTestRender renders c into a fresh directory, wires the files into a

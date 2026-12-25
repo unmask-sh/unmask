@@ -1945,6 +1945,188 @@ map "{{ if .HeaderIntegrityEnabled }}$fc_after_header{{ else if .StaleBrowserEna
     "~^0:[a-z]+:0:0:0:0$" 1;   # a contradiction + no exemption + would-pass -> challenge
 }
 {{- end }}
+{{- if .GateDenyActive }}
+
+# -----------------------------------------------------------------------------
+# Refusals at the gate ($unmask_refused)
+# -----------------------------------------------------------------------------
+# "deny" as the action of the Operating mode, of a trap or of the stale-browser
+# tier.  The three are judged where the challenge is, in protect.inc, and act
+# there ahead of the pass cookie.  Read by $final_challenge alone, a deny was a
+# challenge for a client without a pass and nothing at all for one with it, and
+# the page it led to knew no answer to "deny" but the proof of work: whoever
+# solved that was let in.
+#
+# At the gate, not in the server's rewrite phase beside the hard deny above:
+#   - an Operating mode set to deny stops whoever no rule names.  A location the
+#     site keeps without protect.inc -- an API, a webhook -- is there for just
+#     such a client;
+#   - what the three read ($is_known_browser, the crawlers' names) are patterns
+#     that match ordinary requests, and a pattern that matches takes the
+#     numbered captures ($1 to $9) from the site (see $unmask_path).
+#
+# $unmask_refused names what refuses the request -- honeypot, posture, stale --
+# and is "" where nothing does.
+{{- if .HoneypotDenyActive }}
+#
+# A trap: a URL that a rule denies is denied, whatever other rule it matches as
+# well, since the client writes the URL.  The ban and the name the daemon
+# records go by the same rule (ResolveHoneypotRule).  Asked of a request a trap
+# has caught and of no other, and not on a protected path, whose own mode is the
+# one that applies there.
+map "$serve_bot_challenge:$protected_mode" $unmask_hp_deny {
+    default 0;
+    "1:"    {{ if .HoneypotDenyAll }}1{{ else if .HoneypotDenyPerHost }}$unmask_hp_deny_rule{{ else }}$unmask_hp_deny_global{{ end }};
+}
+{{- if not .HoneypotDenyAll }}
+map $request_uri $unmask_hp_deny_global {
+    default 0;
+{{- range .HoneypotDenyPatterns }}
+    "~*{{ rx . }}" 1;
+{{- end }}
+}
+{{- if .HoneypotDenyPerHost }}
+{{- range .HoneypotPatternsPerHost }}
+{{- if .DenyPatterns }}
+map $request_uri $unmask_hp_deny_host_{{ .VarName }} {
+    default 0;
+{{- range .DenyPatterns }}
+    "~*{{ rx . }}" 1;
+{{- end }}
+}
+{{- end }}
+{{- end }}
+map $host $unmask_hp_deny_rule {
+    default $unmask_hp_deny_global;
+{{- range .HoneypotPatternsPerHost }}
+{{- if .DenyPatterns }}
+    "{{ .Host }}" $unmask_hp_deny_host_{{ .VarName }};
+{{- end }}
+{{- end }}
+}
+{{- end }}
+{{- end }}
+{{- else }}
+map "" $unmask_hp_deny { default 0; }
+{{- end }}
+{{- if .PostureDeny }}
+#
+# The Operating mode, for a request nothing names.  A rule that names it -- a
+# country, network or custom rule, a protected path, a row of the User-Agent
+# list -- decides it in the Operating mode's place, as it does for the
+# challenge, and a crawler's name is exempt from the Operating mode.  What only
+# makes a request look worse (a trap that challenges, a fingerprint's verdict,
+# the community feed) does not decide it: that would be a way out of the deny.
+map "$is_net_challenge:$protected_mode:$is_challenge_target:$is_search_bot" $unmask_posture_decides {
+    default  0;
+    "0::0:0" 1;
+}
+map $unmatched_chain_action $unmask_posture_deny {
+    default 0;
+    "deny"  $unmask_posture_decides;
+}
+{{- else }}
+map "" $unmask_posture_deny { default 0; }
+{{- end }}
+{{- if .StaleBrowserDeny }}
+#
+# An old browser.  The tier's answer is the one given whatever rule named the
+# request, as its page is; a crawler's name is exempt from the tier.
+map "$unmask_stale_browser:$is_search_bot" $unmask_stale_deny {
+    default 0;
+    "1:0"   1;
+}
+{{- else }}
+map "" $unmask_stale_deny { default 0; }
+{{- end }}
+
+# The three in turn.  The operator's exemptions stand above them, as above
+# every deny, and unmask's own pages are never refused: the admin UI is where
+# the setting is taken back.
+map $unmask_stale_deny $unmask_refusal_stale {
+    default "";
+    1       stale;
+}
+map $unmask_posture_deny $unmask_refusal_posture {
+    default $unmask_refusal_stale;
+    1       posture;
+}
+map $unmask_hp_deny $unmask_refusal_rule {
+    default $unmask_refusal_posture;
+    1       honeypot;
+}
+map "$is_bypass_ip:$is_bypass_path" $unmask_refusal_raw {
+    default "";
+    "0:0"   $unmask_refusal_rule;
+}
+map $uri $unmask_refusal {
+    default      $unmask_refusal_raw;
+    "~^/unmask/" "";
+}
+# Key: monitor mode : signature.  A site in monitor mode refuses nobody, and an
+# agent whose signature the daemon has verified and the operator allows (Web
+# Bot Auth) is let through here as it is at the challenge.  A Privacy Pass
+# token is not: it stands for a pass, and these stand ahead of the pass.
+map "{{ if .MonitorMode }}$unmask_observe{{ else }}0{{ end }}:{{ if .WebBotAuthEnabled }}$unmask_signed_verified{{ else }}0{{ end }}" $unmask_refused {
+{{- if .WebBotAuthEnabled }}
+    volatile;
+{{- end }}
+    default "";
+    "0:0"   $unmask_refusal;
+}
+{{- if .MonitorMode }}
+# What $unmask_watched (the access log, further down) becomes at the gate: "w"
+# for a request that going live would refuse, and otherwise what it was.
+map "$unmask_observe:{{ if .WebBotAuthEnabled }}$unmask_signed_verified{{ else }}0{{ end }}" $unmask_watched_next {
+{{- if .WebBotAuthEnabled }}
+    volatile;
+{{- end }}
+    default $unmask_watched;
+    "1:0"   $unmask_watched_refusal;
+}
+map $unmask_refusal $unmask_watched_refusal {
+    default w;
+    ""      $unmask_watched;
+}
+{{- end }}
+# What the daemon is told (server.inc, X-Unmask-Refusal): the name, for the
+# page and the event; "no" where the gate had its say and refuses nothing, so
+# the daemon, which knows less of the request, does not refuse it either.
+map $unmask_refused $unmask_refused_said {
+    default $unmask_refused;
+    ""      no;
+}
+{{- if .ComposeMode }}
+# In compose mode the module takes the request out, and only a visitor's: the
+# subrequests nginx makes for a page (a site's own auth_request, an SSI
+# include) have no access phase, and are not challenged either.
+# $unmask_gate_shut is what it is told by $unmask_gate (protect.inc), a refusal
+# or a challenge.  Either way it sends the request to the challenge's address,
+# or over a limit to the rate page's; $unmask_refused_noted is the refusal's
+# name, kept in protect.inc, and by $unmask_refused_onward server.inc knows the
+# request again when it comes through on that way.
+map "$unmask_refused:{{ if .MonitorMode }}$unmask_enforce{{ else if or .WebBotAuthEnabled .PrivacyPassEnabled }}$final_challenge_eff{{ else }}$final_challenge{{ end }}" $unmask_gate_shut {
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+    volatile;
+{{- end }}
+    default 1;
+    ":0"    0;
+}
+map "" $unmask_refused_noted {
+    default "";
+}
+map $unmask_refused_noted $unmask_refused_onward {
+    volatile;
+    default $unmask_uri_is_onward;
+    ""      0;
+}
+map $uri $unmask_uri_is_onward {
+    volatile;
+    default                        0;
+    "~^/unmask/(challenge/|_rl)"   1;
+}
+{{- end }}
+{{- end }}
 {{ if or .WebBotAuthEnabled .PrivacyPassEnabled }}
 # -----------------------------------------------------------------------------
 # Veto-pass verification plumbing (Web Bot Auth + Privacy Pass)
@@ -2016,9 +2198,18 @@ map $remote_addr $unmask_server_gate {
 # request off the unmask mount pays.  Identical truth table either way.
 map "$unmask_has_signed_agent:$unmask_uri_is_unmask:$unmask_asked" $unmask_signed_gate {
     volatile;
-    "1:0:"   $final_challenge;
+    "1:0:"   {{ if .GateDenyActive }}$unmask_detour_due{{ else }}$final_challenge{{ end }};
     default  0;
 }
+{{- if .GateDenyActive }}
+# About to be refused counts as about to be challenged: the signature is what
+# lets the agent through ($unmask_refused), and a pass in hand, which makes
+# $final_challenge 0, does not.
+map "$final_challenge:$unmask_refusal" $unmask_detour_due {
+    default 1;
+    "0:"    0;
+}
+{{- end }}
 
 # $unmask_signed_verified: "1" iff the daemon verified the signature AND the
 # operator is allowlisted: X-Unmask-Action "pass" for the reason

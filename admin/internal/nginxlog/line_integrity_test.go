@@ -42,7 +42,7 @@ func honeypotToBan(r *Reader, banMgr *ban.Manager) *[]string {
 	n.SeenVersion = "v0.1"
 	r.SetHoneypotCallback(func(ip, ja4, uri, site, scheme string) {
 		calls = append(calls, ip)
-		rule, _ := nginxconf.ResolveHoneypotRule(uri, site, n)
+		rule, _ := nginxconf.ResolveHoneypotRule(uri, site, settings.Settings{Nginx: n})
 		banMgr.AddWithSourceAction(context.Background(), ip, ja4, ban.SourceHoneypot, "hit "+uri, "", rule.Action)
 	})
 	return &calls

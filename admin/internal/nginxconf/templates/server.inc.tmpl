@@ -196,6 +196,16 @@ if ($unmask_deny_now = "watch") {
 }
 {{- end }}
 {{- end }}
+{{- if and .GateDenyActive .ComposeMode }}
+# Refused at the gate ($unmask_refused_noted, protect.inc), and on its way to
+# the challenge's address: to the refusal instead, by the path it arrived with.
+# The gate has had its say, and with the daemon down nothing is replayed.
+if ($unmask_refused_onward) {
+    set $unmask_compose 0;
+    set $unmask_co_armed "";
+    rewrite ^ /unmask/_deny$unmask_path? last;
+}
+{{- end }}
 {{- else }}
 # NATIVE FAIL-SAFE ACTIVE: no ban or deny rewrite -- the module that reads the
 # ban list is not loaded, and nothing here may answer for it.
@@ -215,7 +225,7 @@ if ($unmask_is_question) {
 # JWK directory cache), consulted via the auth_request below.
 #
 # $unmask_signed_gate (http.inc) fires only for a signed MAIN request that is
-# about to be challenged ($final_challenge=1), and is
+# about to be challenged ($final_challenge=1) or refused at the gate, and is
 # not already on an unmask mount.  Everything else — unsigned traffic, signed
 # traffic on a bypass path or with a valid _bv — stays on the fast native path
 # with zero subrequest overhead.  The ban if-blocks above run first, so a
@@ -482,14 +492,30 @@ location @unmask_rate_challenge {
     # site: the challenge came all the same, and before nginx 1.17.6 (the classic
     # flow) none came for anyone who sent the header, a false one included.
     # With protect.inc in a location, that location's own gate follows.
+{{- if and .GateDenyActive (not .ComposeMode) }}
+    set $unmask_detour_refused "";
+    if ($unmask_server_gate != 0) {
+        set $unmask_detour_refused $unmask_refused;
+    }
+    if ($unmask_detour_refused != "") {
+        set $unmask_gated "1:";
+        rewrite ^ /unmask/_deny$unmask_path? last;
+    }
+{{- end }}
     set $unmask_gate "";
     if ($unmask_server_gate != 0) {
-{{- if .MonitorMode }}
+{{- if and .GateDenyActive .ComposeMode }}
+        set $unmask_refused_noted $unmask_refused;
+        set $unmask_gate "${unmask_gate_shut}:${unmask_failopen}";
+{{- else if .MonitorMode }}
         set $unmask_gate "${unmask_enforce}:${unmask_failopen}";
 {{- else }}
         set $unmask_gate "${final_challenge_eff}:${unmask_failopen}";
 {{- end }}
         set $unmask_gated "1:${unmask_failopen}";
+{{- if and .MonitorMode .GateDenyActive }}
+        set $unmask_watched $unmask_watched_next;
+{{- end }}
 {{- if .ComposeMode }}
         set $unmask_compose 1;
         set $unmask_co_armed "${unmask_co_armed}1";
@@ -574,6 +600,14 @@ location @unmask_rate_challenge {
     proxy_set_header   X-Unmask-Rule        $unmask_cr_id;
     proxy_set_header   X-Unmask-Rule-Action $unmask_cr_action;
     proxy_set_header   X-Unmask-Rule-Rate-Action $unmask_cr_rate_action;
+{{- if .GateDenyActive }}
+    # What the gate refused the request by, or "no" (http.inc, "Refusals at the
+    # gate"): the deny page and its event name it, and the challenge page does
+    # not refuse on its own what nginx let come to it.
+    proxy_set_header   X-Unmask-Refusal $unmask_refused_said;
+{{- else }}
+    proxy_set_header   X-Unmask-Refusal "";
+{{- end }}
     # The request claimed a crawler's name and nothing verified it (http.inc
     # $is_search_bot): the serve event says so, so the hunt page can tell a
     # name-only claimant that a trap or the budget caught.

@@ -99,6 +99,43 @@ func TestResolveHoneypotAction(t *testing.T) {
 			wantMatched: false,
 		},
 		{
+			name: "the operator's own row denies under a preset on the tab's default",
+			n: base(func(n *settings.Nginx) {
+				n.Honeypot.URLs = []settings.HoneypotURL{{Path: `^/wp-login\.php`, Action: "deny"}}
+			}),
+			uri:         "/wp-login.php",
+			wantAction:  "deny",
+			wantMatched: true,
+		},
+		{
+			name: "a preset denies, and a row of the operator's own asks less",
+			n: base(func(n *settings.Nginx) {
+				n.Honeypot.PresetAction = map[string]string{"wordpress": "deny"}
+				n.Honeypot.URLs = []settings.HoneypotURL{{Path: "/wp-login", Action: "pow_only"}, {Path: "/wp"}}
+			}),
+			uri:         "/wp-login.php",
+			wantAction:  "deny",
+			wantMatched: true,
+		},
+		{
+			name: "a query that a weaker rule matches as well",
+			n: base(func(n *settings.Nginx) {
+				n.Honeypot.URLs = []settings.HoneypotURL{{Path: "/old-admin", Action: "deny"}}
+			}),
+			uri:         "/old-admin/?id=1+union+select+1",
+			wantAction:  "deny",
+			wantMatched: true,
+		},
+		{
+			name: "an inherited chain that asks more than a row's own",
+			n: base(func(n *settings.Nginx) {
+				n.Honeypot.URLs = []settings.HoneypotURL{{Path: "/both", Action: "pow_only"}, {Path: "/both/x"}}
+			}),
+			uri:         "/both/x",
+			wantAction:  "", // the tab's default, pow_then_captcha
+			wantMatched: true,
+		},
+		{
 			name:        "no honeypot rule matches",
 			n:           base(nil),
 			uri:         "/totally-normal-page",
@@ -115,7 +152,7 @@ func TestResolveHoneypotAction(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			action, matched := ResolveHoneypotAction(c.uri, c.site, c.n)
+			action, matched := ResolveHoneypotAction(c.uri, c.site, settings.Settings{Nginx: c.n})
 			if action != c.wantAction || matched != c.wantMatched {
 				t.Errorf("ResolveHoneypotAction(%q, %q) = (%q, %v), want (%q, %v)",
 					c.uri, c.site, action, matched, c.wantAction, c.wantMatched)
@@ -133,18 +170,23 @@ func TestResolveHoneypotRuleNames(t *testing.T) {
 	n.Honeypot.URLs = []settings.HoneypotURL{
 		{Path: "contains:/titled-trap", Title: "  Staging admin trap  ", Action: "deny"},
 		{Path: "exact:/untitled-trap"},
+		{Path: "/first-of-two", Title: "First"},
+		{Path: "/first-of-two/x", Title: "Second"},
+		{Path: "/first-of-two/x/y", Title: "Third", Action: "deny"},
 	}
 	for _, c := range []struct{ uri, wantRule, wantAction string }{
 		{"/wp-login.php", "WordPress", ""},
 		{"/x/titled-trap/y", "Staging admin trap", "deny"},
 		{"/untitled-trap", "/untitled-trap", ""},
+		{"/first-of-two/x", "First", ""},
+		{"/first-of-two/x/y", "Third", "deny"},
 	} {
-		m, ok := ResolveHoneypotRule(c.uri, "", n)
+		m, ok := ResolveHoneypotRule(c.uri, "", settings.Settings{Nginx: n})
 		if !ok || m.Rule != c.wantRule || m.Action != c.wantAction {
 			t.Errorf("ResolveHoneypotRule(%q) = (%+v, %v), want rule %q action %q", c.uri, m, ok, c.wantRule, c.wantAction)
 		}
 	}
-	if m, ok := ResolveHoneypotRule("/nothing-here", "", n); ok {
+	if m, ok := ResolveHoneypotRule("/nothing-here", "", settings.Settings{Nginx: n}); ok {
 		t.Errorf("a URI no rule matches resolved to %+v", m)
 	}
 }

@@ -101,6 +101,30 @@ render.
   - Named zones take 11 MB of shared memory each instead of 10, which is what
     lets a running nginx take the change with a reload.  Their counters start
     from zero with it.
+- **`deny` refuses now where it showed a challenge.**  As the action of the
+  operating mode, of a honeypot row or of the outdated-browser check, it led
+  to the proof of work: a client that solved it got in, and one that held a
+  pass was not asked.  Such a request gets a 403 now, with or without a pass,
+  wherever `protect.inc` is included; the admin itself is never refused, and
+  a site in monitor mode refuses nobody.
+  Before you upgrade, look for `deny` in these places, and pick a challenge
+  where you do not mean to turn people away:
+  - Settings > Operating mode.  `deny` for known browsers closes the site to
+    every visitor no rule names.  `deny` for other User-Agents turns people
+    away as well: many browsers inside iOS apps do not name Safari in theirs.
+  - Settings > UA filter, the outdated browsers' action.  A real visitor on
+    an old browser has no way in then.
+  - Settings > Rate limit, the default row's mode.  Honeypot rows and JA4
+    verdicts without an action of their own follow it where their tab has no
+    default: with `deny` there a honeypot row refuses, and a verdict does
+    where it showed a challenge.  Pick an action on the honeypot tab and on
+    the JA4 tab to keep a challenge.
+- **Honeypot: where rows overlap, the strongest action applies**, to the
+  request and to the ban, in the order `deny`, `pow_then_captcha`,
+  `captcha_only`, `pow_only`.  Until now the first match decided, the presets
+  ahead of your own rows: a row of yours that denies did nothing under a
+  preset that challenges.  To keep a path on the weaker action, switch the
+  preset off or narrow the stronger row's pattern.
 - **Protected paths: where rows overlap, the strongest mode applies.**  The
   order is `pow`, `captcha`, `pow_then_captcha`; until now the patterns' sort
   order decided.  A row for one site no longer weakens a row or a preset that

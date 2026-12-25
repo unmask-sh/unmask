@@ -1186,7 +1186,13 @@ test-mariadb-env:
 # to (TestNginxHoldsThePathRulesOfTheRequestedPath), a cache for the whole
 # server (TestNginxAnswersForUnmaskFromNoCacheOfTheSites); and of protected
 # rules that overlap, the strongest mode is the one nginx asks for
-# (TestNginxTakesTheStrongestProtectedMode); and a request that
+# (TestNginxTakesTheStrongestProtectedMode); and the Operating mode, a trap or
+# the stale-browser tier set to "deny" has to refuse whoever it names, a pass
+# in hand and the daemon down included, where protect.inc is and nowhere else
+# (TestNginxRefusesWhatTheGateDenies), an agent whose signature the daemon
+# verifies excepted (TestNginxLetsASignedAgentPastADeny), and nginx's own
+# subrequests as far as the challenge leaves them alone
+# (TestNginxMeetsItsOwnRequestsAsTheChallengeDoes); and a request that
 # was detoured to have its signature or token checked has to be judged by the
 # answer, protect.inc in the server block too
 # (TestNginxJudgesADetouredRequestAtAServerWideGate), whatever the site asks

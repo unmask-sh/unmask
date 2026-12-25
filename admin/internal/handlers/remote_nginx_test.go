@@ -165,17 +165,32 @@ func TestAxisDenyNamesTheVisitorsRuleBehindARemoteNginx(t *testing.T) {
 	}}
 	h.SetSettings(cur)
 
-	r := httptest.NewRequest(http.MethodGet, "/unmask/_deny/articles/", nil)
-	r.Header.Set("Sec-Fetch-Dest", "empty") // non-navigation: the reason lands in the JSON body
-	r.RemoteAddr = remoteNginx
-	r.Header.Set("X-Real-IP", "198.51.100.20")
-	w := httptest.NewRecorder()
-	h.ServeAxisDeny(w, r)
-	var out map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-		t.Fatalf("not JSON: %v\n%s", err, w.Body.String())
+	reason := func(refusal string) any {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/unmask/_deny/articles/", nil)
+		r.Header.Set("Sec-Fetch-Dest", "empty") // non-navigation: the reason lands in the JSON body
+		r.RemoteAddr = remoteNginx
+		r.Header.Set("X-Real-IP", "198.51.100.20")
+		r.Header.Set("X-Original-URI", "/articles/")
+		r.Header.Set("X-Unmask-Refusal", refusal)
+		w := httptest.NewRecorder()
+		h.ServeAxisDeny(w, r)
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, w.Body.String())
+		}
+		return out["reason"]
 	}
-	if out["reason"] != "geo_deny" {
-		t.Errorf("deny reason %v, want geo_deny -- the visitor's country rule", out["reason"])
+	// The Operating mode would have refused it too; the country came first.
+	for _, refusal := range []string{"", "posture"} {
+		if got := reason(refusal); got != "geo_deny" {
+			t.Errorf("deny reason %v, want geo_deny -- the visitor's country rule", got)
+		}
+	}
+	// A path the operator exempted from the country rules: not that rule.
+	cur.Nginx.Geo.ExemptPaths = []settings.BypassPath{{Path: "^/articles/"}}
+	h.SetSettings(cur)
+	if got := reason("posture"); got != "posture_deny" {
+		t.Errorf("on a path exempt from the country rules: deny reason %v, want posture_deny", got)
 	}
 }

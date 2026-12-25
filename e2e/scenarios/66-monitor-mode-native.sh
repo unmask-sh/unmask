@@ -117,8 +117,15 @@ emerg_after=$(nginx_emerg_count)
 assert_eq "$emerg_before" "$emerg_after" "monitor mode: nginx reloaded into the render (no new [emerg] in its error log)" || fails=$((fails+1))
 
 # The render carries the mode: the log line says ob=, the gate reads the
-# enforced decision.
-inc=$(docker compose -f "$COMPOSE" exec -T nginx sh -c 'grep -c "ob=\$unmask_observe" /etc/unmask/http.inc; grep -c "^set \$unmask_gate \"\${unmask_enforce}" /etc/unmask/protect.inc' 2>/dev/null | tr -d '\r' | tr '\n' ' ')
+# enforced decision -- itself, or by way of $unmask_gate_shut where a rule of
+# the fixture denies (compose mode).
+inc=$(docker compose -f "$COMPOSE" exec -T nginx sh -c '
+    grep -c "ob=\$unmask_observe" /etc/unmask/http.inc
+    if grep -q "^set \$unmask_gate \"\${unmask_gate_shut}" /etc/unmask/protect.inc; then
+        grep -c "^map \"\$unmask_refused:\$unmask_enforce\" \$unmask_gate_shut" /etc/unmask/http.inc
+    else
+        grep -c "^set \$unmask_gate \"\${unmask_enforce}" /etc/unmask/protect.inc
+    fi' 2>/dev/null | tr -d '\r' | tr '\n' ' ')
 assert_eq "1 1 " "$inc" "monitor mode: rendered into http.inc (ob= in the log line) and protect.inc (the gate)" || fails=$((fails+1))
 
 r1=$(get "$PROT" "$IP_ON")

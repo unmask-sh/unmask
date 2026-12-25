@@ -205,7 +205,9 @@ func matchedJA4(pat, s string) bool {
 // denial, the stop list, a crawler known by its name, the global posture.  An
 // old browser, and a name that its TLS fingerprint contradicts, get the page of
 // a tier of their own in place of the stop list's or the posture's, and a bot's
-// fingerprint its verdict's in place of the stop list's (serveChain).
+// fingerprint its verdict's in place of the stop list's (serveChain).  A deny of
+// the posture or of the old browsers' tier is the gate's (gateRefusal): the
+// posture's comes first, and only for a request the stop list does not name.
 // The lists are read through the functions the challenge serve asks, so the tab
 // that links here and this page cannot say two things.
 func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, match *playgroundJA4Match, bypassIP, rangeVerified bool, gate string) (mark, text string) {
@@ -233,9 +235,14 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 		chain = s.UABlacklistChain()
 	}
 	ja4Bot := match != nil && match.Action == nginxconf.JA4ActionBot
-	ja4Chain := ""
+	ja4Chain, ja4Own := "", ""
 	if ja4Bot {
-		ja4Chain = nginxconf.EffectiveJA4BotChain(match.Verdict, *s)
+		ja4Chain, ja4Own = nginxconf.EffectiveJA4BotChain(match.Verdict, *s), nginxconf.ResolveJA4VerdictAction(match.Verdict, s.Nginx)
+	}
+	// A deny the fingerprint inherits stands in for the challenge, where there
+	// would be one; one of its own refuses before anything else is asked.
+	ja4Refuses := func() (string, string) {
+		return "block", i18n.Tf(lang, "playground.sum.ja4_deny_inherited", match.Verdict)
 	}
 	tier, tierChain := "", ""
 	if staleBrowserUA(ua, s.Global) {
@@ -253,10 +260,12 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 	switch {
 	case stopped && chain == settings.RateChallengeDeny:
 		return "block", i18n.Tf(lang, "playground.sum.ua_deny", listed)
-	case ja4Chain == settings.RateChallengeDeny:
+	case ja4Own == settings.RateChallengeDeny:
 		return "block", i18n.Tf(lang, "playground.sum.ja4_deny", match.Verdict)
 	case stopped && tierChain == settings.RateChallengeDeny:
 		return "block", i18n.T(lang, "playground.sum.stale_deny")
+	case stopped && ja4Chain == settings.RateChallengeDeny:
+		return ja4Refuses()
 	case stopped:
 		switch {
 		case tier != "":
@@ -291,23 +300,32 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 	case tier == "" || posture == settings.RateChallengeDeny:
 	case tierChain == settings.RateChallengeDeny:
 		return "block", i18n.T(lang, "playground.sum.stale_deny")
+	case ja4Chain == settings.RateChallengeDeny:
+		return ja4Refuses()
 	default:
 		return "block", i18n.Tf(lang, "playground.sum."+tier, chainName(tierChain), life(tierChain))
 	}
-	if posture == "pass" {
+	switch posture {
+	case "pass":
 		return "ok", i18n.T(lang, "playground.sum.posture_pass_"+kind)
-	}
-	if posture == "" {
+	case settings.RateChallengeDeny:
+		// Refused at the gate, before a fingerprint's verdict picks a page.
+		return "block", i18n.T(lang, "playground.sum.posture_deny")
+	case "":
 		posture = settings.RateChallengePoWOnly // what an unset posture is rendered as
+	}
+	if ja4Chain == settings.RateChallengeDeny {
+		return ja4Refuses()
 	}
 	if ja4Bot {
 		return "block", i18n.Tf(lang, "playground.sum.ja4_bot", match.Verdict, chainName(ja4Chain), life(ja4Chain))
 	}
 	if !settings.IsValidRateChallengeMode(posture) {
-		posture = s.RateLimit.Default.ResolvedChallengeMode()
-	}
-	if posture == settings.RateChallengeDeny {
-		return "block", i18n.T(lang, "playground.sum.posture_deny")
+		// The rate limit's default, and no deny of its own: that one refuses
+		// what goes over a limit (serveChain).
+		if posture = s.RateLimit.Default.ResolvedChallengeMode(); posture == settings.RateChallengeDeny {
+			posture = settings.RateChallengePoWOnly
+		}
 	}
 	text = i18n.Tf(lang, "playground.sum."+kind, chainName(posture), life(posture))
 	if match != nil && match.Action == nginxconf.JA4ActionSuspect {

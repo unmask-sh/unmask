@@ -954,12 +954,23 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 	// paths' modes had the names they have: a fetch refused on a protected
 	// path, by a custom rule or by any of the axes read "none".
 	site := siteFromRequest(r)
-	axis := h.namedReason(r, action, ja4, site).axis
-	if axis == "none" {
-		_, cat, _ := lookupUAListed(r.Header.Get("User-Agent"), h.cfg().Nginx)
-		axis, _ = h.axisReason(r, site, cat == "challenge")
+	why := h.namedReason(r, action, ja4, site)
+	_, cat, rowAction := lookupUAListed(r.Header.Get("User-Agent"), h.cfg().Nginx)
+	if why.axis == "none" {
+		why.axis, why.netMode = h.axisReason(r, site, cat == "challenge")
 	}
-	reason := recordedReason(r, axis)
+	// Refused as the page is, by the chain it would run: the answer below
+	// sends the client to a challenge.
+	chain := serveChainInputs{
+		forceReason: why.axis, ppMode: why.ppMode, netChMode: why.netMode, verdict: verdict,
+		uaListed: cat == "challenge", uaRowAction: rowAction, cbHitKind: why.feedKind,
+		banAction: h.banPageAction(r, ja4),
+	}
+	if h.serveChain(r, chain) == settings.RateChallengeDeny {
+		h.serveRefused(w, r, site, ja4, chain)
+		return
+	}
+	reason := recordedReason(r, why.axis)
 
 	// challenge_url the client can redirect the user to.  Default-site form;
 	// per-site challenges still work because the visit reaches the same
@@ -1185,26 +1196,33 @@ func (h *Handler) axisDenyReason(r *http.Request, ja4, verdict string) (reason, 
 	cfg := *h.cfg()
 	if h.IPGeo != nil {
 		// The address nginx's maps decided on (clientIP), which behind a
-		// remote nginx is not the connection's peer.
+		// remote nginx is not the connection's peer; and neither rule where
+		// the operator exempted the path from it.
 		if ip := clientIP(r); ip != "" {
 			info := h.IPGeo.LookupInfo(ip)
-			if h.IPGeo.Loaded() {
+			uri, exempt := h.entryURI(r), h.exemptPathsFor(h.cfg(), siteFromRequest(r))
+			if h.IPGeo.Loaded() && !matchPath(uri, exempt.geo) {
 				cc := strings.ToUpper(strings.TrimSpace(info.Country))
 				if d, _, ok := geoDecideForCountry(cc, cfg.Nginx.Geo); ok && d.sev == sevDeny {
 					return "geo_deny", cc
 				}
 			}
-			if h.IPGeo.ASNLoaded() {
+			if h.IPGeo.ASNLoaded() && !matchPath(uri, exempt.asn) {
 				if d, netKey, _, ok := asnResolve(info.ASN, info.ASNOrg, cfg.Nginx.Asn); ok && d.sev == sevDeny {
 					return "asn_deny", strings.TrimPrefix(netKey, "asn:")
 				}
 			}
 		}
 	}
-	if ua := r.Header.Get("User-Agent"); ua != "" && hardDenyUA(ua, cfg.Nginx) {
+	// The UA list by the chain a row ends up with, an inherited one included,
+	// and a fingerprint by what the JA4 tab names, as the render decides which
+	// of them deny.
+	lists := cfg.Nginx
+	lists.ChallengeTargets.DefaultAction = cfg.UABlacklistChain()
+	if hardDenyUA(r.Header.Get("User-Agent"), lists) {
 		return "ua_deny", ""
 	}
-	if nginxconf.ResolveJA4VerdictAction(verdict, cfg.Nginx) == settings.RateChallengeDeny {
+	if verdict != "" && nginxconf.ResolveJA4VerdictAction(verdict, cfg.Nginx) == settings.RateChallengeDeny {
 		return "ja4_deny", verdict
 	}
 	if m := h.communityBansMatcher(); m != nil {
@@ -1219,11 +1237,18 @@ func (h *Handler) axisDenyReason(r *http.Request, ja4, verdict string) (reason, 
 	if strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")) == settings.RateChallengeDeny {
 		return "custom_rule", strings.TrimSpace(r.Header.Get("X-Unmask-Rule"))
 	}
+	// None of the rules that deny for the whole server: the gate's own then,
+	// which nginx names.
+	if name, _ := saidRefusal(r); name != "" {
+		return h.refusalReason(r, name)
+	}
 	return "axis_deny", ""
 }
 
 // ServeAxisDeny writes the "blocked" page for a request an axis resolved to
-// "deny" -- a UA black-list row pinned to deny, a country rule, an ASN rule.
+// "deny" -- a UA black-list row pinned to deny, a country rule, an ASN rule --
+// and for one the gate refuses: a trap, the Operating mode or the
+// stale-browser tier set to "deny" (gate_refusal.go), from protect.inc.
 //
 // It exists because "deny" did not deny.  Every axis below the pass cookie was
 // only consulted when $bv_any_valid was 0, so the word meant "deny unless this
@@ -1240,15 +1265,43 @@ func (h *Handler) axisDenyReason(r *http.Request, ja4, verdict string) (reason, 
 // same JSON form for non-navigations, no escape hatch.  A ban is the one axis
 // that always worked this way; this makes the rest of them mean it too.
 func (h *Handler) ServeAxisDeny(w http.ResponseWriter, r *http.Request) {
-	site := siteFromRequest(r)
 	ja4 := strings.TrimSpace(r.Header.Get("X-Client-JA4"))
-	verdict := h.resolvedVerdictName(ja4)
-	ref := newRef()
 	origPath := ""
 	if p := r.URL.RequestURI(); strings.HasPrefix(p, h.basePath()+"/_deny") {
 		origPath = truncateAt(strings.TrimPrefix(p, h.basePath()+"/_deny"), 200)
 	}
-	denyReason, denyRule := h.axisDenyReason(r, ja4, verdict)
+	if name, _ := saidRefusal(r); name != "" {
+		// At the gate the query may be that of the script the site hands every
+		// URL to: the address is the one the visitor asked for.
+		origPath = h.recordedOrigPath(r)
+	}
+	reason, rule := h.axisDenyReason(r, ja4, h.resolvedVerdictName(ja4))
+	h.writeAxisDeny(w, r, siteFromRequest(r), ja4, reason, rule, origPath)
+}
+
+// serveRefused is ServeAxisDeny for a request that nginx sent to the
+// challenge and the settings deny (serveChain): its configuration is from
+// before the setting, or from before the shared list had the client, or the
+// deny is one a fingerprint inherits, which takes the challenge's place.  There
+// is no challenge to show it.  The page took "deny" for the proof of work, and
+// let in whoever solved it.
+func (h *Handler) serveRefused(w http.ResponseWriter, r *http.Request, site, ja4 string, in serveChainInputs) {
+	reason, rule := h.axisDenyReason(r, ja4, in.verdict)
+	if reason == "axis_deny" {
+		if refusal := h.gateRefusal(r, in); refusal == "" && in.forceReason == "ja4_bot" {
+			reason, rule = "ja4_deny", in.verdict
+		} else {
+			reason, rule = h.refusalReason(r, refusal)
+		}
+	}
+	h.writeAxisDeny(w, r, site, ja4, reason, rule, h.recordedOrigPath(r))
+}
+
+// writeAxisDeny records the deny and answers it: the page for a navigation,
+// JSON for anything else.
+func (h *Handler) writeAxisDeny(w http.ResponseWriter, r *http.Request, site, ja4, denyReason, denyRule, origPath string) {
+	verdict := h.resolvedVerdictName(ja4)
+	ref := newRef()
 	if pkt := events.PackIP(clientIP(r)); pkt != nil {
 		payload := map[string]any{
 			// Named for the axis that fired, not folded into "banned": the hunt
@@ -1613,6 +1666,22 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// the way it echoes force_reason, so the stats page can say which one
 	// raised the challenge, not only which axis.
 	recordRule := h.forceEntry(r, recordReason, verdict, ja4, h.entryURI(r), site)
+	// The chain the page runs, before anything of the page: a deny has none.
+	chain := serveChainInputs{
+		forceReason: forceReason, forceQuery: forceQuery,
+		ppMode: why.ppMode, netChMode: why.netMode, verdict: verdict,
+		uaListed: uaListed, uaRowAction: uaRowAction, cbHitKind: why.feedKind,
+		banAction: h.banPageAction(r, ja4),
+	}
+	chMode := h.serveChain(r, chain)
+	if chMode == settings.RateChallengeDeny {
+		if test == "0" && !isPreview {
+			h.serveRefused(w, r, site, ja4, chain)
+			return
+		}
+		// A test page and a preview are there to show the challenge.
+		chMode = settings.RateChallengePoWOnly
+	}
 	// One nonce per serve, for the page's own scripts (see challengeCSP).
 	nonce := cspNonce()
 
@@ -1743,14 +1812,6 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	body = bytes.ReplaceAll(body, []byte(buildVPlaceholder),
 		[]byte(strconv.FormatInt(buildVersionStamp, 10)))
 
-	// challenge_mode resolution:
-	//   1) rate-limit path (= "/_rl/" / forceReason="rate_limit") uses
-	//      rate_limit.default.challenge_mode.
-	//   2) every other path (= ja4_bot / honeypot / banned / protected /
-	//      UA-blacklist match) uses challenge_targets.default_action, with a
-	//      fall-back to the rate-limit default so existing installs that
-	//      don't yet have default_action set continue to behave as before.
-	//   3) ?_force= debug override (via /unmask/force-pow / -captcha).
 	// The over-block breaker's pass-through (over_block_breaker.auto_passthrough,
 	// while tripped): short-circuit the challenge, issue a signed _bv and bounce
 	// the visitor to the original URL without showing PoW / CAPTCHA.  A cookie
@@ -1804,12 +1865,6 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chMode := h.serveChain(r, serveChainInputs{
-		forceReason: forceReason, forceQuery: forceQuery,
-		ppMode: why.ppMode, netChMode: why.netMode, verdict: verdict,
-		uaListed: uaListed, uaRowAction: uaRowAction, cbHitKind: why.feedKind,
-		banAction: h.banPageAction(r, ja4),
-	})
 	body = bytes.ReplaceAll(body, []byte(chmodePlaceholder),
 		[]byte(`/*__CHMODE__*/"`+chMode+`"`))
 

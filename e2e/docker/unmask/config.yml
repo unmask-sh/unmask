@@ -249,6 +249,11 @@ nginx:
       - path: "^/pp-captcha-trap/"
         title: "scenario 83 per-rule action override (captcha_only)"
         action: "captcha_only"
+      # Scenario 88: a trap that refuses.  "deny" is no chain for the challenge
+      # page to run: nginx answers it at the gate, ahead of the pass.
+      - path: "^/deny-trap/"
+        title: "scenario 88 a trap that refuses (deny)"
+        action: "deny"
 
   # Protected paths fixtures:
   #   - scenario 19: a per-site rule (^/admin-shop/) only fires on

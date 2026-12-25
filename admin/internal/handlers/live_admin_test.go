@@ -13,7 +13,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/live"
-	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 func TestAdminNowJSON(t *testing.T) {
@@ -286,17 +285,14 @@ func TestMapHelpNamesTheScaleTheStreamsAreDrawnOn(t *testing.T) {
 	}
 }
 
-// The busiest rules first, three at most, ties by rule; a custom rule shows
-// its name, or its id when it has none.
+// The busiest rules first, three at most, ties by rule, each under its name.
 func TestTopRules(t *testing.T) {
-	got := topRules("asn_deny", map[string]uint32{"AS1": 5, "AS2": 9, "AS3": 5, "AS4": 1}, 3, nil)
+	got := topRules(map[string]uint32{"AS1": 5, "AS2": 9, "AS3": 5, "AS4": 1}, 3, func(rule string) string { return "network " + rule })
 	if len(got) != 3 || got[0].Rule != "AS2" || got[1].Rule != "AS1" || got[2].Rule != "AS3" {
 		t.Errorf("order = %+v", got)
 	}
-	custom := []settings.CustomRule{{ID: "cr1", Label: "scrapers"}, {ID: "cr2"}}
-	got = topRules("custom_rule", map[string]uint32{"cr1": 2, "cr2": 1}, 3, custom)
-	if got[0].Label != "scrapers" || got[1].Label != "cr2" {
-		t.Errorf("labels = %+v", got)
+	if got[0].Label != "network AS2" || got[0].N != 9 {
+		t.Errorf("the first = %+v", got[0])
 	}
 }
 
