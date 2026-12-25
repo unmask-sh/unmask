@@ -12,6 +12,70 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Added
+
+- (2026-12-25) **Google-Agent, Amzn-SearchBot, Amzn-User and MistralAI-Index are named crawlers.**  They were on no list, so the genuine ones met the challenge.  They pass from the addresses their vendors publish: Amazon's and Mistral's by address alone, Google-Agent by its name and its address together, for a page it opens, not for a form it sends.  The UA filter sets each one, and "Read by AI" checks them by address.
+
+### Changed
+
+- (2026-12-25) **What an upgrade makes a setting of yours refuse waits for the upgrade review.**  With `upgrade_review_policy: review` in config.yml, three changes of this release act as before until you apply them: `deny` refusing, a crawler on "Stop" at its own addresses, and the gateway's list of hostnames on port 80.  The dashboard says what each is going to do and where it is set; `unmask upgrade-review` does as well.
+
+- (2026-12-25) **AhrefsBot, UptimeRobot, Pingdom, CCBot and MistralAI-User pass only from their vendors' addresses.**  Each passed on its name, from any address, so anything that sent the name skipped the challenge.  The addresses these vendors publish now ship with unmask and are refreshed daily.  The name from anywhere else is judged like any other client's once nginx has reloaded; UPGRADING.md says how to keep one passing from anywhere.
+
+- (2026-12-25) **A visitor whose address changed is handed over without a page in between.**  The daemon re-binds the pass and answers with a redirect to the same URL, where it used to send a small page whose script opened it.  The site's analytics keep where the visitor came from, the part after `#` stays, and a file link no longer leaves an empty page behind.
+
+### Fixed
+
+- (2026-12-25) **"Deny" refuses where it used to show a challenge.**  As the action of the operating mode, of a honeypot row or of the outdated-browser check, it led to the proof of work: whoever solved that, or held a pass, got in.  Such a request gets a 403 now, pass or no pass, wherever `protect.inc` is included.  Of several honeypot rows a URL matches, the strongest action holds.  UPGRADING.md says what to check.
+
+- (2026-12-25) **"Stop" on the UA filter stops the genuine crawler as well.**  A crawler whose vendor publishes its addresses was stopped only where someone borrowed its name: from those addresses it got in.  Its range preset now rests, and the vendor's other crawlers pass where name and address both fit.  Search engines' ranges stay on, and only the crawler you stopped is refused there.  In force after a reload.
+
+- (2026-12-25) **Turning a crawler's range preset off no longer challenges the genuine crawler until the reload.**  The addresses left the bypass within a second, while the names that pass instead came back only with the reload: in between, a genuine Googlebot got the check page.  The addresses now stay until nginx runs the new configuration, and the Bypass IPs tab says so.  An address of your own still goes at once.
+
+- (2026-12-25) **An AS number in a custom rule no longer takes that network out of the ASN filter.**  Rows for its organisation, and presets that go by the name, stopped holding there and the default action took over: a network denied by name got in, and where only listed networks may enter, a listed one was refused.  Custom rules look networks up on their own now, from the next nginx reload on.
+
+- (2026-12-25) **Without its database, the country or the ASN filter applies to nobody.**  No address has a country then, so the default action met everyone: an allow list that lost its database closed the site, while its tab called the filter inactive.  The render leaves out the rules, rates and default action now, each filter by its own database.  The tab, the notice list and `unmask doctor` say so.
+
+- (2026-12-25) **A rate-limit row with a site limits that site alone.**  Its site only chose the screen shown over the limit: nginx counted the requests of every site and held them all back, so ten requests a minute meant for a test site stopped the live one.  The row counts what that site's server block answers for now, an alias and a made-up Host included, and nothing else.
+
+- (2026-12-25) **A JA4 row that reads "contains" matches anywhere in the fingerprint.**  nginx compared it from the start, so a row made of the cipher hash stopped nobody, while the judgement test said it matched.  Rows read as a regular expression still match from the start, and the test and the recorded names answer as nginx does.  The shipped presets match what they did.  UPGRADING.md has what to look over.
+
+- (2026-12-25) **Exempt and bypassed paths no longer use up a country's or a network's rate.**  Requests on the paths a filter exempts counted toward its rates, and those on bypassed paths toward these and the custom rules': a feed reader on a throttled cloud was refused on the very path exempted for it.  They are not counted now, except by a custom rule with a condition on the path.
+
+- (2026-12-25) **A country or network row that says `skip` takes no default rate.**  A row that is there to let its visitors through got the limit every blank rate inherits, and over it they met a challenge.  It has none now unless a rate is written on the row itself.  And a network with a row of its own inside a throttled provider is held to its own row alone.
+
+- (2026-12-25) **A network the database gives no country is nobody's country in nginx, too.**  Written into nginx's list, such a network took the country of the one before it: its visitors met the rules of a country they are not in, or passed for it, while the admin called them unknown.  The same went for networks without an AS number.  They meet the default action now.  In force after a reload.
+
+- (2026-12-25) **A downloaded settings file no longer empties the host's passwords at a restart.**  Put in place of `config.yml` while unmask was stopped, it cost the host its database, mail, AI and webhook secrets, which are masked in it.  The daemon keeps its own copy now (`/var/lib/unmask/config_secrets`) and puts them back.  A field it has no value for stays masked, and the admin and `unmask doctor` say what is off without it.
+
+- (2026-12-25) **Switching nginx's access log off says which bans stop.**  Settings > Log management promised that only charts would go.  The honeypot's bans, those of forged crawlers, the auto-ban rule for missing paths and part of the pass budget are made from that log, and stop with it.  The setting, the tabs those are set on, the notification list and `unmask doctor` say so now.
+
+- (2026-12-25) **A CAPTCHA provider's script that does not load ends in a message and a reload button.**  Blocked by an extension or a company filter, it left the visitor on the spinner for good, and nothing was recorded.  The card says so now, at once or after ten seconds, and the failure is on the JavaScript errors card.  So it is for an old browser that stops the challenge script half way.
+
+- (2026-12-25) **The gateway's list of hostnames holds on port 80 as well.**  With "Only these hostnames" under Settings > Gateway, a request on :80 for any other hostname gets a 421, also one that a load balancer forwards; until now only :443 looked at the list.  Health checks that ask by address go on.  The container's log names the list, and the tab the names refused.  UPGRADING.md says what to look over.
+
+- (2026-12-25) **The CloudFront preset for sites that set X-Client-JA4 follows Amazon's published list.**  It had 15 ranges of its own, and most of the addresses CloudFront reaches origins from were not among them: from those the header was not read, and the visitor's address stayed CloudFront's.  It now trusts what the other CloudFront preset does, IPv4 and IPv6, and a range named twice is rendered once.
+
+- (2026-12-25) **`unmask backup` takes the pasted certificates along.**  A certificate and key pasted under Settings > Gateway were neither in the archive nor in the restore steps, and nginx does not start on a restored `config.yml` whose certificate files are missing.  They are in the archive now, under `nginx/`, with their owner and mode.  A file that is missing here is a warning, and the archive is made without it.
+
+- (2026-12-25) **A page's own part that is refused is no blocked bot.**  Browsers fetch the web app manifest without cookies, and an image on another host name without the pass; each got a 403 and was counted as a challenge served to a bot.  They have their own number now, under the funnel on the Stats page.  Days already counted stay; access-log figures follow once nginx has reloaded.
+
+- (2026-12-25) **What an open page loads after a change of address reaches the site.**  Pictures, scripts, `fetch` and event streams asked for with the pass of the address before were refused with a 403 until the visitor opened a page anew; a posted form or `fetch` was already handed over.  All that one change of address brings now counts as one re-bind, not one per request, and one that begins with a picture or a `fetch` counts against a cap of its own, half as high (one solve reaches 24 addresses at most; it was 16).
+
+- (2026-12-25) **Where a CAPTCHA is required, a visitor who solved one and changed address meets the next at once.**  The daemon handed the pass over although nginx takes a re-bound pass nowhere a CAPTCHA is asked for, so the browser went round up to ten times first and spent the hour's re-binds.
+
+- (2026-12-25) **A `proxy_redirect` of the site no longer rewrites where a hand-over sends the visitor.**  A server block with a line of that kind could send a posted form that followed its visitor to a new address somewhere else.  In force once nginx has reloaded.
+
+- (2026-12-25) **A request handed over to a visitor's new address no longer counts as one that was stopped.**  The access-log figures (the landing page's blocked count, the thirty-day chart, the crawler table) had it under challenges served, and its address among those stopped.
+
+### Security
+
+- (2026-12-25) **The test page of a chosen site asks for the test pages' password.**  With the public test pages on, `/unmask/test/site/<site>/` opened without it and had an answer judged by that site's CAPTCHA settings.  It is behind the same gate now, and a 404 where the pages or the choice of a site are off.  With the choice off, the page's source no longer holds the other sites' names.
+
+- (2026-12-25) **A made-up signature or token no longer gets past the challenge.**  With Web Bot Auth or Privacy Pass on (both are off by default) and `protect.inc` in the server block, a header of either kind could be enough to skip the challenge; wherever `protect.inc` stood, it was a way past a `limit_conn` or `limit_req` of the site's own.  A genuine agent gets through there now, and is asked about once.
+
 ## [0.1.64-rc3] - 2026-12-25 (testing build)
 
 ### Added
