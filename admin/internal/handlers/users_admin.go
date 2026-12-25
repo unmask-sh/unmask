@@ -187,9 +187,9 @@ func (h *Handler) AdminUsersSave(w http.ResponseWriter, r *http.Request) {
 	// Redirect target: the form's hidden "redirect" field can route back to
 	// the detail page.  Values are restricted to be under base (= open
 	// redirect prevention) + "?saved=1" appended as a query.
-	redirTo := strings.TrimSpace(r.FormValue("redirect"))
-	if !strings.HasPrefix(redirTo, base+"/admin/") {
-		redirTo = base + "/admin/users/"
+	redirTo := base + "/admin/users/"
+	if asked := strings.TrimSpace(r.FormValue("redirect")); strings.HasPrefix(asked, base+"/admin/") && isLocalURL(asked) {
+		redirTo = asked
 	}
 	redir := func(msg string) {
 		dst := redirTo

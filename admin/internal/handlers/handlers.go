@@ -1845,16 +1845,15 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		// CAPTCHA must not be satisfied by the moment enforcement was off.
 		val := cookies.IssueValueH(h.sigHash(), h.cfg().Secret.BVSecret, bindKeyFor(r), requestHost(r), "passthrough")
 		h.setBVCookie(w, r, val)
-		target := "/"
-		if rlOrigURI != "" {
-			target = rlOrigURI
-		} else if orig := strings.TrimSpace(h.askedPage(r)); isLocalURL(orig) {
+		orig := rlOrigURI
+		if orig == "" {
 			// This read "orig" for a long time, so a visitor let through by
 			// the breaker landed on / instead of their page.
-			target = orig
+			orig = strings.TrimSpace(h.askedPage(r))
 		}
-		if !isLocalURL(target) {
-			target = "/" // never emit a client-supplied off-site Location
+		target := "/" // never emit a client-supplied off-site Location
+		if isLocalURL(orig) {
+			target = orig
 		}
 		if len(target) > locationMax {
 			// Too long for a header nginx can read beside the cookie just
@@ -2202,8 +2201,10 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 // off-site URL ("//host" or "/\host" -- both normalize to //).  Mirrors the
 // admin-login check so every redirect that echoes a request-supplied path
 // (observe-only, passthrough) is open-redirect-safe.  The name is one that
-// CodeQL's redirect query takes for such a check; under another, each redirect
-// whose lines moved was reported anew.
+// CodeQL's redirect query takes for such a check, of a value used where the
+// answer was yes: a target starts as this site's own and takes the asked one
+// inside the check.  Written the other way round, a default put in after a no,
+// each redirect whose lines moved was reported anew.
 func isLocalURL(s string) bool {
 	if !strings.HasPrefix(s, "/") {
 		return false

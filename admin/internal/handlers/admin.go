@@ -1394,11 +1394,11 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 	// read whole (10 MB) before anything looked at it.  Past the cap the
 	// form reads empty, and the token check below sends the page again.
 	r.Body = http.MaxBytesReader(w, r.Body, loginBodyMax)
-	ret := r.FormValue("return")
 	// Must be a local path (not "//" / "/\" = a protocol-relative off-site URL),
 	// and one a Location can name beside the two cookies a sign-in sets.
-	if len(ret) > locationMax || !isLocalURL(ret) {
-		ret = base + "/admin/"
+	ret := base + "/admin/"
+	if asked := r.FormValue("return"); len(asked) <= locationMax && isLocalURL(asked) {
+		ret = asked
 	}
 	// The form's token against its nonce cookie (csrf.go).  Without a
 	// match the form is shown again with a fresh nonce: the page had
