@@ -2,10 +2,12 @@ package nginxlog
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"log"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -108,6 +110,10 @@ var (
 	// aiVisitorsMax: the visitors remembered for aiVisitAgain.  Past it a
 	// new one is looked up in the table alone.
 	aiVisitorsMax = 20000
+	// aiVisitRowsMax: the visitors of one hour, on all sites together, that
+	// get a row of their own.  aiVisitsPerSite holds for each site a client
+	// can name, and it names as many as it likes.
+	aiVisitRowsMax = 3000
 )
 
 const (
@@ -194,7 +200,7 @@ type aiVisitorKey struct {
 type aiVisit struct {
 	site    string
 	service string
-	visitor string // "" for the ones past aiVisitsPerSite
+	visitor string // "" for the ones past the hour's lists
 	at      int64
 	path    string
 	n       int
@@ -244,9 +250,13 @@ type aiState struct {
 	pageCount int
 
 	visits []aiVisit
-	// visitHour: how many visitors of an hour and site have a row.
+	// visitHour: how many visitors of an hour and site have a row, and with
+	// no site how many of the hour do.
 	visitHour map[aiVisitHour]int
-	visitors  map[aiVisitorKey]int64 // when each was counted last
+	// visitorKey: what the digests of the visitors are made under
+	// (SetVisitorKey).
+	visitorKey string
+	visitors   map[aiVisitorKey]int64 // when each was counted last
 	// visitorsSwept: when the ones whose day is over were last cleared out.
 	visitorsSwept int64
 
@@ -350,12 +360,34 @@ func aiSent(p parsed) bool {
 	return false
 }
 
-// aiVisitorOf is the digest a visitor is known by for a day.
-func aiVisitorOf(ip, ua string) string {
-	h := sha256.New()
-	h.Write([]byte(ip))
-	h.Write([]byte{0})
-	h.Write([]byte(ua))
+// SetVisitorKey sets the secret the digests of the people an AI service sent
+// are made under: the install's own, which the nodes of a shared database have
+// in common.  A new one makes a visitor of the last day count once more.
+// nil-safe.
+func (r *Reader) SetVisitorKey(key string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.ai.visitorKey = key
+	r.mu.Unlock()
+}
+
+// aiVisitorOf is the digest a visitor is known by for a day, of the address
+// and the User-Agent.  Under a key: whoever reads the table could find the
+// address of a bare digest by trying them all, IPv4 has no more than four
+// billion.  An IPv6 address goes by its /64, within which a phone or a PC
+// takes a new one every day.
+func aiVisitorOf(key, ip, ua string) string {
+	if a, err := netip.ParseAddr(ip); err == nil {
+		if a = a.Unmap().WithZone(""); a.Is6() {
+			ip = netip.PrefixFrom(a, 64).Masked().String()
+		} else {
+			ip = a.String()
+		}
+	}
+	h := hmac.New(sha256.New, []byte(key))
+	h.Write([]byte("ai visitor\x00" + ip + "\x00" + ua))
 	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
@@ -546,9 +578,9 @@ func (r *Reader) bumpAIVisit(site string, p parsed, ts int64) {
 	if service == nil {
 		return // a service of a newer configuration's: nothing to call it by
 	}
-	key := aiVisitorKey{site: site, visitor: aiVisitorOf(p.ip, p.ua)}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	key := aiVisitorKey{site: site, visitor: aiVisitorOf(r.ai.visitorKey, p.ip, p.ua)}
 	if at, ok := r.ai.visitors[key]; ok && ts-at < aiVisitAgain {
 		return
 	}
@@ -570,19 +602,24 @@ func (r *Reader) bumpAIVisit(site string, p parsed, ts int64) {
 		r.ai.visitors[key] = ts
 	}
 	v := aiVisit{site: site, service: service.ID, at: ts, n: 1}
-	vh := aiVisitHour{hour: ts / 3600, site: site}
-	if r.ai.visitHour[vh] < aiVisitsPerSite {
+	vh, all := aiVisitHour{hour: ts / 3600, site: site}, aiVisitHour{hour: ts / 3600}
+	if r.ai.visitHour[vh] < aiVisitsPerSite && r.ai.visitHour[all] < aiVisitRowsMax {
 		if r.ai.visitHour == nil {
 			r.ai.visitHour = map[aiVisitHour]int{}
 		}
 		r.ai.visitHour[vh]++
+		r.ai.visitHour[all]++
 		v.visitor = key.visitor
 		v.path = strings.Clone(fitColumn(p.lp, aiPathWidth))
 	} else {
-		// Past the hour's list: one entry a service, however many there are.
+		// Past the hour's lists: one entry a service, however many there
+		// are, and one for all the sites that have nobody on a list.
+		if r.ai.visitHour[vh] == 0 {
+			v.site = OtherSite
+		}
 		for i := range r.ai.visits {
 			o := &r.ai.visits[i]
-			if o.visitor == "" && o.service == v.service && o.site == site && o.at/3600 == vh.hour {
+			if o.visitor == "" && o.service == v.service && o.site == v.site && o.at/3600 == vh.hour {
 				o.n++
 				o.at = ts
 				return

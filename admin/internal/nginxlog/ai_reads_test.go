@@ -2,6 +2,8 @@ package nginxlog
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -433,6 +435,79 @@ func TestAIVisitsPastTheHoursList(t *testing.T) {
 	}
 	if n := aiCount(t, d, `SELECT COUNT(*) FROM unmask_ai_visit_hourly WHERE visitor = ''`); n != 2 {
 		t.Errorf("%d rows for the others, want one a service", n)
+	}
+}
+
+// The rows of an hour have a bound over all sites as well: a catch-all vhost
+// takes any Host, and each would have aiVisitsPerSite of them.  A site that is
+// on the list keeps the count of the people past it.
+func TestAIVisitRowsOfAnHourAreBounded(t *testing.T) {
+	defer func(n int) { aiVisitRowsMax = n }(aiVisitRowsMax)
+	aiVisitRowsMax = 10
+	r, d := aiReader(t)
+	now := time.Now().Unix()
+	visit := func(site string, i int) {
+		r.bumpAIVisit(site, parsed{ip: fmt.Sprintf("10.0.%d.%d", i/250, i%250), ua: uaChrome, ai: "chatgpt", lp: "/guide/"}, now)
+	}
+	for i := 0; i < 200; i++ {
+		visit(fmt.Sprintf("s%d.example", i), i)
+		if i%50 == 49 {
+			r.flushOnce(true)
+		}
+	}
+	visit("s0.example", 200)
+	r.flushOnce(true)
+	for _, c := range []struct {
+		q    string
+		want int
+	}{
+		{`SELECT SUM(cnt) FROM unmask_ai_visit_hourly`, 201},
+		{`SELECT COUNT(*) FROM unmask_ai_visit_hourly WHERE visitor <> ''`, 10},
+		{`SELECT COUNT(*) FROM unmask_ai_visit_hourly WHERE visitor = ''`, 2},
+		{`SELECT cnt FROM unmask_ai_visit_hourly WHERE visitor = '' AND site = '(other)'`, 190},
+		{`SELECT cnt FROM unmask_ai_visit_hourly WHERE visitor = '' AND site = 's0.example'`, 1},
+	} {
+		if n := aiCount(t, d, c.q); n != c.want {
+			t.Errorf("%s: %d, want %d", c.q, n, c.want)
+		}
+	}
+	if n := len(r.ai.visitHour); n > 11 {
+		t.Errorf("%d sites counted for the hour, want the 10 with a row and the total", n)
+	}
+}
+
+// The digest does not give the address away: it is made under the install's
+// key.  An IPv6 address counts by its /64, where the same phone has another
+// one tomorrow.
+func TestAIVisitorDigest(t *testing.T) {
+	of := func(ip string) string { return aiVisitorOf("key", ip, uaChrome) }
+	bare := sha256.Sum256([]byte("203.0.113.9\x00" + uaChrome))
+	if got := of("203.0.113.9"); got == hex.EncodeToString(bare[:8]) || got == aiVisitorOf("another", "203.0.113.9", uaChrome) {
+		t.Error("the digest can be made without the key")
+	}
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"2001:db8:1:2::1", "2001:db8:1:2:aaaa:bbbb:cccc:dddd", true},
+		{"2001:db8:1:2::1", "2001:db8:1:3::1", false},
+		{"203.0.113.9", "::ffff:203.0.113.9", true},
+		{"203.0.113.9", "203.0.113.10", false},
+	} {
+		if got := of(c.a) == of(c.b); got != c.same {
+			t.Errorf("%s and %s: one visitor %v, want %v", c.a, c.b, got, c.same)
+		}
+	}
+	if of("203.0.113.9") == aiVisitorOf("key", "203.0.113.9", uaChrome+" ") {
+		t.Error("two User-Agents on one address are one visitor")
+	}
+
+	r, d := aiReader(t)
+	r.SetVisitorKey("key")
+	r.bumpAIVisit("a.example", parsed{ip: "203.0.113.9", ua: uaChrome, ai: "chatgpt", lp: "/"}, time.Now().Unix())
+	r.flushOnce(true)
+	if n := aiCount(t, d, `SELECT COUNT(*) FROM unmask_ai_visit_hourly WHERE visitor = ?`, of("203.0.113.9")); n != 1 {
+		t.Error("the row's digest is not the one under the key")
 	}
 }
 

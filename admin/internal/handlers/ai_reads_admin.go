@@ -156,7 +156,7 @@ type aiReadsView struct {
 	DayRows                       []aiDayView
 	Chart                         []aiChartDay
 	Companies                     []aiCompanyView
-	Quiet                         []string // the crawlers that did not come
+	Quiet                         []string // the crawlers no page went to
 	QuietText                     string
 	Keys, Names                   []string // the purposes, for the chart's script
 	PageRows                      []aiPageView
@@ -740,7 +740,7 @@ func (h *Handler) AdminAIReadsIndex(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), aiReadsTimeout)
 	defer cancel()
 	lang := i18n.Resolve(r)
-	site := resolveSiteFilter(r)
+	site := crawlerSiteFilter(resolveSiteFilter(r)) // "" for every site
 	cur := h.cfg()
 	span := dashboard.NewAISpan(days, time.Now(), resolveLocation(r))
 	d := loadAIReads(ctx, h, site, span)
@@ -773,9 +773,12 @@ func (h *Handler) AdminAIReadsIndex(w http.ResponseWriter, r *http.Request) {
 		"Site":     site,
 		// The page is the access log's, which is not counted per host.
 		"LogAllHosts": len(h.dashboardHosts(r)) > 0,
-		"V":           v,
-		"QueryErr":    queryErr,
-		"GhostSites":  h.ghostSiteSet(sites),
+		// The daemon receives no access log: nothing is counted now, whatever
+		// nginx has loaded.
+		"FeedOff":    !cur.NginxLog.Enabled,
+		"V":          v,
+		"QueryErr":   queryErr,
+		"GhostSites": h.ghostSiteSet(sites),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	h.addMeToData(r, data)

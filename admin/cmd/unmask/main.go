@@ -552,6 +552,9 @@ func cmdServe(args []string) error {
 		}
 		nlog = nginxlog.StartWith(nlogSock, conn, sockperm.Spec{Mode: s.NginxLog.SocketMode, Group: s.NginxLog.SocketGroup})
 		defer nlog.Close()
+		// What tells the people an AI service sent apart, for the "read by AI"
+		// page: a digest under this install's own secret.
+		nlog.SetVisitorKey(s.Secret.BVSecret)
 		banMgr = startBans(conn, s)
 		defer banMgr.Close()
 		// The bans (and lifts) the last stop carried over from a hold: in the

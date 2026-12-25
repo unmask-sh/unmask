@@ -160,6 +160,8 @@ ul.ai-after{padding-left:1.2rem}
 {{ define "ai_bar" }}<div class="ai-count"><b>{{ comma .N }}</b><div class="track">{{ if .N }}<div class="fill" style="width:{{ .Width }}%">{{ range .Shares }}{{ if .N }}<i class="c-{{ .Purpose }}" style="flex:{{ .N }} 1 0"></i>{{ end }}{{ end }}</div>{{ end }}</div></div>{{ end }}
 {{- /* One of the four figures: its number, and the period before. */ -}}
 {{ define "ai_value" }}<div class="value">{{ if .F.Unread }}—{{ else }}{{ if .F.Estimated }}<small class="about">{{ t .Lang "ai_reads.about" }}</small>{{ end }}{{ comma .F.N }}<small class="unit">{{ .F.Unit }}</small>{{ end }}</div><div class="grow"></div>{{ end }}
+{{- /* The daemon receives no access log, and where that is set. */ -}}
+{{ define "ai_feed_off" }}{{ t .Lang "ai_reads.feed_off" }}{{ if .CanWrite }}<a class="ai-lnk set" href="{{ .BasePath }}/admin/settings/retention/">{{ t .Lang "ai_reads.settings" }}</a>{{ end }}{{ end }}
 {{- /* A page's path, with its site beside it where the list holds several.
        The whole address, to open or to copy, is in the popover; the sites
        that are counted together, and a request without a Host, have none. */ -}}
@@ -174,6 +176,7 @@ ul.ai-after{padding-left:1.2rem}
     {{ if $v.SinceShown }}<span id="ai-since">{{ t $L "ai_reads.since" }} <time class="js-datetime js-datetime-short" data-ts="{{ $v.Since }}"></time></span>{{ end }}
   </div>
   {{ template "all_hosts_note" . }}
+  {{ if and .FeedOff $v.Since }}<p id="ai-feed-off" style="margin:.2rem 0 .6rem;font-size:.78rem;line-height:1.5;color:#92400e">{{ template "ai_feed_off" . }}</p>{{ end }}
   {{ if .QueryErr }}<div class="banner bad" id="ai-query-err">{{ t $L "ai_reads.query_err" }}: {{ .QueryErr }}</div>{{ end }}
 
   <nav class="bcd-controls" id="ai-range" aria-label="{{ t $L "ai_reads.period" }}">
@@ -184,7 +187,7 @@ ul.ai-after{padding-left:1.2rem}
   {{ if not $v.Since }}{{ if not .QueryErr }}
   <section class="bcd-card" id="ai-empty">
     <h2>{{ t $L "ai_reads.empty.h" }}</h2>
-    <p style="margin:0">{{ if .GatewayActive }}{{ t $L "ai_reads.empty.gateway" }}{{ else }}{{ t $L "ai_reads.empty" }}{{ end }}</p>
+    <p style="margin:0">{{ if .FeedOff }}{{ template "ai_feed_off" . }}{{ else if .GatewayActive }}{{ t $L "ai_reads.empty.gateway" }}{{ else }}{{ t $L "ai_reads.empty" }}{{ end }}</p>
   </section>
   {{ end }}{{ else }}
 

@@ -32,6 +32,7 @@ func newAIPage(t *testing.T) *aiPage {
 	p := &aiPage{t: t, d: migratedDB(t)}
 	p.h = &Handler{DB: p.d}
 	p.s.Server.BasePath = "/unmask"
+	p.s.NginxLog.Enabled = true
 	p.h.SetSettings(p.s)
 	return p
 }
@@ -519,6 +520,46 @@ func TestAIReadsOfTheDefaultSite(t *testing.T) {
 	const end = "</div>\n    </div>"
 	hasWords(t, "reads", words(t, body, `data-tile="reads"`, end), "2 reads")
 	hasWords(t, "pages", words(t, body, `data-tile="pages"`, end), "1 page")
+	hasWords(t, "the heading", words(t, body, `id="ai-meta"`, "</div>"), "All sites")
+	// The pages of several sites are told apart, as without a site picked.
+	p.read(at, "b.example", "GPTBot", "range", "/only-b", 1)
+	body = p.get("viewer", "", func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: "unmask_site", Value: "default"})
+	})
+	for _, site := range []string{"a.example", "b.example"} {
+		if !strings.Contains(body, `<span class="cp-site cellpop">`+site+`</span>`) {
+			t.Errorf("the pages do not say which are %s's", site)
+		}
+	}
+}
+
+// With the access log turned off nothing is counted, and no reload of nginx
+// changes that: the page says so, before the first line and after.
+func TestAIReadsSaysThatTheLogIsOff(t *testing.T) {
+	p := newAIPage(t)
+	p.s.NginxLog.Enabled = false
+	p.h.SetSettings(p.s)
+	const off, set = "it is turned off", `href="/unmask/admin/settings/retention/"`
+	body := p.get("admin", "")
+	empty := words(t, body, `id="ai-empty"`, "</section>")
+	hasWords(t, "nothing yet", empty, off)
+	if strings.Contains(empty, "reload") || strings.Contains(body, `id="ai-feed-off"`) {
+		t.Errorf("before the first line: %q", empty)
+	}
+	p.began(time.Now().AddDate(0, 0, -80))
+	body = p.get("admin", "")
+	hasWords(t, "counted once", words(t, body, `id="ai-feed-off"`, "</p>"), off, "Settings")
+	if !strings.Contains(body, set) {
+		t.Error("no way to where it is turned on")
+	}
+	if strings.Contains(p.get("viewer", ""), set) {
+		t.Error("a viewer is sent to a page they may not open")
+	}
+	p.s.NginxLog.Enabled = true
+	p.h.SetSettings(p.s)
+	if strings.Contains(p.get("viewer", ""), `id="ai-feed-off"`) {
+		t.Error("it is on, and the page says that it is off")
+	}
 }
 
 // The sites that are counted together have no address: no path of theirs
