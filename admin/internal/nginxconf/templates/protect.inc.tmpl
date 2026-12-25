@@ -93,6 +93,18 @@ limit_req zone={{ .Name }}_captcha burst={{ .CaptchaBurst }} nodelay;
 limit_req zone={{ .Name }}_pass burst={{ .PassBurst }} nodelay;
 {{- end }}
 {{- end }}
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+# In the server block, this file is read for nginx's question about a signature
+# or a token as well (server.inc's detours ask the daemon by a subrequest).
+# That one is not a visitor's: refused or challenged here, it never reached the
+# daemon, and the request it was for went on as if nobody had sent it.  What it
+# tells is where this file stands ($unmask_server_gate in http.inc).  In a
+# location this never matches.
+if ($unmask_is_question) {
+    set $unmask_server_gate 1;
+    break;
+}
+{{- end }}
 # JA4-verdict bot / honeypot hit / protected path / persistently-banned client:
 # force challenge.  The original URI is passed to the challenge handler via the
 # `_orig` query, so unmask can record "URL the user originally tried" on

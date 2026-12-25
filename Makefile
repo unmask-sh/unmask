@@ -1186,7 +1186,12 @@ test-mariadb-env:
 # to (TestNginxHoldsThePathRulesOfTheRequestedPath), a cache for the whole
 # server (TestNginxAnswersForUnmaskFromNoCacheOfTheSites); and of protected
 # rules that overlap, the strongest mode is the one nginx asks for
-# (TestNginxTakesTheStrongestProtectedMode).
+# (TestNginxTakesTheStrongestProtectedMode); and a request that
+# was detoured to have its signature or token checked has to be judged by the
+# answer, protect.inc in the server block too
+# (TestNginxJudgesADetouredRequestAtAServerWideGate), whatever the site asks
+# itself there (TestNginxAsksAboutASignatureWhateverTheSiteAsksItself,
+# TestNginxHoldsASignedRequestToALimitOfTheSite).
 # The default is the oldest nginx supported, the one that refuses a directive
 # or a parameter newer than itself, and it is built with PCRE 1; CI runs that,
 # the newest, built with PCRE 2, and 1.14.1, where the fail-open's test is the

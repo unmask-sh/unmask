@@ -1968,6 +1968,34 @@ map $uri $unmask_uri_is_unmask {
     ~^/unmask/   1;
     default      0;
 }
+
+# $unmask_asked: "now" while the daemon is asked about a credential, "1" from
+# then on, and no second detour after that.  A page that a site hands to a
+# script by an internal redirect (try_files, index) comes through the server
+# block again, and a token is good for one question: asked a second time, the
+# daemon refused it as a replay.  Only the empty default is here and below;
+# `set` overrides it for the request.
+map $remote_addr $unmask_asked {
+    default "";
+}
+# $unmask_is_question: "1" in the subrequest the daemon is asked by, and in
+# nothing else.  The address alone does not tell: a visitor can ask for it too.
+map "$unmask_asked:$uri" $unmask_is_question {
+    volatile;
+    default                         0;
+    "now:/_unmask/_signed_verify"   1;
+    "now:/_unmask/_pat_verify"      1;
+}
+# $unmask_server_gate: "1" when protect.inc stands in the server block and "0"
+# when it does not, as that subrequest finds out: it comes through the server
+# block as well.  A detour leaves the server block before protect.inc has had
+# its turn, and comes back to a location, not to the server; server.inc then
+# does protect.inc's part on the way back ("unmask_detour_gate").  Empty, the
+# daemon was not asked: something of the site's own refused the request first.
+# protect.inc may then stand in the server block, and is taken to.
+map $remote_addr $unmask_server_gate {
+    default "";
+}
 {{ end }}
 {{ if .WebBotAuthEnabled }}
 # $unmask_signed_gate: detour ONLY a signed request that is about to be
@@ -1986,9 +2014,9 @@ map $uri $unmask_uri_is_unmask {
 # nothing else builds those variables, so turning this feature on cost the
 # vhost 13x: measured 56k -> 3.9k req/s.  Through the value, only a signed
 # request off the unmask mount pays.  Identical truth table either way.
-map "$unmask_has_signed_agent:$unmask_uri_is_unmask" $unmask_signed_gate {
+map "$unmask_has_signed_agent:$unmask_uri_is_unmask:$unmask_asked" $unmask_signed_gate {
     volatile;
-    "1:0"    $final_challenge;
+    "1:0:"   $final_challenge;
     default  0;
 }
 
@@ -2010,8 +2038,7 @@ map "$unmask_signed_action:$unmask_signed_reason" $unmask_signed_verified {
 # Privacy Pass / PAT (RFC 9577/9578) — same shape as the signed-agent plumbing.
 # $unmask_has_pat detects an "Authorization: PrivateToken" request with a pure
 # header match (no plugin var needed): the loop guards are $unmask_uri_is_unmask
-# (the verify subrequest lives on /_unmask/) and the server-scope detour rewrite
-# that runs once per request.
+# (the verify subrequest lives on /_unmask/) and $unmask_asked.
 map $http_authorization $unmask_has_pat {
     volatile;
     ~*^PrivateToken  1;
@@ -2021,9 +2048,9 @@ map $http_authorization $unmask_has_pat {
 # $unmask_pat_gate: detour ONLY a PrivateToken request about to be challenged.
 # $final_challenge through the map value, not the key -- see the Web Bot Auth
 # gate above for the measurement.
-map "$unmask_has_pat:$unmask_uri_is_unmask" $unmask_pat_gate {
+map "$unmask_has_pat:$unmask_uri_is_unmask:$unmask_asked" $unmask_pat_gate {
     volatile;
-    "1:0"    $final_challenge;
+    "1:0:"   $final_challenge;
     default  0;
 }
 

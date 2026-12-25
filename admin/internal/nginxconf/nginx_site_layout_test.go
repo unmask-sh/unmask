@@ -274,8 +274,9 @@ func TestEveryDaemonLocationTurnsTheSitesCacheOff(t *testing.T) {
 
 // An nginx built without its cache (--without-http-cache) knows no
 // proxy_cache, and refused the whole configuration for the line that turns it
-// off.
-func TestNoCacheDirectiveForAnNginxWithoutOne(t *testing.T) {
+// off.  So with the three modules of a site's own rules that the detour's
+// locations answer for themselves.
+func TestNoDirectiveOfAModuleNginxIsWithout(t *testing.T) {
 	var s settings.Settings
 	s.Nginx.OutputDir = t.TempDir()
 	s.Nginx.AdvancedEnabled = true
@@ -285,14 +286,20 @@ func TestNoCacheDirectiveForAnNginxWithoutOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, has := range []bool{true, false} {
-		d.ProxyCache = has
-		srv, err := renderToString("templates/server.inc.tmpl", d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n := strings.Count(withoutComments(srv), "proxy_cache"); (n > 0) != has {
-			t.Errorf("a cache in nginx: %v, and %d lines name it", has, n)
+	for directive, has := range map[string]*bool{
+		"proxy_cache":              &d.ProxyCache,
+		"\n    allow all;":         &d.AccessModule,
+		"\n    auth_basic off;":    &d.AuthBasicModule,
+		"\n    limit_conn_status ": &d.LimitConnModule,
+	} {
+		for _, *has = range []bool{false, true} {
+			srv, err := renderToString("templates/server.inc.tmpl", d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(withoutComments(srv), directive); (n > 0) != *has {
+				t.Errorf("nginx knows %q: %v, and %d lines name it", strings.TrimSpace(directive), *has, n)
+			}
 		}
 	}
 }

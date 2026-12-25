@@ -96,6 +96,15 @@ func WithoutHTTPCache() bool {
 	return strings.Contains(versionText(), "--without-http-cache")
 }
 
+// WithoutModule reports whether the nginx on PATH was built without the module
+// name, one that nginx has unless it is told otherwise
+// (--without-http_access_module): it refuses a configuration that names a
+// directive of the module's.  The packaged ones have them all, and so is an
+// nginx taken that could not be asked.
+func WithoutModule(name string) bool {
+	return strings.Contains(versionText(), "--without-"+name)
+}
+
 // WithAuthRequest reports whether the nginx on PATH was built with
 // auth_request, a module that has to be asked for.  The packaged ones have it;
 // one without it refuses a configuration that names it, if only to turn it

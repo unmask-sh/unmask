@@ -64,8 +64,8 @@ func TestSignedRouteGatedByWebBotAuth(t *testing.T) {
 		}
 		// Every auth outcome converges on the continue location; the route must
 		// never serve content itself (try_files $uri ... =404 404'd proxy sites).
-		if !strings.Contains(out, "error_page 401 403 500 502 503 504 = @unmask_signed_continue") {
-			t.Errorf("signed-route must catch 401/403 + 5xx into @unmask_signed_continue")
+		if !strings.Contains(out, "error_page 401 403 500 = @unmask_signed_continue;") {
+			t.Errorf("signed-route must catch 401, 403 and auth_request's 500 into @unmask_signed_continue, and no 503: that is a limit of the site's own")
 		}
 		if !strings.Contains(out, "try_files /__unmask_signed_continue__ @unmask_signed_continue") {
 			t.Errorf("signed-route success path must re-enter via the sentinel try_files")
@@ -92,7 +92,7 @@ func TestSignedRouteGatedByWebBotAuth(t *testing.T) {
 		out := renderWBA(t, true, "http.inc")
 		for _, want := range []string{
 			"map $uri $unmask_uri_is_unmask",
-			`map "$unmask_has_signed_agent:$unmask_uri_is_unmask" $unmask_signed_gate`,
+			`map "$unmask_has_signed_agent:$unmask_uri_is_unmask:$unmask_asked" $unmask_signed_gate`,
 			`map "$unmask_signed_action:$unmask_signed_reason" $unmask_signed_verified`,
 			// PAT off → the combined map reads the signed flag + a literal 0.
 			`map "$unmask_signed_verified:0" $unmask_verified`,
@@ -169,8 +169,8 @@ func TestPATRouteGatedByPrivacyPass(t *testing.T) {
 		if !strings.Contains(out, `if ($unmask_pat_gate = "1")`) {
 			t.Fatalf("server.inc must gate the PAT route on $unmask_pat_gate")
 		}
-		if !strings.Contains(out, "error_page 401 403 500 502 503 504 = @unmask_pat_continue") {
-			t.Errorf("PAT route must catch 401/403 + 5xx into @unmask_pat_continue")
+		if !strings.Contains(out, "error_page 401 403 500 = @unmask_pat_continue;") {
+			t.Errorf("PAT route must catch 401, 403 and auth_request's 500 into @unmask_pat_continue, and no 503: that is a limit of the site's own")
 		}
 		if !strings.Contains(out, "try_files /__unmask_pat_continue__ @unmask_pat_continue") {
 			t.Errorf("PAT route success path must re-enter via the sentinel try_files")
@@ -197,7 +197,7 @@ func TestPATRouteGatedByPrivacyPass(t *testing.T) {
 		for _, want := range []string{
 			"map $uri $unmask_uri_is_unmask",
 			"map $http_authorization $unmask_has_pat",
-			`map "$unmask_has_pat:$unmask_uri_is_unmask" $unmask_pat_gate`,
+			`map "$unmask_has_pat:$unmask_uri_is_unmask:$unmask_asked" $unmask_pat_gate`,
 			`map "$unmask_pat_action:$unmask_pat_reason" $unmask_pat_verified`,
 			// WBA off → the combined map reads a literal 0 + the pat flag.
 			`map "0:$unmask_pat_verified" $unmask_verified`,
