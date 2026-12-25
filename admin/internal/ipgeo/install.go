@@ -572,7 +572,9 @@ func GeoCIDRsForCountries(path string, codes []string) (string, error) {
 	defer db.Close()
 
 	var b strings.Builder
-	// Reuse the same struct across iterations so we don't keep allocating.
+	// Reuse the same struct across iterations so we don't keep allocating --
+	// emptied each time: a record that names no country leaves the field as it
+	// was, and the network was taken for one of the country before it.
 	var rec struct {
 		Country struct {
 			ISOCode string `maxminddb:"iso_code"`
@@ -586,6 +588,7 @@ func GeoCIDRsForCountries(path string, codes []string) (string, error) {
 	innerRuled := map[netip.Prefix]bool{}
 	nets := db.Networks(maxminddb.SkipAliasedNetworks)
 	for nets.Next() {
+		rec.Country.ISOCode = ""
 		cidr, err := nets.Network(&rec)
 		if err != nil {
 			continue
@@ -718,6 +721,7 @@ func CIDRsForASNTargets(path string, targets []ASNTarget) (string, error) {
 	}
 	nets := db.Networks(maxminddb.SkipAliasedNetworks)
 	for nets.Next() {
+		rec.ASN, rec.Org = 0, ""
 		cidr, err := nets.Network(&rec)
 		if err != nil {
 			continue
@@ -787,6 +791,7 @@ func ASNRateCIDRs(path string, targets []ASNTarget, value string) (string, error
 	}
 	nets := db.Networks(maxminddb.SkipAliasedNetworks)
 	for nets.Next() {
+		rec.ASN, rec.Org = 0, ""
 		cidr, err := nets.Network(&rec)
 		if err != nil || rec.ASN == 0 {
 			continue
@@ -853,6 +858,7 @@ func ASNCounts(path string, orgPatternsByKey map[string][]string, asnsByKey map[
 	}
 	nets := db.Networks(maxminddb.SkipAliasedNetworks)
 	for nets.Next() {
+		rec.ASN, rec.Org = 0, "" // what the record does not name stays as it is
 		if _, err := nets.Network(&rec); err != nil {
 			continue
 		}
