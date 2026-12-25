@@ -1205,6 +1205,15 @@ map $unmask_ax_global $is_asn_exempt_path {
 # the CAPTCHA grade; deny joins the hard-deny block; the serve reads the
 # action from X-Unmask-Rule-Action on the internal rewrite.  Bans and bypass
 # still come first: a rule neither lifts a ban nor overrides a bypass.
+{{- if .CustomRulesReadASN }}
+# The networks of the AS numbers the rules name, for their conditions alone.
+# The ASN filter keeps for an address the row it falls under ($unmask_asn), an
+# organisation's or a provider's as well as a number's, and goes on as if the
+# rules were not here.
+geo $remote_addr $unmask_cr_asn {
+    default "";
+{{ .CustomRuleASNCIDRs }}}
+{{- end }}
 {{- range .CustomRules }}
 {{- range .Conds }}
 {{- if .Geo }}

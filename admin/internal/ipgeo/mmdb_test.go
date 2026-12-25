@@ -1,18 +1,14 @@
 package ipgeo
 
 import (
-	"encoding/binary"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"testing"
+
+	"github.com/unmask-sh/unmask/admin/internal/testutil"
 )
 
-// A MaxMind DB file written by hand, so the tests can open a real reader
-// without a fixture from a vendor: an IPv4 search tree of 24-bit records, a
-// data section, and the metadata map the reader requires.  Only the subset
-// of the format the tests use is written (maps, strings, unsigned integers,
-// one array); the reader decodes it like any other file.
+// The database files the tests here open are written by testutil: real files
+// for a real reader, without a fixture from a vendor.
 
 // mmdbEntry maps an IPv4 prefix to one encoded data record.
 type mmdbEntry struct {
@@ -20,120 +16,19 @@ type mmdbEntry struct {
 	data   []byte
 }
 
-func mmdbString(s string) []byte {
-	if len(s) < 29 {
-		return append([]byte{0x40 | byte(len(s))}, s...)
-	}
-	return append([]byte{0x40 | 29, byte(len(s) - 29)}, s...)
-}
+func countryRecord(iso, name string) []byte { return testutil.CountryRecord(iso, name) }
 
-func mmdbUint16(v uint16) []byte { return []byte{0xA0 | 2, byte(v >> 8), byte(v)} }
-
-func mmdbUint32(v uint32) []byte {
-	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], v)
-	return append([]byte{0xC0 | 4}, b[:]...)
-}
-
-func mmdbUint64(v uint64) []byte {
-	var b [8]byte
-	binary.BigEndian.PutUint64(b[:], v)
-	return append([]byte{0x00 | 8, 9 - 7}, b[:]...)
-}
-
-// mmdbMap encodes a map from alternating key (string) and encoded value.
-func mmdbMap(kv ...any) []byte {
-	out := []byte{0xE0 | byte(len(kv)/2)}
-	for i := 0; i < len(kv); i += 2 {
-		out = append(out, mmdbString(kv[i].(string))...)
-		out = append(out, kv[i+1].([]byte)...)
-	}
-	return out
-}
-
-func mmdbArray(items ...[]byte) []byte {
-	out := []byte{0x00 | byte(len(items)), 11 - 7}
-	for _, it := range items {
-		out = append(out, it...)
-	}
-	return out
-}
-
-// countryRecord is what a Country database says for an address.
-func countryRecord(iso, name string) []byte {
-	return mmdbMap("country", mmdbMap("iso_code", mmdbString(iso), "names", mmdbMap("en", mmdbString(name))))
-}
-
-// asnRecord is what an ASN database says for an address.
-func asnRecord(asn uint32, org string) []byte {
-	return mmdbMap("autonomous_system_number", mmdbUint32(asn), "autonomous_system_organization", mmdbString(org))
-}
+func asnRecord(asn uint32, org string) []byte { return testutil.ASNRecord(asn, org) }
 
 // writeTestMMDB writes an IPv4 database of the entries to a file in t's
 // temporary directory and returns its path.  Prefixes must not overlap.
 func writeTestMMDB(t *testing.T, dbType string, entries []mmdbEntry) string {
 	t.Helper()
-	type record struct {
-		kind int // 0 empty, 1 node, 2 data
-		idx  int // node index, or data offset
-	}
-	nodes := [][2]record{{}}
-	var data []byte
+	out := make([]testutil.MMDBEntry, 0, len(entries))
 	for _, e := range entries {
-		off := len(data)
-		data = append(data, e.data...)
-		addr := e.prefix.Addr().As4()
-		bits := e.prefix.Bits()
-		node := 0
-		for i := 0; i < bits; i++ {
-			bit := (addr[i/8] >> (7 - uint(i%8))) & 1
-			if i == bits-1 {
-				nodes[node][bit] = record{kind: 2, idx: off}
-				break
-			}
-			if nodes[node][bit].kind == 0 {
-				nodes = append(nodes, [2]record{})
-				nodes[node][bit] = record{kind: 1, idx: len(nodes) - 1}
-			}
-			node = nodes[node][bit].idx
-		}
+		out = append(out, testutil.MMDBEntry{Prefix: e.prefix, Data: e.data})
 	}
-	count := len(nodes)
-	value := func(r record) uint32 {
-		switch r.kind {
-		case 1:
-			return uint32(r.idx)
-		case 2:
-			return uint32(count + 16 + r.idx)
-		}
-		return uint32(count)
-	}
-	var file []byte
-	for _, n := range nodes {
-		for _, r := range n {
-			v := value(r)
-			file = append(file, byte(v>>16), byte(v>>8), byte(v))
-		}
-	}
-	file = append(file, make([]byte, 16)...)
-	file = append(file, data...)
-	file = append(file, "\xAB\xCD\xEFMaxMind.com"...)
-	file = append(file, mmdbMap(
-		"binary_format_major_version", mmdbUint16(2),
-		"binary_format_minor_version", mmdbUint16(0),
-		"build_epoch", mmdbUint64(1700000000),
-		"database_type", mmdbString(dbType),
-		"description", mmdbMap("en", mmdbString("test database")),
-		"ip_version", mmdbUint16(4),
-		"languages", mmdbArray(mmdbString("en")),
-		"node_count", mmdbUint32(uint32(count)),
-		"record_size", mmdbUint16(24),
-	)...)
-	path := filepath.Join(t.TempDir(), dbType+".mmdb")
-	if err := os.WriteFile(path, file, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return testutil.WriteMMDB(t, dbType, out)
 }
 
 // testCountryDB: a Country database placing 203.0.113.0/24 in JP and

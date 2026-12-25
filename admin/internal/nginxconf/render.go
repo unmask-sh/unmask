@@ -1450,6 +1450,11 @@ type renderData struct {
 	AsnCIDRs         string
 	AsnRules         []AsnRuleRender
 	AsnDefaultAction string
+	// CustomRulesReadASN: a custom rule has an AS number among its conditions,
+	// and http.inc defines $unmask_cr_asn, whose body CustomRuleASNCIDRs is:
+	// the networks of the numbers the rules name, and of no others.
+	CustomRulesReadASN bool
+	CustomRuleASNCIDRs string
 	// PreviewVerify: the link-preview fetchers the country and ASN axes leave
 	// alone when the fetcher's name and the calling network agree
 	// (previewverify.go).  Nil when the check is inert; the template then
@@ -2029,9 +2034,17 @@ func OneLine(v string) string {
 }
 
 // customRulesRender lays the enabled rules out for the templates and
-// returns the countries and ASNs they name, so the geo / ASN address walks
-// include them (a rule's country or network condition reads $unmask_country
-// / $unmask_asn, which only resolve the addresses those walks emitted).
+// returns the countries they name, which join the country filter's address
+// walk (a rule's country condition reads $unmask_country, and that resolves
+// the addresses the walk emitted), and the AS numbers, which get a walk and a
+// variable of their own ($unmask_cr_asn).
+//
+// The two differ because the filters do.  A country is one answer per address
+// whoever asks.  What the ASN filter keeps of an address is the row it falls
+// under -- an AS number, an organisation's name, a provider -- so a number
+// that only a custom rule named took the address away from the organisation's
+// row, the provider and the throttle it belonged to, and left it to the
+// default action.
 func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []CustomRuleRateZoneRender, countries []string, asns []uint32) {
 	enabled := s.Nginx.EnabledCustomRules()
 	seenCC, seenASN := map[string]bool{}, map[uint32]bool{}
@@ -2068,7 +2081,7 @@ func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []C
 					}
 				}
 			case settings.CustomCondASN:
-				cc.Source = "$unmask_asn"
+				cc.Source = "$unmask_cr_asn"
 				for _, x := range c.Values {
 					cc.Entries = append(cc.Entries, `"`+mapKey("AS"+x)+`"`)
 					if n, err := strconv.ParseUint(x, 10, 32); err == nil && !seenASN[uint32(n)] {
@@ -2120,6 +2133,19 @@ func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []C
 		rules = append(rules, cr)
 	}
 	return rules, zones, countries, asns
+}
+
+// customRulesReadASN: whether a condition reads $unmask_cr_asn, which nginx
+// refuses the configuration without, whatever the values are.
+func customRulesReadASN(rules []CustomRuleRender) bool {
+	for _, r := range rules {
+		for _, c := range r.Conds {
+			if c.Source == "$unmask_cr_asn" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type GeoRateZoneRender struct {
@@ -2941,7 +2967,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// stable token: "AS<n>" for exact rules, "org:<pattern>" for org / provider
 	// matches.  Requires the ASN mmdb (MMDBASNPath); inert without it.
 	d.AsnDefaultAction = s.Nginx.Asn.ResolvedDefaultAction()
-	if s.Nginx.Asn.HasEnabled() || len(crASNs) > 0 {
+	if s.Nginx.Asn.HasEnabled() {
 		var targets []ipgeo.ASNTarget
 		seenKey := map[string]bool{}
 		addRule := func(key, action string, t ipgeo.ASNTarget) {
@@ -2964,23 +2990,25 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			}
 			addRule("AS"+strconv.FormatUint(uint64(e.ASN), 10), e.Action, ipgeo.ASNTarget{ASN: e.ASN, InOrder: e.Provider})
 		}
-		// Networks a custom rule names: in the walk, so $unmask_asn resolves
-		// them, with no entry of their own in the action map (the ASN axis
-		// treats them as any unlisted network).
-		for _, a := range crASNs {
-			key := "AS" + strconv.FormatUint(uint64(a), 10)
-			if seenKey[key] {
-				continue
-			}
-			seenKey[key] = true
-			targets = append(targets, ipgeo.ASNTarget{ASN: uint(a), Value: key})
-		}
 		if len(targets) > 0 && strings.TrimSpace(s.IPGeo.MMDBASNPath) != "" {
 			if cidrs, err := ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, targets); err == nil {
 				d.AsnCIDRs = cidrs
 			}
 			// On error: leave AsnCIDRs empty; the block degrades to the default
 			// action.  doctor's mmdb path check surfaces a missing/broken db.
+		}
+	}
+	// The networks of the AS numbers the custom rules name (customRulesRender
+	// says why they have a variable of their own).  Without a database it is
+	// there and empty, and the conditions that read it hold for nobody.
+	d.CustomRulesReadASN = customRulesReadASN(crRules)
+	if len(crASNs) > 0 && strings.TrimSpace(s.IPGeo.MMDBASNPath) != "" {
+		targets := make([]ipgeo.ASNTarget, 0, len(crASNs))
+		for _, n := range crASNs {
+			targets = append(targets, ipgeo.ASNTarget{ASN: uint(n), Value: "AS" + strconv.FormatUint(uint64(n), 10)})
+		}
+		if cidrs, err := ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, targets); err == nil {
+			d.CustomRuleASNCIDRs = cidrs
 		}
 	}
 
