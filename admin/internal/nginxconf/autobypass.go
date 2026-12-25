@@ -29,11 +29,9 @@
 //     by the name again, and from 0.1.58 also challenged the genuine
 //     crawler: the ranges left with the next render and the names came
 //     back only with the next nginx reload.
-//   - Blocked vendors stay blocked: intent is read from the UA resolution
-//     inputs (group mode + per-pattern disable), so a vendor the operator
-//     challenges (group black / pattern disabled) is never granted an address
-//     bypass -- bypass outranks the challenge axes, so getting this wrong
-//     would override an explicit block.
+//   - Stopped crawlers stay stopped: a list derived here never passes the
+//     addresses of a crawler the UA filter stops.  One that its other crawlers
+//     need rests, and passes them by name and address (bypass_lists.go).
 //   - Derived, never persisted: the config file keeps exactly what the
 //     operator wrote.  Opting a preset out is its own recorded decision
 //     (BypassIPAutoExcluded), made in the UI by unchecking the auto row.
@@ -178,17 +176,14 @@ func addressDataDated() bool { return !snapshotDataAtFn().IsZero() }
 // qualifies, or when the address data carries no date (addressDataDated).
 // A derived preset is one whole: its addresses pass
 // (EffectiveBypassIPPresets), and the names it backs pass from those
-// addresses only (RangePresetsActive).
-func AutoBypassPresetIDs(n settings.Nginx) map[string][]string {
-	if !n.BypassIPAutoFromUAEnabled() || !addressDataDated() {
-		return nil
-	}
-	return autoBypassIntent(n)
-}
+// addresses only (RangePresetsActive).  One that rests for a stopped crawler
+// is not among them (BypassListStops).
+func AutoBypassPresetIDs(n settings.Nginx) map[string][]string { return bypassListsOf(n).auto }
 
 // autoBypassIntent is the intent resolution alone, neither the switch nor
-// the data's date asked.
-func autoBypassIntent(n settings.Nginx) map[string][]string {
+// the data's date asked.  stopped are the crawlers the UA filter stops
+// (stoppedCrawlers).
+func autoBypassIntent(n settings.Nginx, stopped map[string]bool) map[string][]string {
 	explicit := map[string]bool{}
 	for _, id := range n.BypassIPEnabledPresets {
 		explicit[id] = true
@@ -203,22 +198,33 @@ func autoBypassIntent(n settings.Nginx) map[string][]string {
 	// Intent is judged per PRESET, and a preset is vendor-wide while the UA
 	// config is per-pattern: Google's ad crawlers and its search crawler ride
 	// the same ranges.  Enabling the preset because one white pattern shows
-	// intent would also address-pass every OTHER pattern the ranges back --
-	// including one the operator set to black, group-wide or on its own, and
-	// bypass outranks the challenge that black asked for.  So the bar is total: a
-	// preset derives only when EVERY pattern it backs currently passes by UA
-	// (its group, or the crawler set on its own, resolves to white).  Anything
-	// short of that is a mixed signal, and mixed signals are the operator's
-	// call, not this rule's.
+	// intent would also address-pass every OTHER pattern the ranges back.  So
+	// the bar is total: a preset derives only when every pattern it backs
+	// currently passes by UA (its group, or the crawler set on its own,
+	// resolves to white).  Anything short of that is a mixed signal, and mixed
+	// signals are the operator's call, not this rule's.
+	//
+	// A stopped crawler is no mixed signal where its list rests for it: the
+	// list passes nobody, and holds the crawlers that do pass to the vendor's
+	// addresses.  Where a search engine shares the list, which would stay on,
+	// it is one, as it was: the search engine passes by its name.  And a
+	// robots.txt word (robotsTokens) says nothing by being stopped.
 	type tally struct {
-		white  []string
-		vetoed bool
+		white        []string
+		stopped      bool
+		searchEngine bool
+		vetoed       bool
 	}
 	tallies := map[string]*tally{}
 	for pat, ids := range UARangePresets {
 		cat, known := cats[pat]
-		passes := known &&
-			classify.ResolvePatternMode(cat, pat, sb.UpstreamGroupMode, sb.UpstreamPatternMode) == classify.GroupModeWhite
+		mode := ""
+		if known {
+			mode = classify.ResolvePatternMode(cat, pat, sb.UpstreamGroupMode, sb.UpstreamPatternMode)
+		}
+		if mode == classify.GroupModeBlack && robotsTokens[pat] {
+			continue
+		}
 		for _, id := range ids {
 			if explicit[id] || excluded[id] {
 				continue
@@ -228,16 +234,20 @@ func autoBypassIntent(n settings.Nginx) map[string][]string {
 				tl = &tally{}
 				tallies[id] = tl
 			}
-			if passes {
+			switch {
+			case mode == classify.GroupModeWhite:
 				tl.white = append(tl.white, pat)
-			} else {
+				tl.searchEngine = tl.searchEngine || cat == searchEngineCategory
+			case stopped[pat]:
+				tl.stopped = true
+			default:
 				tl.vetoed = true
 			}
 		}
 	}
 	out := map[string][]string{}
 	for id, tl := range tallies {
-		if tl.vetoed || len(tl.white) == 0 {
+		if tl.vetoed || len(tl.white) == 0 || tl.stopped && tl.searchEngine {
 			continue
 		}
 		g := bypassIPGroupByID(id)
@@ -272,24 +282,4 @@ func AutoBypassCandidateIDs() map[string]bool {
 		}
 	}
 	return out
-}
-
-// EffectiveBypassIPPresets is the preset list whose addresses pass, the one
-// every consumer of the address list enforces: the operator's explicit list
-// plus the auto-derived ones.  Explicit order is preserved (it is the saved
-// order); derived IDs follow, sorted, so renders stay byte-stable across
-// runs.  It is also the list a name is held to (RangePresetsActive).
-func EffectiveBypassIPPresets(n settings.Nginx) []string {
-	auto := AutoBypassPresetIDs(n)
-	if len(auto) == 0 {
-		return n.BypassIPEnabledPresets
-	}
-	out := make([]string, 0, len(n.BypassIPEnabledPresets)+len(auto))
-	out = append(out, n.BypassIPEnabledPresets...)
-	ids := make([]string, 0, len(auto))
-	for id := range auto {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return append(out, ids...)
 }

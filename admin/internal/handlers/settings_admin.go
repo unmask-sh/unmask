@@ -488,6 +488,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 	// reason reads differently from one nobody ever touched.
 	autoBP := nginxconf.AutoBypassPresetIDs(cur)
 	excludedBP := toSet(cur.BypassIPAutoExcluded)
+	listStates := bypassListStates(full)
 	bypassPresetGroups := make([]map[string]any, 0, len(nginxconf.BypassIPGroups))
 	for i := range nginxconf.BypassIPGroups {
 		g := &nginxconf.BypassIPGroups[i]
@@ -506,9 +507,10 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 			"Label":        g.Label,
 			"Source":       g.Source,
 			"Enabled":      enabled,
-			"AutoEnabled":  len(autoNames) > 0,
+			"AutoEnabled":  len(autoNames) > 0 || listStates[g.ID].Auto,
 			"AutoNames":    strings.Join(autoNames, ", "),
 			"AutoExcluded": excludedBP[g.ID],
+			"State":        listStates[g.ID],
 			"AddedIn":      g.AddedIn,
 			"UpdatedIn":    g.UpdatedIn,
 			"IsNew":        isNew,
@@ -992,6 +994,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"Upstream":        upstream,
 		"JA4Groups":       ja4Groups,
 		"Held":            heldMarks(full),
+		"StopsHeld":       nginxconf.NameSome(nginxconf.StopsAwaitingReview(full.Nginx)),
 		"JA4Rules":        ja4ExtraRules,
 		"JA4Verdicts":     cur.JA4Verdicts,
 		"JA4PresetAction": cur.JA4Verdicts.PresetAction,
@@ -1729,6 +1732,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		// superadmin's save may leave it changed (adminLinkBase, checked below
 		// once the form and the merge have both been applied).
 		beforeLinkBase := adminLinkBase(cur.Nginx)
+		waiting := nginxconf.HeldEnforcementPresets(*cur)
 		switch section {
 		case "global":
 			applyGlobalForm(cur, r)
@@ -2130,6 +2134,8 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			refuse(nil, errors.New(i18n.T(lang, "err.admin_link_superadmin")))
 			return errSettingsAnswered
 		}
+
+		nginxconf.ConsentBySave(waiting, cur, h.Version)
 
 		// Record the admin version at the moment the user saves the settings page.
 		// On the next render, presets with AddedIn newer than this are treated as

@@ -16,6 +16,10 @@
 // save.  This gates only tightening presets, only under an explicit policy, on a
 // version that advances only on an explicit acknowledge, and surfaces what it
 // holds (HeldEnforcementPresets -> settings banner + `unmask upgrade-review`).
+//
+// What a release makes a setting of the operator's own stop that it let through
+// before waits the same way (HeldPreset.Own).  One made after the upgrade does
+// not: the page says what it does, and saving it is the go-ahead (ConsentBySave).
 package nginxconf
 
 import (
@@ -58,10 +62,25 @@ func HoneypotGroupHeld(n settings.Nginx, g HoneypotGroup) bool {
 
 // HeldPreset is one enforcement preset currently held pending upgrade review.
 type HeldPreset struct {
-	Category string // "ja4" | "challenge-target" | "honeypot"
+	Category string // "ja4" | "challenge-target" | "honeypot" | "rate-limit" | "ua"
 	ID       string
 	Label    string
 	AddedIn  string
+	// Own: no preset, but a setting the operator made, which stops more from
+	// AddedIn on.
+	Own bool
+}
+
+// ConsentBySave: where nothing waited for the review before a save of the
+// settings page (before is HeldEnforcementPresets of the settings it changes),
+// and after it only settings of the operator's own do, the save is their
+// go-ahead to what the page says of those, and the release is reviewed with it.
+func ConsentBySave(before []HeldPreset, s *settings.Settings, version string) {
+	held := HeldEnforcementPresets(*s)
+	if len(before) > 0 || len(held) == 0 || slices.ContainsFunc(held, func(p HeldPreset) bool { return !p.Own }) {
+		return
+	}
+	s.Nginx.EnforcementReviewedVersion = "v" + version
 }
 
 // HeldEnforcementPresets lists the default-on tightening presets held inert
@@ -113,6 +132,13 @@ func HeldEnforcementPresets(s settings.Settings) []HeldPreset {
 	if !s.RateLimit.PassBudget.Disabled && EnforcementHeld(n, settings.PassBudgetAddedIn) {
 		out = append(out, HeldPreset{Category: "rate-limit", ID: "pass_budget",
 			Label: "Proof-of-work pass budget", AddedIn: settings.PassBudgetAddedIn})
+	}
+
+	// "Stop" on the UA filter at the vendor's own addresses: only where a
+	// crawler with a published list is stopped.
+	if names := StopsAwaitingReview(n); len(names) > 0 {
+		out = append(out, HeldPreset{Category: "ua", ID: "stop_at_home", Own: true,
+			Label: "Stop on the UA filter stops the genuine crawler too: " + NameSome(names), AddedIn: stopAtHomeAddedIn})
 	}
 
 	// The UA-TLS consistency tier: default-on since UATLSAddedIn.

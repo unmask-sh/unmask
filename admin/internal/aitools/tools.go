@@ -32,6 +32,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/live"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -718,10 +719,12 @@ func (d Deps) settingsSummary() any {
 			"subscribe_mode": s.CommunityBans.SubscribeMode,
 		},
 		"nginx": map[string]any{
-			"bypass_ip_presets":      s.Nginx.BypassIPEnabledPresets,
-			"stats_exclude_ip_count": len(s.Nginx.StatsExcludeIPs),
-			"admin_allowed_ip_count": len(s.Nginx.AdminAllowedIPs),
-			"https_redirect":         s.Nginx.HTTPSRedirect,
+			"bypass_ip_presets": s.Nginx.BypassIPEnabledPresets,
+			// Turned on, and passing nobody: a crawler of theirs is stopped.
+			"bypass_ip_presets_resting": nginxconf.RestingBypassLists(s.Nginx),
+			"stats_exclude_ip_count":    len(s.Nginx.StatsExcludeIPs),
+			"admin_allowed_ip_count":    len(s.Nginx.AdminAllowedIPs),
+			"https_redirect":            s.Nginx.HTTPSRedirect,
 		},
 		"ipgeo_configured": s.IPGeo.MMDBPath != "",
 		"access_log_feed":  s.NginxLog.Enabled,

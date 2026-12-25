@@ -34,7 +34,9 @@ func (h *Handler) ObserveCrawlerForBan(ip, ua string) {
 	// authoritative, so rDNS would be a redundant lookup and a genuine
 	// in-range crawler is Verified anyway (never banned).
 	// challengeBypass is memoized on the settings pointer, so this is cheap.
-	if h.challengeBypass(snap).Match(ip) {
+	// The same of a range that rests because the operator stopped one of its
+	// crawlers: a request from there is the vendor's, whoever is stopped.
+	if h.challengeBypass(snap).Match(ip) || h.BanSpared(ip) {
 		return
 	}
 	action := cv.ResolvedForgedAction()

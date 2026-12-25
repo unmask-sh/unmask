@@ -1,8 +1,10 @@
 package nginxconf
 
 import (
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -39,6 +41,34 @@ func NewIPBypassMatcher(n settings.Nginx) *IPBypassMatcher {
 func NewChallengeBypassMatcher(n settings.Nginx) *IPBypassMatcher {
 	nets, ips := parseBypassRanges(ChallengeBypassIPCIDRs(n))
 	return &IPBypassMatcher{nets: nets, ips: ips}
+}
+
+// NewRestingListMatcher precompiles the ranges of the published lists that rest
+// for a crawler the operator stopped (bypass_lists.go).  They pass nobody.  But
+// the vendor's other crawlers come from the same addresses and go on passing by
+// their names, and what the daemon bans by itself, or takes from a feed, stays
+// off them as it did while the list was on.  So it does where a search engine
+// was stopped (ListStops.Spared).  An address of any other list whose crawlers
+// are all stopped is like the next.
+func NewRestingListMatcher(n settings.Nginx) *IPBypassMatcher {
+	var spared []string
+	for _, st := range BypassListStops(n) {
+		if st.Rests && st.Spared {
+			spared = append(spared, st.ID)
+		}
+	}
+	nets, ips := parseBypassRanges(FlattenBypassPresets(spared))
+	return &IPBypassMatcher{nets: nets, ips: ips}
+}
+
+// And returns the matcher of m's addresses and o's together.
+func (m *IPBypassMatcher) And(o *IPBypassMatcher) *IPBypassMatcher {
+	if o.Empty() {
+		return m
+	}
+	out := &IPBypassMatcher{nets: slices.Concat(m.nets, o.nets), ips: maps.Clone(o.ips)}
+	maps.Copy(out.ips, m.ips)
+	return out
 }
 
 // Match reports whether ip is allowlisted.  An empty or unparseable ip is never

@@ -209,8 +209,10 @@ map $http_user_agent $unmask_search_bot_ua {
 # name is no name.
 map $http_user_agent $unmask_gated_ua {
     default "";
-{{- range .RangeGate }}
-    "~*{{ uarx .Pattern }}" "{{ .Token }}";
+{{- range $g := .RangeGate }}
+{{- range $g.Patterns }}
+    "~*{{ uarx . }}" "{{ $g.Token }}";
+{{- end }}
 {{- end }}
 }
 {{- range .RangeGate }}
@@ -288,7 +290,36 @@ geo $unmask_bypass_ip_static {
 map "" $unmask_bypass_ip_rt {
     default "";
 }
-map "$unmask_bypass_ip_rt:$unmask_bypass_ip_static" $is_bypass_ip {
+{{- with .StoppedCrawlers }}
+# A crawler stopped in the UA filter is stopped at its vendor's own addresses
+# too.  A list only stopped crawlers use is not in the bypass above at all; the
+# crawlers here come from one that is, for the crawlers it shares it with -- a
+# search engine's among them.  Their name takes them out of it, from the
+# vendor's addresses: a row of your own, and whatever else is in the bypass,
+# passes them as it passes anyone (a 0 below is such a row), and so does a pass
+# row of your own that names one.
+map $http_user_agent $unmask_stopped_ua {
+    default 0;
+{{- range .Patterns }}
+    "~*{{ uarx . }}" 1;
+{{- end }}
+}
+geo $unmask_stopped_net {
+    default 0;
+{{- range .Nets }}
+    {{ .Net }} {{ .Value }};
+{{- end }}
+}
+map "{{ if $.OwnPassUAPatterns }}$unmask_ua_own_pass{{ else }}0{{ end }}:$unmask_stopped_ua:$unmask_stopped_net" $unmask_not_stopped {
+    default 1;
+    "0:1:1" 0;
+}
+map $unmask_bypass_ip_listed $is_bypass_ip {
+    default 0;
+    1       $unmask_not_stopped;
+}
+{{- end }}
+map "$unmask_bypass_ip_rt:$unmask_bypass_ip_static" {{ if .StoppedCrawlers }}$unmask_bypass_ip_listed{{ else }}$is_bypass_ip{{ end }} {
     default 0;
     "~^1:"  1;   # in the module's run-time list
     ":1"    1;   # no run-time list: the ranges written above

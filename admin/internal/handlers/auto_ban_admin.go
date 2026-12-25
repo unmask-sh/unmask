@@ -184,6 +184,7 @@ func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
 		},
 		"MaxBanMinutes":   settings.AutoBanMaxBanMinutes,
 		"RefusedBypass":   ban.RefusedBypass,
+		"RefusedCrawler":  ban.RefusedCrawler,
 		"RefusedEgress":   ban.RefusedEgress,
 		"RefusedRelay":    ban.RefusedRelay,
 		"RefusedProxy":    ban.RefusedProxy,

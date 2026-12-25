@@ -320,6 +320,8 @@ func BlockLabelKey(key string) string {
 		{"unmask_search_bot_ua", "crawlers"},
 		{"unmask_search_bot_named", "crawlers"},
 		{"unmask_gated_", "crawlers"},
+		{"unmask_stopped_", "crawlers"},
+		{"unmask_not_stopped", "crawlers"},
 		{"is_search_bot", "crawlers"},
 		{"unmask_notif_preview_ua", "crawlers"},
 		{"unmask_apple_tls", "crawlers"},

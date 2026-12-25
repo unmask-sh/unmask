@@ -39,6 +39,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -489,8 +490,10 @@ func mcpSettingsSummary(s settings.Settings) map[string]any {
 		"nginx": map[string]any{
 			"bypass_ip_preset_count": len(s.Nginx.BypassIPEnabledPresets),
 			"bypass_ip_presets":      s.Nginx.BypassIPEnabledPresets,
-			"stats_exclude_ip_count": len(s.Nginx.StatsExcludeIPs),
-			"admin_allowed_ip_count": len(s.Nginx.AdminAllowedIPs),
+			// Turned on, and passing nobody: a crawler of theirs is stopped.
+			"bypass_ip_presets_resting": nginxconf.RestingBypassLists(s.Nginx),
+			"stats_exclude_ip_count":    len(s.Nginx.StatsExcludeIPs),
+			"admin_allowed_ip_count":    len(s.Nginx.AdminAllowedIPs),
 		},
 		"ipgeo": map[string]any{
 			"mmdb_configured": s.IPGeo.MMDBPath != "",

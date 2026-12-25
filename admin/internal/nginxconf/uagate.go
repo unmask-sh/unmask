@@ -25,13 +25,16 @@
 // nothing when it does not.  No request passes that did not pass before;
 // what stops passing is the name from everywhere else.
 //
+// A list several crawlers share, one of them stopped, is held the same way: the
+// addresses no longer pass on their own, and the crawlers that are not stopped
+// pass by name and address (bypass_lists.go).
+//
 // The native render draws it.
 package nginxconf
 
 import (
 	"net/netip"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
@@ -45,11 +48,17 @@ type UARangeGate struct {
 	Token   string   // the UA map's value, and the end of the geo block's variable
 	Groups  []string // BypassIPGroups ids; the name counts from the union of their prefixes
 	Vendor  string   // for the settings page
+	// Unlisted: the UA filter has the crawler at normal checks, so the plain
+	// list does not name it, and the gate passes it all the same -- in place
+	// of a list that passed its addresses until another crawler of the list
+	// was stopped.
+	Unlisted bool
 }
 
 // UARangeGates: the gated names, in UA-map order.  A pattern is here or in
 // UARangePresets, never both: there the addresses pass on their own, here
-// they only back the name.
+// they only back the name.  (Until a crawler of its list is stopped: then a
+// name of UARangePresets is gated too, RangeGatesConfigured.)
 var UARangeGates = []UARangeGate{
 	// Browser tests only: an API test's default User-Agent is
 	// "Datadog/Synthetics", which the crawler list does not carry, so it is
@@ -69,11 +78,18 @@ var UARangeGates = []UARangeGate{
 	{Pattern: `Google-Agent`, Token: "google_agent", Groups: []string{"google-agent"}, Vendor: "Google"},
 }
 
-// RangeGatesConfigured: the gates this configuration asks for -- the
-// standing policy is on, the UA filter passes the name (a name set to normal
-// checks or stopped has no rescue to narrow), and every list the name is
-// held to is loaded.  Doctor reads it: these are lists whose age matters.
+// RangeGatesConfigured: the gates this configuration asks for.  Those of
+// UARangeGates -- the standing policy is on, the UA filter passes the name (a
+// name set to normal checks or stopped has no rescue to narrow), and every
+// list the name is held to is loaded -- and after them the crawlers whose list
+// rests because another crawler of it is stopped (bypassLists.held).  Doctor
+// reads it: these are lists whose age matters.
 func RangeGatesConfigured(n settings.Nginx) []UARangeGate {
+	return append(standingGates(n), bypassListsOf(n).held...)
+}
+
+// standingGates: the ones of UARangeGates.
+func standingGates(n settings.Nginx) []UARangeGate {
 	sb := n.SearchBots
 	if !sb.RangeVerificationRequired() {
 		return nil
@@ -138,7 +154,7 @@ var uaGateRE = func() map[string]*regexp.Regexp {
 func rangeGatesHolding(n settings.Nginx, ua string) []UARangeGate {
 	var out []UARangeGate
 	for _, g := range RangeGatedUA(n) {
-		if re := uaGateRE[g.Pattern]; re != nil && re.MatchString(ua) {
+		if re := listCrawlerRE()[g.Pattern]; re != nil && re.MatchString(ua) {
 			out = append(out, g)
 		}
 	}
@@ -167,9 +183,7 @@ func RangeGateOffAddress(n settings.Nginx, ua, ip string) bool {
 		return true
 	}
 	for _, g := range gates {
-		ids := append([]string(nil), g.Groups...)
-		sort.Strings(ids)
-		if crawlerRangeIndex(crawlerRangeSet{ids: ids, key: strings.Join(ids, ",")}).contains(addr) {
+		if publishedIndex(g.Groups).contains(addr) {
 			return false
 		}
 	}
@@ -177,21 +191,21 @@ func RangeGateOffAddress(n settings.Nginx, ua, ip string) bool {
 }
 
 // RangeGateRender: one gate in force as http.inc draws it -- an entry of the
-// UA map, a geo block of its lists, and an entry of the map that reads the
-// one by the other.
+// UA map for each name, a geo block of its lists, and an entry of the map that
+// reads the one by the other.  The names of one list share a gate.
 //
 // A block to a gate and not one for all of them: a geo block has one value
 // for an address, the narrowest prefix's, so an address two vendors list --
 // a cloud address one gave up and has not taken off its page -- would count
 // for one of them, and the other's requests from it be challenged.
 type RangeGateRender struct {
-	Pattern string
-	Token   string
-	Nets    []string // the prefixes of its lists, each once
+	Patterns []string
+	Token    string
+	Nets     []string // the prefixes of its lists, each once
 }
 
 // rangeGate builds the render for the gates in force whose name is on the
-// upstream whitelist being rendered, in UARangeGates order, and returns that
+// upstream whitelist being rendered, in their order, and returns that
 // whitelist without them: a gated name is passed by its gate, never by the
 // plain list.  Empty when no gate applies.
 func rangeGate(n settings.Nginx, white []string) ([]RangeGateRender, []string) {
@@ -201,11 +215,17 @@ func rangeGate(n settings.Nginx, white []string) ([]RangeGateRender, []string) {
 	}
 	var out []RangeGateRender
 	gated := map[string]bool{}
+	byToken := map[string]int{}
 	for _, g := range RangeGatedUA(n) {
-		if !onList[g.Pattern] {
+		if !onList[g.Pattern] && !g.Unlisted {
 			continue
 		}
 		gated[g.Pattern] = true
+		if i, ok := byToken[g.Token]; ok {
+			out[i].Patterns = append(out[i].Patterns, g.Pattern)
+			continue
+		}
+		byToken[g.Token] = len(out)
 		// Each prefix once: nginx warns of a network a geo block names twice.
 		var nets []string
 		seen := map[string]bool{}
@@ -221,7 +241,7 @@ func rangeGate(n settings.Nginx, white []string) ([]RangeGateRender, []string) {
 				}
 			}
 		}
-		out = append(out, RangeGateRender{Pattern: g.Pattern, Token: g.Token, Nets: nets})
+		out = append(out, RangeGateRender{Patterns: []string{g.Pattern}, Token: g.Token, Nets: nets})
 	}
 	if len(out) == 0 {
 		return nil, white

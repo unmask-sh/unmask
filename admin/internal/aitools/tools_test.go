@@ -117,6 +117,16 @@ func TestToolsReadTheInstall(t *testing.T) {
 	if !strings.Contains(sm, `"version":"0.0.0-test"`) || !strings.Contains(sm, `"model":"gpt-x"`) || strings.Contains(sm, "api_key") {
 		t.Errorf("settings_summary: %s", sm)
 	}
+	// A list that is turned on and rests, for a crawler the UA filter stops, is
+	// not one whose addresses pass.
+	stopped := d.Settings()
+	stopped.Nginx.BypassIPEnabledPresets = []string{"openai-gptbot", "bing"}
+	stopped.Nginx.SearchBots.UpstreamPatternMode = map[string]string{"GPTBot": "black"}
+	ds := d
+	ds.Settings = func() settings.Settings { return stopped }
+	if sm = MarshalResult(ds.Run2(ctx, "settings_summary"), 1<<20); !strings.Contains(sm, `"bypass_ip_presets_resting":["openai-gptbot"]`) {
+		t.Errorf("settings_summary with GPTBot stopped: %s", sm)
+	}
 	if _, err := d.Run(ctx, "nope", nil); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 		t.Errorf("unknown tool: %v", err)
 	}

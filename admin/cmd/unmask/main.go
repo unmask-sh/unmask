@@ -863,6 +863,10 @@ func cmdServe(args []string) error {
 		// The map-based whitelist this
 		// replaces saw only literal operator IPs, not presets or CIDRs.
 		banMgr.SetWhitelist(h.BanBypassMatch)
+		// Nor is an address a crawler's vendor publishes, while the list
+		// that has it rests for a crawler the operator stopped: the vendor's
+		// others come from there too, and pass.  By hand it can be banned.
+		banMgr.SetSpared(h.BanSpared)
 		// A CDN's origin-facing address (cdn package: the hub's list or the
 		// built-in snapshot, plus the operator's own ranges) gets no
 		// automatic ban: it is every customer of the CDN's, and a site

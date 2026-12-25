@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -129,4 +130,62 @@ func rangeGateNames(gates []nginxconf.UARangeGate) []string {
 		out = append(out, g.Pattern+" ("+g.Vendor+")")
 	}
 	return out
+}
+
+// unrescuedCrawlers: the crawlers the UA filter has at normal checks and that
+// pass from none of their vendor's addresses either, by their patterns, sorted.
+func unrescuedCrawlers(n settings.Nginx) []string {
+	home := nginxconf.PassingFromHome(n)
+	var out []string
+	for cat, entries := range classify.UpstreamRescueList() {
+		for _, e := range entries {
+			if _, published := nginxconf.UARangePresets[e.Pattern]; published && !home[e.Pattern] &&
+				classify.ResolvePatternMode(cat, e.Pattern, n.SearchBots.UpstreamGroupMode, n.SearchBots.UpstreamPatternMode) == classify.GroupModeNone {
+				out = append(out, e.Pattern)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// checkStoppedCrawlers: the crawlers with a published list that the UA filter
+// stops.  A search engine among them is a warning: its genuine crawler is
+// stopped with it, which up to v0.1.63 a list that is on prevented.
+func checkStoppedCrawlers(s settings.Settings, addOK, addWarn func(t, m string)) {
+	stops := nginxconf.BypassListStops(s.Nginx)
+	if len(stops) == 0 {
+		return
+	}
+	addOK("stopped crawlers", describeListStops(stops))
+	if names, engines := nginxconf.StoppedNames(stops); engines > 0 {
+		addWarn("stopped search engines", fmt.Sprintf(
+			"%s: \"Stop\" on the UA filter tab stops the genuine crawler too, and the pages a search engine cannot read drop out of its results -- unless that is meant, set it to Pass or to Normal checks there",
+			nginxconf.NameSome(names[:engines])))
+	}
+}
+
+// describeListStops says what became of the published lists of the crawlers
+// the UA filter stops: which rest, and who still passes from their addresses,
+// and which stay on for a search engine and refuse the stopped alone.
+func describeListStops(stops []nginxconf.ListStops) string {
+	names := func(pats []string) string {
+		out := make([]string, 0, len(pats))
+		for _, p := range pats {
+			out = append(out, classify.CrawlerNameFromPattern(p))
+		}
+		return nginxconf.NameSome(out)
+	}
+	said := make([]string, 0, len(stops))
+	for _, st := range stops {
+		switch {
+		case !st.Rests:
+			said = append(said, fmt.Sprintf("%s stays on for its search engine and does not let %s through", st.ID, names(st.Stopped)))
+		case len(st.Held) > 0:
+			said = append(said, fmt.Sprintf("%s rests for %s, and %s pass from its addresses by name", st.ID, names(st.Stopped), names(st.Held)))
+		default:
+			said = append(said, fmt.Sprintf("%s rests for %s", st.ID, names(st.Stopped)))
+		}
+	}
+	return "the published address lists they come from: " + strings.Join(said, "; ")
 }

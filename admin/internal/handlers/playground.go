@@ -101,18 +101,21 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 	// 2c. A name held to its vendor's addresses (uagate.go) passes on the
 	// name only from them.  Those lists are loaded here, so the IP field
 	// answers it: "in" from one of the addresses, "out" from any other, or
-	// with no address given.
+	// with no address given.  A name at normal checks can be held as well
+	// (bypass_lists.go); from anywhere else it is judged like any other.
 	gate := ""
-	if cat == "search_ai" && nginxconf.RangeGateHolds(cur, in.UA) {
-		gate = "out"
+	if nginxconf.RangeGateHolds(cur, in.UA) {
 		if in.IP != "" && !nginxconf.RangeGateOffAddress(cur, in.UA, in.IP) {
 			gate = "in"
+		} else if cat == "search_ai" {
+			gate = "out"
 		}
 	}
 
 	// 3. The bypass IPs as nginx has them: the operator's rows, ranges
-	// included, and the enabled presets' published ranges.
-	bypassIP := in.IP != "" && h.challengeBypass(snap).Match(in.IP)
+	// included, and the enabled presets' published ranges -- which do not
+	// pass a crawler the UA filter stops.
+	bypassIP := in.IP != "" && h.challengeBypass(snap).Match(in.IP) && !nginxconf.StoppedInBypass(cur, in.UA, in.IP)
 
 	// 4. summary: the final behavior to surface to the user.
 	mark, text := playgroundAnswer(snap, i18n.Resolve(r), in.UA, in.JA4, match, bypassIP, rangeVerified, gate)
@@ -249,12 +252,12 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 		return "block", i18n.Tf(lang, "playground.sum.ua_stopped", listed, chainName(chain))
 	case category == "search_ai":
 		return "ok", i18n.T(lang, "playground.sum.own_pass")
+	case gate == "in":
+		return "ok", i18n.T(lang, "playground.sum.crawler_in")
 	case classify.IsSearchAI(ua):
 		switch {
 		case rangeVerified:
 			return "cond", i18n.T(lang, "playground.sum.crawler_range")
-		case gate == "in":
-			return "ok", i18n.T(lang, "playground.sum.crawler_in")
 		case gate == "out":
 			return "cond", i18n.T(lang, "playground.sum.crawler_out")
 		}

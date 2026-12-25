@@ -24,6 +24,7 @@ func TestAutoBanRefusedNamesWhyNoBanGoesOnAnAddress(t *testing.T) {
 		return "", false
 	})
 	m.SetTrustedProxy(func(ip string) bool { return ip == "198.51.100.5" })
+	m.SetSpared(func(ip string) bool { return ip == "198.51.100.6" || ip == "198.51.100.1" })
 	const ja4 = "t13d1516h2_8daaf6152771_aaaaaaaaaaaa"
 	for _, c := range []struct{ ip, ja4, want string }{
 		{"198.51.100.1", "", RefusedBypass},
@@ -31,6 +32,7 @@ func TestAutoBanRefusedNamesWhyNoBanGoesOnAnAddress(t *testing.T) {
 		{"198.51.100.3", "", RefusedRelay + ":Example Relay"},
 		{"198.51.100.4", "", ""},
 		{"198.51.100.5", ja4, RefusedProxy},
+		{"198.51.100.6", ja4, RefusedCrawler},
 		{"127.0.0.1", ja4, RefusedProxy},
 		{"::1", ja4, RefusedProxy},
 		{"10.1.2.3", "", RefusedProxy},
@@ -44,6 +46,36 @@ func TestAutoBanRefusedNamesWhyNoBanGoesOnAnAddress(t *testing.T) {
 	var none *Manager
 	if got := none.AutoBanRefused("198.51.100.1", ""); got != "" {
 		t.Errorf("no ban list refuses %q", got)
+	}
+}
+
+// The addresses of a crawler's vendor whose list rests: no automatic ban goes
+// on one, whichever rule asks, nor on a /64 that holds one -- and an operator's
+// own does.
+func TestNoAutomaticBanOnARestingList(t *testing.T) {
+	_, mgr, _ := openMirrorTest(t)
+	ctx := context.Background()
+	const ja4 = "t13d1516h2_8daaf6152771_aaaaaaaaaaaa"
+	spared := map[string]bool{"203.0.113.1": true, "2001:db8:1:2::/64": true}
+	mgr.SetSpared(func(ip string) bool { return spared[ip] })
+	mgr.Add("203.0.113.1", ja4)
+	mgr.AddWithSourceAction(ctx, "203.0.113.1", "", SourceCrawlerForged, "forged", "", "deny")
+	mgr.AddAutoNet(ctx, "203.0.113.1", ja4, ScopeIPJA4, "probe_4xx", "ten paths", "deny", 600)
+	if mgr.IsBanned(ctx, "203.0.113.1", ja4) {
+		t.Error("an automatic ban on an address of a resting list")
+	}
+	mgr.AddAutoNet(ctx, "2001:db8:1:2::9", "", ScopeIPOnly, "probe_4xx", "ten paths", "deny", 600)
+	if mgr.IsBanned(ctx, "2001:db8:1:2::10", "") {
+		t.Error("the /64 is banned that holds such an address")
+	}
+	if !mgr.IsBanned(ctx, "2001:db8:1:2::9", "") {
+		t.Error("the address itself, which is none, is not banned")
+	}
+	if err := mgr.AddManual(ctx, "203.0.113.1", "", "by hand", "op", "deny", 0); err != nil {
+		t.Fatalf("by hand: %v", err)
+	}
+	if !mgr.IsBanned(ctx, "203.0.113.1", ja4) {
+		t.Error("the operator's own ban is not in force")
 	}
 }
 

@@ -43,7 +43,6 @@ import (
 	"github.com/unmask-sh/unmask/admin/assets"
 	"github.com/unmask-sh/unmask/admin/internal/banfile"
 	"github.com/unmask-sh/unmask/admin/internal/cdn"
-	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/dashboard"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
@@ -217,28 +216,10 @@ func cmdDoctor(args []string) error {
 	// is always the product of explicit choices, but a genuine crawler is
 	// judged like any other client, which usually means an SEO accident.  A
 	// crawler set to "black" is left out: stopping it is what was asked for.
-	{
-		sb := s.Nginx.SearchBots
-		cats := map[string]string{}
-		for cat, entries := range classify.UpstreamRescueList() {
-			for _, e := range entries {
-				cats[e.Pattern] = cat
-			}
-		}
-		var none []string
-		for pat := range nginxconf.UARangePresets {
-			cat, known := cats[pat]
-			if known && classify.ResolvePatternMode(cat, pat, sb.UpstreamGroupMode, sb.UpstreamPatternMode) == classify.GroupModeNone &&
-				!nginxconf.RangePresetsActive(s.Nginx, pat) {
-				none = append(none, pat)
-			}
-		}
-		if len(none) > 0 {
-			sort.Strings(none)
-			addWarn("crawler rescue", fmt.Sprintf(
-				"%d crawler UA pattern(s) have NO rescue path (set to Normal checks + range presets inactive) — a genuine crawler is judged like any other client and usually challenged: %s. Set it to Pass on the UA-filter tab or enable the vendor's range preset on the Bypass IPs tab.",
-				len(none), strings.Join(none, ", ")))
-		}
+	if none := unrescuedCrawlers(s.Nginx); len(none) > 0 {
+		addWarn("crawler rescue", fmt.Sprintf(
+			"%d crawler UA pattern(s) have NO rescue path (set to Normal checks + range presets inactive) — a genuine crawler is judged like any other client and usually challenged: %s. Set it to Pass on the UA-filter tab or enable the vendor's range preset on the Bypass IPs tab.",
+			len(none), strings.Join(none, ", ")))
 	}
 
 	// 2d2. feed signature: what the last pull established.  Recorded by the
@@ -277,6 +258,10 @@ func cmdDoctor(args []string) error {
 				len(ids), strings.Join(ids, ", ")))
 		}
 	}
+
+	// 2e'. the published lists of the crawlers the UA filter stops: what
+	// became of each (bypass_lists.go).
+	checkStoppedCrawlers(s, addOK, addWarn)
 
 	// 2f. names held to their vendor's addresses (uagate.go), likewise.  The
 	// gate is in the configuration rendered for the nginx module, and the

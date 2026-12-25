@@ -1070,6 +1070,9 @@ type Nginx struct {
 	// every shipped group ID so a fresh install still rescues crawlers out of
 	// the box; toggling a group OFF in the UI removes its ID from this list.
 	//
+	// A group listed here rests while the UA filter stops a crawler of it,
+	// unless a search engine uses the group too (nginxconf/bypass_lists.go).
+	//
 	// No omitempty: the default is the full list, so "every group off" has to
 	// be written out as an empty list -- left out of the file, it read back
 	// as the default and the groups came back on (TestZeroValuesAreKept).
@@ -2906,7 +2909,8 @@ type SearchBotsConfig struct {
 	// operator makes, and one that has to be recorded to survive.
 	RequireRangeVerification *bool `yaml:"require_range_verification,omitempty"`
 	// UpstreamGroupMode: per-group override mapping that places a category
-	// into "white" (pass), "black" (stop: challenge or deny), or "none"
+	// into "white" (pass), "black" (stop: challenge or deny, the genuine
+	// crawler from its vendor's published addresses included), or "none"
 	// (normal checks).  Only entries that differ from the built-in default
 	// are stored.  See classify.DefaultGroupMode for the defaults.
 	//

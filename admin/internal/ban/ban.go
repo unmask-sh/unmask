@@ -140,6 +140,13 @@ type Manager struct {
 	// goroutine via AddWithSource) read it while AdminSettingsSave swaps it.
 	whitelistFn func(ip string) bool
 	wlMu        sync.RWMutex
+	// sparedFn reports whether an address is one a crawler's vendor publishes
+	// on a list that passes nobody just now, since the operator stopped a
+	// crawler that comes from it.  The vendor's others come from the same
+	// addresses, and pass by their names: no automatic ban is placed there,
+	// as none was while the list was on.  An operator's own ban is placed as
+	// ever.  Injected by the admin like whitelistFn; nil = no address is one.
+	sparedFn func(ip string) bool
 	// egressFn names the CDN an address is the origin-facing egress of
 	// (cdn package: CloudFront, Cloudflare, Fastly, the operator's own), or
 	// "" and false.  Such an address is shared by every customer of the
@@ -353,6 +360,28 @@ func (m *Manager) SetWhitelist(fn func(ip string) bool) {
 	m.wlMu.Unlock()
 }
 
+// SetSpared installs the test for the addresses of a resting list (see
+// sparedFn).  nil clears it.
+func (m *Manager) SetSpared(fn func(ip string) bool) {
+	if m == nil {
+		return
+	}
+	m.wlMu.Lock()
+	m.sparedFn = fn
+	m.wlMu.Unlock()
+}
+
+// isSpared: an address, or a prefix that holds one, of a resting list.
+func (m *Manager) isSpared(ip string) bool {
+	if ip == "" {
+		return false
+	}
+	m.wlMu.RLock()
+	fn := m.sparedFn
+	m.wlMu.RUnlock()
+	return fn != nil && fn(ip)
+}
+
 // SetEgress installs the CDN-egress lookup (see egressFn).  Swapped on a
 // settings save like the whitelist; nil clears it.
 func (m *Manager) SetEgress(fn func(ip string) (string, bool)) {
@@ -472,6 +501,9 @@ const (
 	// RefusedBypass: the address is on the bypass list (the crawler ranges
 	// it carries among them).
 	RefusedBypass = "bypass"
+	// RefusedCrawler: a crawler's vendor publishes the address, on a list
+	// that rests because the operator stopped one of its crawlers.
+	RefusedCrawler = "crawler"
 	// RefusedEgress: a CDN's origin-facing address, shared by every site
 	// behind that CDN.  Followed by ":" and the CDN's name.
 	RefusedEgress = "egress"
@@ -499,6 +531,9 @@ func (m *Manager) AutoBanRefused(ip, ja4 string) string {
 	}
 	if m.isWhitelisted(ip) {
 		return RefusedBypass
+	}
+	if m.isSpared(ip) {
+		return RefusedCrawler
 	}
 	if vendor, ok := m.isEgress(ip); ok {
 		return RefusedEgress + ":" + vendor
@@ -678,6 +713,9 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 		return
 	}
 	if bannedBy == "" {
+		if m.isSpared(ip) {
+			return
+		}
 		if vendor, ok := m.isEgress(ip); ok {
 			m.egressLog(ip, vendor, "the "+source+" ban")
 			return
@@ -811,7 +849,7 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 		return
 	}
 	ip, ja4 = normalizeIP(ip), strings.TrimSpace(ja4)
-	if ip == "" || m.isWhitelisted(ip) || validateBanKey(ip, ja4) != nil {
+	if ip == "" || m.isWhitelisted(ip) || m.isSpared(ip) || validateBanKey(ip, ja4) != nil {
 		return
 	}
 	if vendor, ok := m.isEgress(ip); ok {
@@ -834,7 +872,7 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 	// a proxy, is everyone's there.
 	if net && !m.onProxySide(ip, "") {
 		if a, err := netip.ParseAddr(ip); err == nil && a.Is6() && !a.Is4In6() && a.Zone() == "" {
-			if key := netip.PrefixFrom(a, 64).Masked().String(); m.isWhitelisted(key) {
+			if key := netip.PrefixFrom(a, 64).Masked().String(); m.isWhitelisted(key) || m.isSpared(key) {
 				m.skip64Log(key)
 			} else {
 				ip, ja4, scope = key, "", ScopeIPOnly

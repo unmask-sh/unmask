@@ -404,6 +404,9 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 .settings-preset tbody td a{color:#0f172a;text-decoration:none;font-family:ui-monospace,SFMono-Regular,monospace;font-size:.75rem;color:#64748b}
 .settings-preset tbody td a:hover{text-decoration:underline}
 .settings-preset .badge.new{display:inline-block;margin-left:.4rem;padding:.05rem .4rem;border-radius:.25rem;background:#fef3c7;color:#92400e;font-size:.7rem;font-weight:700}
+/* after a list's name, as on the preset cards; list-state = what a stopped crawler made of it */
+.settings-preset:not(.asn-preset-table) .added{margin-left:.5rem;font-size:.7rem;color:#94a3b8;font-family:ui-monospace,Menlo,monospace}
+.settings-preset .added.list-state{display:inline-block;margin-left:.45rem;padding:.05rem .4rem;font-size:.68rem;font-weight:600;font-family:inherit;border-radius:.25rem;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;cursor:help}
 /* asn preset: the whole provider row toggles the checkbox (a pinpoint checkbox
    is a poor target) -- everything but the action <td> is a click surface. */
 .asn-preset-table tbody tr{cursor:pointer}
@@ -1829,7 +1832,8 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
           <td>
             {{ .Label }}
             {{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}
-            {{ if .AutoEnabled }}<span class="added auto-bp" title="{{ tf $.Lang "settings.bypass.preset.auto_tooltip" .AutoNames }}">{{ t $.Lang "settings.bypass.preset.auto_badge" }}</span>{{ end }}
+            {{ if .AutoNames }}<span class="added auto-bp" title="{{ tf $.Lang "settings.bypass.preset.auto_tooltip" .AutoNames }}">{{ t $.Lang "settings.bypass.preset.auto_badge" }}</span>{{ end }}
+            {{ with .State }}{{ if .Rests }}<span class="added list-state" title="{{ tf $.Lang "settings.bypass.preset.rests_tooltip" .Stopped }}{{ if .Held }} {{ tf $.Lang "settings.bypass.preset.rests_held" .Held }}{{ end }}">{{ t $.Lang "settings.bypass.preset.rests_badge" }}</span>{{ else if .Stopped }}<span class="added list-state" title="{{ tf $.Lang "settings.bypass.preset.except_tooltip" .Stopped }}">{{ t $.Lang "settings.bypass.preset.except_badge" }}</span>{{ end }}{{ end }}
             {{ if .AutoExcluded }}<span class="added auto-bp" title="{{ t $.Lang "settings.bypass.preset.auto_excluded_tooltip" }}">{{ t $.Lang "settings.bypass.preset.auto_excluded_badge" }}</span>{{ end }}
             {{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}
           </td>
@@ -2169,6 +2173,9 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       {{ t .Lang "settings.ua.upstream.overall_unit" }}
     </div>
     <p style="background:#f1f5f9;border-left:.1875rem solid #6366f1;padding:.5rem .7rem;border-radius:.25rem;font-size:.82rem;line-height:1.65;margin:.4rem 0 .9rem;color:#334155">{{ safeHTML (t .Lang "settings.ua.upstream.spoof_note") }}</p>
+    {{/* "Stop" reaches the genuine crawler since v0.1.64; on an install that
+         reviews its upgrades, once that is applied. */}}
+    {{ with .StopsHeld }}<p class="stops-held" style="background:#fffbeb;border-left:.1875rem solid #f59e0b;padding:.5rem .7rem;border-radius:.25rem;font-size:.82rem;line-height:1.65;margin:.4rem 0 .9rem;color:#92400e">{{ safeHTML (tf $.Lang "settings.ua.upstream.stops_held" .) }}</p>{{ end }}
     {{/* Standing policy, above the per-category rows: for the vendors that
          publish their egress ranges, a UA is a name tag rather than an ID.
          Stated once here rather than per crawler -- it is true of all of

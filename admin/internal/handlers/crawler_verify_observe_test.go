@@ -2,11 +2,14 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/ban"
+	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/crawlerverify"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -77,5 +80,45 @@ func TestObserveCrawlerForBan(t *testing.T) {
 	h.ObserveCrawlerForBan("5.6.7.8", "Googlebot")
 	if h.BanMgr.IsBanned(ctx, "5.6.7.8", "") {
 		t.Error("disabled rDNS must not ban")
+	}
+}
+
+// A crawler the operator stops, and its list with it: at its vendor's address
+// it is no forgery, whatever a name server says of it, and no trap's ban goes
+// there.  Its name from anywhere else is as forged as before.
+func TestObserveCrawlerForBanAtARestingList(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHandler(t)
+	if _, err := h.DB.Exec(banTableDDL); err != nil {
+		t.Fatalf("create unmask_ban: %v", err)
+	}
+	home, _, _ := strings.Cut(nginxconf.FlattenBypassPresets([]string{"applebot"})[0], "/")
+	h.BanMgr = ban.New(h.DB, "", time.Hour)
+	h.BanMgr.SetWhitelist(h.BanBypassMatch)
+	h.BanMgr.SetSpared(h.BanSpared)
+	h.updateSettingsInMemory(func(s *settings.Settings) {
+		s.Nginx.BypassIPEnabledPresets = []string{"applebot"}
+		s.Nginx.SearchBots.UpstreamPatternMode = map[string]string{"Applebot": classify.GroupModeBlack}
+		s.Nginx.CrawlerVerify = settings.CrawlerVerifyConfig{Enabled: true, ForgedAction: settings.GeoActionDeny}
+	})
+	if h.BanBypassMatch(home) || !h.BanSpared(home) {
+		t.Fatalf("%s: on the allowlist = %v, spared = %v; Applebot is stopped", home, h.BanBypassMatch(home), h.BanSpared(home))
+	}
+	const ua = "Mozilla/5.0 (compatible; Applebot/0.1; +http://www.apple.com/go/applebot)"
+	const abroad = "203.0.113.9"
+	for _, ip := range []string{home, abroad} {
+		v := crawlerverify.New(fakeRes{ptr: map[string][]string{ip: {"host.cheap-vps.example"}}})
+		if r := v.Verify(ctx, ip, ua); r.Status != crawlerverify.Forged {
+			t.Fatalf("%s: the name server's answer reads as %v, the test wants a forgery", ip, r.Status)
+		}
+		h.CrawlerVerify = v
+		h.ObserveCrawlerForBan(ip, ua)
+		if got := h.BanMgr.IsBanned(ctx, ip, ""); got != (ip == abroad) {
+			t.Errorf("%s: banned as a forgery = %v", ip, got)
+		}
+	}
+	h.BanMgr.AddWithSourceAction(ctx, home, "t13d1516h2_8daaf6152771_aaaaaaaaaaaa", ban.SourceHoneypot, "a trap", "", "deny")
+	if h.BanMgr.IsBanned(ctx, home, "t13d1516h2_8daaf6152771_aaaaaaaaaaaa") {
+		t.Error("a trap's ban on the vendor's address")
 	}
 }

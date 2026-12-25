@@ -124,12 +124,22 @@ func TestHuntBadgeTitleFollowsCrawlerPolicy(t *testing.T) {
 		t.Error("black group: the spoof-signal note is a false accusation here")
 	}
 
-	// ...unless the vendor's ranges are live.  Then the bypass-IP veto runs
-	// BEFORE the challenge-target decision, so a genuine crawler never
-	// reaches this log however the UA policy is set -- and the row is back to
-	// being a spoof signal, named after the check it actually failed.
+	// The vendor's ranges being live changes nothing about a stopped crawler:
+	// the genuine one is stopped too, and lands here.
 	s = h.snapshotSettings()
 	s.Nginx.BypassIPEnabledPresets = nginxconf.UARangePresets[`Googlebot\/`]
+	h.SetSettings(s)
+	rows = rowsOnly(huntBodyEN(t, h))
+	if !strings.Contains(rows, "Configured as a challenge target") || strings.Contains(rows, "Likely spoofed") {
+		t.Error("stopped, with the vendor ranges live: the genuine crawler lands here as well, and the note calls the row a spoof")
+	}
+
+	// At normal checks they do: the bypass-IP veto runs BEFORE the
+	// challenge-target decision, so a genuine crawler never reaches this log --
+	// and the row is back to being a spoof signal, named after the check it
+	// actually failed.
+	s = h.snapshotSettings()
+	s.Nginx.SearchBots.UpstreamGroupMode = map[string]string{"search-engine": classify.GroupModeNone}
 	h.SetSettings(s)
 	rows = rowsOnly(huntBodyEN(t, h))
 	if !strings.Contains(rows, "Likely spoofed") {

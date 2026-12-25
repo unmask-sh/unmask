@@ -25,6 +25,7 @@ var (
 	banBypassGen   uint64
 	banBypassBuilt time.Time
 	banBypassM     *nginxconf.IPBypassMatcher
+	banSparedM     *nginxconf.IPBypassMatcher
 )
 
 const banBypassMaxAge = 10 * time.Minute
@@ -32,16 +33,28 @@ const banBypassMaxAge = 10 * time.Minute
 // BanBypassMatch: whether ip is on the ban guard's allowlist (the ban
 // manager's whitelist).
 func (h *Handler) BanBypassMatch(ip string) bool {
+	m, _ := h.banMatchers()
+	return m.Match(ip)
+}
+
+// BanSpared: whether ip is an address a crawler's vendor publishes on a list
+// that rests (nginxconf.NewRestingListMatcher), which the daemon's own bans
+// keep off and an operator's does not.
+func (h *Handler) BanSpared(ip string) bool {
+	_, m := h.banMatchers()
+	return m.Match(ip)
+}
+
+func (h *Handler) banMatchers() (bypass, spared *nginxconf.IPBypassMatcher) {
 	snap := h.cfg()
 	gen := nginxconf.IPRangeGeneration()
 	banBypassMu.Lock()
+	defer banBypassMu.Unlock()
 	if banBypassM == nil || banBypassSnap != snap || banBypassGen != gen || time.Since(banBypassBuilt) > banBypassMaxAge {
-		banBypassM = nginxconf.NewIPBypassMatcher(snap.Nginx)
+		banBypassM, banSparedM = nginxconf.NewIPBypassMatcher(snap.Nginx), nginxconf.NewRestingListMatcher(snap.Nginx)
 		banBypassSnap, banBypassGen, banBypassBuilt = snap, gen, time.Now()
 	}
-	m := banBypassM
-	banBypassMu.Unlock()
-	return m.Match(ip)
+	return banBypassM, banSparedM
 }
 
 // banNet64 is the /64 a BAN button beside ip bans, and "" for an address that

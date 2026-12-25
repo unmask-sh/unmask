@@ -880,7 +880,7 @@ func (m *Manager) skip64Log(key string) {
 	}
 	m.mu.Unlock()
 	if say {
-		log.Printf("ban: the /64 %s is not banned: it overlaps a bypass range", logsafe.String(key))
+		log.Printf("ban: the /64 %s is not banned: it overlaps a bypass range, or one a crawler's vendor publishes", logsafe.String(key))
 	}
 }
 
@@ -897,7 +897,7 @@ func (m *Manager) escalate64(ctx context.Context, asked autoBan) {
 	// The module reads the ban list before the bypass: a /64 that shares
 	// an address with the operator's allowlist would take that address
 	// with it.  The allowlist test reads a prefix as "overlaps any range".
-	if m.isWhitelisted(key) {
+	if m.isWhitelisted(key) || m.isSpared(key) {
 		m.skip64Log(key)
 		return
 	}

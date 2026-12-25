@@ -14,12 +14,12 @@ const (
 	// live, so the bypass-IP veto runs BEFORE the challenge-target decision
 	// (see the $final_challenge map: is_bypass_ip is arm 3, is_challenge_target
 	// arm 7).  A genuine crawler from those addresses never reaches this log,
-	// whatever the UA policy says -- so a row here failed the address check.
+	// unless the UA filter stops it -- so a row here failed the address check.
 	// The strongest spoof signal the badge can carry, and it outranks
 	// botNoteChallenged precisely because the IP axis outranks the UA one.
 	botNoteRange = "range"
-	// botNoteChallenged: no live range rescue, and the policy deliberately
-	// challenges this crawler (set to black / none, group-wide or on its
+	// botNoteChallenged: the policy deliberately challenges this crawler (set
+	// to black, or to none with no live range rescue, group-wide or on its
 	// own).  Genuine visits land here too -- nothing was failed.
 	botNoteChallenged = "challenged"
 	// botNoteListed: rescued by UA today, so a row here is unexplained by
@@ -28,10 +28,10 @@ const (
 )
 
 // uaRangeVerified reports whether ua matches a range-backed upstream pattern
-// whose bypass-IP presets are currently live.
+// that passes from its vendor's addresses now.
 func uaRangeVerified(ua string, n settings.Nginx) bool {
-	for pat := range nginxconf.UARangePresets {
-		if matchedRegex(pat, ua) && nginxconf.RangePresetsActive(n, pat) {
+	for pat := range nginxconf.PassingFromHome(n) {
+		if matchedRegex(pat, ua) {
 			return true
 		}
 	}

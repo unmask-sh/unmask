@@ -1,8 +1,12 @@
 package communitybans
 
 import (
+	"net/netip"
+	"slices"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/internal/classify"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -41,5 +45,33 @@ func TestExcludeBypassedEntriesNoConfig(t *testing.T) {
 	kept, skipped := excludeBypassedEntries(entries, m)
 	if skipped != 0 || len(kept) != 1 {
 		t.Fatalf("no-bypass: kept=%d skipped=%d, want 1/0", len(kept), skipped)
+	}
+}
+
+// A crawler's list that rests because the operator stopped one of its crawlers
+// passes nobody, and is still no place for a feed's ban: the vendor's other
+// crawlers come from it and pass.
+func TestExcludeBypassedEntriesOfARestingList(t *testing.T) {
+	var s settings.Settings
+	s.Nginx.BypassIPEnabledPresets = []string{"claude"}
+	s.Nginx.BypassIPs = []string{"203.0.113.9"}
+	s.Nginx.SearchBots.UpstreamPatternMode = map[string]string{"[cC]laude[bB]ot": classify.GroupModeBlack}
+	if on := nginxconf.EffectiveBypassIPPresets(s.Nginx); slices.Contains(on, "claude") {
+		t.Fatalf("ClaudeBot is stopped and its list passes: %v", on)
+	}
+	var ip string
+	for _, p := range nginxconf.FlattenBypassPresets([]string{"claude"}) {
+		if a, err := netip.ParsePrefix(p); err == nil {
+			ip = a.Addr().String()
+			break
+		}
+	}
+	kept, skipped := excludeBypassedEntries([]FeedEntry{
+		{Match: MatchIPOnly, IP: ip},
+		{Match: MatchIPOnly, IP: "203.0.113.9"}, // the operator's own row
+		{Match: MatchIPOnly, IP: "1.2.3.4"},
+	}, NewBypassMatcher(s))
+	if skipped != 2 || len(kept) != 1 || kept[0].IP != "1.2.3.4" {
+		t.Errorf("kept %+v, skipped %d; want 1.2.3.4 alone kept", kept, skipped)
 	}
 }

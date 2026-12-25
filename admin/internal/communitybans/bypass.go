@@ -10,9 +10,11 @@ import (
 // the BAN-guard set (preset + CIDR + bypass_ips, via NewIPBypassMatcher) -- NOT
 // the wider challenge set.  A stats_exclude IP is exempt from the CHALLENGE but
 // must still be enforceable by a community-ban feed, so only the operator's
-// trusted bypass_ips / crawler presets skip enforcement here.
+// trusted bypass_ips / crawler presets skip enforcement here.  The ranges of a
+// preset that rests for a crawler the operator stopped skip it too: the
+// vendor's other crawlers come from them and pass.
 func NewBypassMatcher(s settings.Settings) *nginxconf.IPBypassMatcher {
-	return nginxconf.NewIPBypassMatcher(s.Nginx)
+	return nginxconf.NewIPBypassMatcher(s.Nginx).And(nginxconf.NewRestingListMatcher(s.Nginx))
 }
 
 // excludeBypassedEntries returns the entries whose IP is NOT allowlisted, plus

@@ -802,10 +802,11 @@ type AICrawlerRow struct {
 	Spark   string
 	// RangeVerified is true when this crawler's UA-only rescue has been
 	// replaced by IP-range verification (its vendor publishes ranges AND every
-	// backing preset is enabled).  For such a crawler the
-	// genuine bot arrives from a published range and is bypassed before it can
-	// be served, so Served counts only requests from OUTSIDE the range -- i.e.
-	// spoofed traffic carrying the crawler's UA.  The card reads it that way.
+	// backing preset is enabled) and the operator has not stopped it.  For such
+	// a crawler the genuine bot arrives from a published range and passes before
+	// it can be served, so Served counts only requests from OUTSIDE the range --
+	// i.e. spoofed traffic carrying the crawler's UA.  The card reads it that
+	// way.
 	RangeVerified bool
 }
 
@@ -836,12 +837,10 @@ func aiTrafficDrilldown(ctx context.Context, h *Handler, minutes int, site strin
 	// Resolve which drill-down crawler names are IP-range verified under the
 	// live settings: take the range-verified UA PATTERNS and fold each to the
 	// same display name the aggregation keys on.  A crawler in this set has its
-	// genuine bots bypassed by range, so its Served figure is spoofed traffic.
+	// genuine bots passed by range, so its Served figure is spoofed traffic.
+	// One the operator stopped is not in it: the genuine are served too.
 	rangeVerifiedNames := map[string]bool{}
-	for pat := range nginxconf.UARangePresets {
-		if !nginxconf.RangePresetsActive(h.cfg().Nginx, pat) {
-			continue
-		}
+	for pat := range nginxconf.PassingFromHome(h.cfg().Nginx) {
 		if name := classify.CrawlerNameFromPattern(pat); name != "" && name != "other" {
 			rangeVerifiedNames[name] = true
 		}

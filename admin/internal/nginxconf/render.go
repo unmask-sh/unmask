@@ -1322,6 +1322,10 @@ type renderData struct {
 	HTTPSRedirectExempt []RedirectExemptClause // rewrite-phase `break`s emitted before the 301 (ACME path + LB-health UA presets + custom rules)
 
 	BypassIPs []string // whitelist that lets challenge / rate_limit pass through (= IP or CIDR)
+	// StoppedCrawlers: the crawlers the UA filter stops at addresses BypassIPs
+	// lets through (stoppedCrawlerRender).  Nil when there is none, and the
+	// template then draws the bypass as it always was.
+	StoppedCrawlers *StoppedCrawlerRender
 	// StatsExcludeIPs: IP/CIDR list dropped entirely from statistics (= own
 	// monitoring tools etc.).  Rendered into the $is_bypass_ip geo (so they
 	// skip the challenge) and into a dedicated $unmask_stats_excluded geo that
@@ -2242,6 +2246,10 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	}
 	d.RealIPFrom, d.RealIPHeader = realIPTrust(d.LBIPRanges)
 	d.PowValidHosts, d.CaptchaValidHosts = passWindowHosts(s)
+
+	// The crawlers stopped at an address their vendor's list lets through
+	// (bypass_lists.go).
+	d.StoppedCrawlers = stoppedCrawlerRender(bypassListsOf(s.Nginx), passingRows(s.Nginx))
 
 	// search bots: operator-added extras + the upstream auto-rescue below.
 	// The old hand-maintained whitelist presets (Googlebot / Bingbot / ... )
@@ -3850,7 +3858,7 @@ func mergeBypassIPs(s settings.Settings) []string {
 		seen[p] = true
 		out = append(out, p)
 	}
-	for _, p := range sanitizeBypassIPs(s.Nginx.BypassIPs, s.Nginx.BypassIPsDisabled) {
+	for _, p := range ownBypassRows(s.Nginx) {
 		if seen[p] {
 			continue
 		}
@@ -3858,6 +3866,12 @@ func mergeBypassIPs(s settings.Settings) []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+// ownBypassRows: the bypass addresses the operator wrote, without the rows
+// switched off.
+func ownBypassRows(n settings.Nginx) []string {
+	return sanitizeBypassIPs(n.BypassIPs, n.BypassIPsDisabled)
 }
 
 // sanitizeBypassIPs: validate BypassIPs while skipping rows where

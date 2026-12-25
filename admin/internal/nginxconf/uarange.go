@@ -149,26 +149,34 @@ var UARangePresets = map[string][]string{
 // published range, and for a preset whose list holds none that can be read:
 // with no address to pass it from, the crawler passes by its name.
 func RangePresetsActive(n settings.Nginx, pattern string) bool {
-	ids := UARangePresets[pattern]
-	if len(ids) == 0 {
-		return false
-	}
-	// Not the saved list alone: an auto-derived preset (autobypass.go) is
-	// wired into the geo block / matcher exactly like an explicit one, so the
-	// UA resolution must see it too -- that flip from name-rescue to
-	// address-verification is the point of deriving it.
+	return presetsLoaded(passingLists(n), pattern)
+}
+
+// passingLists: the ids of EffectiveBypassIPPresets, for asking after more
+// than one name.  Not the saved list alone: an auto-derived preset
+// (autobypass.go) is wired into the geo block / matcher exactly like an
+// explicit one, so the UA resolution must see it too -- that flip from
+// name-rescue to address-verification is the point of deriving it.
+func passingLists(n settings.Nginx) map[string]bool {
 	eff := EffectiveBypassIPPresets(n)
 	enabled := make(map[string]bool, len(eff))
 	for _, id := range eff {
 		enabled[id] = true
 	}
+	return enabled
+}
+
+// presetsLoaded: every preset backing pattern is among enabled, and holds
+// prefixes.
+func presetsLoaded(enabled map[string]bool, pattern string) bool {
+	ids := UARangePresets[pattern]
 	for _, id := range ids {
 		g := bypassIPGroupByID(id)
 		if g == nil || !enabled[id] || g.PrefixCount() == 0 {
 			return false
 		}
 	}
-	return true
+	return len(ids) > 0
 }
 
 func bypassIPGroupByID(id string) *BypassIPGroup {
@@ -194,8 +202,9 @@ func RangeVerifiedUA(n settings.Nginx) map[string]bool {
 	if !n.SearchBots.RangeVerificationRequired() {
 		return out
 	}
+	enabled := passingLists(n)
 	for pat := range UARangePresets {
-		if RangePresetsActive(n, pat) {
+		if presetsLoaded(enabled, pat) {
 			out[pat] = true
 		}
 	}
@@ -287,8 +296,9 @@ func RangeVerifiedPresetIDs(pattern string) []string {
 // which says one thing.
 func UpstreamRangeActive(n settings.Nginx) map[string]bool {
 	out := make(map[string]bool, len(UARangePresets))
+	enabled := passingLists(n)
 	for pat := range UARangePresets {
-		out[pat] = RangePresetsActive(n, pat)
+		out[pat] = presetsLoaded(enabled, pat)
 	}
 	return out
 }
