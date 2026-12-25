@@ -516,6 +516,24 @@ render.
   93 days, in three new tables (0057) the daemon creates when it starts; of
   a person who came from an AI a digest is kept, not the address.  Nothing
   is decided by them: who is let through, challenged or banned is as before.
+- **`unmask-release` brings a second OpenPGP key.**  A later release will be
+  signed with it; this one, and its repositories, are signed with the key you
+  have.  Nothing to do where `unmask-release` is updated with the other
+  packages: apt has both keys from then on, and a host whose rpm trusts the
+  present key is given the second one a minute or so after the update.
+  - Why: until 2026-12-25 a debug log on the machine that signs held the
+    private half of the present key, and other accounts of that machine
+    could read it.  There is no record of who did, so a new key takes over.
+  - Without systemd (EL 6), or where that did not happen (`rpm -qa
+    gpg-pubkey` shows the keys rpm has), run `sudo rpm --import
+    /etc/pki/rpm-gpg/RPM-GPG-KEY-unmask` once.  A host that updates
+    unattended, by `dnf-automatic` or `yum-cron`, stops at the first package
+    signed with a key its rpm does not have, with every other update behind
+    it.
+  - A host that holds `unmask-release` back, or takes the packages from a
+    mirror without it, needs the new key by hand before that release.
+  - A first install with `dnf` asks about each of the two keys.  Their
+    fingerprints are on https://unmask.sh/keys/ and in the README.
 
 ### 0.1.63
 

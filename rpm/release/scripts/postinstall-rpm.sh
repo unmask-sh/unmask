@@ -63,4 +63,21 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-unmask
 metadata_expire=300
 EOF
 
+# RPM-GPG-KEY-unmask holds two keys: the one that signs, and the one a later
+# release will be signed with.  `dnf update` takes the second from the file
+# when it meets the first package signed with it.  dnf-automatic and yum-cron
+# take no key by themselves: they would stop there, with every other update of
+# the host behind it.  So a host whose rpm trusts a key of ours already gets
+# the second now.  A host that has none yet is asked about both by the first
+# install from the repository.  Without systemd (EL 6): UPGRADING.md.
+#
+# Not here but from a timer, as rpm's database is locked until this transaction
+# is over; and again every half a minute, for up to half an hour, as rpm does
+# not wait for that lock (EL 8 to 10): an update of the whole host takes
+# longer than any delay chosen beforehand.  No "$" in the command: systemd-run
+# expands those itself (systemd 254 and later).
+if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --collect --on-active=20s --unit=unmask-release-key /bin/sh -c "rpm -qa 'gpg-pubkey*' --qf '%{SUMMARY}\n' | grep -q oss@unmask.sh || exit 0; for i in 1 2 3 4 5 6; do for j in 1 2 3 4 5 6 7 8 9 10; do rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-unmask 2>/dev/null && exit 0; sleep 30; done; done; exit 1" >/dev/null 2>&1 || :
+fi
+
 exit 0

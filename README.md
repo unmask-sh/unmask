@@ -130,6 +130,9 @@ Fingerprints, to cross-check with https://unmask.sh/keys/:
 
 - OpenPGP, rpm / deb (`RPM-GPG-KEY-unmask`):
   `C03D D45E 28C4 446F DDC4  8EFC 34A3 20B5 44B2 8158`
+- OpenPGP, rpm / deb, for a later release (in the same file; nothing is
+  signed with it yet):
+  `238B 69C1 7B6A 54F8 1419  119B A780 B545 AF98 2A87`
 - Alpine RSA, apk (`unmask.rsa.pub`), SHA-256 of the DER public key:
   `63:77:6a:f3:57:b7:be:aa:db:2a:83:67:9d:ae:46:42:ac:78:6d:ad:49:95:9b:7c:1f:cb:3d:16:5c:c9:a5:dc`
 

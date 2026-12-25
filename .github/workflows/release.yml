@@ -339,7 +339,7 @@ jobs:
 
             ```sh
             curl -fsSL https://unmask.sh/dl/keys/RPM-GPG-KEY-unmask | gpg --import
-            # fingerprint: C03D D45E 28C4 446F DDC4  8EFC 34A3 20B5 44B2 8158
+            # signed with C03D D45E 28C4 446F DDC4  8EFC 34A3 20B5 44B2 8158 (the file also holds the key of a later release)
             curl -fL --remote-name-all https://github.com/unmask-sh/unmask/releases/download/${{ github.ref_name }}/checksums.txt{,.sig}
             gpg --verify checksums.txt.sig checksums.txt
             sha256sum --ignore-missing --check checksums.txt

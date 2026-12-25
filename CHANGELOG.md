@@ -72,6 +72,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- (2026-12-25) **`unmask-release` brings the signing key of a later release.**  Its key file holds a second OpenPGP key, for a later release; nothing is signed with it yet.  Until 2026-12-25 a debug log on the machine that signs held the private half of the present key, and other accounts of that machine could read it.  There is no record of who did, so a new key takes over.  Hosts get it with the update; without systemd (EL 6) it takes one command, in UPGRADING.md.
+
 - (2026-12-25) **The test page of a chosen site asks for the test pages' password.**  With the public test pages on, `/unmask/test/site/<site>/` opened without it and had an answer judged by that site's CAPTCHA settings.  It is behind the same gate now, and a 404 where the pages or the choice of a site are off.  With the choice off, the page's source no longer holds the other sites' names.
 
 - (2026-12-25) **A made-up signature or token no longer gets past the challenge.**  With Web Bot Auth or Privacy Pass on (both are off by default) and `protect.inc` in the server block, a header of either kind could be enough to skip the challenge; wherever `protect.inc` stood, it was a way past a `limit_conn` or `limit_req` of the site's own.  A genuine agent gets through there now, and is asked about once.

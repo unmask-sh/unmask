@@ -38,8 +38,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The fingerprint the release notes tell downloaders to check.
+  # The fingerprint the release notes tell downloaders to check: the key that
+  # signs.  The other key is in the same file since 0.1.64, for a later
+  # release; nothing is signed with it yet.
   RELEASE_KEY_FPR: C03DD45E28C4446FDDC48EFC34A320B544B28158
+  NEXT_KEY_FPR: 238B69C17B6A54F81419119BA780B545AF982A87
 
 jobs:
   verify:
@@ -61,15 +64,19 @@ jobs:
       - name: checksums.txt is signed with the release key and names every asset
         run: |
           gpg --batch --import rpm/release/RPM-GPG-KEY-unmask
-          fpr=$(gpg --batch --with-colons --fingerprint | awk -F: '$1 == "fpr" {print $10; exit}')
-          if [ "$fpr" != "$RELEASE_KEY_FPR" ]; then
-            echo "::error::rpm/release/RPM-GPG-KEY-unmask has fingerprint $fpr, the release notes name $RELEASE_KEY_FPR"
-            exit 1
-          fi
+          fprs=$(gpg --batch --with-colons --fingerprint | awk -F: '$1 == "pub" {p = 1} $1 == "fpr" && p {print $10; p = 0}' | paste -sd' ')
+          case "$fprs" in
+            "$RELEASE_KEY_FPR $NEXT_KEY_FPR") ;;
+            "$RELEASE_KEY_FPR") echo "one key in the file: a release before 0.1.64" ;;
+            *) echo "::error::rpm/release/RPM-GPG-KEY-unmask holds $fprs, not $RELEASE_KEY_FPR (which the release notes name) and $NEXT_KEY_FPR"
+               exit 1 ;;
+          esac
           cd assets
           sig=checksums.txt.sig
           [ -f "$sig" ] || sig=checksums.txt.asc
-          gpg --batch --verify "$sig" checksums.txt
+          # by the key that signs, not by either of the two
+          status=$(gpg --batch --status-fd 1 --verify "$sig" checksums.txt)
+          grep -q "VALIDSIG .* $RELEASE_KEY_FPR\$" <<< "$status" || { echo "::error::checksums.txt is not signed with $RELEASE_KEY_FPR"; exit 1; }
           # Every asset is named (the signature, the list itself and the
           # compose example excepted), and every line checks out.  The
           # hand-made list spells packages as ./name; that is normalised.
@@ -154,8 +161,9 @@ jobs:
             exit 0
           fi
           curl -fsSL --remote-name-all "https://unmask.sh/dl/docker/digests-$v.txt" "https://unmask.sh/dl/docker/digests-$v.txt.asc"
-          # The keyring holds the release key alone (imported above).
-          gpg --batch --verify "digests-$v.txt.asc" "digests-$v.txt"
+          # The keyring holds the two keys of the file (imported above).
+          status=$(gpg --batch --status-fd 1 --verify "digests-$v.txt.asc" "digests-$v.txt")
+          grep -q "VALIDSIG .* $RELEASE_KEY_FPR\$" <<< "$status" || { echo "::error::the list of digests is not signed with $RELEASE_KEY_FPR"; exit 1; }
           listed=$(awk -v t="unmask:$v" '$2 == t { print $1 }' "digests-$v.txt")
           if [ "$listed" != "sha256:$primary" ]; then
             echo "::error::the signed list names ${listed:-nothing} for unmask:$v, unmask.sh serves sha256:$primary"
