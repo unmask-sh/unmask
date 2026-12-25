@@ -28,6 +28,10 @@ func TestJSErrorsSplitOwnFromForeign(t *testing.T) {
 		`{"kind":"js_exception","error_msg":"TypeError: solve is not a function","error_filename":"` + page + `","error_lineno":412}`,
 		`{"kind":"js_exception","error_msg":"SyntaxError: Unexpected end of input","error_filename":"https://example.jp/unmask/static/challenge.js?v=1","error_lineno":1}`,
 		`{"kind":"ext_render_err","provider":"turnstile","error":"render failed"}`,
+		// The script stopped on the way, in a browser without something it
+		// needs; a CAPTCHA provider's script that was blocked.
+		`{"kind":"js_stopped","error_msg":"Math.clz32 is not a function","error_lineno":0}`,
+		`{"kind":"ext_script_err","provider":"hcaptcha","error":"","error_msg":"hcaptcha: ext_script_err"}`,
 	} {
 		if _, err := d.Exec(
 			`INSERT INTO unmask_event
@@ -44,7 +48,7 @@ func TestJSErrorsSplitOwnFromForeign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := errText(own), []string{"", "SyntaxError: Unexpected end of input", "TypeError: solve is not a function"}; !equalStrings(got, want) {
+	if got, want := errText(own), []string{"", "Math.clz32 is not a function", "SyntaxError: Unexpected end of input", "TypeError: solve is not a function", "hcaptcha: ext_script_err"}; !equalStrings(got, want) {
 		t.Errorf("own errors = %q, want %q", got, want)
 	}
 

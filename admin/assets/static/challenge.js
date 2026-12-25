@@ -169,6 +169,32 @@
       _bcDebug('error', { kind: own ? 'js_exception' : 'js_foreign', error_msg:_bcClip(e && e.message, 300), error_filename:_bcClip(src, 300), error_lineno:e && e.lineno });
     } catch(_){}
   });
+  // What stops this script itself.  Its body is one async function: what it
+  // throws on the way, in a browser without something it needs, rejects a
+  // promise, and the listener above hears nothing of that.  The visitor sat
+  // on the spinner, and no report said so.  The .catch at the end of the file
+  // brings it here instead of an unhandledrejection listener, which would
+  // have to tell this script's failures from every other's and which some of
+  // the browsers this is for do not have.
+  //
+  // The page says what a check that failed says, with the reload; js_stopped
+  // is the report, with the line of the first frame of the stack.  (The stack
+  // itself names this page's address, query and all.)
+  window.__unmaskStopped = function(e){
+    var at = /:(\d+):\d+/.exec(String((e && e.stack) || ''));
+    _bcDebug('error', { kind: 'js_stopped', error_msg: _bcClip((e && e.message) || e, 300), error_lineno: at ? +at[1] : 0 });
+    try {
+      var gone = ['spinner', 'msg', 'powProgress'];
+      for (var i = 0; i < gone.length; i++) {
+        var g = document.getElementById(gone[i]);
+        if (g) g.style.display = 'none';
+      }
+      var cap = document.getElementById('captcha');
+      cap.style.display = 'block';
+      cap.classList.add('show');
+      offerReload((t || L.en).error + ' (E-JS)', ['captchaTitle', 'captchaDesc', 'clickRow', 'mathFallback', 'captchaNote']);
+    } catch (_) {}
+  };
 
   // --- i18n ---
   //
@@ -650,6 +676,30 @@
     var widget = document.createElement('div');
     mount.appendChild(spin); mount.appendChild(widget);
     function stopSpin(){ if (spin.parentNode) spin.parentNode.removeChild(spin); }
+    // The wait for the provider: ten seconds for its script, from the moment
+    // the tag is added, then ten for what it shows (reCAPTCHA v3, which shows
+    // nothing, for its token).  The watch used to begin when the script called
+    // back, which one that never arrives does not do: blocked by an extension
+    // or a filter, or out of reach from where the visitor is, it left the card
+    // on its spinner for good, with nothing to press and no report.
+    //
+    // came() is the script calling back, or the token.  After ten seconds the
+    // card has offered the reload by then, but the page has gone on waiting:
+    // on a slow line what arrives late is used, and takes the message's place.
+    var timer = 0, failed = false;
+    function waitFor(kind){ clearTimeout(timer); timer = setTimeout(extFail(kind), 10000); }
+    function came(){
+      clearTimeout(timer);
+      if (!failed) return;
+      failed = false;
+      var said = ['ctExpired', 'errMsg'];
+      for (var i = 0; i < said.length; i++) {
+        var el = document.getElementById(said[i]);
+        if (el) el.style.display = 'none';
+      }
+      mount.insertBefore(spin, widget);
+      mount.style.display = 'block';
+    }
     function spinUntilWidget(){
       // Clear our spinner once the provider's own widget box is visible (its own
       // "verifying" UI then takes over).  Detect this with a ResizeObserver on
@@ -659,8 +709,9 @@
       // change when the widget paints does.  Avoids a blank gap, a stuck double
       // spinner, AND a false error while the widget is actually showing.
       function visible(){ return widget.getBoundingClientRect().height > 8; }
-      var tm = setTimeout(function(){ if (!visible()) extFail('ext_load_timeout')(); }, 10000);
-      function onShown(){ stopSpin(); clearTimeout(tm); }
+      clearTimeout(timer);
+      timer = setTimeout(function(){ if (!visible()) extFail('ext_load_timeout')(); }, 10000);
+      function onShown(){ stopSpin(); clearTimeout(timer); }
       if (typeof ResizeObserver !== 'undefined') {
         var ro = new ResizeObserver(function(){ if (visible()) { ro.disconnect(); onShown(); } });
         ro.observe(widget);
@@ -671,52 +722,73 @@
     // error / timeout: external widgets can fail silently (= provider key not
     // enabled for this domain, network blocked, script blocked).  Surface it
     // instead of leaving a blank/stuck box the visitor cannot act on.
-    // The widget is gone after this, so the card offers the reload.
-    function extFail(kind){ return function(e){ stopSpin(); widget.innerHTML=''; extReset = null; offerReload(t.error + ' (E-WIDGET)'); _bcDebug('error', { kind:kind, provider:provider, error:(e===undefined?'':String(e)) }); }; }
+    // The widget is gone after this, so the card offers the reload.  Once: a
+    // widget may go on calling its error callback, and a script that was given
+    // up on may still report that it did not load.
+    function extFail(kind){
+      return function(e){
+        clearTimeout(timer);
+        if (failed) return;
+        failed = true;
+        stopSpin(); widget.innerHTML=''; extReset = null;
+        offerReload(t.error + ' (E-WIDGET)');
+        // error_msg is what the statistics' list of errors shows of a report.
+        var why = e===undefined ? '' : String(e);
+        _bcDebug('error', { kind:kind, provider:provider, error:why, error_msg:_bcClip(provider + ': ' + kind + (why ? ' (' + why + ')' : ''), 300) });
+      };
+    }
     function done(token){ submitProviderToken(token); }
+    // load: the provider's script, watched from here on.
+    function load(src){
+      waitFor('ext_script_timeout');
+      injectScript(src, function(){ extFail('ext_script_err')(); });
+    }
     if (provider === 'turnstile') {
       window._unmaskTurnstileCb = function(){
+        came();
         try {
           spinUntilWidget();
           var tsId = window.turnstile.render(widget, { sitekey: siteKey, callback: done, 'error-callback': extFail('ext_error_cb'), 'timeout-callback': extFail('ext_timeout_cb') });
           extReset = function(){ window.turnstile.reset(tsId); };
         }
-        catch(e){ stopSpin(); offerReload(t.error + ' (E-WIDGET)'); _bcDebug('error', { kind:'ext_render_err', provider: provider, error: String(e) }); }
+        catch(e){ extFail('ext_render_err')(e); }
       };
-      injectScript('https://challenges.cloudflare.com/turnstile/v0/api.js?onload=_unmaskTurnstileCb&render=explicit');
+      load('https://challenges.cloudflare.com/turnstile/v0/api.js?onload=_unmaskTurnstileCb&render=explicit');
     } else if (provider === 'hcaptcha') {
       window._unmaskHcaptchaCb = function(){
+        came();
         try {
           spinUntilWidget();
           var hcId = window.hcaptcha.render(widget, { sitekey: siteKey, callback: done, 'error-callback': extFail('ext_error_cb') });
           extReset = function(){ window.hcaptcha.reset(hcId); };
         }
-        catch(e){ stopSpin(); offerReload(t.error + ' (E-WIDGET)'); _bcDebug('error', { kind:'ext_render_err', provider: provider, error: String(e) }); }
+        catch(e){ extFail('ext_render_err')(e); }
       };
-      injectScript('https://js.hcaptcha.com/1/api.js?onload=_unmaskHcaptchaCb&render=explicit');
+      load('https://js.hcaptcha.com/1/api.js?onload=_unmaskHcaptchaCb&render=explicit');
     } else if (provider === 'recaptcha') {
       // v3 invisible: no widget iframe, so keep the spinner until the token
       // resolves (or fails) -- there is nothing else for the visitor to see.
       window._unmaskRecaptchaCb = function(){
+        came();
+        waitFor('ext_exec_timeout');
         try {
           window.grecaptcha.ready(function(){
-            window.grecaptcha.execute(siteKey, { action: 'unmask' }).then(function(tok){ stopSpin(); done(tok); }).catch(function(e){
-              stopSpin(); offerReload(t.error + ' (E-WIDGET)'); _bcDebug('error', { kind:'ext_exec_err', provider: provider, error: String(e) });
-            });
+            window.grecaptcha.execute(siteKey, { action: 'unmask' }).then(function(tok){ came(); stopSpin(); done(tok); }).catch(extFail('ext_exec_err'));
           });
-        } catch(e){ stopSpin(); offerReload(t.error + ' (E-WIDGET)'); _bcDebug('error', { kind:'ext_render_err', provider: provider, error: String(e) }); }
+        } catch(e){ extFail('ext_render_err')(e); }
       };
-      injectScript('https://www.google.com/recaptcha/api.js?render=' + encodeURIComponent(siteKey) + '&onload=_unmaskRecaptchaCb');
+      load('https://www.google.com/recaptcha/api.js?render=' + encodeURIComponent(siteKey) + '&onload=_unmaskRecaptchaCb');
     } else {
-      stopSpin();
-      offerReload(t.error + ' (E-WIDGET)');
-      _bcDebug('error', { kind:'ext_unknown_provider', provider: provider });
+      extFail('ext_unknown_provider')();
     }
   }
 
-  function injectScript(src){
+  // onfail: the script did not load.  Blocked, unreachable or refused, it is
+  // told to its own tag and to nobody else.
+  function injectScript(src, onfail){
     var s = document.createElement('script');
     s.src = src; s.async = true; s.defer = true;
+    s.onerror = onfail;
     // The page's Content-Security-Policy names the provider's origin and
     // this serve's nonce; the tag carries the nonce too, for a policy
     // that allows scripts by nonce alone.
@@ -2524,4 +2596,4 @@
   }
 
   setTimeout(function(){passAndRedirect();},0);
-})();
+})().catch(function(e){ if (window.__unmaskStopped) window.__unmaskStopped(e); });
