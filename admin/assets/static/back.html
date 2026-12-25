@@ -26,13 +26,16 @@ body{margin:0}
   var page = location.origin + '/', to = page, mark = null;
   try { mark = JSON.parse(sessionStorage.getItem('unmask_back') || 'null'); } catch (e) {}
   if (mark && typeof mark.to === 'string') {
-    // Resolve against this origin and compare origins: the only check that
-    // holds against what the URL parser does with the string (see
-    // challenge.js's _test_redirect).  The destination is the absolute URL:
-    // a same-origin path can begin with "//", and location.replace reads
-    // such a path on its own as a link to another host.
+    // The mark names the page by its path and query: put them behind this
+    // origin, and have the parser read the whole.  Resolved against the origin
+    // instead, a path that begins with "//" (https://site//news/1) is a link
+    // to the host "news", and the visit ended on the site's top page.  The
+    // destination is the absolute URL for the same reason: location.replace
+    // reads such a path on its own the same way.  Comparing the origins is the
+    // only check that holds against what the parser does with a string (see
+    // challenge.js's _test_redirect).
     try {
-      var u = new URL(mark.to, location.origin);
+      var u = new URL(location.origin + mark.to);
       if (u.origin === location.origin) {
         to = page = u.origin + u.pathname + u.search;
         if (typeof mark.hash === 'string' && mark.hash.charAt(0) === '#') to += mark.hash;

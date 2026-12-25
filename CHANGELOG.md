@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+
+- (2026-12-26) **A page at an address with two slashes after the domain opens after the challenge.**  Opened from a link on another site, `https://example.com//news/123.html` left the visitor on the site's home page: the step back that keeps the visit's referrer took the path for another host's address.  The visitor lands on the page now, referrer and all.  Typed in, or followed from the site itself, the address was not affected.
+
 ## [0.1.64-rc4] - 2026-12-26 (testing build)
 
 ### Since rc3

@@ -17,10 +17,12 @@
 // step back again -- it loaded as back_forward, and even reported as a fresh
 // navigation, the relay still ahead in history leaves no room for a push.
 // A query the URL parser would write differently (a %20, a slash, a bare
-// flag) reaches the page as the link had it, both ways.  The relay paints
-// what the challenge page showed (challenge.js lookNow) where it showed it,
-// and drops a value that would fetch something; a pass through the CAPTCHA
-// hands over the card under its lines.
+// flag) reaches the page as the link had it, both ways.  So does a path that
+// begins with "//", which on its own names another host: the relay read it so,
+// and the visit ended on the site's top page.  The relay paints what the
+// challenge page showed (challenge.js lookNow) where it showed it, and drops a
+// value that would fetch something; a pass through the CAPTCHA hands over the
+// card under its lines.
 //
 // Driven by run.sh. Env: UI_E2E_BASE, CHROME_BIN.
 const puppeteer = require('puppeteer-core');
@@ -33,6 +35,8 @@ const PATH = '/__ref/page?x=1';
 const PAGE = ORIGIN + PATH;
 // A query URLSearchParams would re-serialize: %20 -> +, / -> %2F, flag -> flag=.
 const ODD = ORIGIN + '/__ref/page?u=/a&q=a%20b&flag';
+// The same page with a second slash before its path: nginx answers both alike.
+const SLASHES = ORIGIN + '/' + PATH;
 
 const fails = [];
 const ok = (c, m) => { if (!c) fails.push(m); };
@@ -70,7 +74,7 @@ async function visit(browser, name, start, times = 1, before = null, target = PA
         return req.respond({ status: 200, contentType: 'text/html; charset=utf-8', body:
           `<!doctype html><title>start</title><a id=go href="${PATH}">in-site link</a>` });
       }
-      if (new URL(u).pathname === '/__ref/page') {
+      if (/^\/\/?__ref\/page$/.test(new URL(u).pathname)) {
         const referer = req.headers().referer || '';
         const orig = u.slice(ORIGIN.length);
         const passed = (await ctx.cookies()).some(c => c.name === '_bv' && c.value);
@@ -296,6 +300,55 @@ async function visit(browser, name, start, times = 1, before = null, target = PA
   const cspin = clook && clook.parts.find(p => p.k === 'spin');
   ok(cspin && cspin.w === 40 && cspin.h === 40 && Number.isFinite(cspin.a), 'captcha: spinner ' + JSON.stringify(cspin));
   await v.ctx.close();
+
+  // 11) A path that begins with "//": the step back, and the way without one.
+  v = await visit(browser, 'two slashes', async p => {
+    await p.goto(SEARCH);
+    await p.click('#go');
+  }, 1, null, SLASHES);
+  ok(relays(v) === 1, 'two slashes: the relay was asked for ' + relays(v) + ' times: ' + JSON.stringify(v.seen));
+  ok(pages(v).length === 1 && pages(v)[0].url === SLASHES && pages(v)[0].referer === SEARCH,
+    'two slashes: the page was fetched as ' + JSON.stringify(pages(v)));
+  ok(v.info && v.info.nav === 'back_forward' && v.url === SLASHES,
+    'two slashes: landed on ' + v.url + ' ' + JSON.stringify(v.info && v.info.nav));
+  await v.ctx.close();
+
+  v = await visit(browser, 'two slashes, no referrer', async p => { await p.goto(SLASHES); }, 1, null, SLASHES);
+  ok(relays(v) === 0 && pages(v).length === 1 && v.url === SLASHES,
+    'two slashes, no referrer: landed on ' + v.url + ' ' + JSON.stringify(v.seen));
+  await v.ctx.close();
+
+  // 12) Where the relay goes when the entry before it is not the page: to the
+  //     address the mark names, on this origin whatever the mark says.
+  {
+    const ctx = await browser.createBrowserContext();
+    const page = await ctx.newPage();
+    let asked = [];
+    await page.setRequestInterception(true);
+    page.on('request', req => {
+      const u = req.url();
+      if (u === ORIGIN + '/unmask/static/back.html') return req.continue();
+      if (u !== ORIGIN + '/__ref/start') asked.push(u);
+      return req.respond({ status: 200, contentType: 'text/html', body: '<!doctype html><title>there</title>' });
+    });
+    for (const [to, want] of [
+      ['//__ref/page?x=1', SLASHES + '#sec2'],
+      ['//other.example/', ORIGIN + '//other.example/#sec2'],
+      ['https://other.example/', ORIGIN + '/'],
+      ['@other.example/', ORIGIN + '/'],
+      ['.other.example/', ORIGIN + '/'],
+    ]) {
+      asked = [];
+      await page.goto(ORIGIN + '/__ref/start');
+      await page.evaluate(v => {
+        sessionStorage.setItem('unmask_back', JSON.stringify({ to: v, hash: '#sec2', t: Date.now() }));
+        location.href = '/unmask/static/back.html';
+      }, to);
+      await page.waitForFunction(() => document.title === 'there' && location.pathname !== '/__ref/start', { timeout: 10000 }).catch(() => {});
+      ok(page.url() === want && asked[0] === want, `the relay, told ${JSON.stringify(to)}: landed on ${page.url()}, asked for ${JSON.stringify(asked)}`);
+    }
+    await ctx.close();
+  }
 
   await browser.close();
   if (fails.length) {
