@@ -1397,7 +1397,7 @@ func (h *Handler) AdminLoginPost(w http.ResponseWriter, r *http.Request) {
 	ret := r.FormValue("return")
 	// Must be a local path (not "//" / "/\" = a protocol-relative off-site URL),
 	// and one a Location can name beside the two cookies a sign-in sets.
-	if len(ret) > locationMax || !isLocalRedirect(ret) {
+	if len(ret) > locationMax || !isLocalURL(ret) {
 		ret = base + "/admin/"
 	}
 	// The form's token against its nonce cookie (csrf.go).  Without a

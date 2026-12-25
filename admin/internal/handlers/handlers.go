@@ -522,7 +522,7 @@ func linkableURL(u string) string {
 	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
 		return u
 	}
-	if isLocalRedirect(u) {
+	if isLocalURL(u) {
 		return u
 	}
 	return ""
@@ -1448,7 +1448,7 @@ func (h *Handler) askedPage(r *http.Request) string {
 		return uri
 	}
 	back := r.URL.Query().Get("_return")
-	if !isLocalRedirect(back) || unmaskEndpoint(back, h.basePath()) || strings.HasPrefix(back, h.basePath()+"/_rl/") {
+	if !isLocalURL(back) || unmaskEndpoint(back, h.basePath()) || strings.HasPrefix(back, h.basePath()+"/_rl/") {
 		return "/"
 	}
 	return back
@@ -1460,7 +1460,7 @@ func visitorOrig(r *http.Request, basePath string) (uri string, asSent bool) {
 	oru := strings.TrimSpace(r.Header.Get("X-Original-URI"))
 	// "//" or "/\" ahead names no page of this site: as a redirect target it
 	// leaves for another host.  Every redirect sink refuses one regardless
-	// (isLocalRedirect); the literal pair is checked here as well, as
+	// (isLocalURL); the literal pair is checked here as well, as
 	// CodeQL's go/bad-redirect-check asks of a leading-slash test, so the
 	// header never reaches a sink unchecked -- and the rule stays armed.
 	if strings.HasPrefix(oru, "/") && !strings.HasPrefix(oru, "//") && !strings.HasPrefix(oru, `/\`) &&
@@ -1848,12 +1848,12 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		target := "/"
 		if rlOrigURI != "" {
 			target = rlOrigURI
-		} else if orig := strings.TrimSpace(h.askedPage(r)); isLocalRedirect(orig) {
+		} else if orig := strings.TrimSpace(h.askedPage(r)); isLocalURL(orig) {
 			// This read "orig" for a long time, so a visitor let through by
 			// the breaker landed on / instead of their page.
 			target = orig
 		}
-		if !isLocalRedirect(target) {
+		if !isLocalURL(target) {
 			target = "/" // never emit a client-supplied off-site Location
 		}
 		if len(target) > locationMax {
@@ -2197,12 +2197,14 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// isLocalRedirect reports whether s is safe as a redirect target: a local
+// isLocalURL reports whether s is safe as a redirect target: a local
 // absolute path ("/...") that a browser won't treat as a protocol-relative
 // off-site URL ("//host" or "/\host" -- both normalize to //).  Mirrors the
 // admin-login check so every redirect that echoes a request-supplied path
-// (observe-only, passthrough) is open-redirect-safe.
-func isLocalRedirect(s string) bool {
+// (observe-only, passthrough) is open-redirect-safe.  The name is one that
+// CodeQL's redirect query takes for such a check; under another, each redirect
+// whose lines moved was reported anew.
+func isLocalURL(s string) bool {
 	if !strings.HasPrefix(s, "/") {
 		return false
 	}

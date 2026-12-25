@@ -480,7 +480,7 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	}
 
 	origPath := truncateAt(visitorOrigPath(r, h.basePath()), 200)
-	if !isLocalRedirect(origPath) {
+	if !isLocalURL(origPath) {
 		origPath = "" // client-supplied; never bounce off-site
 	}
 
@@ -584,7 +584,7 @@ func (h *Handler) tryRebind(w http.ResponseWriter, r *http.Request, site, bt str
 		return false
 	}
 	page := h.askedPage(r)
-	if len(page) <= locationMax && isLocalRedirect(page) {
+	if len(page) <= locationMax && isLocalURL(page) {
 		sendAgain(w, page)
 		return true
 	}
@@ -593,7 +593,7 @@ func (h *Handler) tryRebind(w http.ResponseWriter, r *http.Request, site, bt str
 }
 
 // sendAgain answers a re-bound request with a 307 to page, an address of this
-// site (the caller has checked it: isLocalRedirect, locationMax).  The browser
+// site (the caller has checked it: isLocalURL, locationMax).  The browser
 // asks for it with the method, the body and the Referer of the request it had
 // sent, now with the re-bound cookie.
 func sendAgain(w http.ResponseWriter, page string) {
@@ -629,7 +629,7 @@ const locationMax = 2048
 // percent escape, nginx's 400.  "" where there is none to trust: the value
 // is the client's, and the bounce never leaves this site.
 func rebindBounceTarget(orig string) string {
-	if len(orig) > rebindOrigMax || !isLocalRedirect(orig) {
+	if len(orig) > rebindOrigMax || !isLocalURL(orig) {
 		return ""
 	}
 	return orig
@@ -709,7 +709,7 @@ func (h *Handler) rebindInPlaceEligible(r *http.Request, site string) bool {
 // this request writes, a refusal's among them.
 func (h *Handler) rebindInPlace(w http.ResponseWriter, r *http.Request, site, bt string) bool {
 	orig := visitorOrigURI(r, h.basePath())
-	if len(orig) > locationMax || !isLocalRedirect(orig) {
+	if len(orig) > locationMax || !isLocalURL(orig) {
 		return false
 	}
 	part := r.Method == http.MethodGet || r.Method == http.MethodHead
@@ -743,7 +743,7 @@ func sentFromThisHost(r *http.Request, basePath string) (page string, ok bool) {
 	if u.RawQuery != "" {
 		p += "?" + u.RawQuery
 	}
-	if len(p) > locationMax || !isLocalRedirect(p) {
+	if len(p) > locationMax || !isLocalURL(p) {
 		p = ""
 	}
 	return p, true
@@ -797,7 +797,7 @@ func (h *Handler) logRebindReject(r *http.Request, site, ip, ja4, reason, lineag
 	// roaming client was headed when the rebind was refused -- otherwise the path
 	// column is blank for every reject row.
 	origPath := truncateAt(visitorOrigPath(r, h.basePath()), 200)
-	if !isLocalRedirect(origPath) {
+	if !isLocalURL(origPath) {
 		origPath = ""
 	}
 	verdict := h.resolvedVerdictName(ja4) // unmask-derived (not the X-JA4-Verdict header)

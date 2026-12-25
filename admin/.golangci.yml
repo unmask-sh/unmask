@@ -79,7 +79,7 @@ linters:
         - G704        # outbound pulls use the operator-set FeedURL, not a visitor value
         - G705        # Write / Fprintf targets are challenge HTML / metrics, server-generated
         - G706        # log.Printf of ip / path -- admin-only logs, no untrusted sink
-        - G710        # redirects pass isLocalRedirect (rejects //host and /\host) upstream
+        - G710        # redirects pass isLocalURL (rejects //host and /\host) upstream
         - G124        # cookies set Secure dynamically from request TLS (setup wizard needs HTTP)
         - G122        # `unmask doctor`'s WalkDir scans the operator-owned nginx config dir for .conf files -- a trusted local path, not attacker input; the traversal gains no privilege
     revive:

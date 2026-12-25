@@ -2,7 +2,7 @@ package handlers
 
 import "testing"
 
-// isLocalRedirect is the single gate in front of every redirect that echoes a
+// isLocalURL is the single gate in front of every redirect that echoes a
 // request-supplied path -- the observe-only bounce, the rebind bounce, the
 // challenge return, the admin login return.  Six call sites, one function, so
 // what it lets through is what all of them let through.
@@ -16,7 +16,7 @@ import "testing"
 //
 // The same guard, in the same shape, was in challenge.js.  Both are fixed;
 // this pins the Go half.
-func TestIsLocalRedirect(t *testing.T) {
+func TestIsLocalURL(t *testing.T) {
 	offSite := []string{
 		"//evil.example",
 		"/\\evil.example",
@@ -35,8 +35,8 @@ func TestIsLocalRedirect(t *testing.T) {
 		"/\x00/evil.example",
 	}
 	for _, s := range offSite {
-		if isLocalRedirect(s) {
-			t.Errorf("isLocalRedirect(%q) = true; this reaches an off-site or unparseable target", s)
+		if isLocalURL(s) {
+			t.Errorf("isLocalURL(%q) = true; this reaches an off-site or unparseable target", s)
 		}
 	}
 
@@ -54,8 +54,8 @@ func TestIsLocalRedirect(t *testing.T) {
 		"/a?next=//evil.test", // off-site text inside the QUERY is not a redirect
 	}
 	for _, s := range local {
-		if !isLocalRedirect(s) {
-			t.Errorf("isLocalRedirect(%q) = false; a legitimate local path was refused", s)
+		if !isLocalURL(s) {
+			t.Errorf("isLocalURL(%q) = false; a legitimate local path was refused", s)
 		}
 	}
 }
