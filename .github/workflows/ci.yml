@@ -34,8 +34,8 @@ jobs:
   # --------------------------------------------------------------------
   go-test:
     runs-on: ubuntu-latest
-    # Above go test's -timeout 20m plus the package scripts and vet.
-    timeout-minutes: 40
+    # Above go test's -timeout 30m plus the package scripts and vet.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -92,14 +92,15 @@ jobs:
       - name: go vet
         working-directory: admin
         run: go vet ./...
-      # -timeout: the handlers package alone takes six and a half minutes
-      # here under -race, two thirds of go test's default ten, and a package
-      # that hits the default dies with a goroutine dump instead of a
-      # verdict.  Three times that figure; the Makefile's `test` says the
-      # same.  The job's own timeout-minutes sits above it.
+      # -timeout: the handlers package alone takes ten minutes here under
+      # -race, fifteen on a slow runner, and a package that hits the limit
+      # (go test's own is ten) dies with a goroutine dump instead of a
+      # verdict.  Three times the usual figure; the Makefile's `test`, which
+      # runs without -race, has a lower one.  The job's own timeout-minutes
+      # sits above it.
       - name: go test
         working-directory: admin
-        run: go test -race -timeout 20m -coverprofile=coverage.out ./...
+        run: go test -race -timeout 30m -coverprofile=coverage.out ./...
       - name: coverage report
         working-directory: admin
         run: go tool cover -func=coverage.out | tail -5
@@ -115,7 +116,7 @@ jobs:
   # --------------------------------------------------------------------
   mariadb:
     runs-on: ubuntu-latest
-    # Above go test's -timeout 20m (the Makefile's), like go-test.
+    # Above go test's -timeout 20m (the Makefile's).
     timeout-minutes: 30
     services:
       mariadb:

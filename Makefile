@@ -1008,9 +1008,9 @@ release-github:
 
 ## test          - go test (admin app) + plugin parser unit test
 # -timeout: go test's default of ten minutes per package is what the
-# handlers package takes on a slow machine (six and a half on a CI runner
-# under -race), and a package that hits it dies with a goroutine dump
-# instead of a verdict.  Three times the CI figure, here and in ci.yml.
+# handlers package can take on a slow machine, and a package that hits it
+# dies with a goroutine dump instead of a verdict.  ci.yml, which runs with
+# -race, has a higher one.
 GO_TEST_TIMEOUT ?= 20m
 test: test-plugin-parser
 	cd admin && go test -timeout $(GO_TEST_TIMEOUT) ./...
