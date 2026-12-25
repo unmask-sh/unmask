@@ -73,47 +73,8 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 
 	// 1. Match against the JA4 verdicts (= preset → extra, first match wins).
 	var match *playgroundJA4Match
-	if in.JA4 != "" {
-		disabled := map[string]bool{}
-		for _, id := range cur.JA4Verdicts.DisabledPresets {
-			disabled[strings.TrimSpace(id)] = true
-		}
-		for _, g := range nginxconf.JA4VerdictGroups {
-			if disabled[g.ID] || nginxconf.EnforcementHeld(cur, g.AddedIn) {
-				continue
-			}
-			for _, rule := range g.Rules {
-				if matchedJA4(rule.Pattern, in.JA4) {
-					match = &playgroundJA4Match{
-						Pattern: rule.Pattern,
-						Verdict: rule.Verdict,
-						Action:  rule.Action,
-						Source:  "preset:" + g.ID,
-					}
-					break
-				}
-			}
-			if match != nil {
-				break
-			}
-		}
-		if match == nil {
-			for i, p := range cur.JA4Verdicts.Extra {
-				if i < len(cur.JA4Verdicts.ExtraDisabled) && cur.JA4Verdicts.ExtraDisabled[i] {
-					continue
-				}
-				if !matchedJA4(p.Pattern, in.JA4) {
-					continue
-				}
-				match = &playgroundJA4Match{
-					Pattern: p.Pattern,
-					Verdict: p.Verdict,
-					Action:  p.Action,
-					Source:  "extra",
-				}
-				break
-			}
-		}
+	if row, source := ja4Row(in.JA4, cur); source != "" {
+		match = &playgroundJA4Match{Pattern: row.Pattern, Verdict: row.Verdict, Action: row.Action, Source: source}
 	}
 
 	// 2. Classify the UA (= rescue search / AI bots / challenge user_dev).
@@ -169,34 +130,40 @@ func (h *Handler) AdminPlaygroundEval(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// matchedRegex: whether a row of the User-Agent lists matches s, as matchedJA4
-// does it.  nginx gets such a row without the spaces around it (trimPattern in
-// nginxconf).
-func matchedRegex(pat, s string) bool { return matchedJA4(strings.Trim(pat, " \t\r"), s) }
-
-// matchedJA4: whether a row of the fingerprints matches s, as it is written.
-// nginx regex carries a "~*" prefix.  For Go's regex, strip "~*", compile the
-// pure pattern case-insensitive, and match.  On a bad pattern, return false (=
-// log only).
-func matchedJA4(pat, s string) bool {
+// matchedRegex: whether a row of the User-Agent lists matches s: anywhere in it
+// and without regard to case, as nginx's "~*" rows do.  nginx gets such a row
+// without the spaces around it (trimPattern in nginxconf).  For Go's regex,
+// strip a "~*" prefix, compile the pure pattern case-insensitive, and match.
+// On a bad pattern, return false (= log only).
+func matchedRegex(pat, s string) bool {
+	pat = strings.Trim(pat, " \t\r")
 	if pat == "" { // nginx is given no such row; as an expression it matches everything
 		return false
 	}
 	// A literal pattern means itself; resolve it to the expression that says
-	// so.  Single point on the Go side -- lookupUAListed, lookupJA4Verdict and
-	// the playground all arrive here -- so the admin and the rendered nginx
-	// map cannot disagree about what a pattern means.
+	// so.  Single point on the Go side for the User-Agent lists -- lookupUAListed
+	// and the playground arrive here -- so the admin and the rendered nginx map
+	// cannot disagree about what a pattern means.
 	pat = settings.PatternRegex(pat)
 	pat = strings.TrimPrefix(pat, "~*")
 	pat = strings.TrimPrefix(pat, "~")
-	// compileCachedRe memoizes by pattern string: lookupJA4Verdict /
-	// lookupUAListed call this on ~40-100 preset patterns per /api/check, which
-	// used to recompile every time (CPU-DoS).  Cached compile = a cheap lookup.
+	// compileCachedRe memoizes by pattern string: lookupUAListed calls this on
+	// ~40-100 preset patterns per /api/check, which used to recompile every time
+	// (CPU-DoS).  Cached compile = a cheap lookup.
 	re := compileCachedRe("(?i)" + pat)
 	if re == nil {
 		return false
 	}
 	return re.MatchString(s)
+}
+
+// matchedJA4: whether a row of the JA4 tab matches the fingerprint s, by the
+// expression nginx's maps have for it (settings.JA4PatternRegex) and, as there,
+// with regard to case.  Whether nginx is given the row at all is ja4Row's to
+// say.
+func matchedJA4(pat, s string) bool {
+	re := compileCachedRe(settings.JA4PatternRegex(pat))
+	return re != nil && re.MatchString(s)
 }
 
 // playgroundAnswer is what a first visit gets -- no pass cookie, and a page
@@ -257,7 +224,11 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 	if tierChain == settings.RateChallengePoWOnly && (stopped && ends(chain) || ends(ja4Chain)) {
 		tierChain = settings.RateChallengePoWThenCaptcha
 	}
+	refusing, refused := ja4DenyRow(ja4, s.Nginx)
 	switch {
+	case refused != "" && !(stopped && chain == settings.RateChallengeDeny):
+		// The row that names the fingerprint may be another, in front of it.
+		return "block", i18n.Tf(lang, "playground.sum.ja4_deny", refusing.Verdict)
 	case stopped && chain == settings.RateChallengeDeny:
 		return "block", i18n.Tf(lang, "playground.sum.ua_deny", listed)
 	case ja4Own == settings.RateChallengeDeny:

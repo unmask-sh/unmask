@@ -22,3 +22,16 @@ func ValidVerdictLabel(name string) bool {
 	}
 	return true
 }
+
+// Applied reports whether row i of Extra is one nginx is given: switched on,
+// with a verdict that can name one and a pattern that can stand between the
+// map's quotes and says something.  The render asks it, and so does what the
+// daemon says of a fingerprint, which would otherwise name a row nginx does
+// not know.
+func (c JA4VerdictsConfig) Applied(i int) bool {
+	if i < 0 || i >= len(c.Extra) || i < len(c.ExtraDisabled) && c.ExtraDisabled[i] {
+		return false
+	}
+	r := c.Extra[i]
+	return PatternText(r.Pattern) != "" && !strings.ContainsAny(r.Pattern, "\"\\\x00\r\n") && ValidVerdictLabel(r.Verdict)
+}

@@ -38,8 +38,34 @@ func (h *Handler) resolvedVerdictName(ja4 string) string {
 // source (= "preset:<id>" or "extra").  The bot-hunt tab's "already
 // registered" display needs the source info.
 func lookupJA4Verdict(ja4 string, n settings.Nginx) (verdict, action, source string) {
+	row, source := ja4Row(ja4, n)
+	if source == "" {
+		return "", nginxconf.JA4ActionOK, ""
+	}
+	return row.Verdict, row.Action, source
+}
+
+// ja4Row is the row of the JA4 tab that names a fingerprint in nginx's maps,
+// and the list it is on; the source is "" when none does.  The rows are the
+// ones the render writes, in its order: the presets in force, then the
+// operator's own that nginx is given, an action it does not know read as ok.
+func ja4Row(ja4 string, n settings.Nginx) (row nginxconf.JA4VerdictRule, source string) {
+	return firstJA4Row(ja4, n, func(nginxconf.JA4VerdictRule) bool { return true })
+}
+
+// ja4DenyRow is the row that refuses a fingerprint, if one does.  It need not
+// be the one that names it (ja4Row): nginx holds a fingerprint against every
+// row that is set to deny, whatever a row in front of it says.
+func ja4DenyRow(ja4 string, n settings.Nginx) (row nginxconf.JA4VerdictRule, source string) {
+	return firstJA4Row(ja4, n, func(r nginxconf.JA4VerdictRule) bool {
+		return r.Action == nginxconf.JA4ActionBot && nginxconf.ResolveJA4VerdictAction(r.Verdict, n) == settings.RateChallengeDeny
+	})
+}
+
+// firstJA4Row is the first of the rows wanted names that matches a fingerprint.
+func firstJA4Row(ja4 string, n settings.Nginx, wanted func(nginxconf.JA4VerdictRule) bool) (row nginxconf.JA4VerdictRule, source string) {
 	if ja4 == "" {
-		return "", "ok", ""
+		return row, ""
 	}
 	disabled := map[string]bool{}
 	for _, id := range n.JA4Verdicts.DisabledPresets {
@@ -50,20 +76,24 @@ func lookupJA4Verdict(ja4 string, n settings.Nginx) (verdict, action, source str
 			continue
 		}
 		for _, rule := range g.Rules {
-			if matchedJA4(rule.Pattern, ja4) {
-				return rule.Verdict, rule.Action, "preset:" + g.ID
+			if wanted(rule) && matchedJA4(rule.Pattern, ja4) {
+				return rule, "preset:" + g.ID
 			}
 		}
 	}
 	for i, p := range n.JA4Verdicts.Extra {
-		if i < len(n.JA4Verdicts.ExtraDisabled) && n.JA4Verdicts.ExtraDisabled[i] {
+		if !n.JA4Verdicts.Applied(i) {
 			continue
 		}
-		if matchedJA4(p.Pattern, ja4) {
-			return p.Verdict, p.Action, "extra"
+		own := nginxconf.JA4VerdictRule{ID: p.ID, Pattern: p.Pattern, Verdict: p.Verdict, Action: p.Action}
+		if !nginxconf.IsValidJA4Action(own.Action) {
+			own.Action = nginxconf.JA4ActionOK
+		}
+		if wanted(own) && matchedJA4(p.Pattern, ja4) {
+			return own, "extra"
 		}
 	}
-	return "", "ok", ""
+	return row, ""
 }
 
 // lookupUAListed: if the UA hits any of search_bots /

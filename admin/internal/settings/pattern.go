@@ -99,6 +99,18 @@ func PatternRegex(p string) string {
 	return q
 }
 
+// JA4PatternRegex is PatternRegex for a row of the JA4 tab: the expression
+// nginx's fingerprint maps carry and the daemon holds a fingerprint against,
+// both of them with regard to case.  A row that is a regular expression is
+// held against the fingerprint from its first character on, and one that is
+// the whole text as well; "contains" is the text anywhere in it.
+func JA4PatternRegex(p string) string {
+	if PatternModeOf(p) == ModeContains {
+		return PatternRegex(p)
+	}
+	return "^" + PatternRegex(p)
+}
+
 // MakePatternWithMode: store this text under the given reading.  Idempotent,
 // so a UI that cycles the modes does not stack markers.
 func MakePatternWithMode(text string, mode PatternMode) string {

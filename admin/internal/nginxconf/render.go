@@ -93,8 +93,9 @@ type ObserveHostRow struct {
 // two cannot read a crawler's name differently.
 var tmplFuncs = template.FuncMap{
 	"nq": nginxQuote, "mapkey": mapKey, "word": nginxWord,
-	"rx":   func(p string) string { return nginxQuote(settings.PatternRegex(p)) },
-	"uarx": func(p string) string { return nginxQuote(settings.PatternRegex(classify.MatchExpr(p))) },
+	"rx":    func(p string) string { return nginxQuote(settings.PatternRegex(p)) },
+	"ja4rx": func(p string) string { return nginxQuote(settings.JA4PatternRegex(p)) },
+	"uarx":  func(p string) string { return nginxQuote(settings.PatternRegex(classify.MatchExpr(p))) },
 }
 
 // Render renders with no cause named: RenderFor with the zero RenderCause,
@@ -2356,19 +2357,13 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		d.JA4Verdicts = append(d.JA4Verdicts, g.Rules...)
 	}
 	for i, r := range s.Nginx.JA4Verdicts.Extra {
-		if r.Pattern == "" || r.Verdict == "" {
-			continue
-		}
-		// ExtraDisabled[i]=true means temporarily OFF.  Don't emit into rendered conf.
-		if i < len(s.Nginx.JA4Verdicts.ExtraDisabled) && s.Nginx.JA4Verdicts.ExtraDisabled[i] {
-			continue
-		}
-		// Reject rows whose Pattern/Verdict could break out of the quoted map
-		// value and inject an nginx directive into the ROOT-loaded config.  The
-		// settings-tab form validates this, but the hunt "ja4_bot" path appends
-		// without it -- so re-validate at the render layer (the single
-		// chokepoint that also covers a config.yml hand-edit).
-		if strings.ContainsAny(r.Pattern, "\"\\\x00\r\n") || !settings.ValidVerdictLabel(r.Verdict) {
+		// Rows that are off, and rows whose Pattern/Verdict could break out of
+		// the quoted map value and inject an nginx directive into the
+		// ROOT-loaded config.  The settings-tab form validates this, but the
+		// hunt "ja4_bot" path appends without it -- so re-validate at the
+		// render layer (the single chokepoint that also covers a config.yml
+		// hand-edit).
+		if !s.Nginx.JA4Verdicts.Applied(i) {
 			continue
 		}
 		action := r.Action

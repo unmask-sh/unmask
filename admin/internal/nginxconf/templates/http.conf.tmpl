@@ -494,7 +494,7 @@ map $effective_ja4 $unmask_ban_ja4 {
 map $effective_ja4 $ja4_verdict {
     default "ok";
 {{- range .JA4Verdicts }}
-    "~^{{ rx .Pattern }}" "{{ .Verdict }}";
+    "~{{ ja4rx .Pattern }}" "{{ .Verdict }}";
 {{- end }}
 }
 
@@ -505,7 +505,7 @@ map $effective_ja4 $ja4_verdict {
 map $effective_ja4 $ja4_action {
     default "ok";
 {{- range .JA4Verdicts }}
-    "~^{{ rx .Pattern }}" "{{ .Action }}";
+    "~{{ ja4rx .Pattern }}" "{{ .Action }}";
 {{- end }}
 }
 
@@ -726,7 +726,7 @@ map "$unmask_asn_exempt:$unmask_asn_action" $unmask_asn_captcha {
 map $effective_ja4 $unmask_ja4_captcha {
     default 0;
 {{- range .CaptchaGradeJA4Patterns }}
-    "~^{{ rx . }}" 1;
+    "~{{ ja4rx . }}" 1;
 {{- end }}
 }
 {{- else }}
@@ -1384,7 +1384,7 @@ map "$unmask_asn_exempt:$unmask_asn_action" $asn_deny_eff {
 map $effective_ja4 $unmask_ja4_deny {
     default 0;
 {{- range .HardDenyJA4Patterns }}
-    "~^{{ rx . }}" 1;
+    "~{{ ja4rx . }}" 1;
 {{- end }}
 }
 {{- else }}
