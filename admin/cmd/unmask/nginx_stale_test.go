@@ -163,7 +163,8 @@ func TestStaleNginxLibsAreLookedForBeforeThePrivilegeDrop(t *testing.T) {
 		}
 		var said []string
 		checkNginxStaleLibs(func(_, m string) { t.Errorf("%s: skipped: %s", cmd, m) }, func(title, msg string) { said = append(said, title+": "+msg) })
-		if len(said) != 1 || !strings.Contains(said[0], "libnss_sss.so.2") || !strings.Contains(said[0], "restart nginx") {
+		// how a restart is written goes by the host: TestTheRestartAskedForIsOneThisHostHas
+		if len(said) != 1 || !strings.Contains(said[0], "libnss_sss.so.2") || !strings.Contains(said[0], "a reload will not clear this") {
 			t.Errorf("%s: doctor says %q, want the library and the restart", cmd, said)
 		}
 	}

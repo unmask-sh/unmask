@@ -169,7 +169,9 @@ func TestAStartWithoutTheValuesSaysWhatIsOff(t *testing.T) {
 		if left := settings.MaskedSecrets(cfg); !slices.Equal(left, want) {
 			t.Errorf("the file has masks for %v, want %v", left, want)
 		}
-		_, warned, _ := strings.Cut(said, "WARNING")
+		// not the first warning of the start: where the state directory cannot
+		// be written, those of the generated keys come before it
+		_, warned, _ := strings.Cut(said, "WARNING: config "+cfg)
 		warned, idle, _ := strings.Cut(warned, "\n")
 		for _, w := range []string{"db.mariadb.password (no database", "smtp.password (no mail is sent)"} {
 			if !strings.Contains(warned, w) {
