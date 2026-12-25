@@ -84,6 +84,16 @@ render.
 - **nginx: reload once.**  The rendered configuration changed in several
   places; the module did not.  The changes to path rules, Cloudflare and bans
   below are in force once nginx has loaded it.
+- **Three changes wait for your go-ahead** where config.yml says
+  `upgrade_review_policy: review`, as it does on an install set up with
+  0.1.26 or later: `deny` refusing, a crawler on "Stop" at its vendor's own
+  addresses, and a gateway's list of hostnames on port 80.  Each has a section
+  below.  Until you have applied them they do what they did in 0.1.63, with a
+  reload or without.  The dashboard lists the ones your settings have, with a
+  button, and so does `sudo unmask upgrade-review` (`--apply` applies them);
+  reload nginx after that.  Such a setting made on the settings page after the
+  upgrade is in force at once, unless one from before still waits.  Any other
+  install has the three from the reload on.
 - **Rate limits: every zone's mode works now.**  The daemon goes by it from
   the upgrade on, so look them over under Settings > Rate limit right after
   it.  The mode of a named zone, and of a second row of the default card, had
@@ -107,7 +117,7 @@ render.
   pass was not asked.  Such a request gets a 403 now, with or without a pass,
   wherever `protect.inc` is included; the admin itself is never refused, and
   a site in monitor mode refuses nobody.
-  Before you upgrade, look for `deny` in these places, and pick a challenge
+  Before it is in force, look for `deny` in these places, and pick a challenge
   where you do not mean to turn people away:
   - Settings > Operating mode.  `deny` for known browsers closes the site to
     every visitor no rule names.  `deny` for other User-Agents turns people
@@ -125,6 +135,54 @@ render.
   ahead of your own rows: a row of yours that denies did nothing under a
   preset that challenges.  To keep a path on the weaker action, switch the
   preset off or narrow the stronger row's pattern.
+- **Country and ASN filters, JA4 rows and rate limits: look these over before
+  the reload.**
+  - **A rate-limit row with a site** limits that site alone.  It limited every
+    site.  Clear its site where that is what you want.  It counts whatever the
+    site's server block answers for, an alias and the bare address among them,
+    where the site is the first name in its `server_name`.
+  - **A JA4 row that reads "contains"** matches anywhere in the fingerprint,
+    not at its start alone, so a row that blocks can stop more visitors.
+    Where the start was meant, switch the row to "regex": the text stays.
+    One set to `deny` refuses whichever row stands before it.
+  - **An AS number in a custom rule** no longer takes that network out of the
+    ASN filter.  An organisation row or a preset that denies it does so again.
+  - **A filter without its database rests.**  Where the default action was to
+    refuse, everyone was refused while the database was missing; now everyone
+    gets in.  `unmask doctor` names a filter at rest: run it after the
+    upgrade.
+  - **A country or network row that says `skip` takes no default rate.**
+    Write a rate on the row itself to keep it limited.  One that takes `skip`
+    from the tab's default is limited as before.
+  - **Exempt and bypassed paths are not counted** by the rates of countries,
+    networks and custom rules, whatever the row says.  To limit a path that is
+    on the bypass list, write a custom rule with a condition on the path: that
+    one counts there.
+- **A crawler on "Stop" is stopped at its vendor's own addresses too.**  Until
+  now, "Stop" on the UA filter tab, for one crawler or for its group, reached
+  only those who borrowed the name: while the vendor's range preset was on,
+  the genuine crawler got in.  Two or three minutes after the reload it is
+  refused as well.  Look over what is on "Stop" before you reload, a search
+  engine above all.  To let the genuine crawler in and give its name no weight
+  elsewhere, set it to "Normal checks" and leave the preset on.  `unmask
+  doctor` names Googlebot, bingbot, DuckDuckBot and Applebot where they are on
+  Stop.
+  - Where the vendor's other crawlers use the same list, as Anthropic's do,
+    they pass where name and address both fit, and as far as any crawler that
+    passes on its name: GET and HEAD, 30 requests a minute from one address
+    unless you changed that, and your country, network and custom rules and
+    protected paths apply.  Any other request from those addresses is judged
+    like anyone's.
+  - A monitoring service whose range preset you switched on, with its name on
+    "Stop", is stopped from the upgrade on, not from the reload.
+  - While a crawler is on Stop, a change in the addresses its vendor publishes
+    can ask for a reload; the admin says when.
+  - An address in your own rows on the Bypass IPs tab goes on passing
+    everything.
+- **A range preset you turn off lets its addresses through until nginx has
+  loaded the new configuration**, and a few minutes longer.  Reload nginx, as
+  after any change; the Bypass IPs tab and `unmask doctor` ("bypass list
+  freshness") name the lists that wait.
 - **Protected paths: where rows overlap, the strongest mode applies.**  The
   order is `pow`, `captcha`, `pow_then_captcha`; until now the patterns' sort
   order decided.  A row for one site no longer weakens a row or a preset that
@@ -161,6 +219,12 @@ render.
   reload nginx.  The older entry, `aws_cloudfront`, is only for a site whose
   own function at CloudFront sets `X-Client-JA4` on every request: without
   such a function, visitors can choose the JA4 they are judged by.
+  That entry follows Amazon's published ranges now.  It had 15 of its own,
+  and most of the addresses CloudFront connects to your server from were
+  outside them.  From the reload on, the header is read and the visitor's
+  address found for all of them, so JA4 rules and bans reach visitors they
+  missed, and a visitor whose address changes with it is checked once more.
+  A row of your own that filled the gap still works, and can go.
 - **Your own rows under "trusted LB / CDN"** with an id or an address range
   that cannot be used stop the tab from saving, and the message names the
   row.  They were left out of nginx's configuration, and dropped by the next
@@ -248,7 +312,26 @@ render.
   finds one, the host has signed its passes with a word anyone can read.  The
   upgrade gives it a key of its own.  Reload nginx right after it, as no pass
   is taken until then, and enter the masked passwords again (mail, database,
-  the CAPTCHA provider's secret key).
+  the CAPTCHA provider's secret key).  Until you do, each of them stays
+  `***REDACTED***` in the file, what needs it is off, and the admin and
+  `unmask doctor` name it.
+- **A copy of config.yml's passwords and keys is kept now**, in
+  `/var/lib/unmask/config_secrets` (mode 0600, the daemon's user's alone).
+  With it, a settings file downloaded from the admin, whose passwords are
+  masked, can take the place of config.yml while unmask is stopped.  Look
+  after a copy of that directory as you do after config.yml.  Before you go
+  back to 0.1.63 or older, enter what `unmask doctor` names as masked: those
+  versions take the mask for the value.
+- **nginx's access log switched off (Settings > Log management): some bans
+  are stopped, and always were.**  They are the honeypot's, those of forged
+  crawlers, the auto-ban rule for missing paths and part of the pass budget.
+  The page said that only charts would go.  Where the switch is off and one
+  of them is on, the admin, the notification list and `unmask doctor` name
+  what is stopped.  Switch it on and restart unmask, then reload nginx, to
+  have them back.
+- **The public test page of a chosen site** (`/unmask/test/site/<site>/`) asks
+  for the test pages' password, and is a 404 where those pages or the choice
+  of a site are off.  A check of your own that opens it needs the password.
 - **A config.yml written by hand: run `unmask doctor` after the upgrade.**  It
   names each row that is not applied as written.
   - A country or network rule whose action is not one of the known words
@@ -287,7 +370,9 @@ render.
     runs it has to look first.
   - `unmask backup` refuses to start where the disk has no room for the copy
     (`-skip-space-check` goes on).  Its archive also holds the keys that are
-    kept beside the database: look after it as you do after config.yml.
+    kept beside the database, and the certificates pasted under Settings >
+    Gateway with their private keys: look after it as you do after
+    config.yml.
   - `unmask stats -limit` takes 1 to 200; a higher number used to give 30
     rows.  `unmask install-ipgeo -kind all` no longer takes `-path`.
   - `unmask render-nginx -dry-run` prints the configuration without the
@@ -316,6 +401,24 @@ render.
   image, and the host filter lists each as a host of its own.  Settings >
   Sites / Hosts > "Set a specific id", save, and restart the container.  One
   set up from now on writes down the name it has at its first start.
+- **Gateway container with "Only these hostnames": look over the list before
+  it is in force on :80.**  A container first started with names in
+  `UNMASK_SERVER_NAME` has such a list, under Settings > Gateway.  It was
+  read on :443 alone; now :80 refuses every other hostname as well, with a
+  421.  The container's log names the list at every start, and the Gateway tab
+  the hostnames that were refused, with how often.
+  - Where a load balancer ends TLS and forwards to :80, the list had no
+    effect until now, so a name may be missing without anybody having
+    noticed.  Compare it with the sites on the dashboard and add every name
+    the balancer forwards, or pick "Any hostname".
+  - A load balancer's health check goes on if it asks for `/unmask/healthz`.
+    On another path it goes on when it asks by address, for `localhost` or
+    with no Host, and either the HTTPS redirect's exemptions know it
+    (Settings > Network) or it comes straight from a trusted load balancer.
+    One that asks for a hostname needs that name on the list.
+  - The admin UI and `/unmask/metrics` asked for by address on :80 are
+    refused where they were served: add the IPv4 address to the list, or use
+    a listed name.
 - **Only where `nginx -t` says `"map_hash_bucket_size" directive is
   duplicate`** (or `map_hash_max_size`), which a line of your own in `conf.d`
   could bring about since 0.1.57: the upgrade brings nginx back.  Where nginx
@@ -1517,10 +1620,11 @@ starts against it at your own risk.
    OpenRC).
 2. Put back `config.yml` and, on SQLite, the database file from the
    archive, after removing the `-wal` and `-shm` files next to it; the
-   `branding/` files to `/var/lib/unmask/branding/`; `chown` all of them to
-   the daemon's user (`unmask`).  On MariaDB, restore the `mysqldump` taken
-   with the backup.  Settings keys the earlier version does not know are
-   named at its startup and ignored.
+   `branding/` files to `/var/lib/unmask/branding/`; the `nginx/` files
+   (certificates pasted for the gateway) to `nginx.output_dir`; `chown` all
+   of them to the daemon's user (`unmask`).  On MariaDB, restore the
+   `mysqldump` taken with the backup.  Settings keys the earlier version does
+   not know are named at its startup and ignored.
 3. Install the earlier version, the three packages as one set (the plugin
    and the web snippets are pinned to the daemon's exact version).  The
    repository carries the current release only; the package files of every
