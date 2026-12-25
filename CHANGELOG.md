@@ -12,7 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.64-rc4] - 2026-12-26 (testing build)
+
+### Since rc3
+
+- Read by AI: the mark a visitor is known by is made under the install's own key, and the page says when the access log is turned off.
 
 ### Added
 
