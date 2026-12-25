@@ -7,6 +7,75 @@ import (
 	"testing"
 )
 
+// A row that says skip was made to let its visitors pass, and the default rate
+// had them meet a limit; a rate written on the row itself is the operator's
+// word.  A row that skips because the tab's default does keeps the default
+// rate: that is how a filter that only throttles is set up, and it would stop
+// throttling anyone.
+func TestASkipRowInheritsNoRate(t *testing.T) {
+	five, zero := iptr(5), iptr(0)
+	for _, c := range []struct {
+		what        string
+		ruleDefault string
+		action      string
+		rate        *int
+		want        int
+	}{
+		{"skips", "", GeoActionSkip, nil, 0},
+		{"skips, a rate of its own", "", GeoActionSkip, five, 5},
+		{"skips, no limit of its own", "", GeoActionSkip, zero, 0},
+		{"acts", "", GeoActionDeny, nil, 100},
+		{"acts, no limit of its own", "", GeoActionDeny, zero, 0},
+		{"names no action, rules challenge", "", "", nil, 100},
+		{"names no action, rules skip", GeoActionSkip, "", nil, 100},
+		{"skips where rules skip", GeoActionSkip, GeoActionSkip, nil, 0},
+		{"skips, in another list's word", GeoActionDeny, "allow", nil, 0},
+		{"names no action, rules skip, a rate of its own", GeoActionSkip, "", five, 5},
+		{"acts where rules skip", GeoActionSkip, GeoActionDeny, nil, 100},
+		// A word that is none, in a config.yml written by hand, inherits.
+		{"a word that is no action, rules skip", GeoActionSkip, "drop", nil, 100},
+	} {
+		// The country's row.
+		g := GeoConfig{DefaultRatePerMin: 100, DefaultRuleAction: c.ruleDefault,
+			Rules: []GeoRule{{Country: "JP", Action: c.action, RatePerMin: c.rate, Enabled: true}}}
+		if got := g.EffectiveRatePerMin(c.action, c.rate); got != c.want {
+			t.Errorf("country, %s: rate %d, want %d", c.what, got, c.want)
+		}
+		if got := g.RateRules(); (len(got) == 1) != (c.want > 0) || c.want > 0 && got[0].RatePerMin != c.want {
+			t.Errorf("country, %s: throttled rows %+v, want one of rate %d", c.what, got, c.want)
+		}
+		// A network's: by its number, by its name, and as a preset.
+		for how, a := range map[string]AsnConfig{
+			"number": {Rules: []AsnRule{{ASN: 64500, Action: c.action, RatePerMin: c.rate, Enabled: true}}},
+			"name":   {Rules: []AsnRule{{Org: "Example", Action: c.action, RatePerMin: c.rate, Enabled: true}}},
+			"preset": {Providers: []AsnProviderSel{{ID: "linode", Action: c.action, RatePerMin: c.rate, Enabled: true}}},
+		} {
+			a.DefaultRatePerMin, a.DefaultRuleAction = 100, c.ruleDefault
+			asn, org := uint(64500), "Example Cloud"
+			if how == "preset" {
+				hp := HostingProviderByID("linode")
+				if hp == nil || len(hp.ASNs) == 0 {
+					t.Fatal("no preset goes by a number")
+				}
+				asn, org = hp.ASNs[0], ""
+			}
+			action, rate, ok := a.ResolveRule(asn, org)
+			if !ok || rate != c.want || action != a.RuleAction(c.action) {
+				t.Errorf("network by its %s, %s: %q at %d (named %v), want %d", how, c.what, action, rate, ok, c.want)
+			}
+			throttled := len(a.RateRules()) > 0
+			if throttled != (c.want > 0) {
+				t.Errorf("network by its %s, %s: throttled rows %+v, want rate %d", how, c.what, a.RateRules(), c.want)
+			}
+			// A row without a rate is in the action map, one with a rate in
+			// the zones: in one of the two, never in both.
+			if immediate := len(a.EnabledASNRules()) + len(a.EnabledOrgPatterns()) + len(a.EnabledProviderASNs()); (immediate > 0) == throttled {
+				t.Errorf("network by its %s, %s: in the action map %d time(s), throttled %v", how, c.what, immediate, throttled)
+			}
+		}
+	}
+}
+
 // InUse is what makes a filter need its database.
 func TestAFilterInUse(t *testing.T) {
 	rule := GeoRule{Country: "JP", Action: GeoActionSkip, Enabled: true}

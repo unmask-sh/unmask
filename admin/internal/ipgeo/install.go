@@ -756,30 +756,21 @@ func geoLine(cidr, value string) string {
 }
 
 // ASNRateCIDRs is the geo-block body for a native ASN rate-limit zone.  For every
-// network matching a target (exact AS number or org substring) it emits
+// network that falls under the target of the Value value it emits
 // "<CIDR> <the network's own AS number>;", so a limit_req_zone keyed on that
 // variable counts per AS number -- an org target throttles each of its ASNs
-// individually.  The target's Value is ignored (the emitted value is always
-// the network's ASN).
+// individually.
 //
-// This is Phase-3 (native) groundwork: the rate zone rendering / limit_req
-// wiring is not built yet, so nothing calls this in production.  Kept pure +
-// separate from that high-blast-radius nginx render so it can land + be tested
-// on its own.
-func ASNRateCIDRs(path string, targets []ASNTarget) (string, error) {
-	if path == "" || len(targets) == 0 {
+// targets are all the rules', as CIDRsForASNTargets takes them: a network is
+// its first target's alone.  Counted for every target it matches, a network
+// that a rule of its own lets pass, or gives a wider rate, was held to the
+// rate of the provider around it.
+func ASNRateCIDRs(path string, targets []ASNTarget, value string) (string, error) {
+	if path == "" || value == "" {
 		return "", nil
 	}
-	nums := map[uint]bool{}
-	var orgs []string
-	for _, t := range targets {
-		if t.ASN != 0 {
-			nums[t.ASN] = true
-		} else if t.OrgPattern != "" {
-			orgs = append(orgs, strings.ToLower(t.OrgPattern))
-		}
-	}
-	if len(nums) == 0 && len(orgs) == 0 {
+	m := newASNMatcher(targets)
+	if m.empty() {
 		return "", nil
 	}
 	db, err := maxminddb.Open(path)
@@ -800,17 +791,7 @@ func ASNRateCIDRs(path string, targets []ASNTarget) (string, error) {
 		if err != nil || rec.ASN == 0 {
 			continue
 		}
-		match := nums[rec.ASN]
-		if !match && rec.Org != "" && len(orgs) > 0 {
-			low := strings.ToLower(rec.Org)
-			for _, o := range orgs {
-				if strings.Contains(low, o) {
-					match = true
-					break
-				}
-			}
-		}
-		if !match {
+		if m.value(rec.ASN, rec.Org) != value {
 			continue
 		}
 		if _, h, ok := relayOwner(t, cidr); ok && h.Country != "" {
@@ -826,18 +807,7 @@ func ASNRateCIDRs(path string, targets []ASNTarget) (string, error) {
 		return b.String(), fmt.Errorf("read %s: %w", path, err)
 	}
 	if t != nil {
-		relayASNLines(&b, db, t, func(asn uint, org string) bool {
-			if nums[asn] {
-				return true
-			}
-			low := strings.ToLower(org)
-			for _, o := range orgs {
-				if org != "" && strings.Contains(low, o) {
-					return true
-				}
-			}
-			return false
-		})
+		relayASNLines(&b, db, t, func(asn uint, org string) bool { return m.value(asn, org) == value })
 	}
 	return b.String(), nil
 }

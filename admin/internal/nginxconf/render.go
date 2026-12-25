@@ -1916,24 +1916,28 @@ type AsnRuleRender struct {
 	Action string // resolved action (= rule.Action || asn.DefaultAction)
 }
 
+// asnThrottle is an entry of the ASN walk that has a rate: the key its
+// networks get there, and the rate.
+type asnThrottle struct {
+	key    string
+	perMin int
+}
+
 // AsnRateZoneRender: one native rate zone for a RatePerMin>0 ASN rule.  GeoBody
 // is the "<CIDR> <ASN>;" block from ipgeo.ASNRateCIDRs, written into a
-// `geo $remote_addr <RawVar>` so the counter is per AS number; <KeyVar> re-maps
-// RawVar to "" for verified crawlers / bypass IPs so they are never throttled.
+// `geo $remote_addr <RawVar>` so the counter is per AS number; <KeyVar> is
+// RawVar for the requests the rule is about: not for verified crawlers and
+// bypass IPs, which are never throttled, nor on a bypassed path or one the ASN
+// filter exempts.
 type AsnRateZoneRender struct {
 	ZoneName       string // asnrate_<i>
 	RequestsPerMin int
 	Burst          int
 	RawVar         string // $asnrate_<i>_raw : the network's ASN, else ""
-	KeyVar         string // $asnrate_<i>_key : RawVar minus the search-bot/bypass exemption
+	KeyVar         string // $asnrate_<i>_key : RawVar minus the exemptions
 	GeoBody        string // rendered "<CIDR> <ASN>;" lines
 }
 
-// GeoRateZoneRender: one native rate zone for a RatePerMin>0 country rule --
-// the by-country twin of AsnRateZoneRender.  No GeoBody: the zone keys on the
-// already-resolved $unmask_country (whose geo block includes rate-mode
-// countries), so the counter is per country.  The key map drops verified
-// crawlers / bypass IPs.
 // CustomRuleRender: one custom rule as http.inc draws it.  Each condition
 // present becomes a map to 0/1 on its own variable ({{Var}}_ip, _ja4, _cc,
 // _asn, _ua, _path, _host); Keys joins those variables and Match is the all-
@@ -1971,6 +1975,11 @@ type CustomRuleRateZoneRender struct {
 	ZoneName       string
 	RequestsPerMin int
 	Burst          int
+	// NamesPaths: the rule has a condition on the path.  It counts on a
+	// bypassed path too: written for an API whose clients cannot solve a
+	// challenge, it is the one limit such a path can have.  Without a path of
+	// its own the rule leaves bypassed paths alone, as the other limits do.
+	NamesPaths bool
 }
 
 // nginxQuote makes a value safe inside a double-quoted nginx map key.
@@ -2136,7 +2145,8 @@ func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []C
 		}
 		if r.RatePerMin > 0 {
 			name := fmt.Sprintf("crrate_%d", i+1)
-			zones = append(zones, CustomRuleRateZoneRender{Var: v, KeyVar: "$" + name + "_key", ZoneName: name, RequestsPerMin: r.RatePerMin, Burst: r.RatePerMin})
+			zones = append(zones, CustomRuleRateZoneRender{Var: v, KeyVar: "$" + name + "_key", ZoneName: name, RequestsPerMin: r.RatePerMin, Burst: r.RatePerMin,
+				NamesPaths: slices.ContainsFunc(cr.Conds, func(c CustomCondRender) bool { return c.Source == "$request_uri" })})
 			cr.RateAction = r.RateAction
 		}
 		rules = append(rules, cr)
@@ -2157,6 +2167,12 @@ func customRulesReadASN(rules []CustomRuleRender) bool {
 	return false
 }
 
+// GeoRateZoneRender: one native rate zone for a RatePerMin>0 country rule --
+// the by-country twin of AsnRateZoneRender.  No GeoBody: the zone keys on the
+// already-resolved $unmask_country (whose geo block includes rate-mode
+// countries), so the counter is per country.  The key map drops verified
+// crawlers and bypass IPs, bypassed paths and the ones the country filter
+// exempts.
 type GeoRateZoneRender struct {
 	ZoneName       string // georate_<i>
 	RequestsPerMin int
@@ -2914,7 +2930,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// skip the action map (they render as a rate zone instead, mirroring
 		// the ASN split between the geo block and AsnRateZones).
 		geoCIDRCodes = append(geoCIDRCodes, cc)
-		if geo.EffectiveRatePerMin(r.RatePerMin) > 0 {
+		if geo.EffectiveRatePerMin(r.Action, r.RatePerMin) > 0 {
 			// A throttled country acts on the overage only, through its rate
 			// zone, and lets the requests under its cap through: skip.  Left
 			// out of the map it took the map's default -- the action for the
@@ -2994,17 +3010,21 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	if resting.ASN != nil {
 		restASN(resting.ASN)
 	}
+	var targets []ipgeo.ASNTarget
+	var throttled []asnThrottle
 	if asn.HasEnabled() {
-		var targets []ipgeo.ASNTarget
 		seenKey := map[string]bool{}
-		addRule := func(key, action string, t ipgeo.ASNTarget) {
+		addRule := func(key string, e settings.AsnWalkEntry, t ipgeo.ASNTarget) {
 			if seenKey[key] {
 				return
 			}
 			seenKey[key] = true
 			t.Value = key
 			targets = append(targets, t)
-			d.AsnRules = append(d.AsnRules, AsnRuleRender{Key: key, Action: action}) // resolved by WalkEntries
+			d.AsnRules = append(d.AsnRules, AsnRuleRender{Key: key, Action: e.Action}) // resolved by WalkEntries
+			if e.RatePerMin > 0 {
+				throttled = append(throttled, asnThrottle{key: key, perMin: e.RatePerMin})
+			}
 		}
 		// Exact-ASN rules first (more specific), then org rules, then the
 		// providers' own AS numbers, where a provider ranks: under the custom
@@ -3012,10 +3032,10 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// out, their networks took the default for networks no rule names.
 		for _, e := range asn.WalkEntries() {
 			if e.OrgPattern != "" {
-				addRule("org:"+strings.ToLower(e.OrgPattern), e.Action, ipgeo.ASNTarget{OrgPattern: e.OrgPattern})
+				addRule("org:"+strings.ToLower(e.OrgPattern), e, ipgeo.ASNTarget{OrgPattern: e.OrgPattern})
 				continue
 			}
-			addRule("AS"+strconv.FormatUint(uint64(e.ASN), 10), e.Action, ipgeo.ASNTarget{ASN: e.ASN, InOrder: e.Provider})
+			addRule("AS"+strconv.FormatUint(uint64(e.ASN), 10), e, ipgeo.ASNTarget{ASN: e.ASN, InOrder: e.Provider})
 		}
 		if len(targets) > 0 {
 			cidrs, err := ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, targets)
@@ -3023,6 +3043,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 				d.AsnCIDRs = cidrs
 			} else {
 				restASN(err)
+				throttled = nil
 			}
 		}
 	}
@@ -3064,35 +3085,30 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		d.HardDenyActive = d.HardDenyActive || r.Action == settings.RateChallengeDeny
 	}
 
-	// ASN rate zones: one limit_req zone per RatePerMin>0 rule (separate from the
-	// immediate-action geo block above, which skips rate rules).  Each walks the
-	// mmdb for the rule's networks emitting a per-CIDR ASN value, so the counter
-	// is per AS number.  Skipped when the mmdb is missing or the walk is empty.
-	if mmdb := strings.TrimSpace(s.IPGeo.MMDBASNPath); mmdb != "" {
-		for i, rr := range asn.RateRules() {
-			t := ipgeo.ASNTarget{ASN: rr.ASN}
-			if rr.ASN == 0 {
-				t = ipgeo.ASNTarget{OrgPattern: rr.Org}
-			}
-			body, err := ipgeo.ASNRateCIDRs(mmdb, []ipgeo.ASNTarget{t})
-			if err != nil || strings.TrimSpace(body) == "" {
-				continue // no CIDRs (or walk error) -> no zone
-			}
-			name := fmt.Sprintf("asnrate_%d", i)
-			d.AsnRateZones = append(d.AsnRateZones, AsnRateZoneRender{
-				ZoneName:       name,
-				RequestsPerMin: rr.RatePerMin,
-				// nginx limit_req is a leaky bucket (rate=Nr/m -> 1 per 60/N s),
-				// far stricter than a sliding N-per-window counter.  A burst
-				// of one window's worth (=RatePerMin) lets a normal minute's
-				// traffic through, then throttles the sustained overage -- and
-				// nginx rejects an explicit burst=0, so this also keeps it valid.
-				Burst:   rr.RatePerMin,
-				RawVar:  "$" + name + "_raw",
-				KeyVar:  "$" + name + "_key",
-				GeoBody: body,
-			})
+	// ASN rate zones: one limit_req zone per throttled entry of the walk above.
+	// Each walks the mmdb again for the networks that are the entry's in that
+	// walk, emitting a per-CIDR ASN value, so the counter is per AS number.  A
+	// filter at rest has no entry, and one whose networks the database does not
+	// have needs no zone.
+	for i, th := range throttled {
+		body, err := ipgeo.ASNRateCIDRs(s.IPGeo.MMDBASNPath, targets, th.key)
+		if err != nil || strings.TrimSpace(body) == "" {
+			continue
 		}
+		name := fmt.Sprintf("asnrate_%d", i)
+		d.AsnRateZones = append(d.AsnRateZones, AsnRateZoneRender{
+			ZoneName:       name,
+			RequestsPerMin: th.perMin,
+			// nginx limit_req is a leaky bucket (rate=Nr/m -> 1 per 60/N s),
+			// far stricter than a sliding N-per-window counter.  A burst
+			// of one window's worth (=RatePerMin) lets a normal minute's
+			// traffic through, then throttles the sustained overage -- and
+			// nginx rejects an explicit burst=0, so this also keeps it valid.
+			Burst:   th.perMin,
+			RawVar:  "$" + name + "_raw",
+			KeyVar:  "$" + name + "_key",
+			GeoBody: body,
+		})
 	}
 
 	// CommunityBans: render the 3 map includes only in fetch_apply mode.

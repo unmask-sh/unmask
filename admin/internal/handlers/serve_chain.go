@@ -119,7 +119,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		// with the default row's proof of work.  The client is the one nginx
 		// counted (clientIP), not the connection's peer, which behind a remote
 		// nginx is that nginx.
-		if act := rateOverageChain(h.rateZonesOf(r, siteFromRequest(r)), h.netRateOverageAction(clientIP(r), *h.cfg())); settings.IsValidRateChallengeMode(act) {
+		if act := rateOverageChain(h.rateZonesOf(r, siteFromRequest(r)), h.netRateOverageAction(r)); settings.IsValidRateChallengeMode(act) {
 			chMode = act
 		}
 	} else if forceReason == "ja4_bot" {

@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
@@ -58,7 +60,8 @@ func reuseCapRetryAfter(r *http.Request) (int, bool) {
 // that some zone is over.
 // The cap's zones are the ones that count a request carrying a valid _bv,
 // apart from a deny zone (the caller has already served those) and the ASN /
-// country rate rules, which count everyone in their network.  So the answer is
+// country rate rules, which count everyone in their network on every path but
+// the axis's exempt ones.  So the answer is
 // yes when the cap is in force, the request carries a valid _bv a zone of
 // the cap counts -- any pass with the per-pass tier in force, anything but a
 // solved CAPTCHA without it -- and the client falls under no ASN / country
@@ -74,10 +77,7 @@ func (h *Handler) reuseCapHit(r *http.Request, site string) (action string, retr
 	if bv == "" || (kind == "captcha" && !nginxconf.ReusePassActive(cfg)) {
 		return "", 0, false
 	}
-	// The visitor's network (clientIP), the one nginx counted the request
-	// under -- not the connection's peer's, which behind a remote nginx is
-	// that nginx.
-	if _, matched := h.netRateRule(clientIP(r), cfg); matched {
+	if _, matched := h.netRateRule(r); matched {
 		return "", 0, false
 	}
 	if throttledRuleMatched(r, cfg) {
@@ -107,23 +107,27 @@ func throttledRuleMatched(r *http.Request, cfg settings.Settings) bool {
 	return false
 }
 
-// netRateRule: the ASN / country rate rule the client falls under, if any,
-// with its action ("" when the rule leaves it to the default).  ASN first,
-// as the more specific.
-func (h *Handler) netRateRule(ip string, cfg settings.Settings) (string, bool) {
+// netRateRule: the ASN / country rate rule that counted a request on the rate
+// route, if any, with its action.  ASN first, as the more specific.
+//
+// By the visitor's network (clientIP), the one nginx counted the request
+// under -- not the connection's peer's, which behind a remote nginx is that
+// nginx -- and by the path: the zones of an axis count nothing on the paths
+// it exempts (http.inc has $is_asn_exempt_path and $is_geo_exempt_path in
+// their keys).
+func (h *Handler) netRateRule(r *http.Request) (string, bool) {
+	ip, cfg := clientIP(r), h.cfg()
 	if h.IPGeo == nil || ip == "" {
 		return "", false
 	}
+	exempt, uri := h.exemptPathsFor(cfg, siteFromRequest(r)), arrivalPath(r)
 	info := h.IPGeo.LookupInfo(ip)
-	if h.IPGeo.ASNLoaded() {
-		for _, rr := range cfg.Nginx.Asn.RateRules() {
-			if (rr.ASN != 0 && info.ASN == rr.ASN) ||
-				(rr.ASN == 0 && rr.Org != "" && settings.OrgMatchesAny(info.ASNOrg, []string{rr.Org})) {
-				return rr.Action, true
-			}
+	if h.IPGeo.ASNLoaded() && !matchPath(uri, exempt.asn) {
+		if action, rate, _ := cfg.Nginx.Asn.ResolveRule(info.ASN, info.ASNOrg); rate > 0 {
+			return action, true
 		}
 	}
-	if h.IPGeo.Loaded() {
+	if h.IPGeo.Loaded() && !matchPath(uri, exempt.geo) {
 		cc := strings.ToUpper(strings.TrimSpace(info.Country))
 		for _, rr := range cfg.Nginx.Geo.RateRules() {
 			if rr.Country == cc {
@@ -132,4 +136,25 @@ func (h *Handler) netRateRule(ip string, cfg settings.Settings) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// arrivalPath is the path of a request on the rate route as nginx read it when
+// it arrived ($unmask_path, which the exempt paths are held against): that of
+// the request line, its escapes read, "//" and dots resolved.  Without a
+// request line that says, the path nginx routes the request by, which is the
+// same unless a rewrite of the site's changed it.
+func arrivalPath(r *http.Request) string {
+	sent := strings.TrimSpace(r.Header.Get("X-Original-URI"))
+	if i := strings.IndexAny(sent, "?#"); i >= 0 {
+		sent = sent[:i]
+	}
+	if p, err := url.PathUnescape(sent); err == nil && strings.HasPrefix(p, "/") {
+		dir := strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.") || strings.HasSuffix(p, "/..")
+		if p = path.Clean(p); dir && p != "/" {
+			p += "/"
+		}
+		return p
+	}
+	_, routed, _ := strings.Cut(r.URL.Path, "/_rl")
+	return routed
 }

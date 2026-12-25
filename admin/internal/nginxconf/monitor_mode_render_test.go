@@ -167,6 +167,14 @@ func TestMonitorModeCountsNobodyInAnyZone(t *testing.T) {
 			s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "BR", Action: settings.GeoActionDeny, RatePerMin: &throttle, Enabled: true}}
 		}, 13)
 	})
+	t.Run("a throttled network", func(t *testing.T) {
+		mmdb := testutil.ASNDB(t, testutil.ASNet{Prefix: "203.0.113.0/24", ASN: 64500, Org: "Example Cloud"})
+		checkNoZoneCountsWatched(t, func(s *settings.Settings) {
+			base(s)
+			s.IPGeo.MMDBASNPath = mmdb
+			s.Nginx.Asn.Rules = []settings.AsnRule{{ASN: 64500, Action: settings.GeoActionDeny, RatePerMin: &throttle, Enabled: true}}
+		}, 13)
+	})
 }
 
 func checkNoZoneCountsWatched(t *testing.T, mutate func(*settings.Settings), atLeast int) {

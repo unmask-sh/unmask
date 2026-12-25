@@ -120,6 +120,78 @@ const CASES = [
     ok(checked >= 2, `${c.tab}: only ${checked} inherit label(s) present -- the check is not exercising the tab`);
   }
 
+  // An empty rate field on the country and ASN tabs names the default rate,
+  // and none on a row that says skip: the default does not limit the visitors
+  // a rule was made to let pass.  A row that skips because the tab's default
+  // does takes the rate: that is a filter which only throttles.
+  for (const c of [
+    { tab: 'geo', list: 'geo_country', row: 'geo_action', rate: 'geo_rate', defRate: 'geo_default_rate', defAction: 'geo_default_rule_action' },
+    { tab: 'asn', list: 'asn_number', row: 'asn_action', rate: 'asn_rate', defRate: 'asn_default_rate', defAction: 'asn_default_rule_action', presets: true },
+  ]) {
+    const resp = await page.goto(BASE + '/admin/settings/' + c.tab + '/', { waitUntil: 'networkidle2' });
+    ok(resp.status() === 200, `${c.tab} (rates): status ${resp.status()}`);
+    const seen = await page.evaluate((c) => {
+      const set = (sel, value, type) => {
+        const el = document.querySelector(sel);
+        el.value = value;
+        el.dispatchEvent(new Event(type, { bubbles: true }));
+      };
+      const add = document.querySelector('.rule-add-bottom[data-target-list="' + c.list + '"]');
+      if (!document.querySelector('.rule-row input[name="' + c.rate + '"]')) add.click();
+      const read = () => {
+        const out = { row: document.querySelector('.rule-row input[name="' + c.rate + '"]').placeholder, scaffold: null, preset: null };
+        for (const t of document.querySelectorAll('template.rule-row-template')) {
+          const i = t.content.querySelector('input[name="' + c.rate + '"]');
+          if (i) out.scaffold = i.placeholder;
+        }
+        if (c.presets) out.preset = document.querySelector('input[name^="asn_provider_rate_"]').placeholder;
+        return out;
+      };
+      const action = (v) => set('.rule-row select[name="' + c.row + '"]', v, 'change');
+      const seen = {};
+      set('input[name="' + c.defRate + '"]', '', 'input');
+      set('select[name="' + c.defAction + '"]', 'pow_only', 'change');
+      seen.none = read();
+      set('input[name="' + c.defRate + '"]', '37', 'input');
+      seen.rated = read();
+      action('skip');
+      seen.rowSkips = read();
+      action('');
+      seen.rowInherits = read();
+      set('select[name="' + c.defAction + '"]', 'skip', 'change');
+      seen.allSkip = read();
+      action('deny');
+      seen.rowActs = read();
+      if (c.presets) {
+        set('.asn-preset-action', 'deny', 'change');
+        seen.presetActs = read();
+        set('.asn-preset-action', '', 'change');
+        set('#asn-preset-bulk-action', 'captcha_only', 'change');
+        seen.presetsAct = read();
+      }
+      return seen;
+    }, c);
+    const none = seen.none.row;
+    ok(none && !/\d/.test(none), `${c.tab}: without a default rate the row should name none, got ${JSON.stringify(none)}`);
+    const expect = (when, what, rated) => {
+      const got = seen[when][what];
+      ok(rated ? /\b37\b/.test(got) : got === none, `${c.tab}: ${when}: the ${what} should name ${rated ? 'the default rate' : 'no rate'}, got ${JSON.stringify(got)}`);
+    };
+    const kinds = c.presets ? ['row', 'scaffold', 'preset'] : ['row', 'scaffold'];
+    for (const k of kinds) {
+      expect('none', k, false);
+      expect('rated', k, true);
+      expect('rowSkips', k, k !== 'row');
+      expect('rowInherits', k, true);
+      expect('allSkip', k, true);
+      expect('rowActs', k, true);
+    }
+    if (c.presets) {
+      expect('presetActs', 'preset', true);
+      expect('presetsAct', 'preset', true);
+    }
+  }
+
   // The UA-filter tab has two more pickers that inherit the blocklist default
   // without a scaffold or a pill: the crawler groups' "when stopped" picker
   // and the blocklist presets' picker.  Their inherit option names the default

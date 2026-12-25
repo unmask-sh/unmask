@@ -89,7 +89,7 @@ func geoDecideForCountry(country string, geo settings.GeoConfig) (d axisDecision
 	act := geo.ResolvedDefaultAction()
 	if rule := geo.LookupRule(country); rule != nil {
 		act = geo.RuleAction(rule.Action)
-		rate = geo.EffectiveRatePerMin(rule.RatePerMin)
+		rate = geo.EffectiveRatePerMin(rule.Action, rule.RatePerMin)
 	}
 	switch act {
 	case "", settings.GeoActionSkip:
@@ -103,14 +103,15 @@ func geoDecideForCountry(country string, geo settings.GeoConfig) (d axisDecision
 }
 
 // netRateOverageAction resolves the action a native rate-limit OVERAGE should
-// serve for a client, re-deriving its ASN / country from the IP (native only
-// carries "you hit a rate zone", not which rule).  It answers the ASN/geo
-// per-rule action when the client matches a rate-mode rule, else "".  Exact-AS
-// / org rules win over the country rule when both match (ASN is the more
-// specific network signal), matching the max-specificity intent -- but note
-// the caller only reaches here on an overage, so either rule firing is enough.
-func (h *Handler) netRateOverageAction(ip string, cfg settings.Settings) string {
-	action, _ := h.netRateRule(ip, cfg) // reuse_cap.go
+// serve for a client, re-deriving its ASN / country from the address (native
+// only carries "you hit a rate zone", not which rule).  It answers the ASN/geo
+// per-rule action when a rate-mode rule counted the request (netRateRule,
+// reuse_cap.go), else "".  Exact-AS / org rules win over the country rule when
+// both match (ASN is the more specific network signal), matching the
+// max-specificity intent -- but note the caller only reaches here on an
+// overage, so either rule firing is enough.
+func (h *Handler) netRateOverageAction(r *http.Request) string {
+	action, _ := h.netRateRule(r)
 	return action
 }
 

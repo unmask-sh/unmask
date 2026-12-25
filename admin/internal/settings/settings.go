@@ -1611,8 +1611,8 @@ type GeoConfig struct {
 	// challenge (pow_then_captcha), not to the unmatched behavior.
 	DefaultRuleAction string `yaml:"default_rule_action,omitempty"`
 	// DefaultRatePerMin: the rate a rule inherits when its own RatePerMin is
-	// nil, mirroring AsnConfig.DefaultRatePerMin.  0 -> no default throttle
-	// (a non-overriding rule fires its action every request).
+	// nil and it does not say skip itself, as AsnConfig.DefaultRatePerMin.  0 -> no
+	// default throttle (a non-overriding rule fires its action every request).
 	DefaultRatePerMin int `yaml:"default_rate_per_min,omitempty"`
 	// Rules: per-country overrides.  Index is meaningless for behavior
 	// but stable for UI display.  Disabled rules are persisted but skipped
@@ -1948,9 +1948,9 @@ type GeoRule struct {
 	UpdatedAt int64 `yaml:"updated_at,omitempty"`
 	// RatePerMin: throttle this country instead of acting on every request --
 	// the by-country sibling of AsnRule.RatePerMin.  nil = inherit
-	// GeoConfig.DefaultRatePerMin; explicit *0 = no throttle (the action fires
-	// immediately); *N = cap the country at N req/min and apply the action
-	// only to the overage.
+	// GeoConfig.DefaultRatePerMin, no throttle for a rule that skips; explicit
+	// *0 = no throttle (the action fires immediately); *N = cap the country at
+	// N req/min and apply the action only to the overage.
 	RatePerMin *int `yaml:"rate_per_min,omitempty"`
 }
 
@@ -2034,15 +2034,29 @@ func (g GeoConfig) InUse() bool {
 	return g.ResolvedDefaultAction() != GeoActionSkip
 }
 
-// EffectiveRatePerMin resolves a rule's rate the same way AsnConfig does:
-// an explicit override (incl. 0 = no throttle) wins, nil inherits
-// DefaultRatePerMin.  Exported because the native render decides per rule
-// whether it goes to the immediate-action map or a rate zone.
-func (g GeoConfig) EffectiveRatePerMin(override *int) int {
-	if override != nil {
+// EffectiveRatePerMin resolves the rate of a rule written with word and
+// override the same way AsnConfig does: an explicit override (incl. 0 = no
+// throttle) wins, nil inherits DefaultRatePerMin -- unless the rule itself says
+// skip.  Taken by such a rule, the default had the visitors the rule was made
+// to let pass meet a limit.  A rule that names no action and skips because the
+// tab's default does takes the default rate as well: skip and a rate for all
+// the rules is how a filter that only throttles is written.
+// Exported because the native render decides per rule whether it goes to the
+// immediate-action map or a rate zone.
+func (g GeoConfig) EffectiveRatePerMin(word string, override *int) int {
+	return ruleRate(word, override, g.DefaultRatePerMin)
+}
+
+// ruleRate is the rate of a country's or a network's rule: its own, or the
+// default one unless word, its own action, is skip.
+func ruleRate(word string, override *int, inherited int) int {
+	switch {
+	case override != nil:
 		return *override
+	case NetActionWord(word) == GeoActionSkip:
+		return 0
 	}
-	return g.DefaultRatePerMin
+	return inherited
 }
 
 // GeoRateRule is one enabled rate-mode country rule: the country, the
@@ -2065,7 +2079,7 @@ func (g GeoConfig) RateRules() []GeoRateRule {
 		if !r.Enabled || cc == "" {
 			continue
 		}
-		rate := g.EffectiveRatePerMin(r.RatePerMin)
+		rate := g.EffectiveRatePerMin(r.Action, r.RatePerMin)
 		if rate <= 0 {
 			continue
 		}
@@ -2117,9 +2131,9 @@ type AsnConfig struct {
 	// to a challenge (pow_then_captcha), not to the unmatched behavior.
 	DefaultRuleAction string `yaml:"default_rule_action,omitempty"`
 	// DefaultRatePerMin: the rate a rule/provider inherits when its own
-	// RatePerMin is nil, mirroring DefaultAction.  0 -> no default throttle (a
-	// non-overriding rule fires its action every request).  Set to N to throttle
-	// every matched network to N req/min by default.
+	// RatePerMin is nil and it does not say skip itself.  0 -> no
+	// default throttle (a non-overriding rule fires its action every request).
+	// Set to N to throttle every network a rule acts on to N req/min by default.
 	DefaultRatePerMin int `yaml:"default_rate_per_min,omitempty"`
 	// Providers: enabled entries from the built-in hosting-provider catalog
 	// (asncatalog.go).  Each names a provider (Amazon, Microsoft, ...) whose
@@ -2200,7 +2214,7 @@ type AsnRule struct {
 	Action string `yaml:"action,omitempty"` // GeoAction*; empty = inherit DefaultAction
 	// RatePerMin selects the "rate" (throttle) mode, mirroring how Action inherits
 	// DefaultAction:
-	//   nil (unset) -> inherit AsnConfig.DefaultRatePerMin
+	//   nil (unset) -> inherit AsnConfig.DefaultRatePerMin (none for a rule that skips)
 	//   *0          -> no throttle (Action fires on every request)
 	//   *N          -> throttle this network to N req/min, Action on the overage
 	RatePerMin *int  `yaml:"rate_per_min,omitempty"`
@@ -2242,14 +2256,13 @@ func (a AsnConfig) ResolveAction(asn uint, org string) (action string, matched b
 	return action, matched
 }
 
-// effectiveRate resolves a rule/provider's RatePerMin override against the
-// config default, mirroring how "" action inherits DefaultAction: nil ->
-// DefaultRatePerMin, an explicit *value (incl. 0 = "no throttle") -> that value.
-func (a AsnConfig) effectiveRate(override *int) int {
-	if override != nil {
-		return *override
-	}
-	return a.DefaultRatePerMin
+// EffectiveRatePerMin resolves the rate of a rule or provider written with
+// word and override, mirroring how "" action inherits DefaultRuleAction: an
+// explicit *value (incl. 0 = "no throttle") -> that value, nil ->
+// DefaultRatePerMin, and none for an entry that says skip itself (see
+// GeoConfig.EffectiveRatePerMin).
+func (a AsnConfig) EffectiveRatePerMin(word string, override *int) int {
+	return ruleRate(word, override, a.DefaultRatePerMin)
 }
 
 // ResolveRule is ResolveAction plus the matched rule/provider's EFFECTIVE
@@ -2265,7 +2278,7 @@ func (a AsnConfig) ResolveRule(asn uint, org string) (action string, ratePerMin 
 		for i := range a.Rules {
 			r := &a.Rules[i]
 			if r.Enabled && r.ASN == asn && r.Org == "" {
-				return resolve(r.Action), a.effectiveRate(r.RatePerMin), true
+				return resolve(r.Action), a.EffectiveRatePerMin(r.Action, r.RatePerMin), true
 			}
 		}
 	}
@@ -2273,7 +2286,7 @@ func (a AsnConfig) ResolveRule(asn uint, org string) (action string, ratePerMin 
 	for i := range a.Rules {
 		r := &a.Rules[i]
 		if r.Enabled && r.Org != "" && OrgMatchesAny(org, []string{r.Org}) {
-			return resolve(r.Action), a.effectiveRate(r.RatePerMin), true
+			return resolve(r.Action), a.EffectiveRatePerMin(r.Action, r.RatePerMin), true
 		}
 	}
 	// 3. enabled catalog provider (its AS numbers or org match).
@@ -2284,7 +2297,7 @@ func (a AsnConfig) ResolveRule(asn uint, org string) (action string, ratePerMin 
 		}
 		hp := HostingProviderByID(p.ID)
 		if hp != nil && hp.Matches(asn, org) {
-			return resolve(p.Action), a.effectiveRate(p.RatePerMin), true
+			return resolve(p.Action), a.EffectiveRatePerMin(p.Action, p.RatePerMin), true
 		}
 	}
 	return "", 0, false
@@ -2312,8 +2325,8 @@ func (a AsnConfig) RateRules() []AsnRateRule {
 	var out []AsnRateRule
 	for i := range a.Rules {
 		r := &a.Rules[i]
-		if r.Enabled && (r.ASN != 0 || r.Org != "") && a.effectiveRate(r.RatePerMin) > 0 {
-			out = append(out, AsnRateRule{ASN: r.ASN, Org: r.Org, RatePerMin: a.effectiveRate(r.RatePerMin), Action: act(r.Action)})
+		if r.Enabled && (r.ASN != 0 || r.Org != "") && a.EffectiveRatePerMin(r.Action, r.RatePerMin) > 0 {
+			out = append(out, AsnRateRule{ASN: r.ASN, Org: r.Org, RatePerMin: a.EffectiveRatePerMin(r.Action, r.RatePerMin), Action: act(r.Action)})
 		}
 	}
 	for i := range a.Providers {
@@ -2321,7 +2334,7 @@ func (a AsnConfig) RateRules() []AsnRateRule {
 		if !p.Enabled {
 			continue
 		}
-		rate := a.effectiveRate(p.RatePerMin)
+		rate := a.EffectiveRatePerMin(p.Action, p.RatePerMin)
 		if rate <= 0 {
 			continue
 		}
@@ -2357,13 +2370,13 @@ func (a AsnConfig) EnabledOrgPatterns() []struct {
 	for i := range a.Rules {
 		// Effective-rate>0 rules are the "throttle" mode -- they render as a rate
 		// zone (RateRules), NOT the immediate-action geo block, so skip them here.
-		if r := &a.Rules[i]; r.Enabled && r.Org != "" && a.effectiveRate(r.RatePerMin) == 0 {
+		if r := &a.Rules[i]; r.Enabled && r.Org != "" && a.EffectiveRatePerMin(r.Action, r.RatePerMin) == 0 {
 			add(r.Org, r.Action)
 		}
 	}
 	for i := range a.Providers {
 		p := &a.Providers[i]
-		if !p.Enabled || a.effectiveRate(p.RatePerMin) > 0 { // rate providers -> rate zone, not here
+		if !p.Enabled || a.EffectiveRatePerMin(p.Action, p.RatePerMin) > 0 { // rate providers -> rate zone, not here
 			continue
 		}
 		if hp := HostingProviderByID(p.ID); hp != nil {
@@ -2389,7 +2402,7 @@ func (a AsnConfig) EnabledASNRules() []struct {
 		r := &a.Rules[i]
 		// Skip effective-rate>0 rules -- they render as a rate zone (RateRules),
 		// not the immediate-action geo block (see EnabledOrgPatterns).
-		if r.Enabled && r.ASN != 0 && r.Org == "" && a.effectiveRate(r.RatePerMin) == 0 {
+		if r.Enabled && r.ASN != 0 && r.Org == "" && a.EffectiveRatePerMin(r.Action, r.RatePerMin) == 0 {
 			out = append(out, struct {
 				ASN    uint
 				Action string
@@ -2414,7 +2427,7 @@ func (a AsnConfig) EnabledProviderASNs() []struct {
 	}
 	for i := range a.Providers {
 		p := &a.Providers[i]
-		if !p.Enabled || a.effectiveRate(p.RatePerMin) > 0 { // rate providers -> rate zone, not here
+		if !p.Enabled || a.EffectiveRatePerMin(p.Action, p.RatePerMin) > 0 { // rate providers -> rate zone, not here
 			continue
 		}
 		hp := HostingProviderByID(p.ID)
@@ -2439,6 +2452,7 @@ type AsnWalkEntry struct {
 	OrgPattern string // or an organization-name substring
 	Provider   bool   // a provider's own AS number, ranked under every custom rule
 	Action     string // the resolved immediate action; skip for a throttled entry
+	RatePerMin int    // a throttled entry's rate, 0 for the others
 }
 
 // WalkEntries lists what the native render walks the ASN database for, in
@@ -2454,25 +2468,29 @@ type AsnWalkEntry struct {
 // DefaultAction -- the action for networks no rule names, a CAPTCHA, say --
 // on every request under the cap.
 func (a AsnConfig) WalkEntries() []AsnWalkEntry {
-	resolve := func(raw string, rate int) string {
-		if rate > 0 {
-			return GeoActionSkip
+	entry := func(raw string, override *int) AsnWalkEntry {
+		if rate := a.EffectiveRatePerMin(raw, override); rate > 0 {
+			return AsnWalkEntry{Action: GeoActionSkip, RatePerMin: rate}
 		}
-		return a.RuleAction(raw)
+		return AsnWalkEntry{Action: a.RuleAction(raw)}
 	}
 	var out []AsnWalkEntry
 	for i := range a.Rules {
 		if r := &a.Rules[i]; r.Enabled && r.ASN != 0 && r.Org == "" {
-			out = append(out, AsnWalkEntry{ASN: r.ASN, Action: resolve(r.Action, a.effectiveRate(r.RatePerMin))})
+			e := entry(r.Action, r.RatePerMin)
+			e.ASN = r.ASN
+			out = append(out, e)
 		}
 	}
 	for i := range a.Rules {
 		if r := &a.Rules[i]; r.Enabled && r.Org != "" {
-			out = append(out, AsnWalkEntry{OrgPattern: r.Org, Action: resolve(r.Action, a.effectiveRate(r.RatePerMin))})
+			e := entry(r.Action, r.RatePerMin)
+			e.OrgPattern = r.Org
+			out = append(out, e)
 		}
 	}
 	var providers []*HostingProvider
-	var actions []string
+	var entries []AsnWalkEntry
 	for i := range a.Providers {
 		p := &a.Providers[i]
 		if !p.Enabled {
@@ -2480,17 +2498,21 @@ func (a AsnConfig) WalkEntries() []AsnWalkEntry {
 		}
 		if hp := HostingProviderByID(p.ID); hp != nil {
 			providers = append(providers, hp)
-			actions = append(actions, resolve(p.Action, a.effectiveRate(p.RatePerMin)))
+			entries = append(entries, entry(p.Action, p.RatePerMin))
 		}
 	}
 	for i, hp := range providers {
 		for _, pat := range hp.OrgPatterns {
-			out = append(out, AsnWalkEntry{OrgPattern: pat, Action: actions[i]})
+			e := entries[i]
+			e.OrgPattern = pat
+			out = append(out, e)
 		}
 	}
 	for i, hp := range providers {
 		for _, n := range hp.ASNs {
-			out = append(out, AsnWalkEntry{ASN: n, Provider: true, Action: actions[i]})
+			e := entries[i]
+			e.ASN, e.Provider = n, true
+			out = append(out, e)
 		}
 	}
 	return out

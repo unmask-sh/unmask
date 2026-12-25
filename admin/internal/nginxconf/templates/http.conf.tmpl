@@ -2640,20 +2640,23 @@ limit_req_zone $unmask_named_rate_key zone={{ .Name }}:10m rate={{ .RequestsPerM
 # bypass IPs ($is_bypass_ip: a vendor-verified crawler among them) to "" so a
 # genuine Googlebot on a throttled ASN is NEVER rate-limited (SEO safety).  A
 # crawler known by its name alone is counted like anyone on the network.
+{{- if .AsnRateZones }}
+# Nor is a request the filter lets pass anyway counted: one on a bypassed path,
+# or on a path the ASN filter exempts ($is_asn_exempt_path).
+{{- end }}
 {{- range .AsnRateZones }}
 geo $remote_addr {{ .RawVar }} {
     default "";
 {{ .GeoBody }}}
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:{{ .RawVar }}" {{ .KeyVar }} {
-    default  {{ .RawVar }};
-    "~^1:"   "";
-    "~^.:1:" "";
+map "$unmask_observe:$is_bypass_ip:$is_bypass_path:$is_asn_exempt_path" {{ .KeyVar }} {
+    default   "";
+    "0:0:0:0" {{ .RawVar }};
 }
 {{- else }}
-map "$is_bypass_ip:{{ .RawVar }}" {{ .KeyVar }} {
-    default  {{ .RawVar }};
-    "~^1:"   "";
+map "$is_bypass_ip:$is_bypass_path:$is_asn_exempt_path" {{ .KeyVar }} {
+    default "";
+    "0:0:0" {{ .RawVar }};
 }
 {{- end }}
 limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}r/m;
@@ -2664,16 +2667,20 @@ limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}
 # $unmask_country -- exact-match on the zone's country, "" otherwise, with
 # bypass IPs ($is_bypass_ip: a vendor-verified crawler among them) dropped to
 # "" so a genuine crawler from a throttled country is NEVER rate-limited.
+{{- if .GeoRateZones }}
+# Nor is a request on a bypassed path counted, or on a path the country filter
+# exempts ($is_geo_exempt_path).
+{{- end }}
 {{- range .GeoRateZones }}
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:$unmask_country" {{ .KeyVar }} {
+map "$unmask_observe:$is_bypass_ip:$is_bypass_path:$is_geo_exempt_path:$unmask_country" {{ .KeyVar }} {
     default    "";
-    "0:0:{{ .Country }}" "{{ .Country }}";
+    "0:0:0:0:{{ .Country }}" "{{ .Country }}";
 }
 {{- else }}
-map "$is_bypass_ip:$unmask_country" {{ .KeyVar }} {
+map "$is_bypass_ip:$is_bypass_path:$is_geo_exempt_path:$unmask_country" {{ .KeyVar }} {
     default    "";
-    "0:{{ .Country }}" "{{ .Country }}";
+    "0:0:0:{{ .Country }}" "{{ .Country }}";
 }
 {{- end }}
 limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}r/m;
@@ -2683,16 +2690,30 @@ limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}
 # counts ($unmask_client_net); by the address alone a rule's limit started
 # over with each of the many a line has.  Bypass addresses (a vendor-verified
 # crawler among them) are never counted.
+{{- if .CustomRuleRateZones }}
+# Nor are requests on a bypassed path, except by a rule that names paths
+# itself: its limit is one for them, whatever else is let pass there.
+{{- end }}
 {{- range .CustomRuleRateZones }}
-{{- if $.MonitorMode }}
+{{- if and $.MonitorMode .NamesPaths }}
 map "$unmask_observe:$is_bypass_ip:{{ .Var }}" {{ .KeyVar }} {
     default "";
     "0:0:1" $unmask_client_net;
 }
-{{- else }}
+{{- else if $.MonitorMode }}
+map "$unmask_observe:$is_bypass_ip:$is_bypass_path:{{ .Var }}" {{ .KeyVar }} {
+    default "";
+    "0:0:0:1" $unmask_client_net;
+}
+{{- else if .NamesPaths }}
 map "$is_bypass_ip:{{ .Var }}" {{ .KeyVar }} {
     default "";
     "0:1" $unmask_client_net;
+}
+{{- else }}
+map "$is_bypass_ip:$is_bypass_path:{{ .Var }}" {{ .KeyVar }} {
+    default "";
+    "0:0:1" $unmask_client_net;
 }
 {{- end }}
 limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}r/m;

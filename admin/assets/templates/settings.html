@@ -4677,6 +4677,9 @@ function secToHuman(s){
       {{ range $i, $r := .Nginx.Geo.Rules }}
       {{ $c := index $.GeoCountryMap $r.Country }}
       {{ $rs := rateStr $r.RatePerMin }}
+      {{/* What an empty rate field takes: the default, or none on a row that
+           says skip.  The script below keeps it current (unmaskInheritRate). */}}
+      {{ $ir := $.Nginx.Geo.EffectiveRatePerMin $r.Action nil }}
       {{ $rrs := ruleRowState $r.Country "geo_country" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
             <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if $r.Enabled }}checked{{ end }}>
@@ -4684,7 +4687,7 @@ function secToHuman(s){
         <input type="hidden" name="geo_created_at" value="{{ $r.CreatedAt }}"><input type="hidden" name="geo_updated_at" value="{{ $r.UpdatedAt }}">
         <span class="rule-view">
           <div class="ttl{{ if not $r.Label }} empty{{ end }}">{{ if $r.Label }}{{ $r.Label }}{{ else }}{{ t $.Lang "settings.ua.empty_title" }}{{ end }}</div>
-          <div class="pat"><span class="cc-code">{{ $r.Country }}</span>{{ if $c.NameEN }} {{ $c.NameEN }} ({{ $c.NameJP }}){{ end }} <span class="action-pill action-suspect geo-act-pill{{ if not $r.Action }} inherit{{ end }}">{{ if $r.Action }}{{ $r.Action }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.GeoDefaultRuleAction }}{{ end }}</span> <span class="action-pill action-suspect asn-rate-pill{{ if not $rs }} inherit{{ end }}">{{ if $rs }}{{ if eq $rs "0" }}{{ t $.Lang "settings.asn.rate_ph" }}{{ else }}{{ $rs }} {{ t $.Lang "settings.asn.rate_unit" }}{{ end }}{{ else }}{{ if gt $.GeoDefaultRate 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.GeoDefaultRate }} {{ t $.Lang "settings.asn.rate_unit" }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}{{ end }}</span></div>
+          <div class="pat"><span class="cc-code">{{ $r.Country }}</span>{{ if $c.NameEN }} {{ $c.NameEN }} ({{ $c.NameJP }}){{ end }} <span class="action-pill action-suspect geo-act-pill{{ if not $r.Action }} inherit{{ end }}">{{ if $r.Action }}{{ $r.Action }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.GeoDefaultRuleAction }}{{ end }}</span> <span class="action-pill action-suspect asn-rate-pill{{ if not $rs }} inherit{{ end }}">{{ if $rs }}{{ if eq $rs "0" }}{{ t $.Lang "settings.asn.rate_ph" }}{{ else }}{{ $rs }} {{ t $.Lang "settings.asn.rate_unit" }}{{ end }}{{ else }}{{ if gt $ir 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $ir }} {{ t $.Lang "settings.asn.rate_unit" }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}{{ end }}</span></div>
           {{ if gt $r.CreatedAt 0 }}<div class="rule-meta"><span class="meta-k">{{ t $.Lang "settings.rule.added" }}</span> <time class="js-datetime" data-ts="{{ $r.CreatedAt }}">{{ $r.CreatedAt }}</time>{{ if gt $r.UpdatedAt 0 }} <span class="meta-k">{{ t $.Lang "settings.rule.updated" }}</span> <time class="js-datetime" data-ts="{{ $r.UpdatedAt }}">{{ $r.UpdatedAt }}</time>{{ end }}</div>{{ end }}
         </span>
         <input type="text" name="geo_label" value="{{ $r.Label }}" placeholder="{{ t $.Lang "settings.geo.label_ph" }}" class="rule-title">
@@ -4697,7 +4700,7 @@ function secToHuman(s){
           <option value="pow_then_captcha" {{ if eq $r.Action "pow_then_captcha" }}selected{{ end }}>pow_then_captcha</option>
           <option value="deny"             {{ if eq $r.Action "deny"             }}selected{{ end }}>deny</option>
         </select>
-        <input type="number" name="geo_rate" min="0" value="{{ $rs }}" placeholder="{{ if gt $.GeoDefaultRate 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.GeoDefaultRate }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t $.Lang "settings.asn.rate_unit" }}</span>
+        <input type="number" name="geo_rate" min="0" value="{{ $rs }}" placeholder="{{ if gt $ir 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $ir }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t $.Lang "settings.asn.rate_unit" }}</span>
         {{ template "ruleButtons" (dict "Lang" $.Lang "Reorder" true) }}
       </div>
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
@@ -4721,7 +4724,7 @@ function secToHuman(s){
             <option value="pow_then_captcha">pow_then_captcha</option>
             <option value="deny">deny</option>
           </select>
-          <input type="number" name="geo_rate" min="0" value="" placeholder="{{ if gt .GeoDefaultRate 0 }}{{ tf .Lang "settings.asn.rate_inherit_ph" .GeoDefaultRate }}{{ else }}{{ tf .Lang "settings.asn.rate_inherit_ph" (t .Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t .Lang "settings.asn.rate_unit" }}</span>
+          <input type="number" name="geo_rate" min="0" value="" placeholder="{{ $ir := .Nginx.Geo.EffectiveRatePerMin "" nil }}{{ if gt $ir 0 }}{{ tf .Lang "settings.asn.rate_inherit_ph" $ir }}{{ else }}{{ tf .Lang "settings.asn.rate_inherit_ph" (t .Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t .Lang "settings.asn.rate_unit" }}</span>
           {{ template "ruleButtons" (dict "Lang" .Lang "Reorder" true) }}
         </div>
       </template>
@@ -4797,8 +4800,6 @@ function secToHuman(s){
   var d = document.querySelector('select[name="geo_default_rule_action"]');
   if (!d) return;
   var PAT = '{{ t .Lang "settings.asn.rate_inherit_ph" }}'; // e.g. "inherit (%v)"
-  var RATE_PH_NONE = '{{ t .Lang "settings.asn.rate_ph" }}';  // e.g. "none"
-  var RATE_UNIT    = '{{ t .Lang "settings.asn.rate_unit" }}';
   function refresh(){
     var lbl = PAT.replace('%v', d.value);
     unmaskInheritNodes('select[name="geo_action"] option[value=""]')
@@ -4813,13 +4814,11 @@ function secToHuman(s){
   // Mirrors the asn tab, which already tracks both.
   var defRate = document.querySelector('input[name="geo_default_rate"]');
   function refreshRate(){
-    var v = parseInt(defRate && defRate.value, 10);
-    var ph = PAT.replace('%v', (v > 0) ? String(v) : RATE_PH_NONE);
-    unmaskInheritNodes('input[name="geo_rate"]').forEach(function(i){ i.placeholder = ph; });
-    unmaskInheritNodes('.asn-rate-pill.inherit')
-      .forEach(function(p){ p.textContent = (v > 0) ? ph + ' ' + RATE_UNIT : ph; });
+    unmaskInheritRate(defRate, 'input[name="geo_rate"]', 'select[name="geo_action"]');
   }
   if (defRate) defRate.addEventListener('input', refreshRate);
+  var rows = document.querySelector('.rule-list[data-rule-name="geo_country"]');
+  if (rows) rows.addEventListener('change', function(e){ if (e.target.name === 'geo_action') refreshRate(); });
 })();
 </script>
 <script{{ nonceAttr . }}>
@@ -4984,6 +4983,7 @@ function secToHuman(s){
       </thead>
       <tbody>
         {{ range .AsnProviders }}
+        {{ $ir := $.Nginx.Asn.EffectiveRatePerMin .Action nil }}
         <tr>
           <td><input type="checkbox" class="asn-preset-chk" name="asn_provider_enabled_{{ .ID }}" aria-label="{{ .Label }}" value="1" {{ if .Enabled }}checked{{ end }}></td>
           <td>{{ .Label }}</td>
@@ -5002,7 +5002,7 @@ function secToHuman(s){
               <option value="deny"             {{ if eq .Action "deny"             }}selected{{ end }}>deny</option>
             </select>
           </td>
-          <td class="asn-rate-cell" style="white-space:nowrap"><input type="number" name="asn_provider_rate_{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.asn.col_rate" }}" min="0" value="{{ .RateStr }}" placeholder="{{ if gt $.AsnDefaultRate 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.AsnDefaultRate }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}" style="width:5.5rem;font-size:.82rem;border:1px solid #cbd5e1;border-radius:.25rem;padding:.2rem .3rem"> <span class="rate-unit">{{ t $.Lang "settings.asn.rate_unit" }}</span></td>
+          <td class="asn-rate-cell" style="white-space:nowrap"><input type="number" name="asn_provider_rate_{{ .ID }}" aria-label="{{ .Label }}: {{ t $.Lang "settings.asn.col_rate" }}" min="0" value="{{ .RateStr }}" placeholder="{{ if gt $ir 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $ir }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}" style="width:5.5rem;font-size:.82rem;border:1px solid #cbd5e1;border-radius:.25rem;padding:.2rem .3rem"> <span class="rate-unit">{{ t $.Lang "settings.asn.rate_unit" }}</span></td>
         </tr>
         {{ end }}
       </tbody>
@@ -5024,6 +5024,7 @@ function secToHuman(s){
     <div class="rule-list" data-rule-name="asn_number">
       <div class="rule-edit-header" aria-hidden="true"><span class="reh-toggle"></span><span class="reh-title">{{ t .Lang "settings.asn.col_label" }}</span><span class="reh-pat">{{ t .Lang "settings.asn.col_target" }}</span><span class="reh-action">{{ t .Lang "settings.geo.col_action" }}</span><span class="reh-rate">{{ t .Lang "settings.asn.col_rate" }}</span></div>
       {{ range $i, $r := .AsnCustomRules }}
+      {{ $ir := $.Nginx.Asn.EffectiveRatePerMin $r.Action nil }}
       {{ $rrs := ruleRowState $r.Value "asn_number" $.SecErrField $.SecErrValue $.SecErrMsg $.SecFocusSet }}
             <div class="rule-row{{ if not $r.Enabled }} disabled-row{{ end }}{{ $rrs.Class }}">
         <input type="checkbox" class="rule-toggle" {{ if $r.Enabled }}checked{{ end }}>
@@ -5031,7 +5032,7 @@ function secToHuman(s){
         <input type="hidden" name="asn_created_at" value="{{ $r.CreatedAt }}"><input type="hidden" name="asn_updated_at" value="{{ $r.UpdatedAt }}">
         <span class="rule-view">
           <div class="ttl{{ if not $r.Label }} empty{{ end }}">{{ if $r.Label }}{{ $r.Label }}{{ else }}{{ t $.Lang "settings.ua.empty_title" }}{{ end }}</div>
-          <div class="pat"><span class="cc-code">{{ $r.Value }}</span>{{ if $r.IsOrg }} <span class="action-pill action-suspect">{{ t $.Lang "settings.asn.org_badge" }}</span>{{ end }} <span class="action-pill action-suspect asn-act-pill{{ if not $r.Action }} inherit{{ end }}">{{ if $r.Action }}{{ $r.Action }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.AsnDefaultRuleAction }}{{ end }}</span> <span class="action-pill action-suspect asn-rate-pill{{ if not $r.RateStr }} inherit{{ end }}">{{ if $r.RateStr }}{{ if eq $r.RateStr "0" }}{{ t $.Lang "settings.asn.rate_ph" }}{{ else }}{{ $r.RateStr }} {{ t $.Lang "settings.asn.rate_unit" }}{{ end }}{{ else }}{{ if gt $.AsnDefaultRate 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.AsnDefaultRate }} {{ t $.Lang "settings.asn.rate_unit" }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}{{ end }}</span></div>
+          <div class="pat"><span class="cc-code">{{ $r.Value }}</span>{{ if $r.IsOrg }} <span class="action-pill action-suspect">{{ t $.Lang "settings.asn.org_badge" }}</span>{{ end }} <span class="action-pill action-suspect asn-act-pill{{ if not $r.Action }} inherit{{ end }}">{{ if $r.Action }}{{ $r.Action }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.AsnDefaultRuleAction }}{{ end }}</span> <span class="action-pill action-suspect asn-rate-pill{{ if not $r.RateStr }} inherit{{ end }}">{{ if $r.RateStr }}{{ if eq $r.RateStr "0" }}{{ t $.Lang "settings.asn.rate_ph" }}{{ else }}{{ $r.RateStr }} {{ t $.Lang "settings.asn.rate_unit" }}{{ end }}{{ else }}{{ if gt $ir 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $ir }} {{ t $.Lang "settings.asn.rate_unit" }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}{{ end }}</span></div>
           {{ if gt $r.CreatedAt 0 }}<div class="rule-meta"><span class="meta-k">{{ t $.Lang "settings.rule.added" }}</span> <time class="js-datetime" data-ts="{{ $r.CreatedAt }}">{{ $r.CreatedAt }}</time>{{ if gt $r.UpdatedAt 0 }} <span class="meta-k">{{ t $.Lang "settings.rule.updated" }}</span> <time class="js-datetime" data-ts="{{ $r.UpdatedAt }}">{{ $r.UpdatedAt }}</time>{{ end }}</div>{{ end }}
         </span>
         <input type="text" name="asn_label" value="{{ $r.Label }}" placeholder="{{ t $.Lang "settings.asn.label_ph" }}" class="rule-title" data-maxchars="{{ $.LabelMax }}" data-maxchars-msg="{{ tf $.Lang "err.value_long" $.LabelMax }}">
@@ -5044,7 +5045,7 @@ function secToHuman(s){
           <option value="pow_then_captcha" {{ if eq $r.Action "pow_then_captcha" }}selected{{ end }}>pow_then_captcha</option>
           <option value="deny"             {{ if eq $r.Action "deny"             }}selected{{ end }}>deny</option>
         </select>
-        <input type="number" name="asn_rate" min="0" value="{{ $r.RateStr }}" placeholder="{{ if gt $.AsnDefaultRate 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $.AsnDefaultRate }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t $.Lang "settings.asn.rate_unit" }}</span>
+        <input type="number" name="asn_rate" min="0" value="{{ $r.RateStr }}" placeholder="{{ if gt $ir 0 }}{{ tf $.Lang "settings.asn.rate_inherit_ph" $ir }}{{ else }}{{ tf $.Lang "settings.asn.rate_inherit_ph" (t $.Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t $.Lang "settings.asn.rate_unit" }}</span>
         {{ template "ruleButtons" (dict "Lang" $.Lang "Reorder" true) }}
       </div>
       {{ if $rrs.Err }}<div class="rule-err">{{ $.SecErrMsg }}</div>{{ end }}
@@ -5068,7 +5069,7 @@ function secToHuman(s){
             <option value="pow_then_captcha">pow_then_captcha</option>
             <option value="deny">deny</option>
           </select>
-          <input type="number" name="asn_rate" min="0" value="" placeholder="{{ if gt .AsnDefaultRate 0 }}{{ tf .Lang "settings.asn.rate_inherit_ph" .AsnDefaultRate }}{{ else }}{{ tf .Lang "settings.asn.rate_inherit_ph" (t .Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t .Lang "settings.asn.rate_unit" }}</span>
+          <input type="number" name="asn_rate" min="0" value="" placeholder="{{ $ir := .Nginx.Asn.EffectiveRatePerMin "" nil }}{{ if gt $ir 0 }}{{ tf .Lang "settings.asn.rate_inherit_ph" $ir }}{{ else }}{{ tf .Lang "settings.asn.rate_inherit_ph" (t .Lang "settings.asn.rate_ph") }}{{ end }}" class="rule-action" style="width:5.5rem"><span class="rate-unit rule-edit-unit">{{ t .Lang "settings.asn.rate_unit" }}</span>
           {{ template "ruleButtons" (dict "Lang" .Lang "Reorder" true) }}
         </div>
       </template>
@@ -5142,36 +5143,28 @@ function secToHuman(s){
 
 <script{{ nonceAttr . }}>
 (function(){
-  // Rate placeholders track the default-rate field live: an empty rate field
-  // reads "inherit (N)" / "inherit (none)" and updates as the default changes,
-  // so a blank row always shows what will actually apply.
+  // Rate placeholders and the view rows' inherited-rate pills track the
+  // default-rate field live: an empty rate field reads "inherit (N)" /
+  // "inherit (none)" and updates as the default or an action changes, so a
+  // blank row always shows what will actually apply.
   var defRate = document.querySelector('input[name="asn_default_rate"]');
-  var RATE_PH_PAT  = '{{ t .Lang "settings.asn.rate_inherit_ph" }}';  // e.g. "inherit (%v)"
-  var RATE_PH_NONE = '{{ t .Lang "settings.asn.rate_ph" }}';          // e.g. "none"
-  var RATE_UNIT    = '{{ t .Lang "settings.asn.rate_unit" }}';        // e.g. "req/min"
-  function ratePh(){
-    var v = parseInt(defRate && defRate.value, 10);
-    return RATE_PH_PAT.replace('%v', (v > 0) ? String(v) : RATE_PH_NONE);
-  }
+  var defRuleAct = document.querySelector('select[name="asn_default_rule_action"]');
+  var INHERIT_PAT  = '{{ t .Lang "settings.asn.rate_inherit_ph" }}';  // e.g. "inherit (%v)"
   function refreshRatePh(){
-    var ph = ratePh();
-    unmaskInheritNodes('input[name="asn_rate"], input[name^="asn_provider_rate_"]')
-      .forEach(function(i){ i.placeholder = ph; });
-    // The view rows' inherited-rate pills track the default too, so the list
-    // always reads what will actually apply.
-    var v = parseInt(defRate && defRate.value, 10);
-    var pill = (v > 0) ? ph + ' ' + RATE_UNIT : ph;
-    unmaskInheritNodes('.asn-rate-pill.inherit').forEach(function(p){ p.textContent = pill; });
+    unmaskInheritRate(defRate, 'input[name="asn_rate"], input[name^="asn_provider_rate_"]',
+                      'select[name="asn_action"], select.asn-preset-action');
   }
   if (defRate) defRate.addEventListener('input', refreshRatePh);
+  document.addEventListener('change', function(e){
+    if (e.target.matches('select[name="asn_action"], select.asn-preset-action')) refreshRatePh();
+  });
 
   // The inherit-action labels track the registered-rule default action the
   // same way: the "(inherit)" option in every row/preset action select and the
   // view rows' inherit pills re-resolve as the operator changes it.
-  var defRuleAct = document.querySelector('select[name="asn_default_rule_action"]');
   function refreshActInherit(){
     if (!defRuleAct) return;
-    var lbl = RATE_PH_PAT.replace('%v', defRuleAct.value);
+    var lbl = INHERIT_PAT.replace('%v', defRuleAct.value);
     unmaskInheritNodes('select[name="asn_action"] option[value=""], select[name^="asn_provider_action_"] option[value=""]')
       .forEach(function(o){ o.textContent = lbl; });
     unmaskInheritNodes('.asn-act-pill.inherit').forEach(function(p){ p.textContent = lbl; });
@@ -5189,6 +5182,7 @@ function secToHuman(s){
     if (!bulk.value) return;
     document.querySelectorAll('.asn-preset-action').forEach(function(s){ s.value = bulk.value; });
     bulk.value = '';
+    refreshRatePh();
   });
 
   // whole-row toggle: clicking anywhere in a provider row flips its checkbox,
@@ -8298,6 +8292,23 @@ document.addEventListener('DOMContentLoaded', function(){
       if (t.content) Array.prototype.push.apply(out, Array.prototype.slice.call(t.content.querySelectorAll(sel)));
     });
     return out;
+  };
+
+  // inheritRate: what an empty rate field of a country's or a network's row
+  // says it takes -- the default rate, or none on a row that says skip itself
+  // (settings.GeoConfig.EffectiveRatePerMin).  rate is the field of the tab's
+  // default; fields and actions select a row's rate field and its action.
+  window.unmaskInheritRate = function(rate, fields, actions) {
+    const PAT = {{ t .Lang "settings.asn.rate_inherit_ph" }}, NONE = {{ t .Lang "settings.asn.rate_ph" }}, UNIT = {{ t .Lang "settings.asn.rate_unit" }};
+    const n = parseInt(rate && rate.value, 10);
+    const taken = function(el) {
+      const own = el.closest('.rule-row, tr').querySelector(actions);
+      return n > 0 && !(own && own.value === 'skip') ? n : 0;
+    };
+    unmaskInheritNodes(fields).forEach(function(i){ i.placeholder = PAT.replace('%v', taken(i) || NONE); });
+    unmaskInheritNodes('.asn-rate-pill.inherit').forEach(function(p){
+      p.textContent = PAT.replace('%v', taken(p) || NONE) + (taken(p) ? ' ' + UNIT : '');
+    });
   };
 
   // rowSignature: the row's editable values as one string, used to tell a real

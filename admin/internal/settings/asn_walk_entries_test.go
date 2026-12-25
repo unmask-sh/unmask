@@ -3,8 +3,8 @@ package settings
 import "testing"
 
 // TestWalkEntriesKeepThrottledEntriesAsSkip: the native walk lists a
-// throttled rule or provider where it ranks, mapped to skip, and every other
-// entry with its resolved action, in the order of the three lists the walk
+// throttled rule or provider where it ranks, mapped to skip and with its rate,
+// and every other entry with its resolved action, in the order of the three lists the walk
 // used to read (EnabledASNRules, EnabledOrgPatterns, EnabledProviderASNs).
 // Those lists leave a throttled entry out, and its network fell to the
 // default for networks no rule names on every request under the cap.
@@ -28,15 +28,15 @@ func TestWalkEntriesKeepThrottledEntriesAsSkip(t *testing.T) {
 	}
 	want := []AsnWalkEntry{
 		{ASN: 64500, Action: RateChallengeCaptchaOnly},
-		{ASN: 64501, Action: GeoActionSkip},
+		{ASN: 64501, Action: GeoActionSkip, RatePerMin: rate},
 		{ASN: 64502, Action: a.ResolvedDefaultRuleAction()},
-		{OrgPattern: "Example Cloud", Action: GeoActionSkip},
+		{OrgPattern: "Example Cloud", Action: GeoActionSkip, RatePerMin: rate},
 	}
 	for _, pat := range hp.OrgPatterns {
-		want = append(want, AsnWalkEntry{OrgPattern: pat, Action: GeoActionSkip})
+		want = append(want, AsnWalkEntry{OrgPattern: pat, Action: GeoActionSkip, RatePerMin: rate})
 	}
 	for _, n := range hp.ASNs {
-		want = append(want, AsnWalkEntry{ASN: n, Provider: true, Action: GeoActionSkip})
+		want = append(want, AsnWalkEntry{ASN: n, Provider: true, Action: GeoActionSkip, RatePerMin: rate})
 	}
 	if len(got) != len(want) {
 		t.Fatalf("WalkEntries = %+v\nwant %+v", got, want)

@@ -99,7 +99,7 @@ func TestRelayASNLines(t *testing.T) {
 	if !strings.Contains(got, "    8.8.8.0/27 \"\";\n") || !strings.Contains(got, "    8.8.8.0/24 \"AS15169\";\n") {
 		t.Errorf("the relay /27 inside AS15169's /24 is not taken out of it")
 	}
-	rate, err := ASNRateCIDRs(path, targets)
+	rate, err := ASNRateCIDRs(path, targets, "AS15169")
 	if err != nil {
 		t.Fatal(err)
 	}

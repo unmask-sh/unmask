@@ -39,14 +39,10 @@ func TestGeoRateInherit(t *testing.T) {
 			{Country: "BR", Action: GeoActionDeny, RatePerMin: iptr(30), Enabled: true},
 		},
 	}
-	if got := cfg.EffectiveRatePerMin(cfg.Rules[0].RatePerMin); got != 100 {
-		t.Errorf("nil rate should inherit default 100, got %d", got)
-	}
-	if got := cfg.EffectiveRatePerMin(cfg.Rules[1].RatePerMin); got != 0 {
-		t.Errorf("explicit *0 should be 0, got %d", got)
-	}
-	if got := cfg.EffectiveRatePerMin(cfg.Rules[2].RatePerMin); got != 30 {
-		t.Errorf("explicit 30, got %d", got)
+	for i, want := range []int{100, 0, 30} {
+		if got := cfg.EffectiveRatePerMin(cfg.Rules[i].Action, cfg.Rules[i].RatePerMin); got != want {
+			t.Errorf("%s: the rate is %d, want %d", cfg.Rules[i].Country, got, want)
+		}
 	}
 	// RateRules picks up the inheriting rules (CN@100, BR@30) but not RU (*0).
 	rr := cfg.RateRules()

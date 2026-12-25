@@ -763,7 +763,7 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 		// the deny page rather than a recoverable challenge (matching the
 		// path-zone deny above).  The client is the one nginx counted
 		// (clientIP), not the connection's peer.
-		if h.netRateOverageAction(clientIP(r), *h.cfg()) == settings.RateChallengeDeny {
+		if h.netRateOverageAction(r) == settings.RateChallengeDeny {
 			h.serveRateDeny(w, r, site, "rate_limit")
 			return
 		}

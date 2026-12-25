@@ -198,3 +198,86 @@ func TestTheTabGoesByTheFileNotTheOpenDatabase(t *testing.T) {
 		t.Errorf("the file is gone and the tab says %q", got)
 	}
 }
+
+// What an empty rate field says it takes is what the row takes: the default
+// rate, and none where the row lets its visitors pass.
+func TestASkipRowSaysItTakesNoDefaultRate(t *testing.T) {
+	h := newTestHandler(t)
+	st := h.snapshotSettings()
+	n := 5
+	st.Nginx.Geo = settings.GeoConfig{DefaultRatePerMin: 30, Rules: []settings.GeoRule{
+		{Country: "JP", Label: "skips", Action: settings.GeoActionSkip, Enabled: true},
+		{Country: "US", Label: "acts", Action: settings.GeoActionDeny, Enabled: true},
+		{Country: "DE", Label: "inherits", Enabled: true},
+		{Country: "FR", Label: "own", Action: settings.GeoActionSkip, RatePerMin: &n, Enabled: true},
+	}}
+	st.Nginx.Asn = settings.AsnConfig{DefaultRatePerMin: 40,
+		Providers: []settings.AsnProviderSel{{ID: "microsoft", Action: settings.GeoActionSkip, Enabled: true}, {ID: "amazon", Action: settings.GeoActionDeny, Enabled: true}},
+		Rules: []settings.AsnRule{
+			{ASN: 64500, Label: "skips", Action: settings.GeoActionSkip, Enabled: true},
+			{ASN: 64501, Label: "acts", Action: settings.GeoActionDeny, Enabled: true},
+			{Org: "Example", Label: "inherits", Enabled: true},
+		}}
+	h.SetSettings(st)
+	placeholder := func(page, field string, nth int) string {
+		m := regexp.MustCompile(`<input type="number" name="`+field+`"[^>]*placeholder="([^"]*)"`).FindAllStringSubmatch(page, -1)
+		if nth >= len(m) {
+			t.Fatalf("%d fields %s, want more than %d", len(m), field, nth)
+		}
+		return html.UnescapeString(m[nth][1])
+	}
+	pill := func(page, label string) string {
+		at := strings.Index(page, `<div class="ttl">`+label+`</div>`)
+		if at < 0 {
+			t.Fatalf("no row %q", label)
+		}
+		m := regexp.MustCompile(`asn-rate-pill[^>]*>([^<]*)<`).FindStringSubmatch(page[at:])
+		if m == nil {
+			t.Fatalf("the row %q shows no rate", label)
+		}
+		return html.UnescapeString(m[1])
+	}
+	none := "inherit (" + i18n.T("en", "settings.asn.rate_ph") + ")"
+	geo, asn := settingsTab(t, h, "geo", "en"), settingsTab(t, h, "asn", "en")
+	for _, c := range []struct{ what, got, want string }{
+		{"country, skips", placeholder(geo, "geo_rate", 0), none},
+		{"country, acts", placeholder(geo, "geo_rate", 1), "inherit (30)"},
+		{"country, inherits a challenge", placeholder(geo, "geo_rate", 2), "inherit (30)"},
+		{"country, a new row", placeholder(geo, "geo_rate", 4), "inherit (30)"},
+		{"country, skips, folded", pill(geo, "skips"), none},
+		{"country, acts, folded", pill(geo, "acts"), "inherit (30) req/min"},
+		{"country, a rate of its own", pill(geo, "own"), "5 req/min"},
+		{"network, skips", placeholder(asn, "asn_rate", 0), none},
+		{"network, acts", placeholder(asn, "asn_rate", 1), "inherit (40)"},
+		{"network, inherits a challenge", placeholder(asn, "asn_rate", 2), "inherit (40)"},
+		{"network, a new row", placeholder(asn, "asn_rate", 3), "inherit (40)"},
+		{"network, skips, folded", pill(asn, "skips"), none},
+		{"network, acts, folded", pill(asn, "acts"), "inherit (40) req/min"},
+		{"preset, skips", placeholder(asn, "asn_provider_rate_microsoft", 0), none},
+		{"preset, acts", placeholder(asn, "asn_provider_rate_amazon", 0), "inherit (40)"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %q, want %q", c.what, c.got, c.want)
+		}
+	}
+
+	// A tab whose rules skip by default only throttles: a row that names no
+	// action has the default rate.
+	st.Nginx.Geo.DefaultRuleAction, st.Nginx.Asn.DefaultRuleAction = settings.GeoActionSkip, settings.GeoActionSkip
+	h.SetSettings(st)
+	geo, asn = settingsTab(t, h, "geo", "en"), settingsTab(t, h, "asn", "en")
+	for _, c := range []struct{ what, got, want string }{
+		{"country, skips", placeholder(geo, "geo_rate", 0), none},
+		{"country, inherits a skip", placeholder(geo, "geo_rate", 2), "inherit (30)"},
+		{"country, a new row", placeholder(geo, "geo_rate", 4), "inherit (30)"},
+		{"country, acts", placeholder(geo, "geo_rate", 1), "inherit (30)"},
+		{"network, skips", placeholder(asn, "asn_rate", 0), none},
+		{"network, inherits a skip", placeholder(asn, "asn_rate", 2), "inherit (40)"},
+		{"network, a new row", placeholder(asn, "asn_rate", 3), "inherit (40)"},
+		{"network, acts", placeholder(asn, "asn_rate", 1), "inherit (40)"},
+	} {
+		if c.got != c.want {
+			t.Errorf("rules skip by default: %s: %q, want %q", c.what, c.got, c.want)
+		}
+	}
+}
