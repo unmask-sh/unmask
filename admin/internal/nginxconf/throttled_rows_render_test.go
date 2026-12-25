@@ -16,6 +16,7 @@ import (
 func TestThrottledRowsMapToSkip(t *testing.T) {
 	rate := 60
 	httpInc := renderHTTPInc(t, func(s *settings.Settings) {
+		withDatabases(t, s)
 		s.Nginx.Geo = settings.GeoConfig{
 			DefaultAction: settings.RateChallengeCaptchaOnly,
 			Rules: []settings.GeoRule{

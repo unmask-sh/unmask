@@ -18,6 +18,7 @@ import (
 // value never reaches the daemon either way.
 func TestServerIncForwardsTheGatesCaptchaGrade(t *testing.T) {
 	httpInc, serverInc, _ := renderIncs(t, func(s *settings.Settings) {
+		withDatabases(t, s)
 		s.Nginx.Geo = settings.GeoConfig{
 			DefaultAction: settings.RateChallengeCaptchaOnly,
 			Rules:         []settings.GeoRule{{Country: "JP", Action: settings.GeoActionSkip, Enabled: true}},

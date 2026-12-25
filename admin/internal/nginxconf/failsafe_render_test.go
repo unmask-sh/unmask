@@ -253,6 +253,7 @@ func TestDegradedRenderDefinesEveryVariable(t *testing.T) {
 			s.Nginx.HTTPSRedirect = true
 			s.Nginx.ChallengeTargets.Extra = []string{"contains:Bytespider"}
 			s.Nginx.ChallengeTargets.ExtraAction = []string{settings.RateChallengeDeny}
+			withDatabases(t, s)
 			s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.RateChallengeDeny, Enabled: true}}
 		},
 		"header_tiers_and_lb": func(s *settings.Settings) {

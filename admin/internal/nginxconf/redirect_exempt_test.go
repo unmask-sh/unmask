@@ -62,6 +62,7 @@ func TestRedirectExemptGatesStillRun(t *testing.T) {
 	got := renderServerInc(t, func(s *settings.Settings) {
 		s.Nginx.HTTPSRedirect = true
 		withLogAndBans(s)
+		withDatabases(t, s)
 		s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.RateChallengeDeny, Enabled: true}}
 	})
 	if i := strings.Index(got, "break;"); i >= 0 {

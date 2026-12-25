@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
+	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -29,7 +30,7 @@ import (
 //
 // A fetcher the name-and-network pair verifies (previewverify.go) never meets
 // the axis, so it is left out of the count and named as verified instead --
-// when an ASN mmdb is configured to verify it by; without one it is counted
+// when there is an ASN mmdb to verify it by; without one it is counted
 // like the rest, which is what will happen.
 
 // previewImpactWindowHours is how far back the estimate reads.
@@ -44,7 +45,7 @@ type previewImpact struct {
 	WindowHours int                `json:"window_hours"`
 	Rows        []previewImpactRow `json:"rows"`     // fetchers the rules would stop, most first
 	Verified    []string           `json:"verified"` // fetchers the pair clears, left out of Rows
-	ASNMMDB     bool               `json:"asn_mmdb"` // an ASN mmdb is configured to verify by
+	ASNMMDB     bool               `json:"asn_mmdb"` // there is an ASN mmdb to verify by
 	// Unknown: the window could not be read, whole or in part.  An empty Rows
 	// says that nothing would stop, which is not known then.
 	Unknown bool `json:"unknown,omitempty"`
@@ -99,7 +100,7 @@ func geoActionOrSkip(act string) string {
 // of the social-preview crawlers.
 func (h *Handler) previewImpact(ctx context.Context, s settings.Settings, def string, rules map[string]string) previewImpact {
 	out := previewImpact{WindowHours: previewImpactWindowHours, Rows: []previewImpactRow{}, Verified: []string{}}
-	out.ASNMMDB = strings.TrimSpace(s.IPGeo.MMDBASNPath) != ""
+	out.ASNMMDB = ipgeo.ASNDBUsable(s.IPGeo.MMDBASNPath) == nil
 	social := map[string]bool{}
 	for _, e := range classify.UpstreamRescueList()["social-preview"] {
 		if name := classify.CrawlerNameFromPattern(e.Pattern); name != "" {

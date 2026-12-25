@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/settings"
+	"github.com/unmask-sh/unmask/admin/internal/testutil"
 )
 
 // The country tab's estimate: the proposed rules run over the last day's
@@ -89,13 +90,20 @@ func TestGeoPreviewImpact(t *testing.T) {
 		t.Errorf("unknown actions stop %+v", out.Rows)
 	}
 
-	// With an ASN mmdb configured the pair verifies Twitterbot, so it is
-	// named and not counted; Slackbot, which no network verifies, stays.
+	// A path that leads to no file verifies nobody.
 	s := h.snapshotSettings()
 	s.IPGeo.MMDBASNPath = "/nonexistent/asn.mmdb"
 	out = h.previewImpact(context.Background(), s, settings.RateChallengePoWThenCaptcha, map[string]string{"JP": settings.GeoActionSkip})
+	if got := rowsOf(out); out.ASNMMDB || got["Twitterbot"] != 700 || got["Slackbot"] != 138 || len(out.Verified) != 0 {
+		t.Errorf("the ASN mmdb's file is not there: asn_mmdb=%v rows=%+v verified=%v", out.ASNMMDB, out.Rows, out.Verified)
+	}
+
+	// With an ASN mmdb the pair verifies Twitterbot, so it is named and not
+	// counted; Slackbot, which no network verifies, stays.
+	s.IPGeo.MMDBASNPath = testutil.ASNDB(t, testutil.ASNet{Prefix: "203.0.113.0/24", ASN: 13414, Org: "Example"})
+	out = h.previewImpact(context.Background(), s, settings.RateChallengePoWThenCaptcha, map[string]string{"JP": settings.GeoActionSkip})
 	if !out.ASNMMDB {
-		t.Error("asn_mmdb=false with the path set")
+		t.Error("asn_mmdb=false with a database there")
 	}
 	if got := rowsOf(out); len(out.Rows) != 1 || got["Slackbot"] != 138 {
 		t.Errorf("rows with the pair live = %+v, want Slackbot 138 only", out.Rows)

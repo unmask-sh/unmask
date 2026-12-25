@@ -7,6 +7,9 @@
 #
 #  generated_at: {{ .GeneratedAt }}
 #  unmask_version: {{ .Version }}
+{{- range .AtRest }}
+#  {{ . }}
+{{- end }}
 #
 #  Place this in your nginx http {} block:
 #

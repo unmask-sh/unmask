@@ -2023,6 +2023,17 @@ func (g GeoConfig) RuleAction(word string) string {
 	return netAction(word, g.ResolvedDefaultRuleAction())
 }
 
+// InUse reports whether the country filter is set to do something: it has an
+// enabled rule, or a default action for the countries no rule names.
+func (g GeoConfig) InUse() bool {
+	for i := range g.Rules {
+		if g.Rules[i].Enabled && strings.TrimSpace(g.Rules[i].Country) != "" {
+			return true
+		}
+	}
+	return g.ResolvedDefaultAction() != GeoActionSkip
+}
+
 // EffectiveRatePerMin resolves a rule's rate the same way AsnConfig does:
 // an explicit override (incl. 0 = no throttle) wins, nil inherits
 // DefaultRatePerMin.  Exported because the native render decides per rule
@@ -2499,6 +2510,12 @@ func (a AsnConfig) HasEnabled() bool {
 		}
 	}
 	return false
+}
+
+// InUse is GeoConfig.InUse for the ASN filter: an enabled provider or rule, or
+// a default action for the networks none of them names.
+func (a AsnConfig) InUse() bool {
+	return a.HasEnabled() || a.ResolvedDefaultAction() != GeoActionSkip
 }
 
 // BypassPathsConfig: allowlisted paths (= bypass all unmask checks per path).

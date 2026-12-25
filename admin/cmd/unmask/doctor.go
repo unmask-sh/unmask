@@ -369,6 +369,8 @@ func cmdDoctor(args []string) error {
 			r.Close()
 		}
 	}
+	// What the country and ASN filters go by.
+	checkRestingAxes(s, addOK, addWarn)
 	// The link-preview fetchers' second check rides the ASN mmdb.
 	checkPreviewVerify(s, addOK, addWarn)
 
@@ -2413,6 +2415,40 @@ func checkNamedRescue(conn *db.DB, addOK, addWarn func(t, m string)) {
 	addOK(title, msg)
 }
 
+// checkRestingAxes: the country filter and the ASN filter do nothing without
+// the database each goes by (nginxconf.RestingAxes).  An operator who set one
+// up believes it is in force, so it is said by the filter's name, beside the
+// line on the file.  Nothing on a filter that has neither a rule nor a default
+// action.
+//
+// The configuration on disk has a word in it (nginxconf.LeftOut): one written
+// without a filter whose database looks fine, and one that has the rules yet
+// of a database that went since.
+func checkRestingAxes(s settings.Settings, addOK, addWarn func(t, m string)) {
+	missing := nginxconf.RestingAxes(s)
+	left, known := nginxconf.LeftOut(nginxconf.LiveOutputDir(s))
+	for _, a := range []struct {
+		title, what, key string
+		inUse            bool
+		missing, left    error
+	}{
+		{"country filter", "the country rules, their rate limits and the default action", "ipgeo.mmdb_path", s.Nginx.Geo.InUse(), missing.Country, left.Country},
+		{"ASN filter", "the ASN presets and rules, their rate limits and the default action", "ipgeo.mmdb_asn_path", s.Nginx.Asn.InUse(), missing.ASN, left.ASN},
+	} {
+		switch {
+		case !a.inUse:
+		case a.missing != nil && known && a.left == nil:
+			addWarn(a.title, fmt.Sprintf("about to rest: the database it goes by cannot be used (%v), and %s are left out of nginx's configuration the next time it is written -- run `unmask install-ipgeo`, or set %s to a database (the Network tab)", a.missing, a.what, a.key))
+		case a.missing != nil:
+			addWarn(a.title, fmt.Sprintf("at rest: %s are left out of nginx's configuration and apply to nobody, because the database they go by cannot be used (%v) -- run `unmask install-ipgeo`, or set %s to a database (the Network tab)", a.what, a.missing, a.key))
+		case a.left != nil:
+			addWarn(a.title, fmt.Sprintf("at rest: nginx's configuration was written without %s, and they apply to nobody (%v).  The daemon writes it again within a minute of the database being back; if this stays, the file is damaged -- run `unmask install-ipgeo`, or set %s to another database (the Network tab)", a.what, a.left, a.key))
+		default:
+			addOK(a.title, "has a database to go by")
+		}
+	}
+}
+
 // checkPreviewVerify: whether the social networks' link-preview fetchers are
 // verified by the network they call from (nginxconf/previewverify.go), which
 // is what keeps a country or ASN rule from stopping them -- the fetchers are
@@ -2432,12 +2468,20 @@ func checkPreviewVerify(s settings.Settings, addOK, addWarn func(t, m string)) {
 		}
 	}
 	who := strings.Join(names, ", ")
-	if !nginxconf.NetAxisConfigured(s.Nginx) {
-		addOK(title, who+" pass on their name; no country or ASN rule is set that could stop them")
+	// A filter at rest stops nobody (checkRestingAxes says so).
+	n, rest := s.Nginx, nginxconf.RestingAxes(s)
+	if rest.Country != nil {
+		n.Geo = settings.GeoConfig{}
+	}
+	if rest.ASN != nil {
+		n.Asn = settings.AsnConfig{}
+	}
+	if !nginxconf.NetAxisConfigured(n) {
+		addOK(title, who+" pass on their name; no country or ASN rule is in force that could stop them")
 		return
 	}
-	if strings.TrimSpace(s.IPGeo.MMDBASNPath) == "" {
-		addWarn(title, who+" cannot be verified by their network: no ASN mmdb (ipgeo.mmdb_asn_path), so the country / ASN rules challenge them like any named crawler and shared links lose their previews -- set the ASN mmdb on the Network tab")
+	if err := ipgeo.ASNDBUsable(s.IPGeo.MMDBASNPath); err != nil {
+		addWarn(title, fmt.Sprintf("%s cannot be verified by their network: the ASN mmdb (ipgeo.mmdb_asn_path) cannot be used (%v), so the country rules challenge them like any named crawler and shared links lose their previews -- set the ASN mmdb on the Network tab", who, err))
 		return
 	}
 	addOK(title, who+" are verified by name and calling network (ASN mmdb) and exempt from the country / ASN rules")

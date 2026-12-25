@@ -20,6 +20,7 @@ func TestGatedLogRender(t *testing.T) {
 	for _, mode := range []string{"never", "always"} {
 		httpInc, serverInc, protectInc := renderIncs(t, func(s *settings.Settings) {
 			s.Nginx.RateComposeMode = mode
+			withDatabases(t, s)
 			s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.RateChallengeDeny, Enabled: true}}
 		})
 		for _, want := range []string{
@@ -81,6 +82,7 @@ func TestEveryStopPageIsLoggedAsAStop(t *testing.T) {
 	for _, mode := range []string{"never", "always"} {
 		httpInc, serverInc, protectInc := renderIncs(t, func(s *settings.Settings) {
 			s.Nginx.RateComposeMode = mode
+			withDatabases(t, s)
 			s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.RateChallengeDeny, Enabled: true}}
 		})
 		source, rows := renderedMap(t, httpInc, "$unmask_answered")

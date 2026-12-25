@@ -25,6 +25,7 @@ func TestAsnRenderBlocks(t *testing.T) {
 	}
 
 	on := renderHTTPInc(t, func(s *settings.Settings) {
+		withDatabases(t, s)
 		s.Nginx.Asn = settings.AsnConfig{
 			DefaultAction: settings.GeoActionSkip,
 			Providers: []settings.AsnProviderSel{
@@ -77,6 +78,7 @@ func asnMMDB(t *testing.T) string {
 // the networks Apple's iCloud Private Relay leaves from -- is gone.
 func TestAsnRenderLinodeByNumber(t *testing.T) {
 	on := renderHTTPInc(t, func(s *settings.Settings) {
+		withDatabases(t, s)
 		s.Nginx.Asn = settings.AsnConfig{
 			DefaultAction: settings.GeoActionSkip,
 			Providers:     []settings.AsnProviderSel{{ID: "linode", Action: settings.GeoActionDeny, Enabled: true}},

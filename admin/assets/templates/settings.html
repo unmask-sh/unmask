@@ -286,6 +286,8 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
    operator's eye lands on the value to fix, with the reason right beneath. */
 .rule-row.rule-row-error{background:#fef2f2;border-color:#dc2626;box-shadow:0 0 0 1px #dc2626}
 .rule-err{margin:.15rem 0 .6rem;padding:.4rem .6rem;background:#fee2e2;border:1px solid #fca5a5;border-radius:.3rem;color:#7f1d1d;font-size:.82rem;line-height:1.5}
+/* The country / ASN tab: the filter is set to do something and has no database. */
+.axis-rests{margin:0 0 1rem;padding:.7rem 1rem;border:1px solid #f59e0b;background:#fffbeb;border-radius:.4rem;color:#92400e;font-size:.85rem;line-height:1.5}
 .rule-row.disabled-row .rule-view{opacity:.5}
 .rule-row .rule-toggle{margin-top:.25rem}
 /* view mode: title (= large) + pattern (= small mono) stacked vertically (= same shape as preset) */
@@ -4595,18 +4597,22 @@ function secToHuman(s){
   <div class="bcd-card">
     <div class="note" style="margin-bottom:.6rem">{{ safeHTML (t .Lang "settings.geo.intro") }}</div>
 
-    <div class="bcd-card" style="margin:0 0 1rem;padding:.7rem 1rem;background:{{ if .IPGeoLoaded }}#f0fdf4;border:1px solid #86efac{{ else }}#fff5e6;border:1px solid #f0c270{{ end }}">
+    {{ if .AxisDB.GeoRests }}
+    <div class="axis-rests" data-axis="geo" role="alert">⚠ {{ safeHTML (tf .Lang (or (and .AxisDB.GeoStill "settings.geo.will_rest") "settings.geo.resting") .AxisDB.GeoWhy) }}</div>
+    {{ else }}
+    <div class="bcd-card" style="margin:0 0 1rem;padding:.7rem 1rem;background:{{ if not .AxisDB.GeoWhy }}#f0fdf4;border:1px solid #86efac{{ else }}#fff5e6;border:1px solid #f0c270{{ end }}">
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:.6rem">
-        <strong style="font-size:.85rem">{{ if .IPGeoLoaded }}✓{{ else }}⚠{{ end }} mmdb</strong>
-        {{ if .IPGeoLoaded }}
+        <strong style="font-size:.85rem">{{ if not .AxisDB.GeoWhy }}✓{{ else }}⚠{{ end }} mmdb</strong>
+        {{ if not .AxisDB.GeoWhy }}
           <span class="muted" style="font-size:.78rem">{{ safeHTML (t .Lang "settings.geo.mmdb_loaded_hint") }}</span>
         {{ else }}
-          <span class="muted" style="font-size:.78rem">{{ safeHTML (t .Lang "settings.geo.mmdb_missing") }}</span>
+          <span class="muted" style="font-size:.78rem">{{ safeHTML (tf .Lang "settings.geo.mmdb_missing" .AxisDB.GeoWhy) }}</span>
         {{ end }}
       </div>
     </div>
+    {{ end }}
 
-    <div class="note" style="margin:0 0 1rem;font-size:.8rem">{{ safeHTML (t .Lang "settings.geo.preview_note") }} {{ if .AsnMmdbLoaded }}{{ t .Lang "settings.geo.preview_asn_ok" }}{{ else }}{{ safeHTML (t .Lang "settings.geo.preview_asn_missing") }}{{ end }}</div>
+    <div class="note" style="margin:0 0 1rem;font-size:.8rem">{{ safeHTML (t .Lang "settings.geo.preview_note") }} {{ if not .AxisDB.ASNWhy }}{{ t .Lang "settings.geo.preview_asn_ok" }}{{ else }}{{ safeHTML (t .Lang "settings.geo.preview_asn_missing") }}{{ end }}</div>
 
     <h3 style="font-size:.95rem;margin:1rem 0 .4rem">{{ t .Lang "settings.geo.default_h" }}</h3>
     <div class="note" style="margin-bottom:.5rem;font-size:.8rem">{{ safeHTML (t .Lang "settings.geo.default_help") }}</div>
@@ -4885,18 +4891,22 @@ function secToHuman(s){
   <div class="bcd-card">
     <div class="note" style="margin-bottom:.6rem">{{ safeHTML (t .Lang "settings.asn.intro") }}</div>
 
-    <div class="bcd-card" style="margin:0 0 1rem;padding:.7rem 1rem;background:{{ if .AsnMmdbLoaded }}#f0fdf4;border:1px solid #86efac{{ else }}#fff5e6;border:1px solid #f0c270{{ end }}">
+    {{ if .AxisDB.ASNRests }}
+    <div class="axis-rests" data-axis="asn" role="alert">⚠ {{ safeHTML (tf .Lang (or (and .AxisDB.ASNStill "settings.asn.will_rest") "settings.asn.resting") .AxisDB.ASNWhy) }}</div>
+    {{ else }}
+    <div class="bcd-card" style="margin:0 0 1rem;padding:.7rem 1rem;background:{{ if not .AxisDB.ASNWhy }}#f0fdf4;border:1px solid #86efac{{ else }}#fff5e6;border:1px solid #f0c270{{ end }}">
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:.6rem">
-        <strong style="font-size:.85rem">{{ if .AsnMmdbLoaded }}✓{{ else }}⚠{{ end }} ASN mmdb</strong>
-        {{ if .AsnMmdbLoaded }}
+        <strong style="font-size:.85rem">{{ if not .AxisDB.ASNWhy }}✓{{ else }}⚠{{ end }} ASN mmdb</strong>
+        {{ if not .AxisDB.ASNWhy }}
           <span class="muted" style="font-size:.78rem">{{ safeHTML (t .Lang "settings.asn.mmdb_loaded_hint") }}</span>
         {{ else }}
-          <span class="muted" style="font-size:.78rem">{{ safeHTML (t .Lang "settings.asn.no_db") }}</span>
+          <span class="muted" style="font-size:.78rem">{{ safeHTML (tf .Lang "settings.asn.no_db" .AxisDB.ASNWhy) }}</span>
         {{ end }}
       </div>
     </div>
+    {{ end }}
 
-    <div class="note" style="margin:0 0 1rem;font-size:.8rem">{{ safeHTML (t .Lang "settings.geo.preview_note") }} {{ if .AsnMmdbLoaded }}{{ t .Lang "settings.geo.preview_asn_ok" }}{{ else }}{{ safeHTML (t .Lang "settings.geo.preview_asn_missing") }}{{ end }}</div>
+    <div class="note" style="margin:0 0 1rem;font-size:.8rem">{{ safeHTML (t .Lang "settings.geo.preview_note") }} {{ if not .AxisDB.ASNWhy }}{{ t .Lang "settings.geo.preview_asn_ok" }}{{ else }}{{ safeHTML (t .Lang "settings.geo.preview_asn_missing") }}{{ end }}</div>
 
     <h3 style="font-size:.95rem;margin:1rem 0 .4rem">{{ t .Lang "settings.asn.default_h" }}</h3>
     <div class="note" style="margin-bottom:.5rem;font-size:.8rem">{{ safeHTML (t .Lang "settings.asn.default_help") }}</div>

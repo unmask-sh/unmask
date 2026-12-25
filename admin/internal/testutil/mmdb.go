@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net/netip"
 	"os"
@@ -167,4 +168,26 @@ func ASNDB(t testing.TB, nets ...ASNet) string {
 		entries = append(entries, MMDBEntry{Prefix: netip.MustParsePrefix(n.Prefix), Data: ASNRecord(n.ASN, n.Org)})
 	}
 	return WriteMMDB(t, "Test-ASN", entries)
+}
+
+// BreakMMDB damages a database WriteMMDB wrote: it opens and answers for the
+// front of its tree as before, and a walk of the whole breaks off at the end.
+// Its last prefix is the one that goes, and must not be the only one.
+func BreakMMDB(t testing.TB, path string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The tree ends at the sixteen zero bytes in front of the data, and its
+	// last node now leads back to the first: deeper than an address is long.
+	const node = 6
+	end := 0
+	for end+node <= len(b) && !bytes.Equal(b[end:min(end+16, len(b))], make([]byte, 16)) {
+		end += node
+	}
+	copy(b[end-node:end], make([]byte, node))
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

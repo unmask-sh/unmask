@@ -8,6 +8,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
+	"github.com/unmask-sh/unmask/admin/internal/testutil"
 )
 
 // stubPreviewWalk replaces the ASN walk for one test and records the targets
@@ -26,10 +27,15 @@ func stubPreviewWalk(t *testing.T, cidrs string, err error) *[]ipgeo.ASNTarget {
 
 // withCountryRule: an install where the country axis can fire -- the world is
 // challenged, one country denied -- and an ASN mmdb is configured.
-func withCountryRule(s *settings.Settings) {
-	s.IPGeo.MMDBASNPath = "/nonexistent/asn.mmdb"
-	s.Nginx.Geo.DefaultAction = settings.RateChallengePoWThenCaptcha
-	s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.RateChallengeDeny, Enabled: true}}
+func withCountryRule(t *testing.T) func(*settings.Settings) {
+	t.Helper()
+	countries := testutil.CountryDB(t, "203.0.113.0/24", "CN")
+	return func(s *settings.Settings) {
+		s.IPGeo.MMDBPath = countries
+		s.IPGeo.MMDBASNPath = "/nonexistent/asn.mmdb"
+		s.Nginx.Geo.DefaultAction = settings.RateChallengePoWThenCaptcha
+		s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.RateChallengeDeny, Enabled: true}}
+	}
 }
 
 // Every fetcher the pair verifies is an upstream pattern of the social-preview
@@ -54,7 +60,7 @@ func TestPreviewFetchersAreUpstreamSocialPreviewPatterns(t *testing.T) {
 // and the pair reaches every place the two axes act.
 func TestPreviewVerifyRender(t *testing.T) {
 	got := stubPreviewWalk(t, "199.16.156.0/22 \"AS13414\";\n157.240.0.0/16 \"AS32934\";\n147.92.128.0/17 \"AS38631\";\n", nil)
-	httpInc, _, _ := renderIncs(t, withCountryRule)
+	httpInc, _, _ := renderIncs(t, withCountryRule(t))
 	for _, want := range []string{
 		// the vendors' networks, as the walk wrote them
 		"geo $remote_addr $unmask_preview_asn {",
@@ -121,15 +127,15 @@ func TestPreviewVerifyInert(t *testing.T) {
 		err    error
 	}{
 		"no ASN mmdb": {mutate: func(s *settings.Settings) {
-			withCountryRule(s)
+			withCountryRule(t)(s)
 			s.IPGeo.MMDBASNPath = ""
 		}, cidrs: "1.2.3.0/24 \"AS13414\";\n"},
 		"no axis can fire": {mutate: func(s *settings.Settings) {
 			s.IPGeo.MMDBASNPath = "/nonexistent/asn.mmdb"
 			s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "JP", Action: settings.GeoActionSkip, Enabled: true}}
 		}, cidrs: "1.2.3.0/24 \"AS13414\";\n"},
-		"empty walk":  {mutate: withCountryRule, cidrs: ""},
-		"broken walk": {mutate: withCountryRule, cidrs: "1.2.3.0/24 \"AS13414\";\n", err: errors.New("open: no such file")},
+		"empty walk":  {mutate: withCountryRule(t), cidrs: ""},
+		"broken walk": {mutate: withCountryRule(t), cidrs: "1.2.3.0/24 \"AS13414\";\n", err: errors.New("open: no such file")},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -159,7 +165,7 @@ func TestPreviewVerifyInert(t *testing.T) {
 func TestPreviewVerifyFollowsUAFilter(t *testing.T) {
 	stubPreviewWalk(t, "199.16.156.0/22 \"AS13414\";\n", nil)
 	httpInc, _, _ := renderIncs(t, func(s *settings.Settings) {
-		withCountryRule(s)
+		withCountryRule(t)(s)
 		s.Nginx.SearchBots.UpstreamPatternMode = map[string]string{`Twitterbot`: classify.GroupModeBlack}
 	})
 	if strings.Contains(httpInc, `"~*Twitterbot" "twitterbot";`) || strings.Contains(httpInc, `"twitterbot:AS13414" 1;`) {
@@ -171,7 +177,7 @@ func TestPreviewVerifyFollowsUAFilter(t *testing.T) {
 	// The whole group stopped: nothing to verify, the walk is not paid for.
 	got := stubPreviewWalk(t, "199.16.156.0/22 \"AS13414\";\n", nil)
 	httpInc, _, _ = renderIncs(t, func(s *settings.Settings) {
-		withCountryRule(s)
+		withCountryRule(t)(s)
 		s.Nginx.SearchBots.UpstreamGroupMode = map[string]string{"social-preview": classify.GroupModeNone}
 	})
 	if !strings.Contains(httpInc, `map "" $unmask_preview_verified { default 0; }`) || len(*got) > 0 {

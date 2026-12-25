@@ -39,6 +39,7 @@ func TestAxisCaptchaRulesArmTheGradeGate(t *testing.T) {
 	t.Run("an ASN captcha_only rule arms the gate", func(t *testing.T) {
 		var s settings.Settings
 		noPresets(&s)
+		withDatabases(t, &s)
 		s.Nginx.Asn.Rules = []settings.AsnRule{{ASN: 132203, Action: settings.GeoActionCaptchaOnly, Enabled: true}}
 		out := render(s)
 		if !strings.Contains(out, "$unmask_asn_captcha") {
@@ -59,6 +60,7 @@ func TestAxisCaptchaRulesArmTheGradeGate(t *testing.T) {
 		// Blank action inherits DefaultRuleAction = pow_then_captcha, which
 		// ends in a CAPTCHA -- the live-incident shape (a ticked provider with
 		// nothing else filled in).
+		withDatabases(t, &s)
 		s.Nginx.Asn.Providers = []settings.AsnProviderSel{{ID: "tencent", Enabled: true}}
 		out := render(s)
 		if !strings.Contains(out, "$unmask_asn_captcha") {
@@ -69,6 +71,7 @@ func TestAxisCaptchaRulesArmTheGradeGate(t *testing.T) {
 	t.Run("a geo captcha rule arms it too", func(t *testing.T) {
 		var s settings.Settings
 		noPresets(&s)
+		withDatabases(t, &s)
 		s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.GeoActionCaptchaOnly, Enabled: true}}
 		out := render(s)
 		if !strings.Contains(out, `"$unmask_geo_exempt:$unmask_geo_action" $unmask_geo_captcha`) {
@@ -159,6 +162,7 @@ func TestAxisCaptchaRulesArmTheGradeGate(t *testing.T) {
 	t.Run("pow-only network rules impose no grade requirement", func(t *testing.T) {
 		var s settings.Settings
 		noPresets(&s)
+		withDatabases(t, &s)
 		s.Nginx.Asn.Rules = []settings.AsnRule{{ASN: 4837, Action: settings.GeoActionPoWOnly, Enabled: true}}
 		out := render(s)
 		// The grade block itself is armed regardless on a default install (the

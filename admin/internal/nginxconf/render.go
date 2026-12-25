@@ -164,6 +164,9 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 	if data.siteWarning != "" {
 		log.Printf("unmask: WARNING: %s", data.siteWarning)
 	}
+	for _, w := range data.restWarnings {
+		log.Printf("unmask: WARNING: %s", w)
+	}
 	if w := lbExtraWarning(s.Nginx.TrustedLBExtra); w != "" {
 		log.Printf("unmask: WARNING: %s", w)
 	}
@@ -1535,6 +1538,11 @@ type renderData struct {
 	// siteWarning: per-site rows left out of the host maps because their
 	// Site cannot key one (settings.ValidSiteHost); logged like the above.
 	siteWarning string
+	// restWarnings: the country filter and the ASN filter left out for want of
+	// a database (RestingAxes); logged like the above.
+	restWarnings []string
+	// AtRest: the same for the head of http.inc (restNote).
+	AtRest []string
 }
 
 // RateZoneRender: zone values used to generate the nginx config.  KeyVar is
@@ -2872,7 +2880,20 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// `geo $binary_remote_addr $unmask_country { ... }` block listing only
 	// the CIDRs of countries the operator has rules for.  The plugin can
 	// then route on $unmask_country without needing libmaxminddb.
-	d.GeoDefaultAction = s.Nginx.Geo.ResolvedDefaultAction()
+	//
+	// Without a database that places an address the filter rests, whole: no
+	// address has a country then, and the default action, which an allow list
+	// is made of ("deny, but for these"), was applied to every visitor.
+	geo, resting := s.Nginx.Geo, RestingAxes(s)
+	restGeo := func(why error) {
+		d.restWarnings = append(d.restWarnings, fmt.Sprintf("the country filter is at rest, its rules and default action apply to nobody: %v", why))
+		d.AtRest = append(d.AtRest, restNote(restCountry, why))
+		geo, d.GeoRules, d.GeoDefaultAction = settings.GeoConfig{}, nil, settings.GeoActionSkip
+	}
+	d.GeoDefaultAction = geo.ResolvedDefaultAction()
+	if resting.Country != nil {
+		restGeo(resting.Country)
+	}
 	geoCountrySet := map[string]bool{}
 	var geoCIDRCodes []string
 	// The operator's custom rules (settings.Nginx.CustomRules): laid out for
@@ -2884,7 +2905,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	if len(crRules) > 0 {
 		d.CustomRuleFirstPick = "$unmask_cr_1_pick"
 	}
-	for _, r := range s.Nginx.Geo.Rules {
+	for _, r := range geo.Rules {
 		if !r.Enabled {
 			continue
 		}
@@ -2898,7 +2919,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// skip the action map (they render as a rate zone instead, mirroring
 		// the ASN split between the geo block and AsnRateZones).
 		geoCIDRCodes = append(geoCIDRCodes, cc)
-		if s.Nginx.Geo.EffectiveRatePerMin(r.RatePerMin) > 0 {
+		if geo.EffectiveRatePerMin(r.RatePerMin) > 0 {
 			// A throttled country acts on the overage only, through its rate
 			// zone, and lets the requests under its cap through: skip.  Left
 			// out of the map it took the map's default -- the action for the
@@ -2908,7 +2929,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		}
 		// A registered country's blank action inherits DefaultRuleAction, not
 		// the unmatched-country default (geoDecideForCountry reads it so too).
-		d.GeoRules = append(d.GeoRules, GeoRuleRender{Country: cc, Action: s.Nginx.Geo.RuleAction(r.Action)})
+		d.GeoRules = append(d.GeoRules, GeoRuleRender{Country: cc, Action: geo.RuleAction(r.Action)})
 	}
 	sort.Slice(d.GeoRules, func(i, j int) bool { return d.GeoRules[i].Country < d.GeoRules[j].Country })
 	for _, cc := range crCountries {
@@ -2918,12 +2939,13 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		}
 	}
 	if len(geoCIDRCodes) > 0 && strings.TrimSpace(s.IPGeo.MMDBPath) != "" {
-		if cidrs, err := ipgeo.GeoCIDRsForCountries(s.IPGeo.MMDBPath, geoCIDRCodes); err == nil {
+		cidrs, err := ipgeo.GeoCIDRsForCountries(s.IPGeo.MMDBPath, geoCIDRCodes)
+		switch {
+		case err == nil:
 			d.GeoCIDRs = cidrs
+		case geo.InUse():
+			restGeo(err) // it opens and names countries, and breaks off
 		}
-		// On error: silently leave GeoCIDRs empty.  The geo block then
-		// degrades to default "" → action map default action.  Operators
-		// see the WARN in `unmask doctor` (= mmdb path check).
 	}
 	// Relay egress ranges -> the $unmask_bind_key geo block, one line per
 	// published prefix valued with the prefix itself -- or with the relay's
@@ -2946,7 +2968,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// $unmask_country -- so they only work when the CIDR walk resolved (no
 	// mmdb -> $unmask_country is always "" and a zone would never count).
 	if d.GeoCIDRs != "" {
-		for i, rr := range s.Nginx.Geo.RateRules() {
+		for i, rr := range geo.RateRules() {
 			name := fmt.Sprintf("georate_%d", i)
 			d.GeoRateZones = append(d.GeoRateZones, GeoRateZoneRender{
 				ZoneName:       name,
@@ -2965,9 +2987,19 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// block listing only the CIDRs the operator's rules/providers target, plus
 	// a $unmask_asn -> $unmask_asn_action map.  Each target's map key is a
 	// stable token: "AS<n>" for exact rules, "org:<pattern>" for org / provider
-	// matches.  Requires the ASN mmdb (MMDBASNPath); inert without it.
-	d.AsnDefaultAction = s.Nginx.Asn.ResolvedDefaultAction()
-	if s.Nginx.Asn.HasEnabled() {
+	// matches.  Without an ASN mmdb (MMDBASNPath) the filter rests, whole, as
+	// the country filter does without its own; neither asks for the other's.
+	asn := s.Nginx.Asn
+	restASN := func(why error) {
+		d.restWarnings = append(d.restWarnings, fmt.Sprintf("the ASN filter is at rest, its rules and default action apply to nobody: %v", why))
+		d.AtRest = append(d.AtRest, restNote(restASN, why))
+		asn, d.AsnRules, d.AsnDefaultAction = settings.AsnConfig{}, nil, settings.GeoActionSkip
+	}
+	d.AsnDefaultAction = asn.ResolvedDefaultAction()
+	if resting.ASN != nil {
+		restASN(resting.ASN)
+	}
+	if asn.HasEnabled() {
 		var targets []ipgeo.ASNTarget
 		seenKey := map[string]bool{}
 		addRule := func(key, action string, t ipgeo.ASNTarget) {
@@ -2983,19 +3015,20 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// providers' own AS numbers, where a provider ranks: under the custom
 		// rules.  Throttled entries walk too, with skip (WalkEntries): left
 		// out, their networks took the default for networks no rule names.
-		for _, e := range s.Nginx.Asn.WalkEntries() {
+		for _, e := range asn.WalkEntries() {
 			if e.OrgPattern != "" {
 				addRule("org:"+strings.ToLower(e.OrgPattern), e.Action, ipgeo.ASNTarget{OrgPattern: e.OrgPattern})
 				continue
 			}
 			addRule("AS"+strconv.FormatUint(uint64(e.ASN), 10), e.Action, ipgeo.ASNTarget{ASN: e.ASN, InOrder: e.Provider})
 		}
-		if len(targets) > 0 && strings.TrimSpace(s.IPGeo.MMDBASNPath) != "" {
-			if cidrs, err := ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, targets); err == nil {
+		if len(targets) > 0 {
+			cidrs, err := ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, targets)
+			if err == nil {
 				d.AsnCIDRs = cidrs
+			} else {
+				restASN(err)
 			}
-			// On error: leave AsnCIDRs empty; the block degrades to the default
-			// action.  doctor's mmdb path check surfaces a missing/broken db.
 		}
 	}
 	// The networks of the AS numbers the custom rules name (customRulesRender
@@ -3041,7 +3074,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// mmdb for the rule's networks emitting a per-CIDR ASN value, so the counter
 	// is per AS number.  Skipped when the mmdb is missing or the walk is empty.
 	if mmdb := strings.TrimSpace(s.IPGeo.MMDBASNPath); mmdb != "" {
-		for i, rr := range s.Nginx.Asn.RateRules() {
+		for i, rr := range asn.RateRules() {
 			t := ipgeo.ASNTarget{ASN: rr.ASN}
 			if rr.ASN == 0 {
 				t = ipgeo.ASNTarget{OrgPattern: rr.Org}

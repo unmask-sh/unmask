@@ -5,6 +5,47 @@ import (
 	"testing"
 )
 
+// InUse is what makes a filter need its database.
+func TestAFilterInUse(t *testing.T) {
+	rule := GeoRule{Country: "JP", Action: GeoActionSkip, Enabled: true}
+	off := rule
+	off.Enabled = false
+	for _, c := range []struct {
+		what string
+		g    GeoConfig
+		want bool
+	}{
+		{"nothing set", GeoConfig{}, false},
+		{"skip written out", GeoConfig{DefaultAction: GeoActionSkip, DefaultRatePerMin: 30}, false},
+		{"a rule that is switched off", GeoConfig{Rules: []GeoRule{off}}, false},
+		{"a rule of no country", GeoConfig{Rules: []GeoRule{{Action: GeoActionDeny, Enabled: true}}}, false},
+		{"what rules inherit, and no rule", GeoConfig{DefaultRuleAction: GeoActionDeny}, false},
+		{"exempt paths alone", GeoConfig{ExemptPaths: []BypassPath{{Path: "^/feed"}}}, false},
+		{"a rule", GeoConfig{Rules: []GeoRule{off, rule}}, true},
+		{"a default action", GeoConfig{DefaultAction: GeoActionCaptchaOnly}, true},
+	} {
+		if got := c.g.InUse(); got != c.want {
+			t.Errorf("country filter, %s: in use %v, want %v", c.what, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		what string
+		a    AsnConfig
+		want bool
+	}{
+		{"nothing set", AsnConfig{}, false},
+		{"a rule that is switched off", AsnConfig{Rules: []AsnRule{{ASN: 64500, Action: GeoActionDeny}}}, false},
+		{"a preset that is switched off", AsnConfig{Providers: []AsnProviderSel{{ID: "microsoft", Action: GeoActionDeny}}}, false},
+		{"a rule", AsnConfig{Rules: []AsnRule{{ASN: 64500, Action: GeoActionSkip, Enabled: true}}}, true},
+		{"a preset", AsnConfig{Providers: []AsnProviderSel{{ID: "microsoft", Enabled: true}}}, true},
+		{"a default action", AsnConfig{DefaultAction: GeoActionDeny}, true},
+	} {
+		if got := c.a.InUse(); got != c.want {
+			t.Errorf("ASN filter, %s: in use %v, want %v", c.what, got, c.want)
+		}
+	}
+}
+
 // A row's site is held against the request's in the daemon's own form of it,
 // so the mode of a zone is found for the site nginx counts it on.
 func TestAZoneIsFoundForItsSiteAsTheDaemonNamesIt(t *testing.T) {

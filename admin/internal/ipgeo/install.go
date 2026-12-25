@@ -221,61 +221,102 @@ func InstallDBIPLite(opts InstallOptions) (*InstallResult, error) {
 // are bounded-retry (covers a host briefly offline at boot) and non-fatal.  Only
 // default managed paths are touched; a custom mmdb_path is the operator's own
 // file and is left alone.  gip is reloaded so the geo axis sees the new file
-// without a restart.  ctx ending (the daemon's shutdown) ends the retries.
-func AutoFetchMissing(ctx context.Context, countryPath, asnPath string, gip *Reader) {
-	type job struct {
-		kind InstallKind
-		path string
-	}
-	var jobs []job
+// without a restart, and landed is called: the country and ASN filters rest in
+// nginx's configuration until it is rendered with the database there
+// (nginxconf.RestingAxes).  needed says whether a filter goes by a database: one
+// that could not be fetched is asked for again every hour while it does.  A
+// list of countries that keeps everyone else out lets everyone in without its
+// database, and a host that was offline for its first minutes stayed so.  ctx
+// ending (the daemon's shutdown) ends the retries.
+func AutoFetchMissing(ctx context.Context, countryPath, asnPath string, gip *Reader, needed func(InstallKind) bool, landed func()) {
+	var jobs []fetchJob
 	if countryPath == DefaultMMDBPath && !fileExists(countryPath) {
-		jobs = append(jobs, job{InstallKindCountry, countryPath})
+		jobs = append(jobs, fetchJob{InstallKindCountry, countryPath})
 	}
 	if asnPath == DefaultASNPath && !fileExists(asnPath) {
-		jobs = append(jobs, job{InstallKindASN, asnPath})
+		jobs = append(jobs, fetchJob{InstallKindASN, asnPath})
 	}
 	if len(jobs) == 0 {
 		return
 	}
-	go func() {
-		// Pass 0 fires immediately; later passes retry only what's still missing
-		// after a backoff (covers "network not up yet at boot").
-		backoffs := []time.Duration{0, 60 * time.Second, 5 * time.Minute}
-		remaining := jobs
-		for _, wait := range backoffs {
-			if wait > 0 {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(wait):
-				}
-			}
-			var failed []job
-			for _, j := range remaining {
-				res, err := InstallDBIPLite(InstallOptions{Kind: j.kind, Path: j.path})
-				if err != nil {
-					log.Printf("ipgeo: first-run auto-fetch of %s failed: %v", j.kind, err)
-					failed = append(failed, j)
-					continue
-				}
-				log.Printf("ipgeo: auto-fetched %s on first run from %s (%d bytes)", j.kind, res.Source, res.Bytes)
-			}
-			remaining = failed
-			if len(remaining) == 0 {
-				break
-			}
+	// Pass 0 fires immediately; later passes retry only what's still missing
+	// after a backoff (covers "network not up yet at boot").
+	plan := fetchPlan{passes: []time.Duration{0, 60 * time.Second, 5 * time.Minute}, later: time.Hour, needed: needed}
+	go fetchMissing(ctx, jobs, plan, func(j fetchJob) error {
+		res, err := InstallDBIPLite(InstallOptions{Kind: j.kind, Path: j.path})
+		if err != nil {
+			return err
 		}
-		// Reload if at least one fetch landed so /api/check picks it up without a
-		// restart (clear-then-reload forces past the unchanged-path short-circuit).
-		if len(remaining) < len(jobs) && gip != nil {
+		log.Printf("ipgeo: auto-fetched %s on first run from %s (%d bytes)", j.kind, res.Source, res.Bytes)
+		return nil
+	}, func() {
+		// Reload so /api/check picks it up without a restart
+		// (clear-then-reload forces past the unchanged-path short-circuit).
+		if gip != nil {
 			gip.Reload("", "")
 			gip.Reload(countryPath, asnPath)
 			log.Printf("ipgeo: reloaded reader after first-run auto-fetch")
 		}
-		if len(remaining) > 0 {
-			log.Printf("ipgeo: first-run auto-fetch gave up on %d db(s) (offline?); run `unmask install-ipgeo` later", len(remaining))
+		landed()
+	})
+}
+
+// fetchJob is a database to fetch, and where it goes.
+type fetchJob struct {
+	kind InstallKind
+	path string
+}
+
+// fetchPlan is when fetchMissing tries: the first passes, each after its wait,
+// and from then on once every later, for the databases a filter needs.
+type fetchPlan struct {
+	passes []time.Duration
+	later  time.Duration
+	needed func(InstallKind) bool
+}
+
+// fetchMissing runs AutoFetchMissing's passes: each waits its time, fetches
+// what the ones before could not, and calls landed when it brought something
+// -- after each, so that a database that came waits for none that does not.
+func fetchMissing(ctx context.Context, jobs []fetchJob, plan fetchPlan, fetch func(fetchJob) error, landed func()) {
+	for n := 0; len(jobs) > 0; n++ {
+		wait, first := plan.later, n < len(plan.passes)
+		if first {
+			wait = plan.passes[n]
+		} else if n == len(plan.passes) {
+			log.Printf("ipgeo: first-run auto-fetch could not get %d db(s) (offline?); tried again every %s while a country or ASN filter needs one, or run `unmask install-ipgeo`", len(jobs), plan.later)
 		}
-	}()
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		var missing []fetchJob
+		came := false
+		for _, j := range jobs {
+			if !first {
+				if fileExists(j.path) {
+					continue // brought by other means, and rendered by those
+				}
+				if !plan.needed(j.kind) {
+					missing = append(missing, j)
+					continue
+				}
+			}
+			if err := fetch(j); err != nil {
+				log.Printf("ipgeo: auto-fetch of %s failed: %v", j.kind, err)
+				missing = append(missing, j)
+				continue
+			}
+			came = true
+		}
+		if came {
+			landed()
+		}
+		jobs = missing
+	}
 }
 
 // AutoUpdateStale refreshes the managed DB-IP Lite mmdb(s) when the copy on
@@ -575,7 +616,7 @@ func GeoCIDRsForCountries(path string, codes []string) (string, error) {
 		b.WriteString(";\n")
 	}
 	if err := nets.Err(); err != nil {
-		return b.String(), err
+		return b.String(), fmt.Errorf("read %s: %w", path, err)
 	}
 	if t != nil {
 		relayCountryLines(&b, db, t, wanted, written, innerRuled)
@@ -694,7 +735,7 @@ func CIDRsForASNTargets(path string, targets []ASNTarget) (string, error) {
 		b.WriteString(geoLine(cidr.String(), val))
 	}
 	if err := nets.Err(); err != nil {
-		return b.String(), err
+		return b.String(), fmt.Errorf("read %s: %w", path, err)
 	}
 	if t != nil {
 		relayASNLines(&b, db, t, func(asn uint, org string) bool { return m.value(asn, org) != "" })
@@ -782,7 +823,7 @@ func ASNRateCIDRs(path string, targets []ASNTarget) (string, error) {
 		b.WriteString(";\n")
 	}
 	if err := nets.Err(); err != nil {
-		return b.String(), err
+		return b.String(), fmt.Errorf("read %s: %w", path, err)
 	}
 	if t != nil {
 		relayASNLines(&b, db, t, func(asn uint, org string) bool {
@@ -868,7 +909,7 @@ func ASNCounts(path string, orgPatternsByKey map[string][]string, asnsByKey map[
 		}
 	}
 	if err := nets.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	out := make(map[string]int, len(seen))
 	for k, set := range seen {

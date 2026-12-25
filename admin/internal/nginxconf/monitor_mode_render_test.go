@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/settings"
+	"github.com/unmask-sh/unmask/admin/internal/testutil"
 )
 
 // renderIncs renders every include into a scratch dir and returns http.inc,
@@ -159,7 +160,7 @@ func TestMonitorModeCountsNobodyInAnyZone(t *testing.T) {
 	// missing from this test.
 	t.Run("every kind of zone", func(t *testing.T) { checkNoZoneCountsWatched(t, base, 12) })
 	t.Run("a throttled country", func(t *testing.T) {
-		mmdb := countryMMDB(t)
+		mmdb := testutil.CountryDB(t, "203.0.113.0/24", "BR")
 		checkNoZoneCountsWatched(t, func(s *settings.Settings) {
 			base(s)
 			s.IPGeo.MMDBPath = mmdb

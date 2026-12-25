@@ -29,7 +29,7 @@ const (
 )
 
 // noticeKinds is the order the page's filter lists the kinds in.
-var noticeKinds = []string{notice.KindBan, notice.KindBurst, notice.KindPreview, notice.KindLetFault, notice.KindOverBlock, notice.KindFailsafe, notice.KindPanic, notice.KindAdvisor}
+var noticeKinds = []string{notice.KindBan, notice.KindBurst, notice.KindPreview, notice.KindLetFault, notice.KindOverBlock, notice.KindFailsafe, notice.KindAxisRest, notice.KindPanic, notice.KindAdvisor}
 
 // noticeLetFaultSites: the sites a let-through fault's line names; the rest
 // are a count.
@@ -334,6 +334,27 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 		} else {
 			title = i18n.T(lang, "notice.failsafe.title_cleared")
 			body = i18n.T(lang, "notice.failsafe.body_cleared")
+		}
+		if host := e.Str("host"); host != "" {
+			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body
+		}
+	case notice.KindAxisRest:
+		// The database is fetched, and its path set, on the Network tab.
+		axis := axisGeo
+		if e.Str("axis") == axisASN {
+			axis = axisASN
+		}
+		if e.Bool("resting") {
+			href = base + "/admin/settings/network/"
+			title = i18n.T(lang, "notice.axis_rest.title_"+axis)
+			body = i18n.T(lang, "notice.axis_rest.body_"+axis)
+			if reason := e.Str("reason"); reason != "" {
+				body += " " + i18n.Tf(lang, "notice.failsafe.reason", reason)
+			}
+		} else {
+			href = base + "/admin/settings/" + axis + "/"
+			title = i18n.T(lang, "notice.axis_rest.back_title_"+axis)
+			body = i18n.T(lang, "notice.axis_rest.back_body")
 		}
 		if host := e.Str("host"); host != "" {
 			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body

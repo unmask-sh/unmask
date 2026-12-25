@@ -1,8 +1,7 @@
 package handlers
 
 import (
-	"strings"
-
+	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -10,13 +9,13 @@ import (
 // fillPreviewVerify marks the UA-filter rows of the link-preview fetchers the
 // name-and-network pair verifies (nginxconf/previewverify.go): the networks
 // it checks against, and whether the check is live for the row -- the
-// fetcher is passed and an ASN mmdb is configured to walk.
+// fetcher is passed and there is an ASN mmdb to walk.
 func fillPreviewVerify(v *upstreamView, s settings.Settings) {
 	if v == nil {
 		return
 	}
 	live := nginxconf.PreviewVerifiedPatterns(s.Nginx)
-	asn := strings.TrimSpace(s.IPGeo.MMDBASNPath) != ""
+	asn := ipgeo.ASNDBUsable(s.IPGeo.MMDBASNPath) == nil
 	for gi := range v.Groups {
 		for ri := range v.Groups[gi].Rows {
 			row := &v.Groups[gi].Rows[ri]

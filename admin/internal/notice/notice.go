@@ -56,6 +56,10 @@ const (
 	// log's flush).  Folded like the bans, a row an hour: the row counts the
 	// requests, by site.
 	KindLetFault = notifier.EventLetThroughFault
+	// KindAxisRest: the country or the ASN filter has rules and no database
+	// to go by, and rests (handlers.RunAxisRestWatch writes the row, and one
+	// when it is back).  The list's own: no mail and no webhook carries it.
+	KindAxisRest = "axis_rest"
 )
 
 // How a row is marked: the notifier's table (notifier.Severity), one answer

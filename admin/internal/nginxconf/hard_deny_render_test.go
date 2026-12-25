@@ -67,6 +67,7 @@ func TestADenyRuleRendersTheDispatch(t *testing.T) {
 	uaRow.Nginx.ChallengeTargets.ExtraAction = []string{settings.RateChallengeDeny}
 
 	geo := settings.Settings{}
+	withDatabases(t, &geo)
 	geo.Nginx.Geo.Rules = []settings.GeoRule{{Country: "CN", Action: settings.RateChallengeDeny, Enabled: true}}
 
 	for name, s := range map[string]settings.Settings{"ua_row": uaRow, "geo_rule": geo} {

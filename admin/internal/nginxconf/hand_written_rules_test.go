@@ -24,6 +24,7 @@ func TestRulesWrittenByHandReachNginx(t *testing.T) {
 		t.Fatal(err)
 	}
 	inc := renderHTTPInc(t, func(c *settings.Settings) {
+		withDatabases(t, c)
 		c.Nginx.Geo, c.Nginx.CustomRules = s.Nginx.Geo, s.Nginx.CustomRules
 	})
 	for _, want := range []string{`"KP" "pow_then_captcha";`, `"CN" "deny";`, `"~^/secret-area|^/other-area" 1;`,

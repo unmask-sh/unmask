@@ -770,6 +770,13 @@ func cmdServe(args []string) error {
 	// settles once nginx logs the render, and the plugin's fail-safe marker
 	// is a notice when it comes and when it goes (handlers/failsafe_watch.go).
 	workers.Go("native-failsafe-watch", h.RunNativeFailsafeWatch)
+	// The country and ASN filters rest without their databases: a notice when
+	// one starts to and when it is back (handlers/axis_rest_watch.go).
+	workers.Go("axis-rest-watch", func(ctx context.Context) {
+		h.RunAxisRestWatch(ctx, func() {
+			renderAfterGeoUpdate(func() error { return renderNow(nginxconf.RenderCause{Kind: nginxconf.RenderByGeoIP}) }, renderOutDir())
+		})
+	})
 	// config.yml has other writers than the admin (the CLI's upgrade-review,
 	// an edit, a configuration manager): re-read a few seconds after it
 	// changes, and adopted like a save (handlers/config_watch.go).
@@ -777,12 +784,19 @@ func cmdServe(args []string) error {
 
 	// First run: pull a missing managed DB-IP Lite mmdb in the background (from
 	// the unmask.sh mirror, CC BY 4.0) so geo features come up without a manual
-	// install-ipgeo, whatever the install method was.  Reloads gip on success.
+	// install-ipgeo, whatever the install method was.  Reloads gip on success,
+	// and renders, for the country and ASN rules that had no database to go by.
 	// The switch is read when the setup is done: the wizard's options step has
 	// one for it.
 	workers.GoAfterSetup("ipgeo-first-fetch", h, func(ctx context.Context) {
 		if g := h.SnapshotSettings().IPGeo; g.AutoFetch {
-			ipgeo.AutoFetchMissing(ctx, g.MMDBPath, g.MMDBASNPath, gip)
+			needed := func(kind ipgeo.InstallKind) bool {
+				n := h.SnapshotSettings().Nginx
+				return kind == ipgeo.InstallKindASN && n.Asn.InUse() || kind == ipgeo.InstallKindCountry && n.Geo.InUse()
+			}
+			ipgeo.AutoFetchMissing(ctx, g.MMDBPath, g.MMDBASNPath, gip, needed, func() {
+				renderAfterGeoUpdate(func() error { return renderNow(nginxconf.RenderCause{Kind: nginxconf.RenderByGeoIP}) }, renderOutDir())
+			})
 		}
 	})
 	// Keep a managed mmdb current (runIPGeoAutoUpdate): a daily check
