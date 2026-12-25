@@ -249,6 +249,45 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 		return err
 	}
 
+	// The bypass list, for the module to read at run time.  The module reads
+	// it from beside the ban file, wherever these files were rendered to, and
+	// takes a change at once, with no reload.  So only the render into the
+	// configuration's own directory writes it there.  A render into another
+	// one is a look at what a configuration would produce (render-nginx
+	// -out-dir, -dry-run, doctor's own): it used to write the list as well,
+	// and what the running nginx bypassed changed there and then, from
+	// settings nobody had applied -- a copy of config.yml edited to see the
+	// difference was enough.  Such a render leaves its list beside its other
+	// files, to be compared with the one in use (and writes none where that
+	// would be the one in use: PreviewBypassPath).
+	//
+	// Before the other files: a list just turned on is in it by the time nginx
+	// can load the http.inc that leaves its crawlers to their addresses.  And a
+	// list just turned off stays until nginx has loaded the one that passes
+	// them by name again (bypass_hold.go).
+	bypassPath := BypassRuntimePath(data.BanFilePath)
+	live := IsLiveOutputDir(s, outDir)
+	var kept []string
+	if live {
+		prev := staged[0].prev // http.inc
+		if !nginxRuns(id) || renderIDIn(prev) != id {
+			cur, _ := os.ReadFile(bypassPath)
+			kept = keptLists(cur, prev, data.PassingLists)
+		}
+	} else {
+		bypassPath = PreviewBypassPath(s, outDir)
+	}
+	bypassText := bypassRuntimeText(data.PassingLists, kept, data.BypassIPs, data.StatsExcludeIPs)
+	werr := writeBypassRuntimeFile(bypassPath, bypassText)
+	if live {
+		noteBypassWrite(bypassPath, bypassText, werr)
+	}
+	if werr != nil {
+		// Not "the ranges in http.inc apply": they apply only where there
+		// is no list, and a list the module read before is still there.
+		log.Printf("unmask: WARNING: bypass list for the module not written: %v (until it is, nginx's module goes on with the list it read last -- or, with none, the ranges in http.inc)", werr)
+	}
+
 	// Every file rendered: move them into place.  Each reports whether it
 	// changed anything beyond the render stamps; the marker below records
 	// the moment any of them did.
@@ -276,39 +315,14 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 			continue
 		}
 		// What moved, block by block, for the reload notice -- not the
-		// static bypass geo, which is no reason to reload.
+		// static bypass geo, which is no reason to reload, nor the block
+		// that holds the render's own id, which moves with any other.
 		for _, c := range changedBlocks(f.name, f.prev, f.next) {
-			if !strings.Contains(c.Block, "$unmask_bypass_ip_static") {
+			if !strings.Contains(c.Block, "$unmask_bypass_ip_static") && !strings.Contains(c.Block, "$unmask_render_id") {
 				changes = append(changes, c)
 			}
 		}
 		changed = true
-	}
-	// The same bypass list, for the module to read at run time.  The module
-	// reads it from beside the ban file, wherever these files were rendered
-	// to, and takes a change at once, with no reload.  So only the render
-	// into the configuration's own directory writes it there.  A render
-	// into another one is a look at what a configuration would produce
-	// (render-nginx -out-dir, -dry-run, doctor's own): it used to write the
-	// list as well, and what the running nginx bypassed changed there and
-	// then, from settings nobody had applied -- a copy of config.yml edited
-	// to see the difference was enough.  Such a render leaves its list
-	// beside its other files, to be compared with the one in use (and
-	// writes none where that would be the one in use: PreviewBypassPath).
-	bypassPath := BypassRuntimePath(data.BanFilePath)
-	live := IsLiveOutputDir(s, outDir)
-	if !live {
-		bypassPath = PreviewBypassPath(s, outDir)
-	}
-	bypassText := bypassRuntimeText(data.BypassIPs, data.StatsExcludeIPs)
-	werr := writeBypassRuntimeFile(bypassPath, bypassText)
-	if live {
-		noteBypassWrite(bypassPath, bypassText, werr)
-	}
-	if werr != nil {
-		// Not "the ranges in http.inc apply": they apply only where there
-		// is no list, and a list the module read before is still there.
-		log.Printf("unmask: WARNING: bypass list for the module not written: %v (until it is, nginx's module goes on with the list it read last -- or, with none, the ranges in http.inc)", werr)
 	}
 	// The http.inc just written `include`s the community-bans map files when
 	// fetch_apply mode is active (= data.CommunityBansMapDir is then non-empty).
@@ -739,12 +753,23 @@ func PreviewBypassPath(s settings.Settings, dir string) string {
 }
 
 // bypassRuntimeText is the text of the run-time bypass list: the entries of
-// lists, each once, one a line, under a header.
-func bypassRuntimeText(lists ...[]string) []byte {
+// lists, each once, one a line, under a header.  on are the published lists
+// among them, by id, and kept the ones that stay although they are turned off,
+// whose prefixes it adds (bypass_hold.go).
+func bypassRuntimeText(on, kept []string, lists ...[]string) []byte {
 	var b strings.Builder
 	b.WriteString("# Written by unmask at every render: the addresses and ranges that skip the\n")
 	b.WriteString("# challenge, read by nginx's unmask module at run time ($unmask_bypass_ip_rt).\n")
 	b.WriteString("# Edits here are lost at the next render; change the settings instead.\n")
+	b.WriteString(bypassListsLine)
+	for _, id := range append(slices.Clone(on), kept...) {
+		b.WriteString(" " + id)
+	}
+	b.WriteString("\n")
+	if len(kept) > 0 {
+		b.WriteString("# No longer on, and kept until nginx loads the configuration without them: " + strings.Join(kept, " ") + "\n")
+		lists = append(slices.Clone(lists), FlattenBypassPresets(kept))
+	}
 	seen := map[string]bool{}
 	for _, l := range lists {
 		for _, e := range l {
@@ -778,22 +803,24 @@ func writeBypassRuntimeFile(path string, text []byte) error {
 	return writeFileAtomic(path, text, 0o644)
 }
 
-// bypassStaticRE: the body of the rendered `geo $unmask_bypass_ip_static`.
-var bypassStaticRE = regexp.MustCompile(`(?s)(\ngeo \$unmask_bypass_ip_static \{\n).*?(\n\}\n)`)
+// bypassStaticRE: the rendered `geo $unmask_bypass_ip_static`, its body
+// between what opens it and what closes it.
+var bypassStaticRE = regexp.MustCompile(`(?s)(\ngeo \$unmask_bypass_ip_static \{\n)(.*?)(\n\}\n)`)
 
 // maskBypassStatic blanks the static bypass geo's entries in a rendered
 // http.inc, for telling a render that changed only those from one nginx has
 // to load.
 func maskBypassStatic(conf string) string {
-	return bypassStaticRE.ReplaceAllString(conf, "${1}${2}")
+	return bypassStaticRE.ReplaceAllString(conf, "${1}${3}")
 }
 
 // renderIDRE finds the id in a rendered http.inc: the rv= of the
 // unmask_minimal log format.
 var renderIDRE = regexp.MustCompile(`log_format unmask_minimal '[^'\n]* rv=([0-9a-f]{12}) `)
 
-// renderIDMaskRE: the same rv=, with what surrounds the id captured.
-var renderIDMaskRE = regexp.MustCompile(`(log_format unmask_minimal '[^'\n]* rv=)[0-9a-f]{12}( )`)
+// renderIDMaskRE: the same rv=, with what surrounds the id captured, and the
+// variable nginx hands the id to the daemon in ($unmask_render_id).
+var renderIDMaskRE = regexp.MustCompile(`(log_format unmask_minimal '[^'\n]* rv=|\nmap "" \$unmask_render_id \{\n    default ")[0-9a-f]{12}([ "])`)
 
 // MaskRenderID blanks the render id in a rendered http.inc, for comparing two
 // renders on what they tell nginx.  The id hashes every file, and the files
@@ -816,10 +843,15 @@ func RenderIDOnDisk(dir string) (id string, written time.Time) {
 	if err != nil {
 		return "", time.Time{}
 	}
-	if m := renderIDRE.FindSubmatch(b); m != nil {
-		return string(m[1]), fi.ModTime()
+	return renderIDIn(b), fi.ModTime()
+}
+
+// renderIDIn: the render id in a rendered http.inc, or "".
+func renderIDIn(conf []byte) string {
+	if m := renderIDRE.FindSubmatch(conf); m != nil {
+		return string(m[1])
 	}
-	return "", fi.ModTime()
+	return ""
 }
 
 // gatewayRender: the container gateway's vhost name and certificate source,
@@ -1322,6 +1354,10 @@ type renderData struct {
 	HTTPSRedirectExempt []RedirectExemptClause // rewrite-phase `break`s emitted before the 301 (ACME path + LB-health UA presets + custom rules)
 
 	BypassIPs []string // whitelist that lets challenge / rate_limit pass through (= IP or CIDR)
+	// PassingLists: the published lists whose ranges are among BypassIPs, by
+	// id (EffectiveBypassIPPresets).  No template reads it; the run-time list
+	// names them in its header (bypass_hold.go).
+	PassingLists []string
 	// StoppedCrawlers: the crawlers the UA filter stops at addresses BypassIPs
 	// lets through (stoppedCrawlerRender).  Nil when there is none, and the
 	// template then draws the bypass as it always was.
@@ -2247,9 +2283,11 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	d.RealIPFrom, d.RealIPHeader = realIPTrust(d.LBIPRanges)
 	d.PowValidHosts, d.CaptchaValidHosts = passWindowHosts(s)
 
-	// The crawlers stopped at an address their vendor's list lets through
-	// (bypass_lists.go).
-	d.StoppedCrawlers = stoppedCrawlerRender(bypassListsOf(s.Nginx), passingRows(s.Nginx))
+	// The published lists that pass, and the crawlers stopped at an address
+	// they let through all the same (bypass_lists.go).
+	lists := bypassListsOf(s.Nginx)
+	d.PassingLists = lists.on
+	d.StoppedCrawlers = stoppedCrawlerRender(lists, passingRows(s.Nginx))
 
 	// search bots: operator-added extras + the upstream auto-rescue below.
 	// The old hand-maintained whitelist presets (Googlebot / Bingbot / ... )

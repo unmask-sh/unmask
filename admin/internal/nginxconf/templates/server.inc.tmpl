@@ -331,6 +331,9 @@ location = /_unmask/_signed_verify {
     proxy_set_header X-Banned           $unmask_banned;
     proxy_set_header X-Unmask-Site      "";
     proxy_set_header X-Unmask-Conn-Peer "";
+    # Nor may a client say which configuration nginx runs (unmask_daemon_proxy).
+    proxy_set_header X-Unmask-Local-Port "";
+    proxy_set_header X-Unmask-Render     "";
     # Forward the signature headers so the admin-side Verifier can do the
     # actual RFC 9421 check.  Names are case-insensitive on the wire.
     proxy_set_header Signature         $http_signature;
@@ -414,6 +417,9 @@ location = /_unmask/_pat_verify {
     proxy_set_header X-Banned           $unmask_banned;
     proxy_set_header X-Unmask-Site      "";
     proxy_set_header X-Unmask-Conn-Peer "";
+    # Nor may a client say which configuration nginx runs (unmask_daemon_proxy).
+    proxy_set_header X-Unmask-Local-Port "";
+    proxy_set_header X-Unmask-Render     "";
     # Forward the PrivateToken so the admin verifies it; X-Original-Host binds
     # the origin the token must be scoped to (same host the challenge emitted).
     proxy_set_header Authorization     $http_authorization;
@@ -588,6 +594,9 @@ location @unmask_rate_challenge {
     # difficulty before the reload was refused by the plugin, and the visitor
     # looped.  The daemon reads it for the page alone, never for a check.
     proxy_set_header   X-Unmask-Pow-Difficulty $unmask_pow_difficulty;
+    # The render nginx runs (http.inc), for the daemon to know that a changed
+    # configuration has been loaded.
+    proxy_set_header   X-Unmask-Render  $unmask_render_id;
     proxy_set_header   X-Client-JA4     $effective_ja4;
     # Strip a client-supplied X-Unmask-Conn-Peer: that header is the Apache
     # forward-auth LB-gate input, and native already feeds the plugin-gated

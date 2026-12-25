@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -90,5 +92,52 @@ func TestUnrescuedCrawlers(t *testing.T) {
 	s.Nginx.BypassIPAutoExcluded = []string{"claude"}
 	if got := unrescuedCrawlers(s.Nginx); !slices.Equal(got, []string{user}) {
 		t.Errorf("its list is off: %v, want %s", got, user)
+	}
+}
+
+// A published list that was turned off stays in the list nginx's module reads
+// until nginx is reloaded.  That file is the one config.yml asks for, and the
+// line says what is in it.
+func TestBypassListFreshnessNamesAKeptList(t *testing.T) {
+	root := t.TempDir()
+	s := stoppedCrawlers(t, nil)
+	s.Secret.BVSecret = "0123456789abcdef0123456789abcdef"
+	s.Nginx.OutputDir = filepath.Join(root, "out")
+	s.Nginx.ConfPath = filepath.Join(root, "nginx.conf")
+	s.Nginx.Honeypot.BanFilePath = filepath.Join(root, "ban", "banned.txt")
+	if err := nginxconf.Render(s, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.Nginx.BypassIPEnabledPresets = slices.DeleteFunc(slices.Clone(s.Nginx.BypassIPEnabledPresets), func(id string) bool { return id == "bing" })
+	s.Nginx.BypassIPAutoExcluded = []string{"bing"}
+	if err := nginxconf.Render(s, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	dry := t.TempDir()
+	if err := nginxconf.Render(s, dry, "test"); err != nil {
+		t.Fatal(err)
+	}
+	live := nginxconf.BypassRuntimePathOf(s)
+	check := func() *checks {
+		c, ok, warn, _ := newCaptures()
+		checkBypassListFreshness(nginxconf.PreviewBypassPath(s, dry), live,
+			func(cur []byte) ([]byte, []string) { return nginxconf.BypassListInUse(s, cur) }, warn, ok)
+		return c
+	}
+	if c := check(); len(c.ok) != 1 || len(c.warn) != 0 || !strings.Contains(c.ok[0], "kept in it until nginx has loaded the configuration without: bing") {
+		t.Errorf("Bing's list was turned off and nginx not reloaded: ok=%v warn=%v", c.ok, c.warn)
+	}
+
+	// An entry that is nobody's is still found beside it.
+	b, err := os.ReadFile(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(live, append(b, "203.0.113.0/24\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := check(); len(c.warn) != 1 || len(c.ok) != 0 {
+		t.Errorf("a stray entry: ok=%v warn=%v, want one warning", c.ok, c.warn)
 	}
 }

@@ -191,7 +191,8 @@ func cmdDoctor(args []string) error {
 			checkRenderFreshness(tmpDir, s.Nginx.OutputDir, addWarn, addOK)
 			// 2c'. and the bypass list nginx's module reads as it runs,
 			// against the one the dry-run left beside its files.
-			checkBypassListFreshness(nginxconf.PreviewBypassPath(s, tmpDir), nginxconf.BypassRuntimePathOf(s), addWarn, addOK)
+			checkBypassListFreshness(nginxconf.PreviewBypassPath(s, tmpDir), nginxconf.BypassRuntimePathOf(s),
+				func(cur []byte) ([]byte, []string) { return nginxconf.BypassListInUse(s, cur) }, addWarn, addOK)
 		}
 	}
 
@@ -1910,7 +1911,11 @@ func checkRenderFreshness(freshDir, outputDir string, addWarn, addOK func(string
 // older one in force while http.inc itself is fresh, and the render that
 // failed to write it succeeded otherwise.  freshPath is the list doctor's own
 // dry-run wrote; livePath the one the module reads ("" = it reads none).
-func checkBypassListFreshness(freshPath, livePath string, addWarn, addOK func(string, string)) {
+//
+// A published list that was turned off stays in the live one until nginx is
+// reloaded (nginxconf/bypass_hold.go).  inUse says which do, and what the live
+// list should say with them (nginxconf.BypassListInUse).
+func checkBypassListFreshness(freshPath, livePath string, inUse func(cur []byte) ([]byte, []string), addWarn, addOK func(string, string)) {
 	if freshPath == "" || livePath == "" {
 		return
 	}
@@ -1927,8 +1932,13 @@ func checkBypassListFreshness(freshPath, livePath string, addWarn, addOK func(st
 		addWarn("bypass list freshness", fmt.Sprintf("cannot read %s: %v", livePath, err))
 		return
 	}
+	kept := ""
+	if want, held := inUse(live); len(held) > 0 {
+		fresh = want
+		kept = "; no longer on, and kept in it until nginx has loaded the configuration without: " + strings.Join(held, ", ")
+	}
 	if bytes.Equal(live, fresh) {
-		addOK("bypass list freshness", fmt.Sprintf("%s matches config.yml (%d entries)", livePath, bypassEntries(fresh)))
+		addOK("bypass list freshness", fmt.Sprintf("%s matches config.yml (%d entries)%s", livePath, bypassEntries(fresh), kept))
 		return
 	}
 	addWarn("bypass list freshness", fmt.Sprintf(

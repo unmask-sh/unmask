@@ -779,6 +779,10 @@ func cmdServe(args []string) error {
 	})
 	renderWatch.Load()
 	h.RenderWatch = renderWatch
+	// And the renders ask it: a published address list that was turned off
+	// stays in the list the module reads until nginx runs the render without
+	// it (nginxconf/bypass_hold.go).
+	nginxconf.SetLoadedRender(func() string { return renderWatch.Loaded(time.Now()) })
 	// Render once from the settings this start read (renderAtStart): an edit
 	// of config.yml made while unmask was stopped reaches nginx's
 	// configuration too, and the reload notice names it.  Before the config
@@ -1149,7 +1153,7 @@ func cmdServe(args []string) error {
 	// Every route answers through withResponseGuard: a handler that panics
 	// is a 500, and so is a response header nginx's buffer could not hold.
 	// Inside the access log, so that line carries the status that went out.
-	handler := withResponseGuard(mux)
+	handler := withResponseGuard(h.WithRenderWatch(mux))
 	if s.Server.AccessLogOn() {
 		handler = withAccessLog(handler)
 	} else {

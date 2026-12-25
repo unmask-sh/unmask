@@ -3279,6 +3279,14 @@ access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_lo
 {{- else }}
 # nginx_log.socket_path is empty in config.yml, so access_log is not emitted.
 {{- end }}
+# The id of this render again (rv= above), for the requests nginx passes on to
+# the daemon: server.inc sends it as X-Unmask-Render.  The daemon keeps the
+# published addresses of a list that was turned off in bypass-ip.txt until
+# nginx runs the render that lets its crawlers through by name, and with no
+# access log to read this is what tells it so.
+map "" $unmask_render_id {
+    default "{{ .RenderID }}";
+}
 
 # -----------------------------------------------------------------------------
 # A pass that ends as a download.  When the address behind a passed challenge

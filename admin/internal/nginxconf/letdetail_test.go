@@ -87,3 +87,27 @@ func firstAddress(t *testing.T, prefix string) string {
 	}
 	return a.String()
 }
+
+// A crawler's list that is turned off, or rests, may be what let a request
+// through all the same: its addresses pass until nginx is reloaded
+// (bypass_hold.go).  It is named after everything the settings turn on.
+func TestLetDetailNamesAListThatIsOff(t *testing.T) {
+	var n settings.Nginx
+	n.BypassIPAutoFromUA = settings.BoolPtr(false)
+	n.BypassIPEnabledPresets = []string{"bing"}
+	in := func(id string) string {
+		return firstAddress(t, bypassIPGroupByID(id).Prefixes()[0])
+	}
+	if got := NewLetDetail(n).IP(in("google-common")); got != "google-common" {
+		t.Errorf("Google's list is off: %q, want its id", got)
+	}
+	// One no crawler's name leans on goes at once, and is not named.
+	if got := NewLetDetail(n).IP(in("chrome-prefetch-proxy")); got != "" {
+		t.Errorf("a list that is off and was never kept: %q", got)
+	}
+	n.BypassIPs = []string{in("google-common")}
+	n.BypassIPsTitle = []string{"mine"}
+	if got := NewLetDetail(n).IP(in("google-common")); got != "list:mine" {
+		t.Errorf("the operator's own row of the same address: %q", got)
+	}
+}

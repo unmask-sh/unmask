@@ -10,8 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -65,12 +67,17 @@ func sharedAddr(t *testing.T, a, b string) string {
 
 // crawlerNginx is a real nginx with the module, started on a render, with a
 // stand-in for the daemon behind it: every request nginx passes on is answered
-// with a challenge.
+// with a challenge, and the render it names is kept.  A save renders into the
+// directory nginx reads and does not tell it, as a save in the admin does.
 type crawlerNginx struct {
 	t          *testing.T
 	dir        string
 	port       int
 	daemonPort int
+
+	mu      sync.Mutex
+	render  string   // the render id of the last request passed on
+	renders []string // and of each since a test emptied it
 }
 
 func startCrawlerNginx(t *testing.T, yaml string) *crawlerNginx {
@@ -92,7 +99,11 @@ func startCrawlerNginx(t *testing.T, yaml string) *crawlerNginx {
 	t.Cleanup(func() { nginxCode.Store(was) })
 
 	n := &crawlerNginx{t: t, dir: t.TempDir(), port: freePorts(t, 1)[0]}
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.mu.Lock()
+		n.render = r.Header.Get("X-Unmask-Render")
+		n.renders = append(n.renders, n.render)
+		n.mu.Unlock()
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, "CHALLENGE")
 	}))
@@ -167,6 +178,45 @@ func (n *crawlerNginx) save(yaml string) {
 	if err := Render(n.config(yaml), n.dir, "test"); err != nil {
 		n.t.Fatalf("Render: %v", err)
 	}
+}
+
+// reload has nginx load what is on disk, and returns once it runs that and
+// nothing else.
+func (n *crawlerNginx) reload() {
+	n.t.Helper()
+	raw, _ := os.ReadFile(filepath.Join(n.dir, "nginx.pid"))
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		n.t.Fatalf("nginx wrote no pid: %v", err)
+	}
+	was := n.errorLog()
+	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
+		n.t.Fatal(err)
+	}
+	for deadline := time.Now().Add(nginxUpWait); ; time.Sleep(20 * time.Millisecond) {
+		said := strings.TrimPrefix(n.errorLog(), was)
+		if strings.Contains(said, "[emerg]") {
+			n.t.Fatalf("nginx refused the reload:\n%s", said)
+		}
+		if strings.Contains(said, "exited with code 0") {
+			return
+		}
+		if time.Now().After(deadline) {
+			n.t.Fatalf("nginx did not finish the reload:\n%s", said)
+		}
+	}
+}
+
+// running: the id of the render nginx runs, as it says itself on a request it
+// passes on to the daemon.
+func (n *crawlerNginx) running() string {
+	n.t.Helper()
+	if got := n.ask("GET", "203.0.113.90", uaPlain); got != "unmask" {
+		n.t.Fatalf("a plain request was answered by %s", got)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.render
 }
 
 // ask sends one request from ip, named by the proxy on loopback, and says who
@@ -288,5 +338,137 @@ func TestNginxStopsAVendorsOwnCrawler(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A published list turned off takes the crawlers it passed back to passing by
+// name, and the names reach nginx with a reload only.  The addresses used to
+// go within a second of the save: from then to the reload -- which is the
+// operator's, and can be days away -- the vendor's own crawler was given the
+// check page.
+func TestNginxKeepsPassingAVendorUntilItReloads(t *testing.T) {
+	pinDataAge(t, time.Hour)
+	const elsewhere = "203.0.113.78"
+	google := publishedAddr(t, "google-common")
+	off := "  bypass_ip_auto_excluded: [google-common, google-special, google-user-triggered]\n"
+	n := startCrawlerNginx(t, "  bypass_ip_enabled_presets: [google-common, google-special, google-user-triggered]\n  bypass_ips: [198.51.100.7]\n")
+	if got := n.ask("GET", google, uaGooglebot); got != "site" {
+		t.Fatalf("Googlebot, its list on: answered by %s", got)
+	}
+	if got := n.ask("GET", elsewhere, uaGooglebot); got != "unmask" {
+		t.Fatalf("a borrowed Googlebot, the list on: answered by %s", got)
+	}
+
+	// Saved, and nginx not reloaded.  A row of the operator's own goes at
+	// once, and one they add is there at once.
+	n.save("  bypass_ip_enabled_presets: []\n" + off + "  bypass_ips: [198.51.100.8]\n")
+	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
+		if got := n.ask("GET", google, uaGooglebot); got != "site" {
+			t.Fatalf("the list turned off, nginx not reloaded yet: Googlebot from Google is answered by %s", got)
+		}
+	}
+	if got := n.ask("GET", "198.51.100.7", uaPlain); got != "unmask" {
+		t.Errorf("a row the operator removed still passes: answered by %s", got)
+	}
+	if got := n.ask("GET", "198.51.100.8", uaPlain); got != "site" {
+		t.Errorf("a row the operator added does not pass yet: answered by %s", got)
+	}
+
+	n.reload()
+	if got := n.ask("GET", google, uaGooglebot); got != "site" {
+		t.Errorf("the list off and nginx reloaded: Googlebot from Google is answered by %s", got)
+	}
+	if got := n.ask("GET", elsewhere, uaGooglebot); got != "site" {
+		t.Errorf("the list off and nginx reloaded: the name passes from anywhere, answered by %s", got)
+	}
+}
+
+// The addresses of that list go once nginx runs the render without it, which
+// nginx says itself on the requests it passes on to the daemon -- so also
+// where it sends the daemon no access log, as here.  Until then every render
+// leaves them, and the crawler is let through all along.
+func TestNginxLetsAListGoWithTheRenderItRuns(t *testing.T) {
+	pinDataAge(t, time.Hour)
+	google := publishedAddr(t, "google-common")
+	n := startCrawlerNginx(t, "  bypass_ip_enabled_presets: [google-common, google-special, google-user-triggered]\n")
+	// The daemon's part (renderwatch.Watch.Loaded), without its minute.
+	SetLoadedRender(func() string {
+		if id, _ := RenderIDOnDisk(n.dir); n.running() == id {
+			return id
+		}
+		return ""
+	})
+	t.Cleanup(func() { SetLoadedRender(nil) })
+	first, _ := RenderIDOnDisk(n.dir)
+	if got := n.running(); got == "" || got != first {
+		t.Fatalf("nginx names the render %q on the requests it passes on, and loaded %q", got, first)
+	}
+
+	off := "  bypass_ip_enabled_presets: []\n  bypass_ip_auto_excluded: [google-common, google-special, google-user-triggered]\n"
+	passes := func(when string, plain string) {
+		t.Helper()
+		// Two seconds: the module looks at its list once a second.
+		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); time.Sleep(150 * time.Millisecond) {
+			if got := n.ask("GET", google, uaGooglebot); got != "site" {
+				t.Fatalf("%s: Googlebot from Google is answered by %s", when, got)
+			}
+		}
+		if got := n.ask("GET", google, uaPlain); got != plain {
+			t.Errorf("%s: a plain request from Google is answered by %s, want %s", when, got, plain)
+		}
+	}
+	n.save(off)
+	if id, _ := RenderIDOnDisk(n.dir); id == first || n.running() != first {
+		t.Fatalf("saved, and not reloaded: nginx runs %q, the render on disk is %q, the first was %q", n.running(), id, first)
+	}
+	passes("saved", "site")
+	n.save(off)
+	passes("rendered again", "site")
+	n.reload()
+	if id, _ := RenderIDOnDisk(n.dir); n.running() != id {
+		t.Fatalf("reloaded: nginx names the render %q, the one on disk is %q", n.running(), id)
+	}
+	passes("reloaded", "site")
+	n.save(off)
+	passes("rendered once nginx runs it", "unmask")
+	if got := HeldBypassLists(n.config(off)); len(got) != 0 {
+		t.Errorf("still kept: %v", got)
+	}
+}
+
+// Which configuration nginx runs is nginx's to say.  A client that names one
+// on a request whose signature or token the daemon is asked about would keep
+// the lists that were turned off in use, for as long as it goes on asking.
+func TestNginxLetsNoVisitorSayWhatItRuns(t *testing.T) {
+	pinDataAge(t, time.Hour)
+	n := startCrawlerNginx(t, presetsYAML(t)+"  advanced_enabled: true\n  web_bot_auth: {enabled: true}\n  privacy_pass: {enabled: true}\n")
+	id, _ := RenderIDOnDisk(n.dir)
+	for _, header := range []string{
+		"X-None: 1",
+		"Signature-Input: sig1=()\r\nSignature: sig1=:AAAA:",
+		"Authorization: PrivateToken token=\"AAAA\"",
+	} {
+		n.mu.Lock()
+		n.renders = nil
+		n.mu.Unlock()
+		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(n.port), 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+		fmt.Fprintf(c, "GET /page HTTP/1.1\r\nHost: test.local\r\nX-Forwarded-For: 203.0.113.50\r\nX-Unmask-Local-Port: 443\r\nX-Unmask-Render: aaaaaaaaaaaa\r\n%s\r\nConnection: close\r\n\r\n", header)
+		raw, _ := io.ReadAll(c)
+		_ = c.Close()
+		n.mu.Lock()
+		said := slices.Clone(n.renders)
+		n.mu.Unlock()
+		if len(said) == 0 {
+			t.Fatalf("%s: the daemon was not asked, and nginx answered %.60q", header, raw)
+		}
+		for _, r := range said {
+			if r != id && r != "" {
+				t.Errorf("%s: the daemon is told that nginx runs %q, and it runs %q", header, r, id)
+			}
+		}
 	}
 }

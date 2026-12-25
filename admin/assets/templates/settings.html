@@ -404,9 +404,10 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 .settings-preset tbody td a{color:#0f172a;text-decoration:none;font-family:ui-monospace,SFMono-Regular,monospace;font-size:.75rem;color:#64748b}
 .settings-preset tbody td a:hover{text-decoration:underline}
 .settings-preset .badge.new{display:inline-block;margin-left:.4rem;padding:.05rem .4rem;border-radius:.25rem;background:#fef3c7;color:#92400e;font-size:.7rem;font-weight:700}
-/* after a list's name, as on the preset cards; list-state = what a stopped crawler made of it */
+/* after a list's name, as on the preset cards; list-state = what a stopped crawler made of it, wait = until nginx is reloaded */
 .settings-preset:not(.asn-preset-table) .added{margin-left:.5rem;font-size:.7rem;color:#94a3b8;font-family:ui-monospace,Menlo,monospace}
 .settings-preset .added.list-state{display:inline-block;margin-left:.45rem;padding:.05rem .4rem;font-size:.68rem;font-weight:600;font-family:inherit;border-radius:.25rem;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;cursor:help}
+.settings-preset .added.list-state.wait{background:#fef3c7;color:#92400e;border-color:#fcd34d}
 /* asn preset: the whole provider row toggles the checkbox (a pinpoint checkbox
    is a poor target) -- everything but the action <td> is a click surface. */
 .asn-preset-table tbody tr{cursor:pointer}
@@ -1833,7 +1834,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
             {{ .Label }}
             {{ if .AddedIn }}<span class="added">{{ tf $.Lang "settings.ua.added_in" .AddedIn }}</span>{{ end }}{{ if .UpdatedIn }}<span class="added">{{ tf $.Lang "settings.ua.updated_in" .UpdatedIn }}</span>{{ end }}
             {{ if .AutoNames }}<span class="added auto-bp" title="{{ tf $.Lang "settings.bypass.preset.auto_tooltip" .AutoNames }}">{{ t $.Lang "settings.bypass.preset.auto_badge" }}</span>{{ end }}
-            {{ with .State }}{{ if .Rests }}<span class="added list-state" title="{{ tf $.Lang "settings.bypass.preset.rests_tooltip" .Stopped }}{{ if .Held }} {{ tf $.Lang "settings.bypass.preset.rests_held" .Held }}{{ end }}">{{ t $.Lang "settings.bypass.preset.rests_badge" }}</span>{{ else if .Stopped }}<span class="added list-state" title="{{ tf $.Lang "settings.bypass.preset.except_tooltip" .Stopped }}">{{ t $.Lang "settings.bypass.preset.except_badge" }}</span>{{ end }}{{ end }}
+            {{ with .State }}{{ if .Rests }}<span class="added list-state" title="{{ tf $.Lang "settings.bypass.preset.rests_tooltip" .Stopped }}{{ if .Held }} {{ tf $.Lang "settings.bypass.preset.rests_held" .Held }}{{ end }}">{{ t $.Lang "settings.bypass.preset.rests_badge" }}</span>{{ else if .Stopped }}<span class="added list-state" title="{{ tf $.Lang "settings.bypass.preset.except_tooltip" .Stopped }}">{{ t $.Lang "settings.bypass.preset.except_badge" }}</span>{{ end }}{{ if .Kept }}<span class="added list-state wait" title="{{ t $.Lang "settings.bypass.preset.kept_tooltip" }}">{{ t $.Lang "settings.bypass.preset.kept_badge" }}</span>{{ end }}{{ end }}
             {{ if .AutoExcluded }}<span class="added auto-bp" title="{{ t $.Lang "settings.bypass.preset.auto_excluded_tooltip" }}">{{ t $.Lang "settings.bypass.preset.auto_excluded_badge" }}</span>{{ end }}
             {{ if .IsNew }}<span class="new-badge" title="{{ t $.Lang "settings.ua.new_tooltip" }}">{{ t $.Lang "settings.ua.new_badge" }}</span>{{ end }}
           </td>

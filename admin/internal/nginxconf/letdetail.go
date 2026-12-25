@@ -3,6 +3,7 @@ package nginxconf
 import (
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -64,7 +65,15 @@ func NewLetDetail(n settings.Nginx) *LetDetail {
 		}
 		d.addRange(raw, LetDetailOwn+label)
 	}
-	for _, id := range EffectiveBypassIPPresets(n) {
+	lists := EffectiveBypassIPPresets(n)
+	// A crawler's list that is turned off comes last: its addresses pass
+	// until nginx is reloaded (bypass_hold.go), and nginx says that they do.
+	for i := range BypassIPGroups {
+		if id := BypassIPGroups[i].ID; AutoBypassCandidateIDs()[id] && !slices.Contains(lists, id) {
+			lists = append(slices.Clip(lists), id)
+		}
+	}
+	for _, id := range lists {
 		g := bypassIPGroupByID(id)
 		if g == nil {
 			continue

@@ -20,9 +20,10 @@ func TestCheckBypassListFreshness(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	none := func([]byte) ([]byte, []string) { return nil, nil } // no list is kept
 	run := func() *checks {
 		c, ok, warn, _ := newCaptures()
-		checkBypassListFreshness(fresh, live, warn, ok)
+		checkBypassListFreshness(fresh, live, none, warn, ok)
 		return c
 	}
 
@@ -50,8 +51,8 @@ func TestCheckBypassListFreshness(t *testing.T) {
 	// Nothing to compare with: a list the dry-run did not write, or a module
 	// that reads none.
 	c, ok, warn, _ := newCaptures()
-	checkBypassListFreshness(filepath.Join(dir, "none.txt"), live, warn, ok)
-	checkBypassListFreshness(fresh, "", warn, ok)
+	checkBypassListFreshness(filepath.Join(dir, "none.txt"), live, none, warn, ok)
+	checkBypassListFreshness(fresh, "", none, warn, ok)
 	if len(c.ok)+len(c.warn) != 0 {
 		t.Errorf("nothing to compare: ok=%v warn=%v", c.ok, c.warn)
 	}

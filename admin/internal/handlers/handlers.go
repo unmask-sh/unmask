@@ -240,6 +240,10 @@ type Handler struct {
 	// logFeed: the same of nginx's access log, for the notice written when it
 	// stops arriving while bans need it, and when it is back (log_feed.go).
 	logFeed logFeedSeen
+	// listReleaseAfter: not before this is another render tried to take the
+	// lists that are turned off out of the run-time bypass list
+	// (bypass_release.go).  The fail-safe watch's own.
+	listReleaseAfter time.Time
 	// cfgWatch: config.yml as the daemon last read or wrote it, for the
 	// watch that re-reads it when someone else has changed it
 	// (config_watch.go).

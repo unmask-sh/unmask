@@ -76,13 +76,14 @@ func stopThree(n *settings.Nginx) {
 }
 
 // The whitelist-IP tab says beside a list what stopping a crawler on the
-// UA-filter tab did to it.  The tick is the operator's, or the rule's, as before.
+// UA-filter tab did to it, and that one turned off still passes until nginx is
+// reloaded.  The tick is the operator's, or the rule's, as before.
 func TestPresetRowsOfStoppedCrawlers(t *testing.T) {
 	h := stoppedInstall(t)
 	text := func(key string) string { return ">" + i18n.T(i18n.LangEN, "settings.bypass.preset."+key) + "<" }
 	page := func() string { return renderTab(t, h, "bypass-ips", user.RoleSuperadmin, "en") }
 	state := func(row string) (out []string) {
-		for _, b := range []string{"auto_badge", "rests_badge", "except_badge"} {
+		for _, b := range []string{"auto_badge", "rests_badge", "except_badge", "kept_badge"} {
 			if strings.Contains(row, text(b)) {
 				out = append(out, b)
 			}
@@ -105,9 +106,10 @@ func TestPresetRowsOfStoppedCrawlers(t *testing.T) {
 	want("nothing stopped", before, "google-common")
 
 	change(t, h, stopThree)
+	// nginx has not been reloaded: what rests is still in the module's list.
 	stopped := page()
-	gpt := want("stopped", stopped, "openai-gptbot", "rests_badge")
-	claude := want("stopped", stopped, "claude", "rests_badge")
+	gpt := want("stopped", stopped, "openai-gptbot", "rests_badge", "kept_badge")
+	claude := want("stopped", stopped, "claude", "rests_badge", "kept_badge")
 	google := want("stopped", stopped, "google-common", "except_badge")
 	want("stopped", stopped, "bing", "auto_badge")
 	for _, c := range []struct{ row, has string }{
@@ -146,6 +148,18 @@ func TestPresetRowsOfStoppedCrawlers(t *testing.T) {
 		t.Errorf("a save of the page as it stood recorded opt-outs: %v", got)
 	}
 
+	// A list the operator turns off: no tick, and what it still does.
+	change(t, h, func(n *settings.Nginx) {
+		n.SearchBots.UpstreamPatternMode = nil
+		n.BypassIPEnabledPresets = []string{"openai-gptbot"}
+		n.BypassIPAutoExcluded = []string{"google-common", "google-special", "google-user-triggered"}
+	})
+	off := page()
+	if row := want("turned off", off, "google-common", "kept_badge"); strings.Contains(row, "checked") {
+		t.Errorf("Google's list is off and its box is ticked:\n%s", row)
+	}
+	want("turned off", off, "openai-gptbot")
+	want("turned off", off, "claude", "auto_badge")
 }
 
 // On the UA-filter tab a crawler whose list rests for another carries the badge
@@ -238,7 +252,7 @@ func TestPlaygroundOnStoppedCrawlers(t *testing.T) {
 func TestPresetStateTexts(t *testing.T) {
 	for _, lang := range i18n.SupportedLangs {
 		for key, names := range map[string]int{
-			"rests_badge": 0, "rests_tooltip": 1, "rests_held": 1, "except_badge": 0, "except_tooltip": 1,
+			"rests_badge": 0, "rests_tooltip": 1, "rests_held": 1, "except_badge": 0, "except_tooltip": 1, "kept_badge": 0, "kept_tooltip": 0,
 		} {
 			key = "settings.bypass.preset." + key
 			if got := i18n.T(lang, key); got == "" || got == key || strings.Count(got, "%s") != names {

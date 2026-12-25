@@ -39,6 +39,13 @@
 //
 // Only a native install (or the container gateway) sends the daemon its
 // access log; an install that sends none sees nothing and reports nothing.
+//
+// One question is asked where there is no log as well: whether nginx is known
+// to run the configuration on disk, and no other (Loaded).  The published
+// address lists that were turned off leave the run-time bypass list on that
+// word (nginxconf.SetLoadedRender).  For it the requests nginx passes on to the
+// daemon carry the render id too (SawProxied) -- a challenge served, an admin
+// page opened.
 package renderwatch
 
 import (
@@ -107,6 +114,14 @@ type Watch struct {
 	seen  map[string]time.Time // id on a line ("" = no rv= field) -> when the last such request began
 	dirty bool
 
+	// proxied: id on a request nginx passed on -> when the last such one
+	// came.  And when Loaded first found nginx to run the configuration on
+	// disk: that configuration, by its id and when it was written.
+	proxied       map[string]time.Time
+	loadedID      string
+	loadedWritten time.Time
+	loadedSince   time.Time
+
 	// The configuration on disk, read again when http.inc changes.
 	diskDir     string
 	diskMod     time.Time
@@ -140,6 +155,7 @@ func New(dir func() string) *Watch {
 	return &Watch{
 		dir: dir, seen: map[string]time.Time{}, modSeen: map[string]time.Time{},
 		capHave: map[string]time.Time{}, capLack: map[string]time.Time{},
+		proxied: map[string]time.Time{},
 	}
 }
 
@@ -321,6 +337,75 @@ func (w *Watch) Saw(id string, at time.Time) {
 		}
 	}
 	w.mu.Unlock()
+}
+
+// SawProxied records the render id of the configuration under which nginx
+// passed a GET or a HEAD on to the daemon ($unmask_render_id, a header
+// server.inc sends), and when it came.  Not a request with a body: nginx may
+// have been receiving that since before a reload.  A request without the id
+// says nothing -- nginx has yet to load a configuration that sends it, or the
+// request came to the daemon by itself -- and is not recorded.
+func (w *Watch) SawProxied(id string, at time.Time) {
+	if w == nil || id == "" {
+		return
+	}
+	w.mu.Lock()
+	prev, ok := w.proxied[id]
+	if !ok || at.Sub(prev) >= time.Second {
+		w.proxied[id] = at
+		if !ok && len(w.proxied) > maxIDs {
+			w.proxied = pruneSeen(w.proxied)
+		}
+	}
+	w.mu.Unlock()
+}
+
+// Loaded: the render id of the configuration on disk, when nginx is known to
+// run that one and no other; "" as long as that is not known.
+//
+// A request nginx took under it says so: a line of the access log (Saw) about
+// one begun since the file was written, or one passed on to the daemon
+// (SawProxied).  The latter counts from Grace after the file was written: when
+// it began is not known, and where a change is taken back it may have begun
+// before the change, under the same id.
+//
+// A request under another configuration within the last Grace says otherwise:
+// the workers from before a reload go on for a while, and a second nginx that
+// logs here may not have been reloaded.  And one request is not enough, which
+// may be the first after a reload: the answer is given once it has held for
+// Grace.
+//
+// The file is looked at on every call, not every few seconds as for the
+// notices: what is asked is whether nginx runs what is there now.
+func (w *Watch) Loaded(now time.Time) string {
+	if w == nil || w.dir == nil {
+		return ""
+	}
+	w.refreshDisk(w.dir(), now)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	id, written := w.diskID, w.diskWritten
+	logged, passed := w.seen[id], w.proxied[id]
+	known := id != "" && (!logged.IsZero() && !logged.Before(written) || passed.After(written.Add(Grace)))
+	for _, seen := range []map[string]time.Time{w.seen, w.proxied} {
+		for other, at := range seen {
+			// (A time further ahead than that is a clock that was wrong.)
+			if ago := now.Sub(at); other != id && ago < Grace && ago > -Grace {
+				known = false
+			}
+		}
+	}
+	if !known {
+		w.loadedID = ""
+		return ""
+	}
+	if w.loadedID != id || !w.loadedWritten.Equal(written) {
+		w.loadedID, w.loadedWritten, w.loadedSince = id, written, now
+	}
+	if now.Sub(w.loadedSince) < Grace {
+		return ""
+	}
+	return id
 }
 
 // pruneLocked drops the ids seen longest ago down to maxIDs.

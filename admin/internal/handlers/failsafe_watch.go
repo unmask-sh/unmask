@@ -64,11 +64,12 @@ func (h *Handler) RunNativeFailsafeWatch(ctx context.Context) {
 	}
 }
 
-// failsafeTick is one look: settle the reload marker, notice the fail-safe and
-// the access log's feed.
+// failsafeTick is one look: settle the reload marker, let the published lists
+// go that waited for a reload, notice the fail-safe and the access log's feed.
 func (h *Handler) failsafeTick(ctx context.Context) {
 	if h.RenderWatch != nil {
 		h.RenderWatch.Settle()
+		h.releaseBypassLists(time.Now())
 	}
 	h.noticeFailsafe(ctx, h.renderOutDir())
 	h.noticeLogFeed(ctx)
