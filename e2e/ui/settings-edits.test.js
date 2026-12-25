@@ -1,9 +1,9 @@
 // The settings pages while something on them is being changed: a row added
 // with "+" has a marker of its own, an edit keeps the day the row was added,
 // a host's override goes off after a delete that was called off, the previews
-// of a host are that host's, a help box over a dialog closes alone, and what
-// would load the page again asks first where it would lose changes -- and
-// only there.
+// of a host are that host's, a help box over a dialog closes alone, a list of
+// hostnames that would close this page says so, and what would load the page
+// again asks first where it would lose changes -- and only there.
 //
 // Driven by run.sh (throwaway admin). Env: UI_E2E_BASE, UI_E2E_USER,
 // UI_E2E_PASS, CHROME_BIN.
@@ -265,7 +265,33 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(held.length === 1 && /ban_minutes=99/.test(held[0].body), 'a rule saved by itself: ' + JSON.stringify(held));
   hold = null;
 
-  // 7) No page takes itself for changed: nobody touched these.
+  // 7) The gateway's list of hostnames, while it is typed: a list without the
+  //    name this page is open under says what saving it would do.  Only for a
+  //    page that came through the gateway, which nginx says in a header: the
+  //    daemon's own port is not the list's to close.
+  await open('gateway/');
+  ok(!(await page.$('[data-gw-own-name]')), 'the daemon\'s own port has no name for the gateway to refuse');
+  await page.setExtraHTTPHeaders({ 'X-Unmask-Local-Port': '443' });
+  await open('gateway/');
+  const warned = list => page.evaluate(names => {
+    const f = document.getElementById('gateway-form'), t = f.querySelector('textarea[name="hostnames"]');
+    f.querySelector('input[name="hostnames_mode"][value="custom"]').click();
+    t.value = names;
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+    const w = f.querySelector('[data-gw-own-name]');
+    return w.offsetParent !== null && w.textContent.includes(location.hostname);
+  }, list);
+  for (const [list, want] of [['', false], ['shop.example', true], ['shop.example\n127.0.0.1', false], ['127.0.0.1, shop.example', false],
+    ['*.0.0.1', false], ['.0.0.1', false], ['127.0.*', false], ['*.example 27.0.0.1 127.0.0.10', true]]) {
+    ok(await warned(list) === want, `the list ${JSON.stringify(list)}: a warning about this page's own name ${want ? 'is missing' : 'shows'}`);
+  }
+  ok(await page.evaluate(() => {
+    document.querySelector('input[name="hostnames_mode"][value="all"]').click();
+    return document.querySelector('[data-gw-own-name]').offsetParent === null;
+  }), 'any hostname: the warning about this page\'s own name shows');
+  await page.setExtraHTTPHeaders({});
+
+  // 8) No page takes itself for changed: nobody touched these.
   for (const tab of ['network/', 'bypass-ips/', 'retention/', 'sites/', 'ua-filter/', 'rate-limit/', 'theme/', 'challenge/', 'performance/', 'notifications/', 'gateway/']) {
     await open(tab);
     await sleep(400);

@@ -1,8 +1,11 @@
 # Compose override for testing the gateway's automatic HTTPS without the
 # internet: Pebble (Let's Encrypt's own test ACME server) issues for
-# example.test with validation switched off, and the gateway talks to it
-# over its self-signed endpoint (UNMASK_ACME_INSECURE).  Used by CI
-# (docker-images job) on top of docker-compose.example.yml:
+# example.test, and the gateway talks to it over its self-signed endpoint
+# (UNMASK_ACME_INSECURE).  Pebble asks for the token as Let's Encrypt does,
+# at http://example.test/.well-known/acme-challenge/ on port 80
+# (pebble.json), and the name is the gateway's in this network: what :80
+# refuses, for a hostname that is not on the list, must not take that along.
+# Used by CI (docker-images job) on top of docker-compose.example.yml:
 #
 #   docker compose -f docker-compose.example.yml -f e2e/docker/acme-override.yml up -d
 #
@@ -10,14 +13,18 @@
 services:
   pebble:
     image: ghcr.io/letsencrypt/pebble:latest
-    command: ["-config", "/test/config/pebble-config.json"]
+    command: ["-config", "/unmask-ci/pebble.json"]
     environment:
-      PEBBLE_VA_ALWAYS_VALID: "1"
       PEBBLE_VA_NOSLEEP: "1"
+    volumes:
+      - ./e2e/docker/pebble.json:/unmask-ci/pebble.json:ro
   unmask:
     depends_on:
       pebble:
         condition: service_started
+    networks:
+      default:
+        aliases: [example.test]
     environment:
       # Seeds settings > Gateway on the first boot; the daemon renders the
       # gateway-*.inc that nginx (same container) includes.

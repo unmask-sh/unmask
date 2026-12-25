@@ -36,6 +36,8 @@ map $scheme $unmask_gw_xfp {
 server {
     listen 80;
     listen [::]:80;
+    # The server_name and, where settings > Gateway answers for a list of
+    # hostnames, the refusal of any other: :80 is reached by every name.
     include /etc/unmask/gateway-server.inc;
     # server.inc carries the http->https redirect (settings > nginx >
     # https_redirect, on by default): keyed on X-Forwarded-Proto behind a

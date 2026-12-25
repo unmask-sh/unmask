@@ -4,8 +4,10 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -187,6 +189,183 @@ func TestGatewayIncludesRenderOnlyWhenConfigured(t *testing.T) {
 	after, _ := RenderSignature(s, out, "test")
 	if before == after {
 		t.Error("RenderSignature ignores the gateway files")
+	}
+}
+
+// gatewayFiles renders s and returns the gateway's files, without the stamp
+// that says when.
+func gatewayFiles(t *testing.T, s settings.Settings, out string) map[string]string {
+	t.Helper()
+	if err := Render(s, out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, gt := range gatewayTemplates {
+		b, err := os.ReadFile(filepath.Join(out, gt[0]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[gt[0]] = StripRenderStamps(b)
+	}
+	return files
+}
+
+// The :80 server is one for every hostname, whatever the gateway listens on,
+// so a list of hostnames has to be in what the admin renders into it: a
+// refusal ahead of everything else the server does.  "Any hostname" stays
+// what it was, to the byte -- a gateway that answers for any has nothing to
+// reload when it is upgraded -- and a switch to a list and back leaves it so.
+func TestGatewayListIsRenderedForPlainHTTP(t *testing.T) {
+	out := t.TempDir()
+	s, err := settings.LoadFromYAML("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Nginx.OutputDir = out
+	s.Nginx.HTTPSRedirectExempt.Rules = []settings.HTTPSRedirectExemptRule{
+		{Type: "path", Pattern: "^/up$"}, {Type: "ua", Pattern: "^OurMonitor/"}, {Type: "path", Pattern: "^/switched-off$", Disabled: true},
+	}
+	pair := []settings.GatewayCertificate{{Mode: settings.GatewayTLSFiles, Domains: "example.test www.example.test", CertPath: "/c.pem", KeyPath: "/k.pem"}}
+	for _, c := range []struct {
+		name       string
+		listen     []string
+		serverName string // of the :80 server, for any hostname
+		listed     string // ... and for the list
+	}{
+		{"http", []string{"http"}, "_", "_"},
+		{"http and https", nil, "example.test www.example.test", "example.test"},
+		{"https", []string{"https"}, "example.test www.example.test", "example.test"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s.Gateway = settings.GatewayConfig{Listen: c.listen, Certificates: pair}
+			head := "# " + out + "/gateway-server.inc — auto-rendered by unmask / DO NOT EDIT\n#\n#\n" +
+				"# The gateway vhost's name.  The unmask nginx image's gateway template\n" +
+				"# includes this in both its servers (the :80 redirect and the :443 vhost),\n" +
+				"# so the name lives in one place: settings > Gateway.\n"
+			anyHost := gatewayFiles(t, s, out)
+			if got, want := anyHost["gateway-server.inc"], head+"server_name "+c.serverName+";\n"; got != want {
+				t.Errorf("any hostname: gateway-server.inc is\n%s\nwant\n%s", got, want)
+			}
+
+			s.Gateway.Hostnames = settings.GatewayHostnames{Mode: settings.GatewayHostsCustom, Names: "example.test *.shop.example"}
+			for _, redirect := range []bool{true, false} {
+				s.Nginx.HTTPSRedirect = redirect
+				list := gatewayFiles(t, s, out)["gateway-server.inc"]
+				rest, ok := strings.CutPrefix(list, head+"server_name "+c.listed+";\n")
+				if !ok {
+					t.Errorf("a list: gateway-server.inc starts\n%.600s", list)
+				}
+				for _, want := range []string{
+					"\n# Answers for: example.test *.shop.example\n",
+					"\nif ($host ~ \"^(?:example\\\\.test|.+\\\\.shop\\\\.example)$\") {",
+					"\nif ($http_user_agent ~* \"^(GoogleHC|", "\nif ($request_uri ~ \"^/\\\\.well-known/acme-challenge/\") {",
+					"\nif ($request_uri ~ \"^/up$\") {", "\nif ($http_user_agent ~* \"^OurMonitor/\") {",
+					"\n    set $unmask_bounced \"h\";\n    return 421;\n}\n",
+				} {
+					if !strings.Contains(rest, want) {
+						t.Errorf("a list, https_redirect %v: gateway-server.inc lacks %q:\n%s", redirect, want, rest)
+					}
+				}
+				// Left to the redirect is what the redirect answers.
+				if got := strings.Contains(rest, "\nif ($unmask_forwarded_proto = \"http\") {"); got != redirect {
+					t.Errorf("https_redirect %v: a request for no name is left to it: %v", redirect, got)
+				}
+				if strings.Contains(rest, "switched-off") {
+					t.Error("an exemption that is switched off is rendered")
+				}
+			}
+			s.Nginx.HTTPSRedirect = false
+
+			s.Gateway.Hostnames = settings.GatewayHostnames{Mode: settings.GatewayHostsAll}
+			for name, body := range gatewayFiles(t, s, out) {
+				if body != anyHost[name] {
+					t.Errorf("back to any hostname: %s is\n%s\nand was\n%s", name, body, anyHost[name])
+				}
+			}
+		})
+	}
+
+	// A list that names nothing answers for nothing, as on :443, and not for
+	// everything.
+	for _, names := range []string{"", ". ~"} {
+		s.Gateway = settings.GatewayConfig{Listen: []string{"http"}, Hostnames: settings.GatewayHostnames{Mode: settings.GatewayHostsCustom, Names: names}}
+		if inc := gatewayFiles(t, s, out)["gateway-server.inc"]; !strings.Contains(inc, "return 421;") || strings.Contains(inc, "if ($host ~ \"^(?:)$") {
+			t.Errorf("the list %q: gateway-server.inc is\n%s", names, inc)
+		}
+	}
+}
+
+// What a name of the list matches is what nginx matches it with as a
+// server_name (the test with a real nginx holds the two together).
+func TestGatewayHostPatterns(t *testing.T) {
+	match := func(names, host string) bool {
+		for _, p := range gatewayHostPatterns(strings.Fields(names)) {
+			if regexp.MustCompile(p).MatchString(host) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range []struct {
+		names, host string
+		want        bool
+	}{
+		{"example.test", "example.test", true},
+		{"example.test", "www.example.test", false},
+		{"example.test", "exampleatest", false},
+		{"example.test", "example.test.other", false},
+		{"a.test example.test b.test", "example.test", true},
+		{"*.example.test", "www.example.test", true},
+		{"*.example.test", "a.b.example.test", true},
+		{"*.example.test", "example.test", false},
+		{"*.example.test", ".example.test", false},
+		{".example.test", "example.test", true},
+		{".example.test", "a.b.example.test", true},
+		{".example.test", "notexample.test", false},
+		{"www.example.*", "www.example.test", true},
+		{"www.example.*", "www.example.co.test", true},
+		{"www.example.*", "www.example", false},
+		{"www.example.*", "a.www.example.test", false},
+		{"https://example.test/", "example.test", true}, // copied from the browser, into the container's environment
+		{"http://example.test:8080/path", "example.test", true},
+		{"https://example.test", "www.example.test", false},
+		{"~shop", "my-shop.example", true},
+		{"~shop", "my-store.example", false},
+		{"~a|b", "xbx", true}, // not a name the form takes; config.yml can hold it
+		{"192.0.2.7", "192.0.2.7", true},
+		{"192.0.2.7", "192.0.2.70", false},
+		{"example.test.", "example.test", true},
+		{"example.test:8080", "example.test", true},
+		{"~", "example.test", false},
+		{".", "example.test", false},
+		{"", "example.test", false},
+	} {
+		if got := match(c.names, c.host); got != c.want {
+			t.Errorf("the list %q and %q: %v, want %v", c.names, c.host, got, c.want)
+		}
+	}
+
+	var many []string
+	for i := range 3000 {
+		many = append(many, fmt.Sprintf("site-%d.a-name-of-some-length.example.test", i))
+	}
+	// An expression is a line of its own: joined, one that does not compile or
+	// has a group of another's name would take the others with it.
+	if ps := gatewayHostPatterns(strings.Fields(`~^(?<n>a+)\.test$ b.test ~^(?<n>b+)\.test$ ~` + strings.Repeat("y", 5000))); len(ps) != 3 {
+		t.Errorf("two expressions and a name are the patterns %q", ps)
+	}
+
+	if got := gatewayHostsInWords(many); len(got) > 1100 || !strings.HasPrefix(got, "site-0.") || !strings.HasSuffix(got, " more") {
+		t.Errorf("the list in words is %d bytes: %.60s ... %s", len(got), got, got[max(0, len(got)-20):])
+	}
+	ps := gatewayHostPatterns(append(many, strings.Repeat("x", 5000)+".test"))
+	for _, p := range ps {
+		if q := nginxQuote(p); len(q) > 4000 {
+			t.Errorf("a pattern of %d bytes: nginx reads no word longer than 4096", len(q))
+		}
+	}
+	if n := strings.Count(strings.Join(ps, " "), "site-"); n != len(many) {
+		t.Errorf("%d names in the patterns, want %d", n, len(many))
 	}
 }
 

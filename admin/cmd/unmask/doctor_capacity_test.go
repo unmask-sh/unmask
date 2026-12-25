@@ -42,7 +42,7 @@ func TestGatewaySampleVerdict(t *testing.T) {
 	if !warn {
 		t.Fatal("the sample stack must be a finding")
 	}
-	for _, want := range []string{"example app", "TLS handshake", "override"} {
+	for _, want := range []string{"example app", "every other name is refused", "override"} {
 		if !contains(msg, want) {
 			t.Errorf("message must say %q: %s", want, msg)
 		}

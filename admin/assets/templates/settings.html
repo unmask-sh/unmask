@@ -6514,7 +6514,9 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       <input type="hidden" name="hostnames_present" value="1">
       <textarea name="hostnames" aria-label="{{ t .Lang "settings.gateway.hostnames_custom" }}" rows="3" spellcheck="false" autocomplete="off" placeholder="example.com&#10;www.example.com&#10;shop.example.com" style="width:100%;font-family:ui-monospace,monospace">{{ .GatewayHostnames }}</textarea>
       <p class="note">{{ safeHTML (t .Lang "settings.gateway.hostnames_custom_desc") }}</p>
+      {{ if .GatewayVia }}<p class="gw-warn" data-gw-own-name hidden>{{ t .Lang "settings.gateway.own_name" }} <code></code></p>{{ end }}
       {{ if .GatewayUncovered }}<p class="gw-warn" data-gw-uncovered>{{ t .Lang "settings.gateway.uncovered" }} <code>{{ .GatewayUncovered }}</code></p>{{ end }}
+      {{ if .GatewayRefused }}<p class="note" data-gw-refused>{{ t .Lang "settings.gateway.refused" }} {{ range $i, $n := .GatewayRefused }}{{ if $i }}, {{ end }}<code>{{ $n.Host }}</code> ({{ $n.Count }}){{ end }}</p>{{ end }}
     </fieldset>
   </div>
 
@@ -6691,6 +6693,17 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       cert.querySelector('[data-gw-domains-note]').innerHTML = domainsUI[mode].note;
     }
   }
+  var names = form.querySelector('textarea[name=hostnames]');
+  // Whether a list has a name in it, wildcards as nginx reads them.
+  function listed(list, host){
+    return list.toLowerCase().split(/[\s,]+/).some(function(n){
+      if (n[0] === '~') return true; // an expression, from config.yml: not judged here
+      if (n.slice(0, 2) === '*.') return host.length > n.length - 1 && host.slice(1 - n.length) === n.slice(1);
+      if (n[0] === '.') return host === n.slice(1) || host.slice(-n.length) === n;
+      if (n.slice(-2) === '.*') return host.length > n.length - 1 && host.slice(0, n.length - 1) === n.slice(0, -1);
+      return host === n;
+    });
+  }
   function syncAll(){
     // Disabled, not hidden: the sections stay readable, and a disabled
     // fieldset is left out of the submission (the handler keeps what is
@@ -6699,6 +6712,13 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
     form.querySelector('[data-gw-certs-card]').disabled = none;
     var custom = (form.querySelector('input[name=hostnames_mode]:checked') || {}).value === 'custom';
     form.querySelector('[data-gw-hosts-list]').disabled = !custom;
+    // The name this page is open under, when the list leaves it out: saved
+    // so, the page is gone with it.
+    var own = form.querySelector('[data-gw-own-name]');
+    if (own) {
+      own.hidden = !custom || !names.value.trim() || listed(names.value, location.hostname);
+      own.querySelector('code').textContent = location.hostname;
+    }
     var anyAcme = false;
     certList.querySelectorAll('[data-gw-cert]').forEach(function(c, i){ syncCert(c, i); if (c.querySelector('[data-gw-mode]').value === 'acme') anyAcme = true; });
     form.querySelector('[data-gw-acme-card]').disabled = none || !anyAcme;
@@ -6716,6 +6736,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
     node.querySelector('input[name=cert_domains]').focus();
   });
   form.querySelectorAll('[data-gw-listen], [data-gw-hosts], [data-gw-acme-dir]').forEach(function(el){ el.addEventListener('change', syncAll); });
+  names.addEventListener('input', syncAll);
   syncAll();
 })();
 </script>

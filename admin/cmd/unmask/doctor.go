@@ -1688,8 +1688,10 @@ var httpsRedirectProbeURL = "http://127.0.0.1:80/"
 // node's recording before the load-balancer-health redirect exemption
 // existed.  With that exemption on (the default) the probe is not redirected and
 // this is silent; it fires only when the redirect is on and the exemption was
-// turned off (or a custom config leaves the probe uncovered).  Best-effort:
-// silent when the redirect is off or nginx is not reachable on the port.
+// turned off (or a custom config leaves the probe uncovered).  A 421 is the
+// gateway's refusal of a hostname that is not on its list
+// (gateway-server.inc), and as failed a check.  Best-effort: silent when the
+// redirect is off or nginx is not reachable on the port.
 func checkHTTPSRedirectHealthCheck(s settings.Settings, addOK, addWarn func(t, m string)) {
 	if !s.Nginx.HTTPSRedirect {
 		return
@@ -1721,6 +1723,10 @@ func checkHTTPSRedirectHealthCheck(s settings.Settings, addOK, addWarn func(t, m
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusMovedPermanently || resp.StatusCode == http.StatusFound {
 		addWarn("https redirect health check", "a load-balancer health check (GoogleHC user-agent) on :80 is answered with a "+strconv.Itoa(resp.StatusCode)+" redirect — a health check that gets a 3xx is a FAILED check, so the load balancer will drop this node from rotation and its traffic (and stats) stop. Enable the \"Load-balancer health checks\" redirect exemption under Settings > Network (it is on by default), or point the LB health check at the HTTPS port.")
+		return
+	}
+	if resp.StatusCode == http.StatusMisdirectedRequest {
+		addWarn("https redirect health check", "a load-balancer health check (GoogleHC user-agent) on :80 that asks for \""+req.Host+"\" is refused with 421: the gateway answers only for the hostnames listed under Settings > Gateway, and a load balancer that gets this answer drops the node from rotation. Have the health check ask for a listed hostname, or for /unmask/healthz, which is answered whatever the Host (with a 503 while this daemon is down). A check that asks by address is let through by the \"Load-balancer health checks\" redirect exemption under Settings > Network (it is on by default).")
 		return
 	}
 	addOK("https redirect health check", "a GoogleHC health check on :80 is not redirected (the load-balancer-health exemption is working)")
@@ -2326,7 +2332,7 @@ func gatewaySampleVerdict(st map[string]string) (warn bool, msg string) {
 		bad = append(bad, "the upstream is the sample's bundled example app ("+up+")")
 	}
 	if name == "localhost" {
-		bad = append(bad, "it answers for localhost only, so every other name is refused at the TLS handshake")
+		bad = append(bad, "it answers for localhost only, so every other name is refused")
 	}
 	if len(bad) == 0 {
 		detail := "upstream " + up

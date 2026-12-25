@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -53,7 +55,7 @@ func applyGatewayForm(g *settings.GatewayConfig, r *http.Request, outDir string,
 	case settings.GatewayHostsCustom:
 		g.Hostnames.Mode = settings.GatewayHostsCustom
 		if r.Form.Has("hostnames_present") {
-			g.Hostnames.Names = strings.Join(strings.Fields(strings.ToLower(r.FormValue("hostnames"))), " ")
+			g.Hostnames.Names = strings.Join(settings.SplitHostnames(r.FormValue("hostnames")), " ")
 		}
 	default:
 		return errors.New("hostnames: unknown choice")
@@ -114,7 +116,7 @@ func applyGatewayForm(g *settings.GatewayConfig, r *http.Request, outDir string,
 			return fmt.Errorf("certificate %d: unknown source %q", i+1, mode)
 		}
 		c.Mode = mode
-		c.Domains = strings.Join(strings.Fields(strings.ToLower(at(domains, i))), " ")
+		c.Domains = strings.Join(settings.SplitHostnames(at(domains, i)), " ")
 		if mode == settings.GatewayTLSSelfSigned {
 			// A self-signed pair is temporary; its names are always the
 			// automatic rule (the hostnames, else localhost) -- no field.
@@ -389,6 +391,28 @@ func GatewayNginxStatus() map[string]string {
 func gatewayHostnamesText(g settings.GatewayConfig) string {
 	g.Normalize()
 	return strings.Join(g.HostnameList(), "\n")
+}
+
+// gatewayRefusedNames: what the gateway has been asked for and refused, less
+// what its list has now -- a name added since, and the first name of the list,
+// which is what nginx logs for a request that names no host.  The most often
+// asked for, ten at most.
+func gatewayRefusedNames(g settings.GatewayConfig, refused []nginxlog.RefusedName) []nginxlog.RefusedName {
+	g.Normalize()
+	if g.HostnamesAll() {
+		return nil
+	}
+	listed := nginxconf.GatewayHostMatcher(g.HostnameList())
+	var out []nginxlog.RefusedName
+	for _, n := range refused {
+		if len(out) == 10 {
+			break
+		}
+		if !listed(n.Host) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // nginxOutDir: where the admin renders, and where uploaded pairs live.

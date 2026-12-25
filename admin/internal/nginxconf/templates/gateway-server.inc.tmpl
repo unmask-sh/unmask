@@ -6,3 +6,65 @@
 # includes this in both its servers (the :80 redirect and the :443 vhost),
 # so the name lives in one place: settings > Gateway.
 server_name {{ .Gateway.ServerName }};
+{{- if .Gateway.HostsListed }}
+
+# Settings > Gateway answers for the hostnames of a list only, and any
+# hostname reaches this server.  A request for another one is refused here,
+# ahead of the redirect to https, the gates and the upstream, as :443 refuses
+# it at the TLS handshake.  It is answered, with a 421, and not cut off: :80
+# is also where a load balancer forwards to, and to a balancer a connection
+# that closes without an answer is a gateway that failed.  Anybody could have
+# the gateway taken out of rotation by asking for a name that is not listed.
+#
+# $host is the name asked for: in lower case, without its port and without a
+# dot at its end.  For a request with no Host header it is the server_name
+# above, which nobody asked for.
+#
+# The container's log says the list at every start, from this line:
+# Answers for: {{ .Gateway.Hostnames }}
+set $unmask_gw_refuse "1";
+{{- range .Gateway.HostPatterns }}
+if ($host ~ "{{ nq . }}") { set $unmask_gw_refuse ""; }
+{{- end }}
+if ($http_host = "") { set $unmask_gw_refuse "1"; }
+
+# The daemon's own answers to "are you up", whatever the Host says.
+if ($request_uri ~ "^/unmask/(?:healthz|readyz)(?:\\?|$)") { set $unmask_gw_refuse ""; }
+
+# A certificate authority asking for the token of an ACME http-01 challenge.
+# It asks on :80, for the name the certificate is for, and that may be one of a
+# server behind the gateway which renews its own certificate and is reached by
+# the name some other way (a mail server's, for one).  Refused, the certificate
+# runs out, and that is noticed on the day.
+if ($uri ~ "^/\\.well-known/acme-challenge/[^/]+$") { set $unmask_gw_refuse ""; }
+
+# A health check seldom asks for a name: it has the gateway's address there,
+# or "localhost", or no Host at all.  One of those goes on as before when it
+# is known for a health check, by what keeps it from being redirected to https
+# (settings > Network > HTTPS redirect: a user agent or a path), or by coming
+# from a trusted load balancer with no X-Forwarded-For: the balancer's own
+# request, not one it forwards.  One that asks for a hostname has to ask for a
+# listed one, like everybody.
+set $unmask_gw_check "";
+{{- range .Gateway.HealthChecks }}
+if ({{ if eq .MatchType "ua" }}$http_user_agent ~*{{ else }}$request_uri ~{{ end }} "{{ rx .Pattern }}") { set $unmask_gw_check "1"; }
+{{- end }}
+set $unmask_gw_peer "$unmask_lb_vendor:$http_x_forwarded_for";
+if ($unmask_gw_peer ~ "^[^:]+:$") { set $unmask_gw_check "1"; }
+{{- if .HTTPSRedirect }}
+# The redirect to https stays the answer to a plain request for no name.  There
+# is nothing of the site in it, and a load balancer whose health check nothing
+# above knows may go by it: some take a redirect for a server that is up.
+if ($unmask_forwarded_proto = "http") { set $unmask_gw_check "1"; }
+{{- end }}
+set $unmask_gw_name $http_host;
+if ($host ~ "^(?:localhost|[0-9.]+|\\[[0-9a-f:.]+\\])$") { set $unmask_gw_name ""; }
+set $unmask_gw_check "$unmask_gw_check:$unmask_gw_name";
+if ($unmask_gw_check = "1:") { set $unmask_gw_refuse ""; }
+
+if ($unmask_gw_refuse) {
+    # $unmask_bounced: answered here, for the access log's why= (http.inc).
+    set $unmask_bounced "h";
+    return 421;
+}
+{{- end }}

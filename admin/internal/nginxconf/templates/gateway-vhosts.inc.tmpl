@@ -21,12 +21,16 @@
 {{- range .Gateway.Vhosts }}
 {{- if .Reject }}
 # Hostnames outside the configured list: refuse the handshake (no
-# certificate is presented, nothing is served).
+# certificate is presented, nothing is served).  A connection whose handshake
+# named a listed host can still ask for another in its Host: that request
+# comes here as well, and is refused as on :80 (gateway-server.inc).
 server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
     server_name _;
     ssl_reject_handshake on;
+    set $unmask_bounced "h";
+    return 421;
 }
 {{- else }}
 server {

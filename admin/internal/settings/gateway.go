@@ -21,8 +21,9 @@ import (
 // The renderer turns that into nginx server blocks: one per certificate,
 // named by the certificate's domains, plus a default block that serves the
 // first certificate to any other hostname (or rejects the handshake, when
-// the hostnames are a list).  TLS may also end in front of the gateway (a
-// load balancer forwarding on :80), in which case no :443 server exists.
+// the hostnames are a list; the :80 server then refuses the request).  TLS
+// may also end in front of the gateway (a load balancer forwarding on :80),
+// in which case no :443 server exists.
 type GatewayConfig struct {
 	// Listen: what the gateway serves -- "http" (:80), "https" (:443), or
 	// both (empty = both).  Without https no certificate is used: TLS is a
@@ -122,7 +123,6 @@ const (
 // Normalize folds the earlier shapes into hostnames + certificates.  Called
 // on load; a no-op once the config has been saved in the current shape.
 func (g *GatewayConfig) Normalize() {
-	fields := func(s string) []string { return strings.Fields(strings.ToLower(s)) }
 	if strings.TrimSpace(g.TLSMode) == GatewayTLSNone {
 		g.TLS = GatewayTLSNone
 		g.TLSMode = ""
@@ -154,7 +154,7 @@ func (g *GatewayConfig) Normalize() {
 		var names []string
 		for _, v := range g.Vhosts {
 			var domains []string
-			for _, n := range fields(v.Names) {
+			for _, n := range SplitHostnames(v.Names) {
 				if n == "_" {
 					all = true
 					continue
@@ -178,10 +178,25 @@ func (g *GatewayConfig) Normalize() {
 	if g.Hostnames.Mode == "" && g.Active() {
 		g.Hostnames.Mode = GatewayHostsAll
 	}
-	g.Hostnames.Names = strings.Join(fields(g.Hostnames.Names), " ")
+	g.Hostnames.Names = strings.Join(SplitHostnames(g.Hostnames.Names), " ")
 	for i := range g.Certificates {
-		g.Certificates[i].Domains = strings.Join(fields(g.Certificates[i].Domains), " ")
+		g.Certificates[i].Domains = strings.Join(SplitHostnames(g.Certificates[i].Domains), " ")
 	}
+}
+
+// SplitHostnames reads a list of hostnames the way people write one: with
+// spaces, line breaks or commas between them.  An expression ("~...", which
+// config.yml can hold) ends at a space only: a comma can be part of it.
+func SplitHostnames(s string) []string {
+	var out []string
+	for _, f := range strings.Fields(strings.ToLower(s)) {
+		if strings.HasPrefix(f, "~") {
+			out = append(out, f)
+			continue
+		}
+		out = append(out, strings.FieldsFunc(f, func(c rune) bool { return c == ',' })...)
+	}
+	return out
 }
 
 // Active: a gateway is configured.
@@ -233,7 +248,7 @@ func (g GatewayConfig) HostnamesAll() bool { return g.Hostnames.Mode != GatewayH
 
 // HostnameList: the custom list.
 func (g GatewayConfig) HostnameList() []string {
-	return strings.Fields(strings.ToLower(g.Hostnames.Names))
+	return SplitHostnames(g.Hostnames.Names)
 }
 
 // UsesACME: at least one certificate comes from the ACME account.
@@ -314,7 +329,7 @@ func CheckCertificateID(id string) error {
 }
 
 // DomainList splits the certificate's domains.
-func (c GatewayCertificate) DomainList() []string { return strings.Fields(strings.ToLower(c.Domains)) }
+func (c GatewayCertificate) DomainList() []string { return SplitHostnames(c.Domains) }
 
 // FirstDomain is the name a probe uses as SNI ("" when there is none).
 func (c GatewayCertificate) FirstDomain() string {

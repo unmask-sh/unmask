@@ -35,6 +35,12 @@ func TestRedirectExemptDefaults(t *testing.T) {
 	if ua < 0 || ua > redir {
 		t.Errorf("LB-health UA flag must render before the 301 (ua=%d redir=%d):\n%s", ua, redir, got)
 	}
+	// The daemon's own liveness and readiness are what a balancer is told to
+	// ask for, and are asked for over plain HTTP: not a preset to switch off.
+	up := strings.Index(got, `if ($request_uri ~ "^/unmask/(?:healthz|readyz)(?:\\?|$)") `+exemptFlag)
+	if up < 0 || up > redir {
+		t.Errorf("the liveness path must be left alone by the 301 (up=%d redir=%d):\n%s", up, redir, got)
+	}
 	key := strings.Index(got, redirectKey)
 	check := strings.Index(got, redirectCheck)
 	if key < 0 || check < 0 || key < ua || key > check || check > redir {

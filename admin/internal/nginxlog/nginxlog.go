@@ -160,6 +160,8 @@ type Reader struct {
 	// the module file nginx loaded, "" when the line has none); nil until
 	// set.  Set before Receive, read unlocked.
 	moduleSeen func(id, caps string)
+	// refused: the hostnames a gateway refused (refused_names.go).
+	refused refusedNames
 
 	// onHoneypot: callback for honeypot-path-trip events (= hp=1 lines).  site
 	// (= $host from the access log) lets the callback resolve a per-site custom
@@ -1409,6 +1411,16 @@ func (p parsed) request() Request {
 		Named: p.sb, Bypassed: p.bx, Preview: p.pv, Monitor: p.observe, UA: p.ua}
 }
 
+// seen passes on which render and which module nginx wrote the line with.
+func (r *Reader) seen(p parsed) {
+	if r.renderSeen != nil {
+		r.renderSeen(p.rv, p.began())
+	}
+	if r.moduleSeen != nil {
+		r.moduleSeen(p.mo, p.mc)
+	}
+}
+
 // onLine: called from the recv goroutine.  Just increments the
 // counter in the in-memory map.
 //
@@ -1434,6 +1446,13 @@ func (r *Reader) onLine(line string) {
 	r.mu.Unlock()
 	if onRequest != nil {
 		onRequest(p.request())
+	}
+	if p.refusedName() {
+		// Nobody's visit.  :443 refuses such a name in the TLS handshake and no
+		// line says so; counted here, it would be one the site let in.
+		r.refused.add(p.site)
+		r.seen(p)
+		return
 	}
 	// From here on the line counts under the site the buckets may hold
 	// (OtherSite past the cap, or off the defined list).
@@ -1512,12 +1531,7 @@ func (r *Reader) onLine(line string) {
 		r.bumpKind(site, filed)
 	}
 	r.liveHit(p, filed)
-	if r.renderSeen != nil {
-		r.renderSeen(p.rv, p.began())
-	}
-	if r.moduleSeen != nil {
-		r.moduleSeen(p.mo, p.mc)
-	}
+	r.seen(p)
 	if p.cr != "" {
 		r.mu.Lock()
 		f := r.ruleHit

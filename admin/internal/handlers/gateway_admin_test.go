@@ -7,7 +7,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -451,6 +454,53 @@ func TestGatewayUpstreamForm(t *testing.T) {
 	}
 	if body := renderSettingsTab(t, h, "gateway"); !strings.Contains(body, `value="selfsigned" selected`) {
 		t.Error("the tab does not show self-signed as selected")
+	}
+}
+
+// The names the gateway refused stand beside the list, which is where one that
+// ought to be on it is missing.  One that is on it now is left out: a name
+// added since, and the list's first, which nginx logs for a request that names
+// no host at all.
+func TestGatewayTabNamesWhatWasRefused(t *testing.T) {
+	refused := []nginxlog.RefusedName{{Host: "www.shop.example", Count: 7}, {Host: "shop.example", Count: 5}, {Host: "a.wild.example", Count: 4}, {Host: "<b>", Count: 1}}
+	g := settings.GatewayConfig{Hostnames: settings.GatewayHostnames{Mode: settings.GatewayHostsCustom, Names: "shop.example *.wild.example"}}
+	if got, want := fmt.Sprint(gatewayRefusedNames(g, refused)), "[{www.shop.example 7} {<b> 1}]"; got != want {
+		t.Errorf("shown as refused: %s, want %s", got, want)
+	}
+	for i := range 20 {
+		refused = append(refused, nginxlog.RefusedName{Host: fmt.Sprintf("scan-%d.example", i), Count: 1})
+	}
+	if got := gatewayRefusedNames(g, refused); len(got) != 10 {
+		t.Errorf("%d names on the page, want 10 at most", len(got))
+	}
+	g.Hostnames.Mode = settings.GatewayHostsAll
+	if got := gatewayRefusedNames(g, refused); got != nil {
+		t.Errorf("a gateway for any hostname shows %v", got)
+	}
+
+	h, _ := gatewayHandler(t)
+	if body := renderSettingsTab(t, h, "gateway"); strings.Contains(body, "data-gw-refused") {
+		t.Error("nothing was refused, and the tab says something was")
+	}
+	sock := filepath.Join(t.TempDir(), "log.sock")
+	h.NginxLog = nginxlog.Start(sock, h.DB)
+	t.Cleanup(h.NginxLog.Close)
+	h.NginxLog.Receive()
+	c, err := net.Dial("unixgram", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for range 3 {
+		fmt.Fprint(c, "<190>Dec 25 16:00:00 host unmask: 1798183914.878 site=www.shop.example kind= fc=0 hp=0 ip=198.51.100.7 ja4= hpuri= bp=1 scheme=https cr= rv=d82ca4363e56 why= lp= st=421 ua=curl/8")
+	}
+	for deadline := time.Now().Add(10 * time.Second); len(h.NginxLog.RefusedNames()) == 0 || h.NginxLog.RefusedNames()[0].Count < 3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the reader has %v", h.NginxLog.RefusedNames())
+		}
+	}
+	if body := renderSettingsTab(t, h, "gateway"); !strings.Contains(body, "data-gw-refused") || !strings.Contains(body, "<code>www.shop.example</code> (3)") {
+		t.Error("the tab does not name what was refused")
 	}
 }
 

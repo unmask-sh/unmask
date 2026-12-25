@@ -58,12 +58,13 @@ var RedirectExemptPresetGroups = []RedirectExemptGroup{
 		ID:        "lb-health",
 		DefaultOn: true, // a 301'd health check = LB drops the node from rotation
 		AddedIn:   "v0.1.3",
+		UpdatedIn: "v0.1.64", // the names Azure's own balancers send
 		Label:     "Load-balancer health checks (= GoogleHC / ELB-HealthChecker / kube-probe / Azure — matched by user-agent)",
 		MatchType: RedirectExemptMatchUA,
 		// One pattern (an alternation) so the render emits a single `if`.  These
 		// are the health-probe user-agents that hit the backend directly (no
 		// X-Forwarded-Proto), i.e. exactly the ones the redirect would 301.
-		Patterns: []string{`^(GoogleHC|ELB-HealthChecker|kube-probe|Edgio-HealthCheck|AzureHealthCheckAgent)`},
+		Patterns: []string{`^(GoogleHC|ELB-HealthChecker|kube-probe|Edgio-HealthCheck|AzureHealthCheckAgent|Load Balancer Agent|Edge Health Probe)`},
 	},
 }
 

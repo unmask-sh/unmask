@@ -476,9 +476,10 @@ jobs:
           ADMIN_URL=http://127.0.0.1:19477/unmask GATEWAY=127.0.0.1:443 \
             e2e/docker/gateway-ui-smoke.sh
       # Automatic HTTPS: the same stack with UNMASK_ACME_EMAIL set, issuing
-      # from Pebble (Let's Encrypt's test server, validation off).  The
-      # certificate nginx serves must be Pebble's, and it must survive a
-      # restart from the state volume rather than be issued again.
+      # from Pebble (Let's Encrypt's test server), which asks the gateway for
+      # the token on :80 before it does.  The certificate nginx serves must
+      # be Pebble's, and it must survive a restart from the state volume
+      # rather than be issued again.
       - name: gateway obtains its certificate over ACME
         run: |
           docker compose -f docker-compose.example.yml down -v
@@ -501,7 +502,9 @@ jobs:
           s2=$(cert -serial)
           echo "before=$s1 after=$s2"; test -n "$s1" && test "$s1" = "$s2"
       # TLS terminated in front: no :443, and :80 serves forwarded https
-      # traffic (X-Forwarded-Proto from a trusted range) like :443 would.
+      # traffic (X-Forwarded-Proto from a trusted range) like :443 would, for
+      # the hostnames of UNMASK_SERVER_NAME and no other.  What a load
+      # balancer's health check asks, by the address, is answered there.
       - name: gateway serves :80 only when TLS ends at a load balancer
         run: |
           docker compose -f docker-compose.example.yml down -v
@@ -513,8 +516,12 @@ jobs:
           sleep 5
           docker logs unmask 2>&1 | grep -q 'tls: none'
           test "$(docker inspect -f '{{.RestartCount}}' unmask)" = 0
-          curl -s -H 'X-Forwarded-Proto: https' http://127.0.0.1/ | grep -q '<title>Security check</title>'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = 301
+          forwarded() { curl -s -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-For: 198.51.100.7' "$@"; }
+          forwarded -H 'Host: example.test' http://127.0.0.1/ | grep -q '<title>Security check</title>'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: example.test' http://127.0.0.1/)" = 301
+          test "$(forwarded -H 'Host: other.test' -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = 421
+          test "$(forwarded -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = 421
+          test "$(forwarded -o /dev/null -w '%{http_code}' http://127.0.0.1/unmask/healthz)" = 200
           ! curl -sk --max-time 5 -o /dev/null https://127.0.0.1/
       - name: compose logs on failure
         if: failure()

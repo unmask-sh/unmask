@@ -53,6 +53,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/mail"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
+	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -803,6 +804,15 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"GatewayHostsAll":    h.cfg().Gateway.HostnamesAll(),
 		"GatewayHostnames":   gatewayHostnamesText(h.cfg().Gateway),
 		"GatewayUncovered":   strings.Join(h.cfg().Gateway.UncoveredWarn(), " "),
+		// This page came through the gateway, and so under a name its list
+		// decides on, and not by the daemon's own port.
+		"GatewayVia": r.Header.Get("X-Unmask-Local-Port") != "",
+		"GatewayRefused": func() []nginxlog.RefusedName {
+			if tab != "gateway" {
+				return nil
+			}
+			return gatewayRefusedNames(h.cfg().Gateway, h.NginxLog.RefusedNames())
+		}(),
 		"GatewayLBs": func() []nginxconf.LBIPRange {
 			if !h.cfg().Gateway.Active() {
 				return nil

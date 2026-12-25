@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -831,6 +832,14 @@ type gatewayRender struct {
 	CertPath   string
 	KeyPath    string
 	Vhosts     []gatewayVhostRender
+	// HostsListed: the hostnames are a list.  :443 has it as its servers'
+	// names; for the :80 server (gateway-server.inc) it is HostPatterns, what
+	// $host is held against, and HealthChecks, the exemptions of the HTTPS
+	// redirect, tell a health check that asks for no name.
+	HostsListed  bool
+	Hostnames    string // the list in words, for the container's log
+	HostPatterns []string
+	HealthChecks []RedirectExemptClause
 	// The proxy target (gateway-location.inc), and the trusted proxy ranges
 	// with the header they name the visitor in (gateway-proxies.inc:
 	// settings > Network's trusted LB / CDN set, the same one trusted for
@@ -861,7 +870,8 @@ type gatewayVhostRender struct {
 // per certificate that names something the gateway answers for, then the
 // default block -- the first certificate for any other hostname (all mode)
 // or for the custom names no certificate covers, and a handshake-rejecting
-// block for everything else in custom mode.
+// block for everything else in custom mode.  The :80 server is the image's
+// one for every hostname, so there the list is a refusal of its own.
 func gatewayRenderOf(s settings.Settings, outDir string) gatewayRender {
 	g := s.Gateway
 	g.Normalize()
@@ -870,6 +880,12 @@ func gatewayRenderOf(s settings.Settings, outDir string) gatewayRender {
 	}
 	out := gatewayRender{Active: true, ACMEVerify: "on", Upstream: g.Upstream, HTTPNone: !g.ListenHTTP()}
 	out.TrustedProxies, out.RealIPHeader = realIPTrust(EffectiveLBs(s.Nginx))
+	if !g.HostnamesAll() {
+		out.HostsListed = true
+		out.Hostnames = gatewayHostsInWords(g.HostnameList())
+		out.HostPatterns = gatewayHostPatterns(g.HostnameList())
+		out.HealthChecks = httpsRedirectExempt(s.Nginx)
+	}
 	if g.TLSInFront() {
 		out.TLSNone = true
 		out.TLSMode = "none"
@@ -927,6 +943,108 @@ func gatewayRenderOf(s settings.Settings, outDir string) gatewayRender {
 		}
 	}
 	return out
+}
+
+// gatewayHostPatterns is the hostname list as regular expressions for nginx's
+// `if ($host ~ ...)`, each for as many names as fit: nginx reads no word of a
+// configuration longer than 4096 bytes.  A name matches what it matches as a
+// server_name -- which is what the list is on :443 -- with its wildcards and
+// its "~" for an expression.  $host is a name alone, with no port and no dot
+// at its end, so that is what is taken of an entry that is more, an address
+// copied from the browser among them: config.yml and the container's
+// environment can hold one the form refuses.
+//
+// Not a server_name on :80 as well, nor a map's key: nginx keeps both in
+// tables whose size is the configuration's to set, and starts with neither a
+// name that does not fit nor, in a map, one that is there twice.  A list that
+// nothing read while https was off can hold either.
+func gatewayHostPatterns(names []string) []string {
+	const (
+		longest = 2048 // a pattern of several names
+		word    = 4000 // what nginx takes as one word, less the rest of the line
+		dnsName = 253  // the longest hostname there is
+	)
+	var out, alt []string
+	size := 0
+	flush := func() {
+		if len(alt) > 0 {
+			out = append(out, "^(?:"+strings.Join(alt, "|")+")$")
+		}
+		alt, size = nil, 0
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		expr, isExpr := strings.CutPrefix(name, "~")
+		if !isExpr {
+			if _, rest, ok := strings.Cut(name, "://"); ok {
+				name, _, _ = strings.Cut(rest, "/")
+			}
+			name = strings.TrimSuffix(hostPortRE.ReplaceAllString(name, ""), ".")
+		}
+		if seen[name] || strings.Trim(name, ".~") == "" || !isExpr && len(name) > dnsName {
+			continue // there already, or the name of nothing
+		}
+		seen[name] = true
+		if isExpr {
+			// On its own: one that does not compile, or names a group as
+			// another does, is a fault of that line and not of its neighbours.
+			if len(nginxQuote(expr)) <= word {
+				out = append(out, expr)
+			}
+			continue
+		}
+		var p string
+		switch {
+		case strings.HasPrefix(name, "*."):
+			p = ".+" + regexp.QuoteMeta(name[1:])
+		case strings.HasPrefix(name, "."):
+			p = `(?:.+\.)?` + regexp.QuoteMeta(name[1:])
+		case strings.HasSuffix(name, ".*"):
+			p = regexp.QuoteMeta(name[:len(name)-1]) + ".+"
+		default:
+			p = regexp.QuoteMeta(name)
+		}
+		if size+len(p) > longest {
+			flush()
+		}
+		alt = append(alt, p)
+		size += len(p) + 1
+	}
+	flush()
+	return out
+}
+
+// hostPortRE: the port at the end of a Host.
+var hostPortRE = regexp.MustCompile(`:[0-9]+$`)
+
+// gatewayHostsInWords is the list for a comment of the configuration, which is
+// as short as any word of it: nginx does not start with a longer one.
+func gatewayHostsInWords(names []string) string {
+	const longest = 1000
+	var b strings.Builder
+	for i, n := range names {
+		if b.Len()+len(n) > longest {
+			fmt.Fprintf(&b, "and %d more", len(names)-i)
+			break
+		}
+		b.WriteString(n + " ")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// GatewayHostMatcher tells whether a gateway with this list of hostnames
+// answers a request for a host, given as nginx's $host has it (lower case, no
+// port, no dot at its end).
+func GatewayHostMatcher(names []string) func(host string) bool {
+	var list []*regexp.Regexp
+	for _, p := range gatewayHostPatterns(names) {
+		if re, err := regexp.Compile(p); err == nil {
+			list = append(list, re)
+		}
+	}
+	return func(host string) bool {
+		return slices.ContainsFunc(list, func(re *regexp.Regexp) bool { return re.MatchString(host) })
+	}
 }
 
 // gatewayTemplates: output name -> template, in render order.
@@ -1972,6 +2090,17 @@ func sanitizeConfPath(p string) string {
 	}, p)
 }
 
+// httpsRedirectExempt: the requests the HTTPS redirect leaves alone, from the
+// presets and the operator's own rows, whether the redirect is on or not.
+func httpsRedirectExempt(n settings.Nginx) []RedirectExemptClause {
+	ex := n.HTTPSRedirectExempt
+	custom := make([]CustomExemptRule, 0, len(ex.Rules))
+	for _, r := range ex.Rules {
+		custom = append(custom, CustomExemptRule{Type: r.Type, Pattern: r.Pattern, Disabled: r.Disabled})
+	}
+	return ResolveRedirectExemptClauses(ex.EnabledPresets, ex.DisabledPresets, custom)
+}
+
 func buildRenderData(s settings.Settings, outDir, version string) (renderData, error) {
 	d := renderData{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
@@ -2088,12 +2217,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 
 	d.HTTPSRedirect = s.Nginx.HTTPSRedirect
 	if d.HTTPSRedirect {
-		ex := s.Nginx.HTTPSRedirectExempt
-		custom := make([]CustomExemptRule, 0, len(ex.Rules))
-		for _, r := range ex.Rules {
-			custom = append(custom, CustomExemptRule{Type: r.Type, Pattern: r.Pattern, Disabled: r.Disabled})
-		}
-		d.HTTPSRedirectExempt = ResolveRedirectExemptClauses(ex.EnabledPresets, ex.DisabledPresets, custom)
+		d.HTTPSRedirectExempt = httpsRedirectExempt(s.Nginx)
 	}
 
 	// challenge target UA: enabled presets + extras.  Whether a request nothing
