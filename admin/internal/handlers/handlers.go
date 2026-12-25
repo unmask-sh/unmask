@@ -3,7 +3,6 @@ package handlers
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2305,8 +2304,9 @@ func (h *Handler) TestIndex(w http.ResponseWriter, r *http.Request) {
 	if nonce := CSPNonceFromRequest(r); nonce != "" {
 		body = strings.Replace(body, "<script>", `<script nonce="`+nonce+`">`, 1)
 	}
-	body = strings.Replace(body, "<<SITE_PICKER>>", h.testSitePickerHTML(r), 1)
-	body = strings.Replace(body, "<<SITE_CFG>>", h.testSiteConfigJSON(), 1)
+	offered := h.testSitesOffered(r)
+	body = strings.Replace(body, "<<SITE_PICKER>>", testSitePickerHTML(offered), 1)
+	body = strings.Replace(body, "<<SITE_CFG>>", h.testSiteConfigJSON(r, offered), 1)
 	_, _ = w.Write([]byte(buildTestPage(prefix, body, "")))
 }
 
@@ -2474,33 +2474,6 @@ func previewColors(q url.Values, name, bg, text string) (string, string) {
 	return bg, text
 }
 
-// PublicTestGate: gate for the public side (/unmask/test/*).  Returns 404
-// unless settings.Challenge.PublicTestPages is true.  When the per-site
-// PublicTestPagesPassword is also set, the request must additionally carry
-// HTTP Basic Auth whose password matches (username is ignored).  Not used
-// on the admin side (/unmask/admin/test/*).
-func (h *Handler) PublicTestGate(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		cfg := h.snapshotSettings()
-		ch := cfg.Challenge.Resolve(siteFromRequest(r))
-		if !ch.IsPublicTestPages() {
-			http.NotFound(w, r)
-			return
-		}
-		if pw := strings.TrimSpace(ch.PublicTestPagesPassword); pw != "" {
-			_, got, ok := r.BasicAuth()
-			// Constant-time compare so a remote attacker cannot probe the
-			// password length one byte at a time by timing responses.
-			if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(pw)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Basic realm="unmask test pages", charset="UTF-8"`)
-				http.Error(w, "auth required", http.StatusUnauthorized)
-				return
-			}
-		}
-		next(w, r)
-	}
-}
-
 // testSiteHostRE: allowed shape of the {site} path segment on the site-scoped
 // challenge / verify routes.  Site ids are host-derived (normalizeSite), so
 // beyond the dashless short ids this also accepts dotted hostnames
@@ -2521,11 +2494,12 @@ func (h *Handler) hasAdminSession(r *http.Request) bool {
 
 // testSiteOverride returns the site whose VALUES (challenge knobs / branding)
 // this request may preview via the site-scoped routes (/test/site/{site}/,
-// /api/{site}/verify).  Honored only for callers allowed to pick arbitrary
-// sites:
+// /api/{site}/verify, /branding/{site}/logo).  Honored only for callers
+// allowed to pick arbitrary sites:
 //   - an admin session (the /unmask/admin/test/ picker), or
-//   - the request host has public test pages ON and the operator opted in to
-//     the public site picker (intranet-style deployments).
+//   - one the request host's public test pages are open to (PublicTestGate:
+//     they are on, and it had the password where there is one), when they
+//     offer the choice of a site (intranet-style deployments).
 //
 // Anyone else keeps the host-derived site, so the site-scoped URLs stay
 // behavior-identical for regular visitors: a visitor must not get to pick a
@@ -2540,9 +2514,8 @@ func (h *Handler) testSiteOverride(r *http.Request) (string, bool) {
 	if h.hasAdminSession(r) {
 		return s, true
 	}
-	cfg := h.snapshotSettings()
-	ch := cfg.Challenge.Resolve(siteFromRequest(r))
-	if ch.IsPublicTestPages() && ch.IsPublicTestPagesSitePicker() {
+	state, ch := h.publicTestPages(r)
+	if ch.IsPublicTestPagesSitePicker() && (state == testPagesOpen || state == testPagesLocked && h.hasTestPass(r, ch)) {
 		return s, true
 	}
 	return "", false
@@ -2550,15 +2523,17 @@ func (h *Handler) testSiteOverride(r *http.Request) (string, bool) {
 
 // testSiteConfigJSON reports what each site actually has configured, keyed by
 // site ("" = the plain per-host resolution the un-scoped links use), for the
-// test page's "site setting" buttons.
+// test page's "site setting" buttons.  Of the sites, those the page offers and
+// no other: the public page listed them all in its source, where the operator
+// had switched the choice off to keep their names from its readers.
 //
 // Without it the inherit button read "default", which looks like a sixth theme
 // sitting beside light / dark rather than "whatever this site is set to" --
 // and there is no theme called "default".  The site picker switches sites
 // without reloading, so the values ship as a map and the label follows the
 // selection client-side.
-func (h *Handler) testSiteConfigJSON() string {
-	cfg := h.snapshotSettings()
+func (h *Handler) testSiteConfigJSON(r *http.Request, offered []string) string {
+	cfg := h.cfg()
 	out := map[string]map[string]string{}
 	put := func(key string, b settings.BrandingValues) {
 		out[key] = map[string]string{
@@ -2569,16 +2544,11 @@ func (h *Handler) testSiteConfigJSON() string {
 			out[key]["theme"] = "auto" // what pickChallengeTheme falls back to
 		}
 	}
-	put("", cfg.Branding.Default)
-	for site := range cfg.Branding.Sites {
-		put(site, cfg.Branding.Resolve(site))
-	}
+	put("", cfg.Branding.Resolve(siteFromRequest(r)))
 	// A site may have challenge settings but no branding record; it still
-	// resolves to something, and the picker offers it.
-	for site := range cfg.Challenge.Sites {
-		if _, ok := out[site]; !ok {
-			put(site, cfg.Branding.Resolve(site))
-		}
+	// resolves to something.
+	for _, site := range offered {
+		put(site, cfg.Branding.Resolve(site))
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
@@ -2587,18 +2557,15 @@ func (h *Handler) testSiteConfigJSON() string {
 	return string(b)
 }
 
-// testSitePickerHTML builds the "Site" section of the test index page: a
-// picker that re-targets the force-* links at /test/site/{site}/ so a site's
-// OWN values (branding / difficulty / CAPTCHA provider) can be exercised
-// end-to-end.  Empty unless the caller may pick sites (admin side always;
-// public side only when the operator opted in) and at least one site has its
-// own settings.
-func (h *Handler) testSitePickerHTML(r *http.Request) string {
-	cfg := h.snapshotSettings()
+// testSitesOffered is the sites the test index page offers to choose from:
+// those with settings of their own, on the admin side always, on the public
+// side only when the operator opted in.
+func (h *Handler) testSitesOffered(r *http.Request) []string {
+	cfg := h.cfg()
 	if !strings.Contains(r.URL.Path, "/admin/test") {
 		ch := cfg.Challenge.Resolve(siteFromRequest(r))
 		if !ch.IsPublicTestPages() || !ch.IsPublicTestPagesSitePicker() {
-			return ""
+			return nil
 		}
 	}
 	seen := map[string]bool{}
@@ -2615,10 +2582,18 @@ func (h *Handler) testSitePickerHTML(r *http.Request) string {
 			sites = append(sites, s)
 		}
 	}
+	sort.Strings(sites)
+	return sites
+}
+
+// testSitePickerHTML builds the "Site" section of the test index page: a
+// picker that re-targets the force-* links at /test/site/{site}/ so a site's
+// OWN values (branding / difficulty / CAPTCHA provider) can be exercised
+// end-to-end.  Empty where no site is offered (testSitesOffered).
+func testSitePickerHTML(sites []string) string {
 	if len(sites) == 0 {
 		return ""
 	}
-	sort.Strings(sites)
 	var b strings.Builder
 	b.WriteString(`<h2>Site</h2>
 <p class="muted" style="margin:0 0 .5rem">Serve the force-* pages with a specific site's own settings (branding / PoW difficulty / CAPTCHA provider).  <code>default</code> is the plain per-host resolution.</p>

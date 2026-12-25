@@ -1395,12 +1395,13 @@ func buildRouter(s settings.Settings, h *handlers.Handler) *http.ServeMux {
 	// Site-scoped PREVIEW (operator test surface): serves the challenge with
 	// THAT site's values.  Lives under /test/ -- not /challenge/ -- because
 	// real visitors never reach it (the production endpoint above resolves by
-	// Host), it shares the test pages' authorization story (testSiteOverride:
-	// admin session, or the public-test-pages + site-picker opt-in), and
-	// keeping site ids out of /challenge/ leaves that path exactly one shape
-	// for challenge.js's own-page detection (the 0.1.13 PoW loop came from a
-	// dotted site id under /challenge/ parsed by two drifting regexes).
-	mux.HandleFunc(base+"/test/site/{site}/{$}", h.ServeChallengeOrJSON)
+	// Host), it is behind the test pages' gate (SiteTestGate: an admin session,
+	// or the public pages as the host has them -- on, with the choice of a site,
+	// and with their password), and keeping site ids out of /challenge/ leaves
+	// that path exactly one shape for challenge.js's own-page detection (the
+	// 0.1.13 PoW loop came from a dotted site id under /challenge/ parsed by
+	// two drifting regexes).
+	mux.HandleFunc(base+"/test/site/{site}/{$}", h.SiteTestGate(h.ServeChallengeOrJSON))
 	// /static/challenge.js stays GET-only -- a real asset, not a challenge
 	// response.  A POST to a static file legitimately deserves a 405.
 	mux.HandleFunc("GET "+base+"/static/challenge.js", h.ServeChallengeJS)
