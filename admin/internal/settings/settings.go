@@ -1038,6 +1038,9 @@ type Nginx struct {
 	//                    this for fresh installs so a growing operator base is
 	//                    not surprised by a tightened ruleset on `dnf upgrade`.
 	//
+	// The same goes for what a release makes a setting of the operator's own
+	// stop that it let through before (nginxconf.HeldPreset.Own).
+	//
 	// RESCUE / bypass presets are never held under either policy: loosening what
 	// passes must not wait on a review (CLAUDE.md: search bots always get
 	// through).  An OPT-IN preset is never held either -- turning it on is the

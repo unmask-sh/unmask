@@ -2121,18 +2121,18 @@ nginx:
   # (which presets a later release added); it does not gate anything.
   seen_version: v%s
 
-  # Upgrade-review policy.  "review" (the fresh-install default) holds a NEW
-  # default-on ENFORCEMENT preset -- a challenge / deny / honeypot that a LATER
-  # release adds -- inert until you acknowledge the upgrade, so a plain
-  # "dnf upgrade" never silently tightens what your site blocks.  RESCUE /
-  # bypass presets (search-bot rescue) are never held.  Review and apply held
-  # presets in the settings UI or with "unmask upgrade-review".  Set "apply" to
-  # activate new presets immediately on upgrade (no review step).
+  # Upgrade-review policy.  "review" (the fresh-install default) holds back what
+  # a LATER release tightens -- a new default-on challenge / deny / honeypot
+  # preset, or a setting of yours that would stop more than it did -- until you
+  # acknowledge the upgrade, so a plain "dnf upgrade" never silently tightens
+  # what your site blocks.  RESCUE / bypass presets (search-bot rescue) are never
+  # held.  Review and apply on the dashboard or with "unmask upgrade-review".
+  # Set "apply" to have all of it at once on upgrade (no review step).
   upgrade_review_policy: review
   # Enforcement acknowledged up to this version.  Advances only when you apply an
   # upgrade (settings "apply" / "unmask upgrade-review --apply"), never on an
   # ordinary save.  Seeded to the install version so nothing ships held on day
-  # one -- only presets a LATER release adds wait for review.
+  # one -- only what a LATER release tightens waits for review.
   enforcement_reviewed_version: v%s
 
 # Authentication is the internal user DB.  Create the first admin through the

@@ -873,7 +873,9 @@ type gatewayRender struct {
 	// names; for the :80 server (gateway-server.inc) it is HostPatterns, what
 	// $host is held against, and HealthChecks, the exemptions of the HTTPS
 	// redirect, tell a health check that asks for no name.
+	// HostsWait: the list is not held on :80 yet (GatewayListWaits).
 	HostsListed  bool
+	HostsWait    bool
 	Hostnames    string // the list in words, for the container's log
 	HostPatterns []string
 	HealthChecks []RedirectExemptClause
@@ -918,7 +920,8 @@ func gatewayRenderOf(s settings.Settings, outDir string) gatewayRender {
 	out := gatewayRender{Active: true, ACMEVerify: "on", Upstream: g.Upstream, HTTPNone: !g.ListenHTTP()}
 	out.TrustedProxies, out.RealIPHeader = realIPTrust(EffectiveLBs(s.Nginx))
 	if !g.HostnamesAll() {
-		out.HostsListed = true
+		out.HostsWait = GatewayListWaits(s)
+		out.HostsListed = !out.HostsWait
 		out.Hostnames = gatewayHostsInWords(g.HostnameList())
 		out.HostPatterns = gatewayHostPatterns(g.HostnameList())
 		out.HealthChecks = httpsRedirectExempt(s.Nginx)
@@ -2247,6 +2250,34 @@ func httpsRedirectExempt(n settings.Nginx) []RedirectExemptClause {
 	return ResolveRedirectExemptClauses(ex.EnabledPresets, ex.DisabledPresets, custom)
 }
 
+// ja4VerdictsInForce is the verdict rows nginx is given: those of the preset
+// groups that are on and not held for the review, and the operator's own.
+func ja4VerdictsInForce(n settings.Nginx) (rows []JA4VerdictRule) {
+	disabled := toSet(n.JA4Verdicts.DisabledPresets)
+	for _, g := range JA4VerdictGroups {
+		if !disabled[g.ID] && !EnforcementHeld(n, g.AddedIn) {
+			rows = append(rows, g.Rules...)
+		}
+	}
+	for i, r := range n.JA4Verdicts.Extra {
+		// Rows that are off, and rows whose Pattern/Verdict could break out of
+		// the quoted map value and inject an nginx directive into the
+		// ROOT-loaded config.  The settings-tab form validates this, but the
+		// hunt "ja4_bot" path appends without it -- so re-validate at the
+		// render layer (the single chokepoint that also covers a config.yml
+		// hand-edit).
+		if !n.JA4Verdicts.Applied(i) {
+			continue
+		}
+		action := r.Action
+		if !IsValidJA4Action(action) {
+			action = JA4ActionOK
+		}
+		rows = append(rows, JA4VerdictRule{Pattern: r.Pattern, Verdict: r.Verdict, Action: action})
+	}
+	return rows
+}
+
 func buildRenderData(s settings.Settings, outDir, version string) (renderData, error) {
 	d := renderData{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
@@ -2411,31 +2442,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	}
 
 	// JA4 verdicts: enabled presets + extras.
-	disabledV := toSet(s.Nginx.JA4Verdicts.DisabledPresets)
-	for _, g := range JA4VerdictGroups {
-		if disabledV[g.ID] || EnforcementHeld(s.Nginx, g.AddedIn) {
-			continue
-		}
-		d.JA4Verdicts = append(d.JA4Verdicts, g.Rules...)
-	}
-	for i, r := range s.Nginx.JA4Verdicts.Extra {
-		// Rows that are off, and rows whose Pattern/Verdict could break out of
-		// the quoted map value and inject an nginx directive into the
-		// ROOT-loaded config.  The settings-tab form validates this, but the
-		// hunt "ja4_bot" path appends without it -- so re-validate at the
-		// render layer (the single chokepoint that also covers a config.yml
-		// hand-edit).
-		if !s.Nginx.JA4Verdicts.Applied(i) {
-			continue
-		}
-		action := r.Action
-		if !IsValidJA4Action(action) {
-			action = JA4ActionOK
-		}
-		d.JA4Verdicts = append(d.JA4Verdicts, JA4VerdictRule{
-			Pattern: r.Pattern, Verdict: r.Verdict, Action: action,
-		})
-	}
+	d.JA4Verdicts = ja4VerdictsInForce(s.Nginx)
 	// Which of those verdicts the operator set to deny.  Resolved per verdict
 	// name with the same precedence the daemon uses (tab default -> preset ->
 	// row), so both wires agree on which fingerprints are denied outright.
@@ -2486,7 +2493,9 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		hpSeen[key] = len(hpRules)
 		hpRules = append(hpRules, r)
 	}
-	hpDenies := func(raw string) bool { return EffectiveHoneypotChain(raw, s) == settings.RateChallengeDeny }
+	// A deny that refuses at the gate: not while it waits for the review.
+	refuses := func(chain string) bool { return chain == settings.RateChallengeDeny && !DenyWaits(s.Nginx) }
+	hpDenies := func(raw string) bool { return refuses(EffectiveHoneypotChain(raw, s)) }
 	disabledHP := toSet(s.Nginx.Honeypot.DisabledPresets)
 	enabledHP := toSet(s.Nginx.Honeypot.EnabledPresets)
 	for _, g := range HoneypotPresetGroups {
@@ -2549,8 +2558,8 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			d.HoneypotDenyPerHost = d.HoneypotDenyPerHost || h.DenyPatterns != nil
 		}
 	}
-	d.PostureDeny = d.KnownBrowserAction == settings.RateChallengeDeny || d.UnknownUAAction == settings.RateChallengeDeny
-	d.StaleBrowserDeny = d.StaleBrowserEnabled && s.Global.StaleBrowserResolvedAction() == settings.RateChallengeDeny
+	d.PostureDeny = refuses(d.KnownBrowserAction) || refuses(d.UnknownUAAction)
+	d.StaleBrowserDeny = d.StaleBrowserEnabled && refuses(s.Global.StaleBrowserResolvedAction())
 	d.GateDenyActive = d.HoneypotDenyActive || d.PostureDeny || d.StaleBrowserDeny
 
 	pp := EffectiveProtectedPathRules(s)

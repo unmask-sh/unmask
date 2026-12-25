@@ -42,18 +42,29 @@ func TestUpgradeReviewApplyAdvancesReviewedVersion(t *testing.T) {
 		t.Fatal("precondition: the synthetic preset should be held before apply")
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/unmask/admin/upgrade-review/apply", nil)
-	req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, stampOf(t, h, 1)))
-	rr := httptest.NewRecorder()
-	h.AdminUpgradeReviewApply(rr, req)
-	if rr.Code != http.StatusFound {
-		t.Fatalf("apply status %d, want 302", rr.Code)
+	apply := func(query string) settings.Settings {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/unmask/admin/upgrade-review/apply"+query, nil)
+		req.AddCookie(issueSessionCookie(h.adminSecret(), "/unmask", 1, "superadmin", false, false, stampOf(t, h, 1)))
+		rr := httptest.NewRecorder()
+		h.AdminUpgradeReviewApply(rr, req)
+		if rr.Code != http.StatusFound {
+			t.Fatalf("apply status %d, want 302", rr.Code)
+		}
+		loaded, err := settings.Load(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loaded
 	}
-
-	loaded, err := settings.Load(cfgPath)
-	if err != nil {
-		t.Fatal(err)
+	// The button of a banner that the release before drew, with its list: from
+	// before the form named one, and from after.
+	for _, q := range []string{"", "?version=9.9.8"} {
+		if got := apply(q).Nginx.EnforcementReviewedVersion; got != "v0.1.0" {
+			t.Errorf("%q: a banner of another release counts as a review up to %s", q, got)
+		}
 	}
+	loaded := apply("?version=9.9.9")
 	if got := loaded.Nginx.EnforcementReviewedVersion; got != "v9.9.9" {
 		t.Errorf("reviewed version on disk = %q, want v9.9.9", got)
 	}

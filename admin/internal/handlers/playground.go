@@ -204,10 +204,18 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 	if stopped && !settings.IsValidRateChallengeMode(chain) {
 		chain = s.UABlacklistChain()
 	}
+	// What a deny of the gate's three, or one a fingerprint inherits, does: the
+	// proof of work while it waits for the upgrade review.
+	acts := func(chain string) string {
+		if chain == settings.RateChallengeDeny && nginxconf.DenyWaits(s.Nginx) {
+			return settings.RateChallengePoWOnly
+		}
+		return chain
+	}
 	ja4Bot := match != nil && match.Action == nginxconf.JA4ActionBot
 	ja4Chain, ja4Own := "", ""
 	if ja4Bot {
-		ja4Chain, ja4Own = nginxconf.EffectiveJA4BotChain(match.Verdict, *s), nginxconf.ResolveJA4VerdictAction(match.Verdict, s.Nginx)
+		ja4Chain, ja4Own = acts(nginxconf.EffectiveJA4BotChain(match.Verdict, *s)), nginxconf.ResolveJA4VerdictAction(match.Verdict, s.Nginx)
 	}
 	// A deny the fingerprint inherits stands in for the challenge, where there
 	// would be one; one of its own refuses before anything else is asked.
@@ -216,7 +224,7 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 	}
 	tier, tierChain := "", ""
 	if staleBrowserUA(ua, s.Global) {
-		tier, tierChain = "stale", s.Global.StaleBrowserResolvedAction()
+		tier, tierChain = "stale", acts(s.Global.StaleBrowserResolvedAction())
 	}
 	if tierChain != settings.RateChallengeDeny && nginxconf.UATLSMismatch(*s, ua, ja4) != "" {
 		tier, tierChain = "ua_tls", s.Global.UATLSResolvedAction()
@@ -270,6 +278,7 @@ func playgroundAnswer(s *settings.Settings, lang i18n.Lang, ua, ja4 string, matc
 	if classify.IsKnownBrowser(ua) {
 		posture, kind, mark = s.Global.KnownBrowserAction, "browser", "human"
 	}
+	posture = acts(posture)
 	switch {
 	case tier == "" || posture == settings.RateChallengeDeny:
 	case tierChain == settings.RateChallengeDeny:

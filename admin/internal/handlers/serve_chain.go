@@ -128,6 +128,9 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 		// Serving anything else for an unconfigured axis could mint the very
 		// cookie the gate refuses -- a challenge loop.
 		chMode = nginxconf.EffectiveJA4BotChain(verdict, *h.cfg())
+		if n := h.cfg().Nginx; nginxconf.DenyWaits(n) && nginxconf.ResolveJA4VerdictAction(verdict, n) == "" {
+			chMode = page(chMode) // the rate limit's deny, which acted on no fingerprint
+		}
 	} else if forceReason != "rate_limit" {
 		// ChallengeTargets.DefaultAction is the black-list chain (ua-filter
 		// tab: "chain used when a black-list UA match triggers a challenge"),
@@ -207,7 +210,11 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// ServeChallenge (native protect.inc only redirects a $final_challenge=1
 	// request here), so monitoring probes are untouched.
 	if g := h.cfg().Global; chMode != settings.RateChallengeDeny && staleBrowserUA(r.Header.Get("User-Agent"), g) {
-		if act := g.StaleBrowserResolvedAction(); act != settings.RateChallengeDeny {
+		act := g.StaleBrowserResolvedAction()
+		if nginxconf.DenyWaits(h.cfg().Nginx) {
+			act = page(act)
+		}
+		if act != settings.RateChallengeDeny {
 			chMode = act
 		}
 	}

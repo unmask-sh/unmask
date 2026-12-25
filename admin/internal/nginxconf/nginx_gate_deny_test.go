@@ -153,6 +153,23 @@ func TestNginxRefusesWhatTheGateDenies(t *testing.T) {
 				{what: "the admin UI", target: "/unmask/admin/", ua: old, want: challenge},
 			},
 		},
+		{
+			// Until the upgrade is reviewed, what it was before it.
+			name: "all of them, before the review",
+			yaml: "  upgrade_review_policy: review\n  enforcement_reviewed_version: v0.1.63\n" +
+				"  honeypot:\n    default_action: deny\n    urls:\n      - path: \"trap-hard\"\n" +
+				"global:\n  known_browser_action: deny\n  unknown_ua_action: deny\n  header_integrity: false\n  stale_browser_challenge: true\n  stale_browser_action: deny\n",
+			visits: []visit{
+				{what: "an unknown tool, no pass", target: "/page", ua: tool, want: challenge},
+				{what: "an unknown tool, a pass", target: "/page", ua: tool, pass: true, want: site},
+				{what: "a browser, no pass", target: "/page", ua: browser, want: challenge},
+				{what: "a browser, a pass", target: "/page", ua: browser, pass: true, want: site},
+				{what: "a trap, no pass", target: "/trap-hard", ua: browser, want: challenge},
+				{what: "a trap, a pass", target: "/trap-hard", ua: browser, pass: true, want: site},
+				{what: "an old browser, no pass", target: "/page", ua: old, want: challenge},
+				{what: "an old browser, a pass", target: "/page", ua: old, pass: true, want: site},
+			},
+		},
 	} {
 		for _, flow := range flows {
 			t.Run(run.name+"/rate_compose_mode="+flow, func(t *testing.T) {
@@ -179,7 +196,7 @@ func TestNginxRefusesWhatTheGateDenies(t *testing.T) {
 				// what is only challenged goes to the site.
 				d.Close()
 				v := run.visits[0]
-				if got := askNamed(t, port, "", v.target, "", "", v.ua, ""); !strings.HasPrefix(got, "503 ") {
+				if got := askNamed(t, port, "", v.target, "", "", v.ua, ""); !strings.HasPrefix(got, "503 ") && v.want != challenge {
 					t.Errorf("the daemon down, %s: answered %q, want 503", v.what, got)
 				}
 				if got := askNamed(t, port, "", "/page", "", "", browser, ""); !strings.HasPrefix(got, site) {

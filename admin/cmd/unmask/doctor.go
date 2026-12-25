@@ -121,11 +121,11 @@ func cmdDoctor(args []string) error {
 		addWarn("auto ban", err.Error()+"; the default is used in its place, and a mode that is not one leaves the rule off")
 	}
 
-	// Upgrade review: surface enforcement presets a later release added that are
-	// held inert on the "review" policy, so they are not silently off forever.
-	// Empty under the "apply" policy or when nothing is held.
+	// Upgrade review: surface what a later release tightens and the "review"
+	// policy holds back, so that it is not silently off forever.  Empty under
+	// the "apply" policy or when nothing is held.
 	if held := nginxconf.HeldEnforcementPresets(s); len(held) > 0 {
-		addWarn("upgrade review", fmt.Sprintf("%d enforcement preset(s) held pending review (inert until acknowledged) — run `unmask upgrade-review` to list and apply them", len(held)))
+		addWarn("upgrade review", fmt.Sprintf("%d tightening change(s) of an upgrade held pending review (without effect until acknowledged): %s — run `unmask upgrade-review` to list and apply them", len(held), heldIDs(held)))
 	}
 
 	// Probe nginx so the render dry-run below (and the daemon) resolve the same

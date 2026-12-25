@@ -119,9 +119,9 @@ func TestNginxGatewayAnswersOnlyTheListedHostnames(t *testing.T) {
 
 	custom := settings.GatewayHostnames{Mode: settings.GatewayHostsCustom, Names: listed}
 	for _, layout := range []string{"http", "http, https"} {
-		run := func(name string, hosts settings.GatewayHostnames, asks []ask) {
+		run := func(name string, hosts settings.GatewayHostnames, asks []ask, edit ...func(*settings.Settings)) {
 			t.Run(name+" ("+layout+")", func(t *testing.T) {
-				g := startGateway(t, hosts, layout)
+				g := startGateway(t, hosts, layout, edit...)
 				for _, a := range asks {
 					a.from, a.path = cmp.Or(a.from, "127.0.0.1"), cmp.Or(a.path, "/")
 					before := g.answered()
@@ -149,8 +149,12 @@ func TestNginxGatewayAnswersOnlyTheListedHostnames(t *testing.T) {
 		run("a list", custom, slices.Concat(names("https", "site", on...), names("refused", "refused", off...), names("https", "refused", bare...),
 			checks, refused, []ask{visitor}))
 		// "Any hostname" is what it was: every name of either kind, and none.
-		run("any hostname", settings.GatewayHostnames{Mode: settings.GatewayHostsAll},
-			slices.Concat(names("https", "site", on...), names("https", "site", off...), names("https", "site", bare...), checks))
+		anyHost := slices.Concat(names("https", "site", on...), names("https", "site", off...), names("https", "site", bare...), checks)
+		run("any hostname", settings.GatewayHostnames{Mode: settings.GatewayHostsAll}, anyHost)
+		// So is a list whose upgrade has not been reviewed.
+		run("a list that waits for the review", custom, anyHost, func(s *settings.Settings) {
+			s.Nginx.UpgradeReviewPolicy, s.Nginx.EnforcementReviewedVersion = settings.UpgradeReviewReview, "v0.1.63"
+		})
 	}
 
 	// With the redirect to https off there is nothing to leave a request for

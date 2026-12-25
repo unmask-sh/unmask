@@ -807,6 +807,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"GatewayListenHTTPS": h.cfg().Gateway.ListenHTTPS(),
 		"GatewayHostsAll":    h.cfg().Gateway.HostnamesAll(),
 		"GatewayHostnames":   gatewayHostnamesText(h.cfg().Gateway),
+		"GatewayListWaits":   nginxconf.GatewayListWaits(*h.cfg()),
 		"GatewayUncovered":   strings.Join(h.cfg().Gateway.UncoveredWarn(), " "),
 		// This page came through the gateway, and so under a name its list
 		// decides on, and not by the daemon's own port.
@@ -994,7 +995,8 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"Upstream":        upstream,
 		"JA4Groups":       ja4Groups,
 		"Held":            heldMarks(full),
-		"StopsHeld":       nginxconf.NameSome(nginxconf.StopsAwaitingReview(full.Nginx)),
+		"StopsHeld":       nameSome(i18n.Resolve(r), nginxconf.StopsAwaitingReview(full.Nginx)),
+		"DenyWaits":       denyWaitsKey(tab, full),
 		"JA4Rules":        ja4ExtraRules,
 		"JA4Verdicts":     cur.JA4Verdicts,
 		"JA4PresetAction": cur.JA4Verdicts.PresetAction,
@@ -2109,7 +2111,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		// save, the settings now -- so the other change stays; a setting both
 		// changed differently refuses the save.  A form without a version (a
 		// page from before this, a script) is applied as it always was.
-		if pageVer := strings.TrimSpace(r.FormValue("_base")); pageVer != "" && theirsErr == nil && pageVer != settings.Version(theirsYAML) {
+		if pageVer := strings.TrimSpace(r.FormValue("_base")); pageVer != "" && theirsErr == nil && pageVer != h.baseVersion(theirsYAML) {
 			if err := h.mergeStaleSave(cur, pageVer, theirsYAML, files); err != nil {
 				// Not refuse: the page has to be drawn anew, over the
 				// settings as they are now.
@@ -7628,7 +7630,7 @@ func (h *Handler) adminScalarSiteApply(w http.ResponseWriter, r *http.Request, t
 		// and were applied as they came: a second tab's save of a site's
 		// record undid the first one's without a word.  Not for a delete,
 		// which drops the record whole and touches nothing else.
-		if pageVer := strings.TrimSpace(r.FormValue("_base")); !backToDefault && pageVer != "" && theirsErr == nil && pageVer != settings.Version(theirsYAML) {
+		if pageVer := strings.TrimSpace(r.FormValue("_base")); !backToDefault && pageVer != "" && theirsErr == nil && pageVer != h.baseVersion(theirsYAML) {
 			if err := h.mergeStaleSave(cur, pageVer, theirsYAML, files); err != nil {
 				stale = true
 				return errors.New(staleSaveMessage(lang, err))

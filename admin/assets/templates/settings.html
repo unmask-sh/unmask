@@ -871,6 +871,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 {{ if .Error }}
 <div class="banner bad">{{ t .Lang "settings.error_prefix" }}{{ .Error }}</div>
 {{ end }}
+{{ with .DenyWaits }}<div class="banner warn" id="deny-waits">{{ safeHTML (tf $.Lang "settings.deny_waits" (t $.Lang .)) }}</div>{{ end }}
 
 {{ if eq .Tab "top" }}
 <p class="note" style="margin:0 0 1.2rem">{{ safeHTML (t .Lang "settings.top.intro") }}</p>
@@ -6530,6 +6531,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       <input type="hidden" name="hostnames_present" value="1">
       <textarea name="hostnames" aria-label="{{ t .Lang "settings.gateway.hostnames_custom" }}" rows="3" spellcheck="false" autocomplete="off" placeholder="example.com&#10;www.example.com&#10;shop.example.com" style="width:100%;font-family:ui-monospace,monospace">{{ .GatewayHostnames }}</textarea>
       <p class="note">{{ safeHTML (t .Lang "settings.gateway.hostnames_custom_desc") }}</p>
+      {{ if .GatewayListWaits }}<p class="gw-warn" data-gw-list-waits>{{ safeHTML (t .Lang "settings.gateway.list_waits") }}</p>{{ end }}
       {{ if .GatewayVia }}<p class="gw-warn" data-gw-own-name hidden>{{ t .Lang "settings.gateway.own_name" }} <code></code></p>{{ end }}
       {{ if .GatewayUncovered }}<p class="gw-warn" data-gw-uncovered>{{ t .Lang "settings.gateway.uncovered" }} <code>{{ .GatewayUncovered }}</code></p>{{ end }}
       {{ if .GatewayRefused }}<p class="note" data-gw-refused>{{ t .Lang "settings.gateway.refused" }} {{ range $i, $n := .GatewayRefused }}{{ if $i }}, {{ end }}<code>{{ $n.Host }}</code> ({{ $n.Count }}){{ end }}</p>{{ end }}

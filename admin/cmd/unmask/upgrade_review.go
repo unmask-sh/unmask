@@ -13,13 +13,13 @@ import (
 // on upgrade" hold from the shell -- the headless / fleet path that does not go
 // through the settings UI.
 //
-//	unmask upgrade-review                 # list held enforcement presets
-//	unmask upgrade-review --apply         # acknowledge: activate all held presets
+//	unmask upgrade-review                 # list what is held
+//	unmask upgrade-review --apply         # acknowledge: put all of it into effect
 //	unmask upgrade-review --policy review # set the policy (review | apply)
 func cmdUpgradeReview(args []string) error {
 	fs := flag.NewFlagSet("upgrade-review", flag.ExitOnError)
 	configPath := fs.String("config", os.Getenv("UNMASK_CONFIG"), "path to config.yml")
-	apply := fs.Bool("apply", false, "acknowledge the upgrade: activate every held enforcement preset")
+	apply := fs.Bool("apply", false, "acknowledge the upgrade: put everything it tightens into effect")
 	policy := fs.String("policy", "", `set the upgrade-review policy: "review" or "apply"`)
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -68,7 +68,7 @@ func cmdUpgradeReview(args []string) error {
 			return nil
 		}
 		if len(held) == 0 {
-			fmt.Println("no held enforcement presets; nothing to acknowledge.")
+			fmt.Println("nothing is held; nothing to acknowledge.")
 			return nil
 		}
 		err := updateConfig(resolved, func(s *settings.Settings) error {
@@ -79,7 +79,7 @@ func cmdUpgradeReview(args []string) error {
 		if err != nil {
 			return fmt.Errorf("save config: %w", err)
 		}
-		fmt.Printf("acknowledged %d enforcement preset(s), reviewed up to v%s:\n", len(held), Version)
+		fmt.Printf("acknowledged %d tightening change(s), reviewed up to v%s:\n", len(held), Version)
 		for _, h := range held {
 			fmt.Printf("  + [%s] %s (added %s)\n", h.Category, h.ID, h.AddedIn)
 		}
@@ -96,15 +96,24 @@ func cmdUpgradeReview(args []string) error {
 	fmt.Printf("enforcement reviewed up to:  %s\n", reviewed)
 	fmt.Printf("this binary:                 v%s\n\n", Version)
 	if len(held) == 0 {
-		fmt.Println("no enforcement presets are held for review.")
+		fmt.Println("nothing is held for review.")
 		return nil
 	}
-	fmt.Printf("%d enforcement preset(s) held pending review (inert until acknowledged):\n", len(held))
+	fmt.Printf("%d tightening change(s) held pending review (without effect until acknowledged):\n", len(held))
 	for _, h := range held {
 		fmt.Printf("  [%-16s] %-22s %s (added %s)\n", h.Category, h.ID, h.Label, h.AddedIn)
 	}
 	fmt.Println("\nactivate all with: unmask upgrade-review --apply")
 	return nil
+}
+
+// heldIDs names what is held, for a line of doctor's.
+func heldIDs(held []nginxconf.HeldPreset) string {
+	ids := make([]string, 0, len(held))
+	for _, h := range held {
+		ids = append(ids, h.ID)
+	}
+	return nginxconf.NameSome(ids)
 }
 
 // applyRenderHint: how what was just written to config.yml reaches nginx.  Not

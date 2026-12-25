@@ -327,11 +327,20 @@ func StoppedNames(stops []ListStops) (names []string, searchEngines int) {
 // NameSome lists the names; of more than five the first four, and how many
 // more there are.  A whole group stopped is two dozen of Google's.
 func NameSome(names []string) string {
-	const most = 4
-	if len(names) <= most+1 {
-		return strings.Join(names, ", ")
+	some, more := FirstNames(names)
+	if more == 0 {
+		return some
 	}
-	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+	return fmt.Sprintf("%s and %d more", some, more)
+}
+
+// FirstNames is NameSome for a text in another language.
+func FirstNames(names []string) (some string, more int) {
+	const most = 4
+	if len(names) > most+1 {
+		names, more = names[:most], len(names)-most
+	}
+	return strings.Join(names, ", "), more
 }
 
 // StopsAwaitingReview: the crawlers, by name, that are stopped and still pass

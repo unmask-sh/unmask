@@ -13,10 +13,16 @@ import (
 // the dashboard banner: it advances enforcement_reviewed_version to this binary's
 // version so every held preset activates, records an audit entry, and (native
 // mode) re-renders the conf so a reload picks the presets up.  A no-op when
-// nothing is held (already acknowledged, or the policy is "apply").
+// nothing is held (already acknowledged, or the policy is "apply"), and when the
+// banner was drawn by another release, which had another list: the dashboard
+// this leads to has the present one.
 func (h *Handler) AdminUpgradeReviewApply(w http.ResponseWriter, r *http.Request) {
 	base := h.cfg().Server.BasePath
 	dash := base + "/admin/"
+	if r.FormValue("version") != h.Version {
+		http.Redirect(w, r, dash, http.StatusFound)
+		return
+	}
 	if h.ConfigPath == "" {
 		setFlash(w, r, base, "err", "config path unknown — cannot persist")
 		http.Redirect(w, r, dash, http.StatusFound)

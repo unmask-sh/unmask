@@ -109,7 +109,7 @@ func TestAChangeIsAuditedAlthoughItsRenderFails(t *testing.T) {
 			_ = h.appendJA4Bot(asSuperadmin(httptest.NewRequest(http.MethodPost, "/unmask/admin/hunt/action", nil), uid), "t13d1516h2_8daaf6152771_02713d6af862", "a15", "auditor", uid)
 		}, func(s *settings.Settings) bool { return len(s.Nginx.JA4Verdicts.Extra) == 1 }},
 		{"the upgrade review", "upgrade_review_apply", func(_ *testing.T, h *Handler, uid int64) {
-			h.AdminUpgradeReviewApply(httptest.NewRecorder(), asSuperadmin(httptest.NewRequest(http.MethodPost, "/unmask/admin/upgrade-review/apply", nil), uid))
+			h.AdminUpgradeReviewApply(httptest.NewRecorder(), asSuperadmin(httptest.NewRequest(http.MethodPost, "/unmask/admin/upgrade-review/apply?version=9.9.9", nil), uid))
 		}, func(s *settings.Settings) bool { return s.Nginx.EnforcementReviewedVersion == "v9.9.9" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

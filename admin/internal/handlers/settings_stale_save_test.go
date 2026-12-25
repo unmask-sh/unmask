@@ -112,8 +112,27 @@ func TestFreshPageVersionIsTheSavedOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := settings.Version(text); got != v {
+	if got := f.h.baseVersion(text); got != v {
 		t.Errorf("the page carries %s, the file loads as %s", v, got)
+	}
+}
+
+// A page that the release before drew, left open over the upgrade: its save is
+// refused although the settings are what it showed.  It may lack a field, and
+// its help is the old one.
+func TestAPageOfTheReleaseBeforeIsNotSaved(t *testing.T) {
+	f := newStaleSaveFixture(t)
+	f.h.Version = "0.1.63"
+	tab := f.open()
+	f.h.Version, f.h.settingsBases.byVer, f.h.settingsBases.order = "0.1.64", nil, nil // started anew
+	if f.save(tab, 30, 0) {
+		t.Error("a save from a page that 0.1.63 drew is taken by 0.1.64")
+	}
+	if got := f.stored(); got.EventsRetentionDays != 7 {
+		t.Errorf("event retention %d after the refused save, want 7", got.EventsRetentionDays)
+	}
+	if !f.save(f.open(), 30, 0) {
+		t.Error("the page drawn anew is refused too")
 	}
 }
 

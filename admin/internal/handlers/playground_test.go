@@ -71,7 +71,18 @@ global: {stale_browser_challenge: true, stale_browser_action: captcha_only}
 		{"...on the stop list, whose row decides", "BadTool/2.0", "", "", "block", "自分で足した行) に当たるので"},
 		{"...on the pass list", "MyMonitor/1.0", "", "", "ok", "自分で足した行"},
 		{"...from a bypassed address", chrome, "198.51.100.7", "", "ok", "素通し IP"},
+		{"with the review of the upgrade to come", chrome, "", "", "human", "(PoW) を出し、通れば 5 日間"},
+		{"...no browser", "acme-monitor/1.0", "", "", "warn", "(PoW)"},
+		{"...far behind its release", old, "", "", "block", "確認画面は PoW です。通れば 5 日間"},
+		{"...with a bot's fingerprint", chrome, "", "t13d9999h2_0", "block", "PoW です。通れば 5 日間"},
+		{"...on the stop list, whose deny waits for nothing", "WorseTool/2.0", "", "", "block", "403"},
 	} {
+		if c.what == "with the review of the upgrade to come" {
+			now := *h.cfg()
+			now.Global.StaleBrowserAction, now.RateLimit.Default.ChallengeMode, now.Nginx.JA4Verdicts.DefaultAction = settings.RateChallengeDeny, settings.RateChallengeDeny, ""
+			now.Nginx.UpgradeReviewPolicy, now.Nginx.EnforcementReviewedVersion = settings.UpgradeReviewReview, "v0.1.63"
+			h.SetSettings(now)
+		}
 		if c.what == "with the operating mode set to deny" {
 			now := *h.cfg()
 			now.Global.KnownBrowserAction, now.Global.UnknownUAAction = settings.RateChallengeDeny, settings.RateChallengeDeny

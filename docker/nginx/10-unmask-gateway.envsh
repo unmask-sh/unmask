@@ -72,6 +72,8 @@ if [ -n "${UNMASK_UPSTREAM:-}${UNMASK_GATEWAY}" ]; then
     # else here would say so.
     names=$(sed -n 's/^# Answers for: //p' /etc/unmask/gateway-server.inc)
     [ -n "$names" ] && echo "unmask-gateway: answers for: $names (a request for any other hostname is refused: settings > Gateway)"
+    names=$(sed -n 's/^# Waits for the upgrade review: //p' /etc/unmask/gateway-server.inc)
+    [ -n "$names" ] && echo "unmask-gateway: on port 80 any hostname is answered until the upgrade is reviewed on the admin's dashboard; from then on only: $names"
     [ -n "$UNMASK_GATEWAY_TRUSTED" ] && echo "unmask-gateway: trusted proxies:$UNMASK_GATEWAY_TRUSTED (visitor address from X-Forwarded-For)"
     case "$UNMASK_GATEWAY_LOCATION_SOURCE" in
         admin) target="$(sed -n 's/^[[:space:]]*proxy_pass[[:space:]]\+\([^;]*\);.*/\1/p' /etc/unmask/gateway-location.inc | head -1) (settings > Gateway)" ;;

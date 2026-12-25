@@ -651,7 +651,8 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 	// Enforcement presets held for upgrade review (empty under the "apply"
 	// policy); drives the dashboard banner.  Computed from the live config, not a
 	// query, so it reflects the current held state on every load.
-	data["UpgradeHeld"] = nginxconf.HeldEnforcementPresets(*h.cfg())
+	data["UpgradeHeld"] = heldRows(lang, nginxconf.HeldEnforcementPresets(*h.cfg()))
+	data["UpgradeVersion"] = h.Version // whose list it is (AdminUpgradeReviewApply)
 	if r.URL.Query().Get("upgrade_applied") != "" {
 		data["UpgradeApplied"] = true
 		data["UpgradeReloadNeeded"] = r.URL.Query().Get("reload") == "1"

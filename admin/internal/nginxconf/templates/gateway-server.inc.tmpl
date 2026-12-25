@@ -6,6 +6,14 @@
 # includes this in both its servers (the :80 redirect and the :443 vhost),
 # so the name lives in one place: settings > Gateway.
 server_name {{ .Gateway.ServerName }};
+{{- if .Gateway.HostsWait }}
+
+# Settings > Gateway has a list of hostnames.  A request for another one is
+# answered here all the same, as it was before the upgrade, until the upgrade
+# is reviewed (the dashboard, or `unmask upgrade-review`).  The container's log
+# says so at every start, from this line:
+# Waits for the upgrade review: {{ .Gateway.Hostnames }}
+{{- end }}
 {{- if .Gateway.HostsListed }}
 
 # Settings > Gateway answers for the hostnames of a list only, and any

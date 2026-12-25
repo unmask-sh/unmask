@@ -62,13 +62,15 @@ func HoneypotGroupHeld(n settings.Nginx, g HoneypotGroup) bool {
 
 // HeldPreset is one enforcement preset currently held pending upgrade review.
 type HeldPreset struct {
-	Category string // "ja4" | "challenge-target" | "honeypot" | "rate-limit" | "ua"
+	Category string // "ja4" | "challenge-target" | "honeypot" | "rate-limit" | "ua" | "deny" | "gateway"
 	ID       string
 	Label    string
 	AddedIn  string
 	// Own: no preset, but a setting the operator made, which stops more from
-	// AddedIn on.
-	Own bool
+	// AddedIn on; Names is what of it, for a text in another language than
+	// Label's.
+	Own   bool
+	Names []string
 }
 
 // ConsentBySave: where nothing waited for the review before a save of the
@@ -137,9 +139,10 @@ func HeldEnforcementPresets(s settings.Settings) []HeldPreset {
 	// "Stop" on the UA filter at the vendor's own addresses: only where a
 	// crawler with a published list is stopped.
 	if names := StopsAwaitingReview(n); len(names) > 0 {
-		out = append(out, HeldPreset{Category: "ua", ID: "stop_at_home", Own: true,
+		out = append(out, HeldPreset{Category: "ua", ID: "stop_at_home", Own: true, Names: names,
 			Label: "Stop on the UA filter stops the genuine crawler too: " + NameSome(names), AddedIn: stopAtHomeAddedIn})
 	}
+	out = append(out, heldSettings(s)...)
 
 	// The UA-TLS consistency tier: default-on since UATLSAddedIn.
 	if s.Global.UATLSEnabled() && EnforcementHeld(n, settings.UATLSAddedIn) {

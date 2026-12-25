@@ -53,6 +53,13 @@ func TestADenyOfTheGateIsNoChallenge(t *testing.T) {
 	listed := func(s *settings.Settings) {
 		s.Nginx.ChallengeTargets.Extra, s.Nginx.ChallengeTargets.ExtraAction = []string{"acme-fetcher"}, []string{deny}
 	}
+	// An install that reviews what an upgrade tightens, and has not yet.
+	waiting := func(set func(*settings.Settings)) func(*settings.Settings) {
+		return func(s *settings.Settings) {
+			set(s)
+			s.Nginx.UpgradeReviewPolicy, s.Nginx.EnforcementReviewedVersion = settings.UpgradeReviewReview, "v0.1.63"
+		}
+	}
 	hit := map[string]string{"X-Honeypot-Hit": "1"}
 	for i, c := range []struct {
 		what    string
@@ -90,6 +97,13 @@ func TestADenyOfTheGateIsNoChallenge(t *testing.T) {
 		{"an old browser there", watched(stale), "/list", old, nil, "stale", ""},
 		{"a denied row there", watched(listed), "/list", "acme-fetcher/1.0", nil, "ua_target", ""},
 		{"a fingerprint there", watched(prints("")), "/list", browser, bot, "ja4_bot", ""},
+		// As before the upgrade, until it is reviewed.
+		{"the operating mode, waiting for the review", waiting(posture), "/list", browser, nil, "none", ""},
+		{"a trap that waits", waiting(traps), "/trap-no.php", browser, hit, "honeypot", ""},
+		{"an old browser, waiting", waiting(stale), "/list", old, nil, "stale", ""},
+		{"a fingerprint that inherits, waiting", waiting(prints("")), "/list", browser, bot, "ja4_bot", ""},
+		{"a fingerprint of its own deny waits for nothing", waiting(prints(deny)), "/list", browser, bot, "ja4_deny", "bot_mine"},
+		{"nor does a denied row of the User-Agent list", waiting(listed), "/list", "acme-fetcher/1.0", nil, "ua_deny", ""},
 	} {
 		var s settings.Settings
 		s.Server.BasePath = "/unmask"

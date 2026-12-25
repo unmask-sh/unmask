@@ -59,7 +59,7 @@ func (h *Handler) watched(r *http.Request) bool {
 //
 // Not for a banned client, a request over a rate limit or a page of unmask's
 // own: those are here for something else than the gate's judgement.  Nor for a
-// site in monitor mode.
+// site in monitor mode, nor while a deny waits for the upgrade review.
 func (h *Handler) gateRefusal(r *http.Request, in serveChainInputs) string {
 	if name, told := saidRefusal(r); told {
 		return name
@@ -68,6 +68,9 @@ func (h *Handler) gateRefusal(r *http.Request, in serveChainInputs) string {
 		return ""
 	}
 	cfg := h.cfg()
+	if nginxconf.DenyWaits(cfg.Nginx) {
+		return ""
+	}
 	if (in.forceReason == "honeypot" || r.Header.Get("X-Honeypot-Hit") == "1") && in.ppMode == "" &&
 		h.trapChain(r) == settings.RateChallengeDeny {
 		return refusalTrap

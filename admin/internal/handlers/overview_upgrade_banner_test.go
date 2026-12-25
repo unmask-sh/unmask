@@ -43,6 +43,7 @@ func TestOverviewUpgradeReviewBanner(t *testing.T) {
 	s := *h.cfg()
 	s.Nginx.UpgradeReviewPolicy = settings.UpgradeReviewReview
 	s.Nginx.EnforcementReviewedVersion = "v0.1.0" // older than the synthetic preset
+	h.Version = "9.9.9"
 	h.SetSettings(s)
 
 	// admin sees the banner, its i18n resolved, and the apply form.
@@ -58,6 +59,9 @@ func TestOverviewUpgradeReviewBanner(t *testing.T) {
 	}
 	if !strings.Contains(admin, `name="_csrf"`) {
 		t.Error("admin: the apply form is missing the CSRF field")
+	}
+	if !strings.Contains(admin, `name="version" value="9.9.9"`) {
+		t.Error("admin: the apply form does not say whose list it is under")
 	}
 
 	// viewer sees the banner (informational) but not the apply form.

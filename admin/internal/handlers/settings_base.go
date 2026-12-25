@@ -10,7 +10,7 @@ import (
 )
 
 // A settings page carries, in each of its forms, the version of the
-// settings it showed (_base: settings.Version of SavedYAML).  A save from a
+// settings it showed (_base: baseVersion of SavedYAML).  A save from a
 // page opened before another one landed -- a second tab, a second operator,
 // the CLI -- used to apply the whole form over the settings as they were by
 // then, so every field the form carries went back to what that page showed
@@ -31,6 +31,16 @@ type settingsBases struct {
 // between share theirs: dozens cover a long editing session.
 const settingsBasesMax = 32
 
+// baseVersion names the settings' text as a page of this release shows it.  The
+// release counts with the text: a page that an earlier one drew, left open over
+// the upgrade, may lack a field this one has, which its save would switch off,
+// and may say of a setting what no longer holds, while a save is taken for the
+// go-ahead to it (nginxconf.ConsentBySave).  Its base is unknown here, so the
+// page is drawn anew.
+func (h *Handler) baseVersion(text string) string {
+	return settings.Version(h.Version + "\n" + text)
+}
+
 // rememberSettingsBase records s as a page shows it and returns its version,
 // for the page's forms to carry.  "" when s does not encode (the save then
 // works as it did, with no merge).
@@ -39,7 +49,7 @@ func (h *Handler) rememberSettingsBase(s settings.Settings) string {
 	if err != nil {
 		return ""
 	}
-	v := settings.Version(text)
+	v := h.baseVersion(text)
 	b := &h.settingsBases
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -73,7 +83,7 @@ func (h *Handler) settingsBase(v string) (string, bool) {
 }
 
 // errStaleBaseUnknown: the page's version is not among those kept (a
-// restart since, or a page left open past dozens of saves).
+// restart or an upgrade since, or a page left open past dozens of saves).
 var errStaleBaseUnknown = errors.New("stale base unknown")
 
 // staleConflictError: the page's save and a later one changed the same
