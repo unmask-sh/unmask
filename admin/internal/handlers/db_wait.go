@@ -137,9 +137,17 @@ func (h *Handler) serveDBWaiting(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database unavailable; the daemon is retrying", http.StatusServiceUnavailable)
 		return
 	}
+	// The one cause the page can name: a config.yml that has the mask of an
+	// exported settings file where the database's password belongs.  Entered
+	// there, it is read at the next start.
+	masked := false
+	for _, m := range h.cfg().MaskedLeft() {
+		masked = masked || m.Key == "db.mariadb.password" && m.Used
+	}
 	data := map[string]any{
 		"Lang":     i18n.Resolve(r),
 		"BasePath": base,
+		"Masked":   masked,
 		// Asking again is the same request only for a read.
 		"Reload":      r.Method == http.MethodGet || r.Method == http.MethodHead,
 		"Reconfigure": h.setupSuperadmin(r) != nil,

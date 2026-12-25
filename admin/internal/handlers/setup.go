@@ -1068,6 +1068,7 @@ func (h *Handler) saveWizard(apply func(*settings.Settings) error) (settings.Set
 	}
 	if err == nil {
 		h.noteConfigWritten()
+		h.keepSecrets(cur)
 	}
 	return cur, err
 }

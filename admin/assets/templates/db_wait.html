@@ -26,6 +26,8 @@ body {
 h1 { margin: 0 0 .9rem; font-size: 1.2rem; }
 p { margin: 0 0 .8rem; font-size: .9rem; line-height: 1.6; color: #cbd5e1; }
 .note { margin: 0; font-size: .8rem; color: #94a3b8; }
+.cause { color: #fcd34d; }
+code { font-family: ui-monospace, Menlo, monospace; font-size: .85em; overflow-wrap: anywhere; }
 a { color: #60a5fa; text-decoration: none; }
 </style>
 </head>
@@ -33,6 +35,9 @@ a { color: #60a5fa; text-decoration: none; }
 <div class="card" role="alert">
   <h1>{{ t .Lang "dbwait.title" }}</h1>
   <p>{{ t .Lang "dbwait.body" }}</p>
+  {{ if .Masked }}
+  <p class="cause">{{ safeHTML (t .Lang "dbwait.masked") }}</p>
+  {{ end }}
   <p>{{ t .Lang "dbwait.hint" }}</p>
   {{ if .Reconfigure }}
   <p><a href="{{ .BasePath }}/admin/setup/">{{ t .Lang "dbwait.reconfigure" }}</a></p>

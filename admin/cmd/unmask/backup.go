@@ -92,8 +92,9 @@ Restore:
                                file to db.sqlite_path from that config, after
                                removing the -wal and -shm files next to it;
                                the branding/ files to /var/lib/unmask/branding/;
-                               bv_secret and admin_secret, where the archive has
-                               them, to /var/lib/unmask/ (mode 0600);
+                               bv_secret, admin_secret and config_secrets, where
+                               the archive has them, to /var/lib/unmask/ (mode
+                               0600);
                                chown all of them to the daemon's user (unmask)
   4. start the daemon          systemctl start unmask  (rc-service unmask start)
 To return to an older version, install that version between steps 3 and 4.
@@ -169,6 +170,23 @@ func runBackup(ctx context.Context, configPath, outDir string, skipSpace bool, n
 			return "", fmt.Errorf("%s: %w", name, err)
 		}
 		say("%s  %s  (%s)", name, humanBytesCLI(n), p)
+	}
+
+	// This host's own copy of its passwords and keys, while config.yml has
+	// the masks of an exported settings file in their place: they are nowhere
+	// else then.
+	if masked := settings.MaskedSecrets(resolved); len(maskedBack(masked, s.MaskedLeft())) > 0 {
+		p := settings.KeptSecretsPath(resolved)
+		name := filepath.Base(p)
+		n, err := addFileToTar(tw, p, name, now)
+		switch {
+		case errors.Is(err, iofs.ErrNotExist):
+			// only keys that are made where they are missing
+		case err != nil:
+			return "", fmt.Errorf("%s: %w", name, err)
+		default:
+			say("%s  %s  (%s: config.yml has ***REDACTED*** in place of what is in it)", name, humanBytesCLI(n), p)
+		}
 	}
 
 	for i, key := range [2]string{s.Secret.BVSecret, s.Secret.AdminSecret} {

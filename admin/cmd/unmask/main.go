@@ -222,7 +222,20 @@ env:
 `)
 }
 
+// loadSettings is readSettings for a sub-command: the one masked secret most
+// of them need, the database's password, is said before the database refuses
+// them.  The daemon says all of them itself (fillMaskedConfig).
 func loadSettings(configPath string) (settings.Settings, error) {
+	s, err := readSettings(configPath)
+	for _, m := range s.MaskedLeft() {
+		if m.Key == "db.mariadb.password" && m.Used {
+			log.Printf("unmask: config %s has ***REDACTED*** in place of %s, and this host does not have the value: enter it there", settings.ResolvePath(configPath), m.Path)
+		}
+	}
+	return s, err
+}
+
+func readSettings(configPath string) (settings.Settings, error) {
 	s, err := settings.Load(configPath)
 	if err != nil {
 		return s, err
@@ -289,7 +302,7 @@ func cmdServe(args []string) error {
 	// (handlers/config_watch.go) compares later looks with.  Taken first, so
 	// a write that lands during the load is seen as a change, not missed.
 	configSig := settings.FileSignature(settings.ResolvePath(*configPath))
-	s, err := loadSettings(*configPath)
+	s, err := readSettings(*configPath)
 	if err != nil {
 		// No log receiver will come up.  The log socket systemd kept over
 		// the restart must not stay in its store (nginxlog/handover.go): it
@@ -310,6 +323,11 @@ func cmdServe(args []string) error {
 	if p := settings.ResolvePath(*configPath); settings.MaskedSecrets(p) != nil {
 		s = fillMaskedConfig(p, s)
 		configSig = settings.FileSignature(p)
+	}
+	// And this host's own copy of them, for the next such file.
+	keep := keepSecrets(settings.ResolvePath(*configPath))
+	if keep != nil {
+		keep(s)
 	}
 	// Point the setup-token file at the resolved config's directory, so a
 	// relocated install or a second instance reads its OWN .setup-token rather
@@ -690,6 +708,7 @@ func cmdServe(args []string) error {
 		Notifier:      notifierInst,
 		Notices:       noticeStore,
 		Mailer:        mailerInst,
+		KeepSecrets:   keep,
 	}
 	// Publish the initial settings snapshot.  settingsPtr is unexported, so the
 	// daemon seeds it through the exported setter rather than a struct literal.

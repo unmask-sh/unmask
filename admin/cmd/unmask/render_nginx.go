@@ -89,8 +89,7 @@ func cmdRenderNginx(args []string) error {
 	if err != nil {
 		return err
 	}
-	// An exported settings file in place of config.yml: with the key nginx has,
-	// until the daemon puts the values back.
+	// An exported settings file in place of config.yml: with the key nginx has.
 	s = keepRenderedKey(s, settings.MaskedSecrets(*configPath))
 
 	loadPulled(s, func(what string, err error, instead string) {

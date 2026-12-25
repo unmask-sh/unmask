@@ -122,6 +122,7 @@ func (h *Handler) mutateSettings(fn func(*settings.Settings) error) (settings.Se
 	h.settingsPtr.Store(&cur)
 	// The file is this save's now: the config watch does not read it back.
 	h.noteConfigWritten()
+	h.keepSecrets(cur)
 	return cur, nil
 }
 
@@ -1321,7 +1322,9 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		}(),
 		"BrandingPresets": []string{settings.BrandingPresetFriendly, settings.BrandingPresetNeutral, settings.BrandingPresetMinimal},
 		// Notification webhook settings (= used by the notifications tab).
-		"Notifications": h.snapshotSettings().Notifications,
+		// Its two URLs are edited in place: one this host has no value for
+		// shows as the mask, which a save gives back (settings.Mutate).
+		"Notifications": h.snapshotSettings().WithMasksLeft().Notifications,
 		// SMTP settings (= the mail card on the notifications tab). Mask the
 		// password (= empty submit preserves the saved value).
 		"SMTP": maskedSMTP(h.snapshotSettings().SMTP),
@@ -5207,13 +5210,13 @@ func applyCaptchaForm(c *settings.Captcha, r *http.Request, lang i18n.Lang) erro
 	// secret_key: empty submit preserves the value (= express "do not change"
 	// via the form). Explicit clear would need a dedicated button
 	// (= omitted now; add if/when needed).
-	if v := strings.TrimSpace(r.FormValue("turnstile_secret_key")); v != "" {
+	if v := postedSecret(r, "turnstile_secret_key", ""); v != "" {
 		c.TurnstileSecretKey = v
 	}
-	if v := strings.TrimSpace(r.FormValue("hcaptcha_secret_key")); v != "" {
+	if v := postedSecret(r, "hcaptcha_secret_key", ""); v != "" {
 		c.HCaptchaSecretKey = v
 	}
-	if v := strings.TrimSpace(r.FormValue("recaptcha_secret_key")); v != "" {
+	if v := postedSecret(r, "recaptcha_secret_key", ""); v != "" {
 		c.RecaptchaSecretKey = v
 	}
 	// A provider cannot be asked without both of its keys.  The secret key's
@@ -5355,7 +5358,7 @@ func applyChallengeForm(c *settings.ChallengeValues, r *http.Request) error {
 		// Optional Basic Auth password.  Only honored when PublicTestPages
 		// is on, but persist the value regardless so toggling the checkbox
 		// back on doesn't silently lose what the operator typed.
-		c.PublicTestPagesPassword = strings.TrimSpace(r.FormValue("public_test_pages_password"))
+		c.PublicTestPagesPassword = postedSecret(r, "public_test_pages_password", c.PublicTestPagesPassword)
 	}
 	// public_test_pages_site_picker: same hidden-marker pattern as above.
 	if r.FormValue("public_test_pages_site_picker_present") != "" {
@@ -6201,8 +6204,8 @@ func applyAsnForm(c *settings.AsnConfig, r *http.Request, lang i18n.Lang) error 
 // applyNotificationsForm: receive the webhook notifications tab form.
 func applyNotificationsForm(c *settings.Notifications, r *http.Request, lang i18n.Lang) error {
 	c.Disabled = r.FormValue("disabled") == "1"
-	c.URL = strings.TrimSpace(r.FormValue("url"))
-	c.CriticalURL = strings.TrimSpace(r.FormValue("critical_url"))
+	c.URL = postedSecret(r, "url", c.URL)
+	c.CriticalURL = postedSecret(r, "critical_url", c.CriticalURL)
 	// "crit" is the default and is stored as no value, like the mail language.
 	c.CriticalMinSeverity = ""
 	if r.FormValue("critical_min_severity") == "warn" {
@@ -6263,6 +6266,10 @@ func (h *Handler) AdminNotifyTest(w http.ResponseWriter, r *http.Request) {
 	url := strings.TrimSpace(r.FormValue("url"))
 	if url == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "url_empty"})
+		return
+	}
+	if settings.IsSecretMask(url) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": i18n.T(i18n.Resolve(r), "err.notify_url_masked")})
 		return
 	}
 	format := strings.TrimSpace(r.FormValue("format"))
@@ -6398,7 +6405,7 @@ func applySMTPForm(c *settings.SMTP, r *http.Request) (passwordCleared bool) {
 		c.Port = 587
 	}
 	c.Username = strings.TrimSpace(r.FormValue("username"))
-	if v := strings.TrimSpace(r.FormValue("password")); v != "" {
+	if v := postedSecret(r, "password", ""); v != "" {
 		c.Password = v
 	} else if c.Password != "" && !strings.EqualFold(c.Host, prevHost) {
 		c.Password = ""
@@ -6477,7 +6484,7 @@ func (h *Handler) AdminSMTPTest(w http.ResponseWriter, r *http.Request) {
 		port = v
 	}
 	username := strings.TrimSpace(r.FormValue("username"))
-	password := strings.TrimSpace(r.FormValue("password"))
+	password := postedSecret(r, "password", "")
 	if saved := h.snapshotSettings().SMTP; password == "" && saved.Password != "" {
 		if !smtpSameServer(saved, host, port, username) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": 0, "error": "password_required"})
@@ -7863,7 +7870,7 @@ func applyAIAdvisorForm(c *settings.AIAdvisorConfig, r *http.Request) (keyCleare
 	if v, err := strconv.Atoi(strings.TrimSpace(r.FormValue("ai_notify_min_score"))); err == nil && v != c.ResolvedNotifyMinScore() {
 		c.NotifyMinScore = v
 	}
-	if k := strings.TrimSpace(r.FormValue("ai_api_key")); k != "" {
+	if k := postedSecret(r, "ai_api_key", ""); k != "" {
 		if k == "-" {
 			c.APIKey = ""
 		} else {

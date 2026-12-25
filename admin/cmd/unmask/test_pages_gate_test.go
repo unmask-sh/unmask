@@ -199,6 +199,22 @@ func TestThePageOfAChosenSiteIsBehindTheTestPagesGate(t *testing.T) {
 	}
 }
 
+// A password this host has only the mask of closes the pages: the mask is no
+// password, and everybody knows it.
+func TestTheTestPagesAreClosedBehindAMaskedPassword(t *testing.T) {
+	const mask = "***REDACTED***"
+	e := newTestPagesEnv(t)
+	e.publish(true, mask, true)
+	for _, p := range []string{"/unmask/test/", "/unmask/test/force-captcha", otherPage} {
+		if rec := e.get(p, withPassword(mask)); rec.Code != http.StatusNotFound {
+			t.Errorf("%s with the mask as the password: %d", p, rec.Code)
+		}
+	}
+	if e.judgedByOther(withPassword(mask)) {
+		t.Error("an answer with the mask as the password is judged by another site")
+	}
+}
+
 // An admin session opens the page of any site, whatever is published: the
 // admin's own test page and the settings previews are made of it.
 func TestAnAdminOpensThePageOfAnySite(t *testing.T) {

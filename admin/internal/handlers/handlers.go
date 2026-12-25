@@ -233,6 +233,10 @@ type Handler struct {
 	// one of its own.
 	BypassWriteFault func() *nginxconf.BypassWriteFault
 	bypassWrite      bypassWriteCache
+	// KeepSecrets writes the host's own copy of its passwords and keys
+	// (settings.KeepSecrets), after every change of the settings.  nil: none
+	// is kept.
+	KeepSecrets func(settings.Settings)
 	// failsafe: the last look at the plugin's fail-safe marker, for the
 	// notice written when it comes and when it goes (failsafe_watch.go).
 	failsafe failsafeSeen

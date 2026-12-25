@@ -336,6 +336,9 @@ func loadDashboardTemplate() (*template.Template, error) {
 			"patText":    settings.PatternText,
 			"patLiteral": settings.IsLiteralPattern,
 			"patMode":    func(p string) string { return string(settings.PatternModeOf(p)) },
+			// secretMask: the value of a field that shows a secret in place is
+			// the mask of one this host does not have (settings.MaskedSecret).
+			"secretMask": settings.IsSecretMask,
 			// Every row says how it is read, including the regex ones: with a new
 			// row defaulting to "contains", a blank badge would mark the unusual
 			// case as the ordinary one.
@@ -1229,6 +1232,12 @@ func (h *Handler) addMeToData(r *http.Request, data map[string]any) {
 		// every visitor would have been behind it.
 		if _, ok := data["ProxyBanNotice"]; !ok {
 			data["ProxyBanNotice"] = h.proxyBanNotice()
+		}
+		// The masked passwords' notice (partial_masked_secrets_notice.html,
+		// after it): empty unless config.yml holds the mask of an exported
+		// settings file in place of something this host has no value for.
+		if _, ok := data["MaskedSecretsNotice"]; !ok {
+			data["MaskedSecretsNotice"] = h.maskedSecretsNotice(i18n.Lang(i18n.Resolve(r)))
 		}
 		// The bell (partial_notice_bell.html): how many notices the account
 		// has not opened the list to.  One indexed count; a database that

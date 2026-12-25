@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -149,14 +150,22 @@ func (h *Handler) adoptConfigFile(ctx context.Context, sig string) {
 	}
 	// An exported settings file put in place, for its settings: its secrets
 	// are masked, and the ones in use stand (LoadOver).  They go into the file
-	// as well.  Left there, the masks would be read at the next start as keys
-	// that are not set, and nginx would refuse what is signed with new ones
-	// until its next reload.
-	if settings.MaskedSecrets(h.ConfigPath) != nil {
-		if err := settings.Save(loaded, h.ConfigPath); err != nil {
-			log.Printf("config watch: the secrets in use could not be written into %s in place of its masks (%v): enter them there, or this host's keys change when unmask restarts", h.ConfigPath, err)
-		} else {
-			sig = settings.FileSignature(h.ConfigPath)
+	// as well, so that it reads the same to every program.  What this host has
+	// no value for stays masked there, and a file with nothing but that is
+	// left alone.
+	if masked := settings.MaskedSecrets(h.ConfigPath); masked != nil {
+		if len(masked) > len(loaded.MaskedLeft()) {
+			// Read again for it, under the file's lock: a command may have
+			// written there since.
+			filled, err := settings.MutateOver(h.ConfigPath, before, func(*settings.Settings) error { return nil })
+			if err != nil {
+				log.Printf("config watch: this host's passwords and keys could not be written into %s in place of its masks (%v); unmask runs on them, and takes them from %s when it starts", h.ConfigPath, err, settings.KeptSecretsPath(h.ConfigPath))
+			} else {
+				loaded, sig = filled, settings.FileSignature(h.ConfigPath)
+			}
+		}
+		if off, idle := MaskedSecretsOff(loaded.MaskedLeft()); len(off)+len(idle) > 0 {
+			log.Printf("config watch: %s has masks in place of passwords or keys this host has no value for: %s", h.ConfigPath, strings.Join(append(off, idle...), ", "))
 		}
 	}
 	same := false
@@ -173,6 +182,7 @@ func (h *Handler) adoptConfigFile(ctx context.Context, sig string) {
 	}
 	h.settingsPtr.Store(&loaded)
 	h.SetConfigSignature(sig)
+	h.keepSecrets(loaded)
 	settingsMu.Unlock()
 
 	h.applyLiveSettings(loaded)

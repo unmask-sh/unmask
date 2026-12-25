@@ -106,6 +106,8 @@ func (h *Handler) mergeStaleSave(cur *settings.Settings, base, theirs string, fi
 	if len(conflicts) > 0 {
 		return &staleConflictError{paths: conflicts}
 	}
+	// SavedYAML, whose text this is, has the masks of config.yml in it, as cur
+	// has them here (settings.Mutate).
 	s, err := settings.LoadFromYAML(merged)
 	if err != nil {
 		return err

@@ -29,7 +29,7 @@ import (
 type testPages int
 
 const (
-	testPagesClosed testPages = iota // off
+	testPagesClosed testPages = iota // off, or behind a password of which this host has only the mask
 	testPagesLocked                  // on, and the request does not carry the password
 	testPagesOpen
 )
@@ -38,7 +38,7 @@ const (
 // stand to it, and that host's settings.
 func (h *Handler) publicTestPages(r *http.Request) (testPages, settings.ChallengeValues) {
 	ch := h.cfg().Challenge.Resolve(siteFromRequest(r))
-	if !ch.IsPublicTestPages() {
+	if !ch.IsPublicTestPages() || ch.TestPagesClosed() {
 		return testPagesClosed, ch
 	}
 	pw := strings.TrimSpace(ch.PublicTestPagesPassword)

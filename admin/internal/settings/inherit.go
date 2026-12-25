@@ -251,7 +251,9 @@ func SparsifyChallenge(v, def ChallengeValues) ChallengeValues {
 	if v.IsPublicTestPages() == def.IsPublicTestPages() {
 		v.PublicTestPages = nil
 	}
-	if v.PublicTestPagesPassword == def.PublicTestPagesPassword {
+	// Two masks (kept_secrets.go) are no two equal passwords: the site keeps
+	// that it has one of its own.
+	if v.PublicTestPagesPassword == def.PublicTestPagesPassword && !v.TestPagesClosed() {
 		v.PublicTestPagesPassword = ""
 	}
 	if v.IsPublicTestPagesSitePicker() == def.IsPublicTestPagesSitePicker() {

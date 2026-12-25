@@ -112,7 +112,7 @@ func cmdDoctor(args []string) error {
 	}
 	addOK("config load", resolved)
 	masked := settings.MaskedSecrets(resolved)
-	checkMaskedSecrets(masked, addErr)
+	checkMaskedSecrets(masked, s.MaskedLeft(), addOK, addErr)
 	s = keepRenderedKey(s, masked)
 
 	// The automatic bans' settings (BAN > Auto ban): a value written by hand
@@ -1735,16 +1735,23 @@ func checkHTTPSRedirectHealthCheck(s settings.Settings, addOK, addWarn func(t, m
 }
 
 // checkMaskedSecrets names the secrets config.yml holds as the mask of an
-// exported settings file (settings.MaskedSecrets).  The daemon replaces them
-// when it reads the file, so what is left to report is a file it has not read
-// or could not write.
-func checkMaskedSecrets(masked []string, addErr func(t, m string)) {
-	if len(masked) == 0 {
-		return
+// exported settings file (settings.MaskedSecrets).  Two kinds of them: those
+// this host has a value for, which the daemon puts into the file when it reads
+// it, so that what is left to report is a file it has not read or could not
+// write; and those left, which somebody has to enter again.
+func checkMaskedSecrets(masked []string, left []settings.MaskedSecret, addOK, addErr func(t, m string)) {
+	if back := maskedBack(masked, left); len(back) > 0 {
+		addErr("masked secrets", "config.yml is an exported settings file: it has ***REDACTED*** in place of "+strings.Join(back, ", ")+". "+
+			"This host has the values, and unmask puts them into the file when it reads it (within seconds while it runs): start it, or see its log for why it could not write the file.")
 	}
-	addErr("masked secrets", "config.yml is an exported settings file: "+strings.Join(masked, ", ")+" hold the export's mask, which is no value. "+
-		"unmask puts in what this host has when it reads the file (within seconds while it runs): start it, or see its log for why it could not write the file. "+
-		"A password or a token this host never had has to be entered again.")
+	off, idle := handlers.MaskedSecretsOff(left)
+	if len(off) > 0 {
+		addErr("masked secrets", "config.yml has ***REDACTED*** in place of values this host does not have, and what needs them is off: "+strings.Join(off, ", ")+". "+
+			"Enter each again, in the admin or in config.yml.")
+	}
+	if len(idle) > 0 {
+		addOK("masked secrets", "still ***REDACTED*** in config.yml, and nothing needs them now: "+strings.Join(idle, ", "))
+	}
 }
 
 // checkBVSecret: the key the passes are signed with is set, and is not one

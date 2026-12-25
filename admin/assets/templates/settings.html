@@ -6813,7 +6813,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
         <button type="button" class="ua-help-trigger" data-help-target="notify-url-help" aria-label="?">?</button>
       </div>
       <script{{ nonceAttr . }} type="text/html" id="notify-url-help">{{ safeHTML (t .Lang "settings.notify.url_desc") }}</script>
-      <input id="f-url" type="url" name="url" value="{{ .Notifications.URL }}" placeholder="https://hooks.slack.com/services/T.../B.../..." style="width:100%;font-family:ui-monospace,monospace">
+      <input id="f-url" type="{{ if secretMask .Notifications.URL }}text{{ else }}url{{ end }}" name="url" value="{{ .Notifications.URL }}" placeholder="https://hooks.slack.com/services/T.../B.../..." style="width:100%;font-family:ui-monospace,monospace">
     </div>
 
     <div class="field">
@@ -6847,7 +6847,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
         <button type="button" class="ua-help-trigger" data-help-target="notify-critical-url-help" aria-label="?">?</button>
       </div>
       <script{{ nonceAttr . }} type="text/html" id="notify-critical-url-help">{{ t .Lang "settings.notify.critical_url_desc" }}</script>
-      <input id="f-critical_url" type="url" name="critical_url" value="{{ .Notifications.CriticalURL }}" placeholder="https://hooks.slack.com/services/T.../B.../..." style="width:100%;font-family:ui-monospace,monospace">
+      <input id="f-critical_url" type="{{ if secretMask .Notifications.CriticalURL }}text{{ else }}url{{ end }}" name="critical_url" value="{{ .Notifications.CriticalURL }}" placeholder="https://hooks.slack.com/services/T.../B.../..." style="width:100%;font-family:ui-monospace,monospace">
     </div>
     <div class="field">
       <div class="field-label field-label-row">

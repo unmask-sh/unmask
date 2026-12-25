@@ -14,9 +14,7 @@ import (
 // are masked.  Read as a config.yml, the mask was the key of the pass cookies
 // -- a string in the public source -- and every password.
 func TestTheExportsMaskIsNoSecret(t *testing.T) {
-	old := presetBackfillStampFile
-	presetBackfillStampFile = filepath.Join(t.TempDir(), "stamp") // not this machine's
-	t.Cleanup(func() { presetBackfillStampFile = old })
+	keptIn(t) // not this machine's
 
 	have := secretSettings()
 	have.Secret.AdminSecret = "the-admins-own-key"
@@ -40,25 +38,6 @@ func TestTheExportsMaskIsNoSecret(t *testing.T) {
 	if got := MaskedSecrets(p); !slices.Equal(got, set) {
 		t.Errorf("masked: %v\nwant    %v", got, set)
 	}
-
-	// Nothing to put in their place: they are not set.  A key is made where
-	// one is needed.
-	s, err := Load(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	eachSecret(&s, func(path, value string) {
-		switch path {
-		case "secret.bv_secret", "secret.captcha_secret_base", "secret.admin_secret":
-			if value == "" || IsSecretMask(value) {
-				t.Errorf("%s is %q, want a key made here", path, value)
-			}
-		default:
-			if value != "" {
-				t.Errorf("%s is %q, want it not set", path, value)
-			}
-		}
-	})
 
 	// A process that has the values goes on with them, on the settings of the
 	// export, and a save puts them into the file.

@@ -27,10 +27,12 @@ func FileSignature(path string) string {
 }
 
 // SavedYAML is s as Save would write it, without the comments Save carries
-// over: the same normalization, then the encoder.  Two settings that give
-// the same text here are the same settings -- what the config watch asks
-// before it treats a touched or re-commented file as a change.
+// over: the same masks, the same normalization, then the encoder.  Two
+// settings that give the same text here are the same settings -- what the
+// config watch asks before it treats a touched or re-commented file as a
+// change.
 func SavedYAML(s Settings) (string, error) {
+	s = s.WithMasksLeft()
 	normalizeDefaults(&s)
 	body, err := yaml.Marshal(&s)
 	if err != nil {

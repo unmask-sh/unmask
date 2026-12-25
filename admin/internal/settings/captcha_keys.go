@@ -24,7 +24,8 @@ func (c Captcha) Keys() (site, secret string) {
 }
 
 // MissingKeys names, as config.yml does, what c lacks of the key pair of the
-// outside provider it chooses.  nil: complete, or the built-in CAPTCHA.
+// outside provider it chooses.  nil: complete, or the built-in CAPTCHA.  The
+// mask of an exported settings file is no key (kept_secrets.go).
 //
 // Such a provider cannot be asked, and the built-in CAPTCHA runs in its place.
 // Without the secret key that used to be a widget whose every answer was
@@ -39,7 +40,7 @@ func (c Captcha) MissingKeys() []string {
 	if site == "" {
 		out = append(out, c.Provider+"_site_key")
 	}
-	if secret == "" {
+	if secret == "" || IsSecretMask(secret) {
 		out = append(out, c.Provider+"_secret_key")
 	}
 	return out

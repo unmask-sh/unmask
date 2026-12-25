@@ -107,19 +107,13 @@ func TestWithSecretsFromRestoresLiveValues(t *testing.T) {
 	}
 
 	got := snap.WithSecretsFrom(live)
-	want := secretFields(&live)
-	for i, p := range secretFields(&got) {
-		if *p != *want[i] {
-			t.Errorf("secret %d: restored %q, live %q", i, *p, *want[i])
+	want := map[string]string{}
+	eachSecret(&live, func(path, value string) { want[path] = value })
+	eachSecret(&got, func(path, value string) {
+		if value != want[path] {
+			t.Errorf("%s: restored %q, live %q", path, value, want[path])
 		}
-	}
-	gotShop, liveShop := got.Challenge.Sites["shop"], live.Challenge.Sites["shop"]
-	wantShop := challengeSecretFields(&liveShop)
-	for i, p := range challengeSecretFields(&gotShop) {
-		if *p != *wantShop[i] {
-			t.Errorf("site secret %d: restored %q, live %q", i, *p, *wantShop[i])
-		}
-	}
+	})
 	if strings.Contains(mustYAML(t, got), redactedSecret) {
 		t.Error("a marker survived the refill")
 	}
@@ -151,7 +145,7 @@ func TestWithSecretsFromRestoresLiveValues(t *testing.T) {
 
 // credentialField matches the names a credential is given in this package.
 // A string field named like one that redaction does not reach is the bug
-// this test is for: the list in secretFields is maintained by hand.
+// this test is for: secretFieldList is maintained by hand.
 var credentialField = regexp.MustCompile(`(Password|Secret|Key|Token|APIKey)$`)
 
 // notASecret names, by the tail of their path in the walk, the fields whose
@@ -241,7 +235,7 @@ func holdsStruct(t reflect.Type) bool {
 // Token, APIKey -- anywhere in the Settings tree, the per-site records and
 // the rule lists included, is covered by the redaction, or is named in
 // notASecret as deliberately public.  Adding one to a struct without adding
-// it to secretFields fails here, with its path.
+// it to secretFieldList fails here, with its path.
 func TestEveryCredentialNamedFieldIsRedacted(t *testing.T) {
 	var s Settings
 	fillCredentials(reflect.ValueOf(&s).Elem(), "settings", 0)

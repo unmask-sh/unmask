@@ -31,7 +31,7 @@ func cmdUpgradeReview(args []string) error {
 		return fmt.Errorf("load config %s: %w", resolved, err)
 	}
 
-	// --policy: set and persist.  settings.Update reads and writes the file
+	// --policy: set and persist.  updateConfig reads and writes the file
 	// under its lock, so a save by the running daemon in between is not
 	// overwritten with this process's older copy.
 	if *policy != "" {
@@ -40,7 +40,7 @@ func cmdUpgradeReview(args []string) error {
 		default:
 			return fmt.Errorf("invalid -policy %q (want %q or %q)", *policy, settings.UpgradeReviewReview, settings.UpgradeReviewApply)
 		}
-		err := settings.Update(resolved, func(s *settings.Settings) error {
+		err := updateConfig(resolved, func(s *settings.Settings) error {
 			s.Nginx.UpgradeReviewPolicy = *policy
 			// Switching TO review with no baseline would hold nothing until a later
 			// ack; stamp the current version so review protects upgrades from here on
@@ -71,7 +71,7 @@ func cmdUpgradeReview(args []string) error {
 			fmt.Println("no held enforcement presets; nothing to acknowledge.")
 			return nil
 		}
-		err := settings.Update(resolved, func(s *settings.Settings) error {
+		err := updateConfig(resolved, func(s *settings.Settings) error {
 			held = nginxconf.HeldEnforcementPresets(*s) // the file as it is under the lock
 			s.Nginx.EnforcementReviewedVersion = "v" + Version
 			return nil

@@ -339,15 +339,8 @@ func (h *Handler) AdminSettingsExport(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/x-yaml; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="unmask-config.yml"`)
-	_, _ = w.Write([]byte(settingsExportHeader + body))
+	_, _ = w.Write([]byte(settings.ExportHeader + body))
 }
-
-// settingsExportHeader opens the exported file, for whoever opens it later or
-// puts it in place of a config.yml (settings.LoadOver).  A save there keeps a
-// file's comments, so it is worded to stay true of the config.yml as well.
-const settingsExportHeader = "# unmask settings, exported from the admin UI (Audit log).\n" +
-	"# Passwords and keys in an export are masked: ***REDACTED***.  In place of a config.yml, a\n" +
-	"# masked field keeps what that host has; what it does not have is entered again there.\n"
 
 // AdminAuditRestore: POST {base}/admin/audit/restore?id=N — re-applies the
 // `before` yaml snapshot from audit row N as the live settings, then records
@@ -428,7 +421,7 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// restore replaces, so a save that lands between reading them and writing
 	// the snapshot is not what gets overwritten, and no secret of it is lost.
 	// A secret the live settings do not have either -- a site's CAPTCHA key,
-	// the site's record deleted since -- comes back empty, and is named.
+	// the site's record deleted since -- stays masked, and is named.
 	//
 	// Of another node's settings, that node's own part stays there (KeepNode):
 	// its name, what it listens on, the way it reaches the database, where its
@@ -436,7 +429,6 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 	// address it does not have, or rendered where its nginx does not look.
 	other := h.otherNode(d)
 	var curBefore, certGone string
-	var notRefilled []string
 	var needsReload, needsRestart bool
 	restored, err = h.mutateSettings(func(live *settings.Settings) error {
 		// Capture current state for the new audit row (= "restore" is itself a save).
@@ -447,7 +439,6 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		if other != "" {
 			live.KeepNode(before)
 		}
-		notRefilled = live.SecretsNotRefilled(restored)
 		// A pasted certificate lies in files of its own, which went with its
 		// row.  nginx refuses a configuration that names them, and does not
 		// start again with it: the certificates stay as they are now.
@@ -500,8 +491,12 @@ func (h *Handler) AdminAuditRestore(w http.ResponseWriter, r *http.Request) {
 		redir(i18n.Tf(i18n.Resolve(r), "audit.restored_certs_kept", certGone))
 		return
 	}
-	if len(notRefilled) > 0 {
-		redir(i18n.Tf(i18n.Resolve(r), "audit.restored_without", strings.Join(notRefilled, ", ")))
+	if left := restored.MaskedLeft(); len(left) > 0 {
+		names := make([]string, len(left))
+		for i, m := range left {
+			names[i] = m.Path
+		}
+		redir(i18n.Tf(i18n.Resolve(r), "audit.restored_without", strings.Join(names, ", ")))
 		return
 	}
 	redir("")

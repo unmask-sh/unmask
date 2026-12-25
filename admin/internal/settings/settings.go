@@ -804,6 +804,9 @@ func SameStart(a, b Settings) bool {
 	}
 	read := func(s Settings) start {
 		s.Server.MapLocation = nil
+		if IsSecretMask(s.DB.MariaDB.Password) {
+			s.DB.MariaDB.Password = "" // the one form of a password this host does not have (kept_secrets.go)
+		}
 		n := s.Nginx
 		return start{s.Server, s.DB, s.NginxLog, n.Honeypot.ResolvedBanDurationSec(), n.Honeypot.BanFilePath,
 			n.SyncHubURL, n.BrowserMajorsHubURL, n.SyncInsecureTLS, n.SyncRequireSignature}
@@ -3794,6 +3797,11 @@ type Settings struct {
 	// The hunt page live tail shows "up to N ms delay". Smaller = lower
 	// latency / more writes.
 	EventsBatchIntervalMs int `yaml:"events_batch_interval_ms,omitempty"`
+
+	// masked names, by its place in config.yml, each secret that is empty here
+	// because the file holds a mask in its place and this host has no value for
+	// it (kept_secrets.go).  Replaced whole, never written to.
+	masked []string `yaml:"-"`
 }
 
 // SMTP: optional outbound mail relay. Empty Host = disabled (= all mail
@@ -5347,17 +5355,24 @@ func rawSecretPresent(path string, pick func(Secret) string) bool {
 }
 
 // Load reads the config file (path or auto-detected) and overlays it on top
-// of defaults. If no config file is found, defaults are returned.
+// of defaults. If no config file is found, defaults are returned.  Where the
+// file holds a mask in place of a secret, the value is taken from this host's
+// own copy (kept_secrets.go).
 //
 // Unset secrets are filled with per-session random values (= they change on
 // every startup, so production should write them in config. This is for the
 // "starts up and just works" experience).
-func Load(path string) (Settings, error) { return LoadOver(path, Settings{}) }
+func Load(path string) (Settings, error) { return load(path, nil) }
 
 // LoadOver is Load for a process that has settings already: where the file
 // holds a secret as the mask of an exported settings file (MaskedSecrets),
-// have's value stands.  Load has none to give, and takes the field as not set.
-func LoadOver(path string, have Settings) (Settings, error) {
+// have's value stands.
+func LoadOver(path string, have Settings) (Settings, error) { return load(path, have.secretValues()) }
+
+// load is both.  have: the secrets of the process that asks, by their place in
+// config.yml.  nil: it has none, and this host's own copy of them is read
+// (kept_secrets.go), where the file holds a mask.
+func load(path string, have map[string]string) (Settings, error) {
 	s := defaults()
 	resolved := ResolvePath(path)
 	if resolved != "" {
@@ -5372,10 +5387,12 @@ func LoadOver(path string, have Settings) (Settings, error) {
 		// masked, and the mask is in the public source.  Read as the values
 		// they were, it signed the pass cookies with a string anyone can look
 		// up, and nothing said so.
-		if names := maskedSecrets(&s); len(names) > 0 {
-			masked := s
-			s = s.WithSecretsFrom(have)
-			logMaskedSecrets(resolved, names, s.SecretsNotRefilled(masked))
+		if maskedSecrets(&s) != nil {
+			siteKeys(s.Challenge.Sites) // the names their places are asked for by
+			if have == nil {
+				have = keptSecretValues(resolved)
+			}
+			s = s.refill(have)
 		}
 		// Strict re-parse into a throwaway, purely to surface keys the loader
 		// silently ignored: a misplaced challenge knob (flat under `challenge:`
@@ -5753,12 +5770,11 @@ func (c AIAdvisorConfig) ResolvedModel() string {
 // without the marker overwriting the real key.
 const redactedSecret = "***REDACTED***"
 
-// secretFields lists every credential a Settings carries outside the per-site
-// challenge records, as pointers into s: the ONE list WithSecretsRedacted
-// blanks and WithSecretsFrom refills, so a field added to one cannot be
-// missed by the other.  The per-site records go through
-// challengeSecretFields, keyed by site, so a snapshot's record can be paired
-// with the live record of the same site.
+// secretFieldList: every credential a Settings carries outside the challenge
+// records, each with its place in config.yml.  With challengeSecretFieldList
+// the ONE list that masking a copy, filling it again and naming what is in it
+// all read (eachSecret, mapSecrets, IsSecretField), so a field added to one
+// cannot be missed by another.
 //
 // What counts: admin_secret is what the admin session-signing and CSRF keys
 // are derived from (session.go, csrf.go), so a copy of it lets an admin-role
@@ -5770,16 +5786,6 @@ const redactedSecret = "***REDACTED***"
 // credential (anyone holding it can post to the channel) and the test-page
 // password gates pages the operator chose to expose.  Public site keys, key
 // file PATHS and the hub's token-file path are not secrets and stay.
-func secretFields(s *Settings) []*string {
-	out := make([]*string, 0, len(secretFieldList)+len(challengeSecretFieldList))
-	for _, f := range secretFieldList {
-		out = append(out, f.ptr(s))
-	}
-	return append(out, challengeSecretFields(&s.Challenge.Default)...)
-}
-
-// secretFieldList: the credentials outside the challenge records, each
-// with its yaml path -- the one table secretFields and IsSecretField read.
 var secretFieldList = []struct {
 	path string
 	ptr  func(*Settings) *string
@@ -5805,17 +5811,7 @@ var challengeSecretFieldList = []struct {
 	{"captcha.turnstile_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.TurnstileSecretKey }},
 	{"captcha.hcaptcha_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.HCaptchaSecretKey }},
 	{"captcha.recaptcha_secret_key", func(v *ChallengeValues) *string { return &v.CaptchaProvider.RecaptchaSecretKey }},
-	{"public_test_pages_password", func(v *ChallengeValues) *string { return &v.PublicTestPagesPassword }},
-}
-
-// challengeSecretFields: the credentials of one challenge record
-// (challengeSecretFieldList), as pointers into v.
-func challengeSecretFields(v *ChallengeValues) []*string {
-	out := make([]*string, 0, len(challengeSecretFieldList))
-	for _, f := range challengeSecretFieldList {
-		out = append(out, f.ptr(v))
-	}
-	return out
+	{testPagesPassword, func(v *ChallengeValues) *string { return &v.PublicTestPagesPassword }},
 }
 
 // eachSecret calls fn with every credential s carries: its yaml path and its
@@ -5851,6 +5847,7 @@ func MaskedSecrets(path string) []string {
 	if yaml.Unmarshal(raw, &s) != nil {
 		return nil
 	}
+	siteKeys(s.Challenge.Sites)
 	return maskedSecrets(&s)
 }
 
@@ -5861,29 +5858,6 @@ func maskedSecrets(s *Settings) (paths []string) {
 		}
 	})
 	return paths
-}
-
-// SecretsNotRefilled names the secrets masked holds as masks and s, which was
-// made of it with WithSecretsFrom, has no value for: the settings they came
-// back from do not have them either.
-func (s Settings) SecretsNotRefilled(masked Settings) (paths []string) {
-	names := maskedSecrets(&masked)
-	eachSecret(&s, func(path, value string) {
-		if value == "" && slices.Contains(names, path) {
-			paths = append(paths, path)
-		}
-	})
-	return paths
-}
-
-// logMaskedSecrets says which secrets of the file at path were its masks, and
-// which of them the settings read have no value for.
-func logMaskedSecrets(path string, masked, missing []string) {
-	msg := fmt.Sprintf("unmask: config %s is an exported settings file: it holds %s in place of %s, which is no value", path, redactedSecret, strings.Join(masked, ", "))
-	if len(missing) > 0 {
-		msg += "; not set here: " + strings.Join(missing, ", ") + " (a key is made where one is needed, a password or a token has to be entered again)"
-	}
-	log.Print(msg)
 }
 
 // IsSecretField reports whether a settings field holds a credential, by
@@ -5938,11 +5912,12 @@ func mapChallengeSites(sites map[string]ChallengeValues, fn func(name string, v 
 	return out
 }
 
-// WithSecretsRedacted returns a copy with every secret (secretFields, plus
-// the per-site challenge records) replaced by redactedSecret, for the
+// WithSecretsRedacted returns a copy with every secret (secretFieldList and
+// the challenge records') replaced by redactedSecret, for the
 // settings EXPORT, the audit rows and anything else that leaves the process
 // or outlives the value.  An empty secret stays empty, so the copy still
-// says which credentials are configured.  Only scalar string fields are
+// says which credentials are configured; one that is empty because it was
+// left masked (MaskedLeft) is a mask here as well.  Only scalar string fields are
 // written and the site map is rebuilt, so the receiver's copy fully
 // isolates the original.
 //
@@ -5955,20 +5930,11 @@ func mapChallengeSites(sites map[string]ChallengeValues, fn func(name string, v 
 // copy guards against is a key leaving in a file or sitting in a retained
 // audit row past its rotation.
 func (s Settings) WithSecretsRedacted() Settings {
-	redact := func(p *string) {
+	return s.WithMasksLeft().mapSecrets(func(_ string, p *string) {
 		if *p != "" {
 			*p = redactedSecret
 		}
-	}
-	for _, p := range secretFields(&s) {
-		redact(p)
-	}
-	s.Challenge.Sites = mapChallengeSites(s.Challenge.Sites, func(_ string, v *ChallengeValues) {
-		for _, p := range challengeSecretFields(v) {
-			redact(p)
-		}
 	})
-	return s
 }
 
 // WithSecretsFrom returns a copy of s in which every secret that holds the
@@ -5976,29 +5942,11 @@ func (s Settings) WithSecretsRedacted() Settings {
 // inverse of WithSecretsRedacted for the audit-restore path, which re-applies
 // a stored snapshot as the live settings and would otherwise write the
 // marker over a real key.  A secret the snapshot holds in the clear (a row
-// written before the redaction) or empty is applied as it is.  A site record
-// whose site no longer exists in live has nothing to take the value from and
-// gets an empty one: the record still names its provider, and the key is
-// the operator's to enter again.
-func (s Settings) WithSecretsFrom(live Settings) Settings {
-	refill := func(p *string, from string) {
-		if *p == redactedSecret {
-			*p = from
-		}
-	}
-	liveFields := secretFields(&live)
-	for i, p := range secretFields(&s) {
-		refill(p, *liveFields[i])
-	}
-	s.Challenge.Sites = mapChallengeSites(s.Challenge.Sites, func(name string, v *ChallengeValues) {
-		liveSite := live.Challenge.Sites[name]
-		liveFields := challengeSecretFields(&liveSite)
-		for i, p := range challengeSecretFields(v) {
-			refill(p, *liveFields[i])
-		}
-	})
-	return s
-}
+// written before the redaction) or empty is applied as it is.  One that live
+// has no value for -- a site whose record is gone from live -- is left masked
+// (MaskedLeft): the record still names its provider, and the key is the
+// operator's to enter again.
+func (s Settings) WithSecretsFrom(live Settings) Settings { return s.refill(live.secretValues()) }
 
 // MarshalYAML serializes a Settings as the canonical yaml form (= the same
 // representation Save writes to disk minus the header comment).  Used by the
@@ -6246,21 +6194,34 @@ func Update(path string, fn func(*Settings) error) error {
 // Until 0.1.54 the daemon took the lock inside Save only, so the CLI's
 // Update could run between the daemon's load and its save, and one of the
 // two writes was lost.
-func Mutate(path string, fn func(*Settings) error) (Settings, error) {
-	return MutateOver(path, Settings{}, fn)
-}
+//
+// fn sees a secret this host has no value for as the file has it, masked
+// (kept_secrets.go): given back so, by a form that shows it, it stays; emptied
+// or replaced, it is the operator's.
+func Mutate(path string, fn func(*Settings) error) (Settings, error) { return mutate(path, nil, fn) }
 
 // MutateOver is Mutate for a process that has settings already (LoadOver): a
 // secret the file holds masked is have's, for fn and in the file saved.
 func MutateOver(path string, have Settings, fn func(*Settings) error) (Settings, error) {
+	return mutate(path, have.secretValues(), fn)
+}
+
+func mutate(path string, have map[string]string, fn func(*Settings) error) (Settings, error) {
+	apply := func(s Settings) (Settings, error) {
+		next := s.WithMasksLeft()
+		if err := fn(&next); err != nil {
+			return s, err
+		}
+		return next.refill(nil), nil
+	}
 	if path == "" {
 		// Nothing to lock: load what the environment names, let fn answer
 		// for itself, and fail the save as Save does.
-		s, err := LoadOver(path, have)
+		s, err := load(path, have)
 		if err != nil {
 			return s, fmt.Errorf("load: %w", err)
 		}
-		if err := fn(&s); err != nil {
+		if s, err = apply(s); err != nil {
 			return s, err
 		}
 		if err := Save(s, path); err != nil {
@@ -6273,11 +6234,11 @@ func MutateOver(path string, have Settings, fn func(*Settings) error) (Settings,
 		return defaults(), fmt.Errorf("save: %w", err)
 	}
 	defer unlock()
-	s, err := LoadOver(path, have)
+	s, err := load(path, have)
 	if err != nil {
 		return s, fmt.Errorf("load: %w", err)
 	}
-	if err := fn(&s); err != nil {
+	if s, err = apply(s); err != nil {
 		return s, err
 	}
 	if err := saveLocked(s, path); err != nil {
@@ -6315,6 +6276,8 @@ const saveHeader = "# unmask config (= managed by the unmask web UI; the comment
 
 // saveLocked is Save's write; the caller holds the lock.
 func saveLocked(s Settings, path string) error {
+	// What this host has no value for is the mask in the file, not empty.
+	s = s.WithMasksLeft()
 	// An explicit false on a Default record is the same as unset (nothing sits
 	// above Default to inherit from), and persisting it would rewrite the file
 	// on every save.
@@ -6324,6 +6287,13 @@ func saveLocked(s Settings, path string) error {
 		return fmt.Errorf("marshal yaml: %w", err)
 	}
 	head, commented := carryComments(path, &tree)
+	if maskedSecrets(&s) == nil {
+		// An export with the passwords in it is none any more.  With no blank
+		// line after its header, yaml.v3 has that on the first key.
+		for _, c := range []*string{&head, &tree.Content[0].HeadComment} {
+			*c = strings.Replace(*c, strings.TrimSpace(ExportHeader), strings.TrimSpace(saveHeader), 1)
+		}
+	}
 	doc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{&tree}, HeadComment: head}
 	body, err := yaml.Marshal(&doc)
 	if err != nil {
@@ -6352,18 +6322,29 @@ func saveLocked(s Settings, path string) error {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
 	}
+	return replaceFile(path, body, func(f *os.File) {
+		// A group that was given the file to read keeps it (never the others:
+		// the secrets are in here).
+		if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o040 != 0 {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && f.Chown(-1, int(st.Gid)) == nil {
+				_ = f.Chmod(0o640)
+			}
+		}
+	})
+}
+
+// replaceFile puts body in the place of the file at path in one step: a temp
+// file beside it (0600), flushed, renamed over it.  prep, where there is one,
+// has the temp file before anything is in it.
+func replaceFile(path string, body []byte, prep func(*os.File)) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp") // 0600
 	if err != nil {
 		return fmt.Errorf("open temp: %w", err)
 	}
 	tmp := f.Name()
-	// A group that was given the file to read keeps it (never the others:
-	// the secrets are in here).
-	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o040 != 0 {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok && f.Chown(-1, int(st.Gid)) == nil {
-			_ = f.Chmod(0o640)
-		}
+	if prep != nil {
+		prep(f)
 	}
 	if _, err := f.Write(body); err != nil {
 		_ = f.Close()
