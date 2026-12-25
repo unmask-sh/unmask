@@ -1,6 +1,8 @@
 package nginxconf
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -216,5 +218,52 @@ func TestHoneypotGroupNames(t *testing.T) {
 	}
 	if got := (HoneypotGroup{Label: "(all parenthesised)"}).Name(); got != "(all parenthesised)" {
 		t.Errorf("a label that is only its parenthesis keeps it: %q", got)
+	}
+}
+
+// HoneypotOn is true where the render sets a trap, and nowhere else: the pages
+// and doctor go by it when they say that the honeypot's bans are stopped
+// (handlers/log_feed.go).
+func TestHoneypotOnIsWhatIsRendered(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "config.yml") // the default of everything
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := settings.Load(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Secret.BVSecret = "test-secret"
+	var allOff settings.HoneypotConfig
+	optIn := ""
+	for _, g := range HoneypotPresetGroups {
+		allOff.DisabledPresets = append(allOff.DisabledPresets, g.ID)
+		if g.OptIn {
+			optIn = g.ID
+		}
+	}
+	with := func(set func(*settings.HoneypotConfig)) settings.HoneypotConfig { c := allOff; set(&c); return c }
+	for _, c := range []struct {
+		name string
+		hp   settings.HoneypotConfig
+		want bool
+	}{
+		{"the default", base.Nginx.Honeypot, true},
+		{"every group off", allOff, false},
+		{"one group on", with(func(c *settings.HoneypotConfig) { c.DisabledPresets = c.DisabledPresets[1:] }), !HoneypotPresetGroups[0].OptIn},
+		{"an opt-in group by name", with(func(c *settings.HoneypotConfig) { c.EnabledPresets = []string{optIn} }), optIn != ""},
+		{"a row", with(func(c *settings.HoneypotConfig) { c.URLs = []settings.HoneypotURL{{Path: "^/trap", Site: "a.example"}} }), true},
+		{"a row that is off", with(func(c *settings.HoneypotConfig) { c.URLs = []settings.HoneypotURL{{Path: "^/trap", Disabled: true}} }), false},
+		{"an empty row", with(func(c *settings.HoneypotConfig) { c.URLs = []settings.HoneypotURL{{Path: " "}} }), false},
+	} {
+		s := base
+		s.Nginx.Honeypot = c.hp
+		d, err := buildRenderData(s, t.TempDir(), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := HoneypotOn(s.Nginx); got != c.want || got != (len(d.HoneypotPatterns) > 0) {
+			t.Errorf("%s: %v, want %v (%d patterns rendered)", c.name, got, c.want, len(d.HoneypotPatterns))
+		}
 	}
 }

@@ -787,6 +787,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"EventsBatchIntervalMs":   h.cfg().EventsBatchIntervalMs,
 		"EventsDropped":           events.GlobalFlusherDropped(),
 		"NginxLogEnabled":         h.cfg().NginxLog.Enabled,
+		"LogFeed":                 h.logFeedView(i18n.Resolve(r)),
 		"Retention":               retentionView,
 		"VacuumCard":              vacuumCard,
 		// Container gateway (settings > Gateway).  The tab exists only while

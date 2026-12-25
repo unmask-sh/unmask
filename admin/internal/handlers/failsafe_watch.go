@@ -36,7 +36,7 @@ type failsafeSeen struct {
 	off    bool
 }
 
-// RunNativeFailsafeWatch keeps two things current until ctx ends.  The reload
+// RunNativeFailsafeWatch keeps three things current until ctx ends.  The reload
 // marker: once the access log shows nginx running the render on disk, the
 // marker the render left for it goes (renderwatch.Settle), without waiting
 // for an admin page to ask.  And the alert: when the plugin's fail-safe
@@ -47,7 +47,9 @@ type failsafeSeen struct {
 // nginx's next reload or restart, and then that it has.  When the marker
 // goes, they say it is back.  The first look after a start compares with the
 // list's last word on this host, so a restart in either state repeats
-// nothing, and says nothing of the module of another node.
+// nothing, and says nothing of the module of another node.  And the row for
+// nginx's access log, when it stops arriving while bans need it
+// (noticeLogFeed).
 func (h *Handler) RunNativeFailsafeWatch(ctx context.Context) {
 	for {
 		func() {
@@ -62,12 +64,14 @@ func (h *Handler) RunNativeFailsafeWatch(ctx context.Context) {
 	}
 }
 
-// failsafeTick is one look: settle the reload marker, notice the fail-safe.
+// failsafeTick is one look: settle the reload marker, notice the fail-safe and
+// the access log's feed.
 func (h *Handler) failsafeTick(ctx context.Context) {
 	if h.RenderWatch != nil {
 		h.RenderWatch.Settle()
 	}
 	h.noticeFailsafe(ctx, h.renderOutDir())
+	h.noticeLogFeed(ctx)
 }
 
 // noticeFailsafe writes the row for a change in the fail-safe marker in dir.

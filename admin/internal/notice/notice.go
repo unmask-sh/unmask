@@ -60,6 +60,12 @@ const (
 	// to go by, and rests (handlers.RunAxisRestWatch writes the row, and one
 	// when it is back).  The list's own: no mail and no webhook carries it.
 	KindAxisRest = "axis_rest"
+	// KindLogFeed: nginx's access log does not reach the daemon -- switched
+	// off, or its socket could not be opened -- while the honeypot or another
+	// thing that is on takes its bans from it, and one when it does again
+	// (handlers.noticeLogFeed, with Write).  For the list alone: it is the
+	// outcome of a setting, not of what a visitor did.
+	KindLogFeed = "log_feed"
 )
 
 // How a row is marked: the notifier's table (notifier.Severity), one answer

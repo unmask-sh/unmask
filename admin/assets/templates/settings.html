@@ -179,6 +179,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 .banner.bad{background:#fee2e2;border-color:#dc2626;color:#7f1d1d}
 .banner.warn{background:#fffbeb;border-color:#f59e0b;color:#78350f}
 .banner code{background:rgba(255,255,255,.6);padding:.05em .35em;border-radius:.2rem}
+.banner a{color:inherit}
 
 .field{display:block;margin:.75rem 0}
 .field[hidden]{display:none}
@@ -1952,6 +1953,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
       <script{{ nonceAttr . }} type="text/html" id="rdns-help">{{ safeHTML (t .Lang "settings.rdns.help") }}</script>
     </h2>
     <p class="desc">{{ safeHTML (t .Lang "settings.rdns.desc") }}</p>
+    {{ with .LogFeed }}<div class="banner {{ if .Needs.crawler }}bad{{ else }}warn{{ end }}" id="rdns-no-log">{{ .Why }} {{ t $.Lang "logfeed.stopped.crawler" }}</div>{{ end }}
     <label class="rdns-enable" style="display:flex;align-items:center;gap:.4rem;margin:.4rem 0 .7rem">
       <input type="checkbox" name="crawler_verify_enabled" value="1" {{ if .CrawlerVerify.Enabled }}checked{{ end }}>
       <span>{{ t .Lang "settings.rdns.enable" }}</span>
@@ -3173,6 +3175,7 @@ document.querySelectorAll('#ua-stale input[data-manual-on]').forEach(function(r)
 {{ end }}
 
 {{ if eq .Tab "honeypot" }}
+{{ with .LogFeed }}<div class="banner {{ if .Needs.honeypot }}bad{{ else }}warn{{ end }}" id="hp-no-log">{{ .Why }} {{ t $.Lang "logfeed.stopped.honeypot" }}</div>{{ end }}
 <form method="post" action="{{ .BasePath }}/admin/settings/save?section=honeypot"><input type="hidden" name="_base" value="{{ $.SettingsBase }}">
   <div class="bcd-card">
     <!-- Default ban duration: TTL of BANs auto-added when a honeypot is
@@ -4216,6 +4219,7 @@ function secToHuman(s){
       <button type="button" class="ua-help-trigger" data-help-target="rl-pass-budget-help" aria-label="?">?</button>
     </h3>
     <div class="note" style="margin-bottom:.6rem">{{ safeHTML (t .Lang "settings.rate_limit.pass_budget_desc") }}</div>
+    {{ with .LogFeed }}<div class="banner {{ if .Needs.pass_budget }}bad{{ else }}warn{{ end }}" id="rl-pass-budget-no-log">{{ .Why }} {{ t $.Lang "logfeed.stopped.pass_budget" }}</div>{{ end }}
     <div id="rl-pass-budget" style="display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.4rem">
       <label style="display:flex;align-items:center;gap:.45rem;margin:0;cursor:pointer"><input type="checkbox" name="pass_budget_enabled" value="1" {{ if not $pb.Disabled }}checked{{ end }}> {{ t .Lang "settings.rate_limit.pass_budget_enabled" }} {{ if index .Held "rate-limit/pass_budget" }}{{ template "heldMark" . }}{{ end }}</label>
       <label style="display:flex;align-items:center;gap:.45rem;margin:0">{{ t .Lang "settings.rate_limit.pass_budget_per_day" }}
@@ -7654,9 +7658,10 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     </div>
   </div>
 
-  <div class="bcd-card">
+  <div class="bcd-card" id="nginx-log">
     <h2>{{ t .Lang "settings.retention.nginx_log_h" }}<span class="info-tip" tabindex="0" aria-label="help" style="margin-left:.35rem">?<span class="info-popup">{{ safeHTML (t .Lang "settings.retention.nginx_log_desc") }}</span></span></h2>
     <div class="note" style="margin-bottom:1rem">{{ safeHTML (t .Lang "settings.retention.nginx_log_intro") }}</div>
+    {{ with .LogFeed }}{{ if or .Stopped (not .Off) }}<div class="banner {{ if .Stopped }}bad{{ else }}warn{{ end }}" id="nginx-log-stopped">{{ if not .Off }}{{ .Why }} {{ end }}{{ if .Stopped }}{{ tf $.Lang "logfeed.stopped.now" .Stopped }}{{ end }}</div>{{ end }}{{ end }}
 
     <div class="field">
       <div class="field-label field-label-row">

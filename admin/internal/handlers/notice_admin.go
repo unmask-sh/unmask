@@ -29,7 +29,7 @@ const (
 )
 
 // noticeKinds is the order the page's filter lists the kinds in.
-var noticeKinds = []string{notice.KindBan, notice.KindBurst, notice.KindPreview, notice.KindLetFault, notice.KindOverBlock, notice.KindFailsafe, notice.KindAxisRest, notice.KindPanic, notice.KindAdvisor}
+var noticeKinds = []string{notice.KindBan, notice.KindBurst, notice.KindPreview, notice.KindLetFault, notice.KindOverBlock, notice.KindFailsafe, notice.KindAxisRest, notice.KindLogFeed, notice.KindPanic, notice.KindAdvisor}
 
 // noticeLetFaultSites: the sites a let-through fault's line names; the rest
 // are a count.
@@ -356,6 +356,12 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 			title = i18n.T(lang, "notice.axis_rest.back_title_"+axis)
 			body = i18n.T(lang, "notice.axis_rest.back_body")
 		}
+		if host := e.Str("host"); host != "" {
+			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body
+		}
+	case notice.KindLogFeed:
+		href = base + "/admin/settings/retention/#nginx-log"
+		title, body = logFeedNoticeText(lang, e)
 		if host := e.Str("host"); host != "" {
 			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body
 		}

@@ -951,7 +951,8 @@ func cmdServe(args []string) error {
 			nlog.SetCrawlerObserver(h.ObserveCrawlerForBan)
 			// The automatic bans' probe rule counts what the log says of
 			// each request (the engine is built above, log or no log).
-			h.AutoBanLog = true
+			// Where no line arrives, for this and the callbacks above, the
+			// admin says what is stopped (handlers/log_feed.go).
 			nlog.SetRequestObserver(h.AutoBan.Request)
 		}
 	}

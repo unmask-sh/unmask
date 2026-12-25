@@ -930,12 +930,15 @@ type IPGeo struct {
 	RelayListOff bool `yaml:"relay_list_off,omitempty"`
 }
 
-// NginxLog: data source for the cookie-passage dashboard.
+// NginxLog: the lines nginx sends the daemon, one per request.  Most of the
+// statistics are made of them, and so are the bans of the honeypot and of
+// forged crawlers, the automatic bans' rule for missing paths and part of the
+// pass budget (handlers/log_feed.go).
 //
 //	enabled    : false → do not render the access_log directive in
-//	             nginx-rendered.{conf,server.inc}. Dashboard / hunt charts
-//	             show all zeros, but UDP datagram send/receive cost is zero.
-//	             Default true. Empty socket_path is effectively disabled too.
+//	             nginx-rendered.{conf,server.inc}: no datagram is sent or
+//	             received, and all of the above stops.  Default true. Empty
+//	             socket_path is effectively disabled too.
 //	socket_path: path of the Unix datagram socket the admin binds. Keep in
 //	             sync with nginx access_log syslog:server=unix:<same path>.
 //	socket_mode: file mode of that socket, octal ("0660").  Empty → 0660,
@@ -953,6 +956,9 @@ type NginxLog struct {
 	SocketMode  string `yaml:"socket_mode,omitempty"`
 	SocketGroup string `yaml:"socket_group,omitempty"`
 }
+
+// On reports whether nginx is to send its lines, and the daemon to take them.
+func (n NginxLog) On() bool { return n.Enabled && n.SocketPath != "" }
 
 // Outbound: where a connection the daemon opens to a destination the
 // operator configured -- the alert webhook, the SMTP relay, the AI

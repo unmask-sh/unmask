@@ -14,8 +14,9 @@
 #       }
 #   }
 #
-# Contents: (1) access_log for dashboard aggregation of cookie-passed requests
-# (unmask_minimal), (2) BAN enforcement if-blocks (= deny / rewrite-to-challenge),
+# Contents: (1) access_log, a line per request to the daemon (unmask_minimal):
+# the dashboard's numbers, the honeypot's bans and the automatic ones are made
+# from it, (2) BAN enforcement if-blocks (= deny / rewrite-to-challenge),
 # (3) @unmask_rate_challenge named location, (4) the `location ^~ /unmask/`
 # proxy to the admin daemon, (5) @unmask_daemon_down fail-open (= serve the
 # original page when the daemon is unreachable).  Any future server-scope

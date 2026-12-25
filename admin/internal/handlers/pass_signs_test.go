@@ -40,7 +40,6 @@ func signHandler(t *testing.T, set func(*settings.AutoBanConfig)) (*Handler, *no
 		autoban.NewProbeAPI(h.AutoBanProbeAPI),
 		autoban.NewPassNoPage(h.AutoBanPassNoPage),
 		autoban.NewPassRate(h.AutoBanPassRate))
-	h.AutoBanLog = true
 	return h, bans, signs
 }
 

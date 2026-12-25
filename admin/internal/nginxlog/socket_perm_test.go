@@ -73,3 +73,24 @@ func TestStartSharesTheLogSocketByGroup(t *testing.T) {
 		t.Errorf("socket with socket_mode 0600 has mode %#o", got)
 	}
 }
+
+// A socket that could not be opened is told from one nobody asked for: the
+// daemon runs on in both cases, and the admin says which it is.
+func TestFailedNamesTheSocketThatWasNotOpened(t *testing.T) {
+	path := sockPath(t, "log.sock")
+	r := StartWith(path, handoverDB(t), sockperm.Spec{Mode: "0600"})
+	defer r.Close()
+	off := StartWith("", handoverDB(t), sockperm.Spec{})
+	defer off.Close()
+	bad := StartWith(filepath.Join(path, "log.sock"), handoverDB(t), sockperm.Spec{}) // its directory is a socket
+	defer bad.Close()
+	if !r.Loaded() || r.Failed() != "" || off.Loaded() || off.Failed() != "" {
+		t.Errorf("opened: loaded=%v failed=%q; not asked for: loaded=%v failed=%q", r.Loaded(), r.Failed(), off.Loaded(), off.Failed())
+	}
+	if bad.Loaded() || bad.Failed() == "" {
+		t.Errorf("not opened: loaded=%v failed=%q", bad.Loaded(), bad.Failed())
+	}
+	if none := (*Reader)(nil); none.Loaded() || none.Failed() != "" {
+		t.Error("no reader at all is one that failed")
+	}
+}

@@ -159,9 +159,11 @@ func (h *Handler) AdminAutoBanIndex(w http.ResponseWriter, r *http.Request) {
 		"Version":  h.Version,
 		"Saved":    r.URL.Query().Get("saved") != "",
 		"Error":    readFlash(w, r, cur.Server.BasePath, "err"),
-		// NoLog: no access-log reader.  The probe rule has nothing to
-		// count, and the pass rules see only the passes a client reports.
-		"NoLog": h.AutoBan == nil || !h.AutoBanLog,
+		// NoLog: no line of nginx's access log arrives (logFeedView).  The
+		// probe rule has nothing to count, and the pass rules see only the
+		// passes a client reports.  NoEngine: nothing counts at all.
+		"NoLog":    h.logFeedView(i18n.Resolve(r)),
+		"NoEngine": h.AutoBan == nil,
 		// NoStatus: lines arrive and none carries a status -- nginx runs a
 		// configuration rendered before the field.
 		"NoStatus": h.AutoBan != nil && lines > 0 && withStatus == 0 && probe.Mode != "",

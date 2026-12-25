@@ -552,8 +552,10 @@ func cmdDoctor(args []string) error {
 	checkAdminSecretNotRendered(s, resolved, addOK, addWarn, addErr)
 
 	checkDBTransport(s, addOK, addWarn)
-	checkDaemonHasDB(s, addOK, addErr)
+	daemonReads := false // nginx's lines, which it does with a database only
+	checkDaemonHasDB(s, func(t, m string) { daemonReads = true; addOK(t, m) }, addErr)
 	checkDaemonAnswers(s, addOK, addSkip, addWarn, addErr)
+	checkLogFeed(s, daemonReads, addOK, addWarn)
 
 	return printSummary(checks)
 }
@@ -2492,6 +2494,40 @@ func checkPreviewVerify(s settings.Settings, addOK, addWarn func(t, m string)) {
 		return
 	}
 	addOK(title, who+" are verified by name and calling network (ASN mmdb) and exempt from the country / ASN rules")
+}
+
+// checkLogFeed: whether nginx's access log is received, where something that is
+// on takes its bans from it (handlers.LogFeedNeeds): the setting may be off,
+// and the daemon runs on when it could not open the socket.  daemonReads is
+// false for a daemon that is down or has no database: no line is read then
+// either, and the two checks before this one say why.
+func checkLogFeed(s settings.Settings, daemonReads bool, addOK, addWarn func(t, m string)) {
+	const title = "access-log feed"
+	needs := handlers.LogFeedNeeds(s)
+	stopped := " On, and stopped without it: " + strings.Join(needs, "; ") + "."
+	if len(needs) == 0 {
+		stopped = " Nothing that is on takes its bans from it."
+	}
+	if !s.NginxLog.On() {
+		say := addWarn
+		if len(needs) == 0 {
+			say = addOK
+		}
+		say(title, "nginx's access log is not received: it is switched off (Settings -> Log management; nginx_log in config.yml)."+stopped)
+		return
+	}
+	if !daemonReads {
+		return
+	}
+	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: s.NginxLog.SocketPath, Net: "unixgram"})
+	if err == nil {
+		_ = c.Close()
+		return // received; checkLogSocketShare has the rest
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return // not for this user to say
+	}
+	addWarn(title, fmt.Sprintf("nginx's access log is not received: nobody reads %s (%v). The daemon's log has the cause, from its start; fix it and restart unmask.%s", s.NginxLog.SocketPath, err, stopped))
 }
 
 // checkLogSocketShare: whether the access-log socket nginx's worker writes

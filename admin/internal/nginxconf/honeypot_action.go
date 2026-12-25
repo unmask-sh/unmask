@@ -73,19 +73,7 @@ func ResolveHoneypotRule(uri, site string, s settings.Settings) (m HoneypotMatch
 			m, matched, most = HoneypotMatch{Action: action, Rule: rule}, true, asks
 		}
 	}
-	disabledHP := toSet(n.Honeypot.DisabledPresets)
-	enabledHP := toSet(n.Honeypot.EnabledPresets)
-	for _, g := range HoneypotPresetGroups {
-		if g.OptIn {
-			if !enabledHP[g.ID] {
-				continue
-			}
-		} else if disabledHP[g.ID] {
-			continue
-		}
-		if HoneypotGroupHeld(*n, g) {
-			continue // held pending upgrade review -- match native render
-		}
+	for _, g := range honeypotGroupsOn(*n) {
 		for _, p := range g.Patterns {
 			if re := hpCompile("(?i)" + p); re != nil && re.MatchString(uri) {
 				hit(n.Honeypot.PresetAction[g.ID], g.Name())
@@ -127,6 +115,31 @@ func honeypotChainStrength(chain string) int {
 		return 1
 	}
 	return 0
+}
+
+// honeypotGroupsOn is the preset groups in force: on (an opt-in one by name,
+// the others unless switched off), and not held by the upgrade review.
+func honeypotGroupsOn(n settings.Nginx) (on []HoneypotGroup) {
+	disabledHP := toSet(n.Honeypot.DisabledPresets)
+	enabledHP := toSet(n.Honeypot.EnabledPresets)
+	for _, g := range HoneypotPresetGroups {
+		if g.OptIn && !enabledHP[g.ID] || !g.OptIn && disabledHP[g.ID] || HoneypotGroupHeld(n, g) {
+			continue
+		}
+		on = append(on, g)
+	}
+	return on
+}
+
+// HoneypotOn reports whether any trap is set: a preset group in force, or a
+// row of the operator's own.
+func HoneypotOn(n settings.Nginx) bool {
+	for _, u := range n.Honeypot.URLs {
+		if !u.Disabled && strings.TrimSpace(u.Path) != "" {
+			return true
+		}
+	}
+	return len(honeypotGroupsOn(n)) > 0
 }
 
 // ResolveHoneypotAction is the action half of ResolveHoneypotRule, for the

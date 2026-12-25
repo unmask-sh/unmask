@@ -137,8 +137,9 @@ server:
     base_path: /unmask
 
 nginx_log:
-    # nginx ships its access log over this unix socket (shared /run/unmask
-    # volume) so the dashboard can see cookie-passed traffic.
+    # nginx sends a line per request over this unix socket (shared
+    # /run/unmask volume).  The dashboard's numbers are made from it, and so
+    # are the honeypot's bans and the automatic ones: empty, they stop.
     socket_path: /run/unmask/log.sock
 nginx:
     output_dir: /etc/unmask

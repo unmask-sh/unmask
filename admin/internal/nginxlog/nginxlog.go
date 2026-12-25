@@ -222,6 +222,10 @@ type Reader struct {
 	// cheap for non-crawler UAs (matchClaim short-circuits before any DNS/lock).
 	crawlerObserve func(ip, ua string)
 
+	// failed is what the system said when the socket could not be opened
+	// (Failed); set before Start returns.
+	failed string
+
 	stop chan struct{}
 	// ready: closed by Receive, once every callback is registered.  The
 	// receive loop reads nothing before that -- a socket kept over a restart
@@ -827,7 +831,8 @@ func StartWith(socketPath string, d *db.DB, perm sockperm.Spec) *Reader {
 		return err
 	})
 	if err != nil {
-		log.Printf("nginxlog: ListenUnixgram %s failed: %v (= aggregation disabled)", socketPath, err)
+		log.Printf("nginxlog: ListenUnixgram %s failed: %v (= no line of the access log is received)", socketPath, err)
+		r.failed = err.Error()
 		forget() // nothing bound to replace what the store may hold (handover.go)
 		close(r.doneA)
 		close(r.doneB)
@@ -946,9 +951,18 @@ func (r *Reader) Close() {
 	}
 }
 
-// Loaded: whether the socket is bound and aggregation is enabled.
+// Loaded: whether the socket is bound, i.e. nginx's lines can arrive.
 func (r *Reader) Loaded() bool {
 	return r != nil && r.conn != nil
+}
+
+// Failed says why the socket could not be opened; "" where it was, and where
+// none was asked for.
+func (r *Reader) Failed() string {
+	if r == nil {
+		return ""
+	}
+	return r.failed
 }
 
 // regex is the core of log_format unmask_minimal (= what remains

@@ -42,6 +42,7 @@ func autoBanPage(t *testing.T) (*Handler, *noBans) {
 	cfg := filepath.Join(t.TempDir(), "config.yml")
 	var s settings.Settings
 	s.Server.BasePath = "/unmask"
+	s.NginxLog = settings.NginxLog{Enabled: true, SocketPath: "/run/unmask/log.sock"}
 	if err := settings.Save(s, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,6 @@ func autoBanPage(t *testing.T) (*Handler, *noBans) {
 		autoban.NewProbeAPI(h.AutoBanProbeAPI),
 		autoban.NewPassNoPage(h.AutoBanPassNoPage),
 		autoban.NewPassRate(h.AutoBanPassRate))
-	h.AutoBanLog = true
 	return h, bans
 }
 
@@ -258,18 +258,15 @@ func TestAutoBanSaveRefusesWhatItCannotMean(t *testing.T) {
 	}
 }
 
-// Without an access-log reader the rules have nothing to read, and the page
-// says so; with lines arriving that carry no status, it says nginx has not
-// loaded the configuration that logs it.
+// Without nginx's access log the rules have nothing to read, and the page says
+// so (what of it is TestLogFeedIsSaidWhereItStopsSomething's); with lines
+// arriving that carry no status, it says nginx has not loaded the
+// configuration that logs it.
 func TestAutoBanPageSaysWhyNothingIsCounted(t *testing.T) {
 	h, _ := autoBanPage(t)
-	// The engine is there with or without a reader (the rules the daemon
-	// feeds need none); it is the reader the page speaks of.
-	h.AutoBanLog = false
-	if body := autoBanGet(t, h); !strings.Contains(body, `id="ab-no-log"`) {
-		t.Error("with no log reader, the page does not say so")
+	if body := autoBanGet(t, h); strings.Contains(body, `id="ab-no-log"`) {
+		t.Error("with the log received, the page says that it is not")
 	}
-	h.AutoBanLog = true
 	engine := h.AutoBan
 	h.AutoBan = nil
 	if body := autoBanGet(t, h); !strings.Contains(body, `id="ab-no-log"`) {

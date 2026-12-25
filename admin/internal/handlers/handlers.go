@@ -207,12 +207,9 @@ type Handler struct {
 	NginxLog      *nginxlog.Reader        // optional, may be nil/empty (access_log_path unset)
 	BanMgr        *ban.Manager            // optional, may be nil (ban_file_path unset)
 	AutoBan       *autoban.Engine         // the automatic bans' rules (BAN > Auto ban)
-	// AutoBanLog: the access log feeds the engine.  Without a reader the
-	// rules the log feeds count nothing, and the page says so.
-	AutoBanLog  bool
-	Live        *live.Counter      // optional, may be nil: the dashboard's "right now" strip then stays off
-	RuleHits    *rulehits.Counter  // optional, may be nil: the custom-rules tab then shows no counts
-	RenderWatch *renderwatch.Watch // optional, may be nil: no "nginx has not reloaded" notice then
+	Live          *live.Counter           // optional, may be nil: the dashboard's "right now" strip then stays off
+	RuleHits      *rulehits.Counter       // optional, may be nil: the custom-rules tab then shows no counts
+	RenderWatch   *renderwatch.Watch      // optional, may be nil: no "nginx has not reloaded" notice then
 	// sigWideHeld: the wide signature form is set and held back, because
 	// nginx's lines say the module in front does not verify it (sigHash);
 	// kept to say so in the log when it changes, not on every pass.
@@ -240,6 +237,9 @@ type Handler struct {
 	// failsafe: the last look at the plugin's fail-safe marker, for the
 	// notice written when it comes and when it goes (failsafe_watch.go).
 	failsafe failsafeSeen
+	// logFeed: the same of nginx's access log, for the notice written when it
+	// stops arriving while bans need it, and when it is back (log_feed.go).
+	logFeed logFeedSeen
 	// cfgWatch: config.yml as the daemon last read or wrote it, for the
 	// watch that re-reads it when someone else has changed it
 	// (config_watch.go).
