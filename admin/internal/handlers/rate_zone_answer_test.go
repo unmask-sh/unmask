@@ -14,7 +14,7 @@ import (
 // default's proof of work, and the pass that buys is seven days of the zone
 // not counting its holder.
 func TestARateZoneAnswersWithItsOwnMode(t *testing.T) {
-	const pow, captcha, both = settings.RateChallengePoWOnly, settings.RateChallengeCaptchaOnly, settings.RateChallengePoWThenCaptcha
+	const pow, captcha, both, deny = settings.RateChallengePoWOnly, settings.RateChallengeCaptchaOnly, settings.RateChallengePoWThenCaptcha, settings.RateChallengeDeny
 	zone := func(name, mode, site string, paths ...string) settings.RateZone {
 		return settings.RateZone{Name: name, RequestsPerMin: 30, Burst: 5, PathPatterns: paths, Site: site, ChallengeMode: mode}
 	}
@@ -23,21 +23,25 @@ func TestARateZoneAnswersWithItsOwnMode(t *testing.T) {
 		zones    []settings.RateZone
 		path     string // as nginx routes it
 		sent     string // the request line's, "" = path
+		of       string // the site nginx counted it for, where it is not the host
 		want     string
 	}{
-		"no zone":                   {def: pow, path: "/list", want: pow},
-		"a stricter zone":           {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "^/login")}, path: "/login", want: captcha},
-		"off its paths":             {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "^/login")}, path: "/list", want: pow},
-		"a milder zone":             {def: both, zones: []settings.RateZone{zone("a", pow, "", "^/api/")}, path: "/api/list", want: pow},
-		"two zones, the strongest":  {def: pow, zones: []settings.RateZone{zone("a", pow, "", "^/api/"), zone("b", both, "", "^/api/pay"), zone("c", captcha, "", "/pay")}, path: "/api/pay", want: both},
-		"a zone without a mode":     {def: captcha, zones: []settings.RateZone{zone("a", "", "", "^/api/")}, path: "/api/list", want: captcha},
-		"another site's zone":       {def: pow, zones: []settings.RateZone{zone("a", captcha, "other.example", "^/login")}, path: "/login", want: pow},
-		"a site's own zone":         {def: both, zones: []settings.RateZone{zone("a", pow, "shop.example.com")}, path: "/list", want: pow},
-		"a second default row":      {def: pow, ja4: captcha, path: "/list", want: captcha},
-		"a zone for everything":     {def: both, zones: []settings.RateZone{zone("a", pow, "")}, path: "/list", want: both},
-		"by the URI as it was sent": {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "^/pretty")}, path: "/index.php", sent: "/pretty/1", want: captcha},
-		"a switched-off zone":       {def: pow, zones: []settings.RateZone{{Name: "a", RequestsPerMin: 5, PathPatterns: []string{"^/login"}, ChallengeMode: captcha, Disabled: true}}, path: "/login", want: pow},
-		"the query, too":            {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "action=login")}, path: "/x?action=login", want: captcha},
+		"no zone":                                {def: pow, path: "/list", want: pow},
+		"a stricter zone":                        {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "^/login")}, path: "/login", want: captcha},
+		"off its paths":                          {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "^/login")}, path: "/list", want: pow},
+		"a milder zone":                          {def: both, zones: []settings.RateZone{zone("a", pow, "", "^/api/")}, path: "/api/list", want: pow},
+		"two zones, the strongest":               {def: pow, zones: []settings.RateZone{zone("a", pow, "", "^/api/"), zone("b", both, "", "^/api/pay"), zone("c", captcha, "", "/pay")}, path: "/api/pay", want: both},
+		"a zone without a mode":                  {def: captcha, zones: []settings.RateZone{zone("a", "", "", "^/api/")}, path: "/api/list", want: captcha},
+		"another site's zone":                    {def: pow, zones: []settings.RateZone{zone("a", captcha, "other.example", "^/login")}, path: "/login", want: pow},
+		"a site's own zone":                      {def: both, zones: []settings.RateZone{zone("a", pow, "shop.example.com")}, path: "/list", want: pow},
+		"the zone of the site it is an alias of": {def: pow, zones: []settings.RateZone{zone("a", captcha, "main.example", "^/login")}, path: "/login", of: "main.example", want: captcha},
+		"... that refuses":                       {def: pow, zones: []settings.RateZone{zone("a", deny, "main.example", "^/login")}, path: "/login", of: "main.example", want: deny},
+		"... beside its own":                     {def: pow, zones: []settings.RateZone{zone("a", pow, "main.example"), zone("b", captcha, "shop.example.com")}, path: "/login", of: "main.example", want: captcha},
+		"a second default row":                   {def: pow, ja4: captcha, path: "/list", want: captcha},
+		"a zone for everything":                  {def: both, zones: []settings.RateZone{zone("a", pow, "")}, path: "/list", want: both},
+		"by the URI as it was sent":              {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "^/pretty")}, path: "/index.php", sent: "/pretty/1", want: captcha},
+		"a switched-off zone":                    {def: pow, zones: []settings.RateZone{{Name: "a", RequestsPerMin: 5, PathPatterns: []string{"^/login"}, ChallengeMode: captcha, Disabled: true}}, path: "/login", want: pow},
+		"the query, too":                         {def: pow, zones: []settings.RateZone{zone("a", captcha, "", "action=login")}, path: "/x?action=login", want: captcha},
 	} {
 		h := newTestHandler(t)
 		s := *h.cfg()
@@ -51,12 +55,18 @@ func TestARateZoneAnswersWithItsOwnMode(t *testing.T) {
 		}
 		for k, v := range map[string]string{
 			"X-Original-Host": "shop.example.com", "X-Original-URI": c.sent, "X-Real-IP": "203.0.113.7",
-			"Accept": "text/html", "User-Agent": uaCurrentChrome,
+			"Accept": "text/html", "User-Agent": uaCurrentChrome, "X-Unmask-Rate-Site": c.of,
 		} {
 			r.Header.Set(k, v)
 		}
 		w := httptest.NewRecorder()
 		h.ServeChallengeOrJSON(w, r)
+		if c.want == deny {
+			if w.Code != http.StatusTooManyRequests {
+				t.Errorf("%s: status %d, want 429", name, w.Code)
+			}
+			continue
+		}
 		m := chModeMarkerRE.FindStringSubmatch(w.Body.String())
 		if m == nil {
 			t.Fatalf("%s: no challenge page (status %d)", name, w.Code)

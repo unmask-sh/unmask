@@ -147,22 +147,24 @@ func TestMonitorModeCountsNobodyInAnyZone(t *testing.T) {
 			{Name: "login", PathPatterns: []string{`^/login`}, RequestsPerMin: 10, Burst: 5},
 			{Name: "export", PathPatterns: []string{`^/export`}, RequestsPerMin: 10, Burst: 5, Key: "ja4", ChallengeMode: settings.RateChallengeDeny},
 			{Name: "all", RequestsPerMin: 1000, Burst: 5, Key: "ja4"},
+			{Name: "login", Site: "shop.example.com", PathPatterns: []string{`^/login`}, RequestsPerMin: 10, Burst: 5},
+			{Name: "all", Site: "shop.example.com", RequestsPerMin: 1000, Burst: 5},
 		}
 		s.RateLimit.JA4Limit.Enabled = true
 		s.Nginx.CustomRules = []settings.CustomRule{{ID: "cr1", Enabled: true, Action: settings.CustomRuleMonitor, RatePerMin: throttle,
 			Conditions: []settings.CustomCondition{{Kind: settings.CustomCondUA, Values: []string{"curl"}}}}}
 	}
 	// The default zone, the three of the reuse cap, the crawlers' own, the JA4
-	// row, the three named ones and the rule's: with fewer, a kind of zone is
+	// row, the five named ones and the rule's: with fewer, a kind of zone is
 	// missing from this test.
-	t.Run("every kind of zone", func(t *testing.T) { checkNoZoneCountsWatched(t, base, 10) })
+	t.Run("every kind of zone", func(t *testing.T) { checkNoZoneCountsWatched(t, base, 12) })
 	t.Run("a throttled country", func(t *testing.T) {
 		mmdb := countryMMDB(t)
 		checkNoZoneCountsWatched(t, func(s *settings.Settings) {
 			base(s)
 			s.IPGeo.MMDBPath = mmdb
 			s.Nginx.Geo.Rules = []settings.GeoRule{{Country: "BR", Action: settings.GeoActionDeny, RatePerMin: &throttle, Enabled: true}}
-		}, 11)
+		}, 13)
 	})
 }
 

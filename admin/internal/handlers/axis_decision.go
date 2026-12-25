@@ -120,6 +120,10 @@ func (h *Handler) netRateOverageAction(ip string, cfg settings.Settings) string 
 // redirect and the classic rewrite both name the mount by $uri): with its
 // query, one of the two forms the conf holds a zone's patterns against.
 // X-Original-URI, the request line's URI as the client sent it, is the other.
+//
+// The site is the host asked for and, where that is an alias of another, the
+// one nginx counted the request for (X-Unmask-Rate-Site): a zone of either is
+// one it falls in.
 func (h *Handler) rateZonesOf(r *http.Request, site string) []settings.ResolvedRateZone {
 	i := strings.Index(r.URL.Path, "/_rl/")
 	if i < 0 {
@@ -133,7 +137,11 @@ func (h *Handler) rateZonesOf(r *http.Request, site string) []settings.ResolvedR
 	if !strings.HasPrefix(sent, "/") {
 		sent = ""
 	}
-	return h.cfg().RateLimit.ResolveZonesAll(routed, site, sent)
+	zones := h.cfg().RateLimit.ResolveZonesAll(routed, site, sent)
+	if of := settings.RequestSite(r.Header.Get("X-Unmask-Rate-Site")); of != "" && of != site {
+		zones = append(zones, h.cfg().RateLimit.ResolveZonesAll(routed, of, sent)...)
+	}
+	return zones
 }
 
 // rateOverageChain is the chain a client over a rate limit is served.  nginx

@@ -598,6 +598,9 @@ location @unmask_rate_challenge {
     proxy_set_header   X-Honeypot-Hit   $serve_bot_challenge;
     proxy_set_header   X-Protected-Mode $protected_mode;
     proxy_set_header   X-Banned         $unmask_banned;
+    # The site the rate zones count the request for (http.inc): over the limit
+    # of a site's row, an alias of it is answered as that row says.
+    proxy_set_header   X-Unmask-Rate-Site {{ if .RateSites }}$unmask_rate_site{{ else }}""{{ end }};
     # The custom rule that decided this request and its action (http.inc):
     # on the internal rewrite to the challenge, the serve picks that chain.
     proxy_set_header   X-Unmask-Rule        $unmask_cr_id;

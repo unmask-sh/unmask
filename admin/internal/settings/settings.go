@@ -4810,7 +4810,9 @@ func (rl RateLimitConfig) ResolveZonesAll(path, site string, also ...string) []R
 		if z.Disabled {
 			continue
 		}
-		if z.Site != "" && z.Site != site {
+		// The row's site as nginx keys the zone on it, whole and in
+		// brackets, against the request's as the daemon keeps one.
+		if z.Site != "" && RequestSite(z.Site) != site {
 			continue
 		}
 		if !z.MatchPath(path) && !z.matchAnyPath(also) {
@@ -4905,7 +4907,9 @@ type RateZone struct {
 	ChallengeMode  string   `yaml:"challenge_mode,omitempty"`
 	// Site: optional Host filter for this zone.  "" applies to every site;
 	// a host string (= normalised via siteFromRequest) limits the zone to
-	// requests landing on that vhost.
+	// requests landing on that vhost: nginx counts no other site's requests
+	// in it (the render keys the zone on $host), and the daemon reads its
+	// mode for no other site's.
 	Site string `yaml:"site,omitempty"`
 	// Disabled: keep the row (thresholds, paths, mode) but stop enforcing it.
 	// The same "switch it off without losing what you tuned" affordance the

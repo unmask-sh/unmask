@@ -27,6 +27,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -1352,6 +1353,8 @@ type renderData struct {
 	// RatePathZones: path-pattern zones applied with a path-conditional key in
 	// protect.inc (= no shadow location).  See RatePathZoneRender.
 	RatePathZones []RatePathZoneRender
+	// RateSites: the keys of the map behind $unmask_rate_site (rateSites).
+	RateSites []string
 	// DefaultRateZone: name + burst used for limit_req zone= in protect.inc.tmpl.
 	DefaultRateZoneName  string
 	DefaultRateZoneBurst int
@@ -1653,6 +1656,49 @@ type RatePlainZoneRender struct {
 	// one).  "" for the built-in zones, whose variables are fixed already.
 	KeyVar  string
 	BaseKey string
+	ZoneSite
+}
+
+// ZoneSite is the site an operator's zone is limited to.  The zone's key goes
+// through a map on $unmask_rate_site then (renderData.RateSites), and is ""
+// for a request to another site, which nginx neither counts nor limits.
+type ZoneSite struct {
+	Site string // the row's, for a comment; "" = every site
+	// SiteKey is Site as the key of that map: an expression where the name is
+	// longer than a key may be (regexHostKeys), "" where it cannot be one
+	// (dropUnkeyableSites).  The zone stays, a hand-written limit_req may
+	// name it, and counts nothing.
+	SiteKey string
+}
+
+func zoneSite(z settings.RateZone) ZoneSite {
+	site := settings.SiteName(z.Site)
+	if site == "" {
+		site = z.Site // names nothing, and is not every site
+	}
+	site = OneLine(site)
+	return ZoneSite{Site: site, SiteKey: site}
+}
+
+// rateSites lists the hosts the settings name as sites of their own, for the
+// map that says which site a request counts for: the zones' and, where the
+// operator declares the sites, those.  nil when no zone has one.
+func rateSites(d *renderData, declared map[string]bool) []string {
+	set := map[string]bool{}
+	for _, z := range zoneSites(d) {
+		if z.SiteKey != "" {
+			set[z.SiteKey] = true
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	for site := range declared {
+		if site = settings.SiteName(site); settings.ValidSiteHost(site) {
+			set[site] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(set))
 }
 
 // NamedRescueZoneRender: the name-only crawler budget zone.  Name is the zone,
@@ -1822,6 +1868,15 @@ type RatePathZoneRender struct {
 	BaseKey  string // smart key fed in on match: $rate_limit_key, or
 	// $rate_limit_key_deny for a "deny" zone (counts _bv holders)
 	Patterns []string // regex-escaped literal path prefixes (anchored as ~^<pattern>)
+	ZoneSite
+}
+
+// HereVar is the key of a zone with a site before the site is asked: what
+// KeyVar's map on the site hands on for a request to it.  Asked in this order a
+// request to another site pays one lookup of its name, and none of the zone's
+// expressions.
+func (z RatePathZoneRender) HereVar() string {
+	return strings.TrimSuffix(z.KeyVar, "_key") + "_here"
 }
 
 // actionEndsInCaptcha reports whether clearing a rule with this action mints a
@@ -2653,8 +2708,8 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// path-conditional key.  The key var is "" for non-matching URIs so
 		// nginx skips the limit there, and the limit_req lives in protect.inc
 		// next to the default zone -- so rate-limit and protection compose in
-		// the same location.  Site-scoped zones match on URI only (nginx has
-		// no Host in a map key here); Host isolation is via AdminAllowedHosts.
+		// the same location.  A zone with a site counts that site's requests
+		// only (ZoneSite), with paths and without.
 		// Patterns are case-insensitive regexes, emitted with "~*" exactly like
 		// the protected-path and honeypot maps -- one grammar for every path
 		// field in the product.  RateZone.MatchPath compiles the same string
@@ -2693,6 +2748,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 				KeyVar:   keyVar,
 				BaseKey:  baseKey,
 				Patterns: patterns,
+				ZoneSite: zoneSite(z),
 			})
 		}
 		if len(patterns) == 0 {
@@ -2706,6 +2762,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 				Label:    "zone",
 				KeyVar:   keyVar,
 				BaseKey:  baseKey,
+				ZoneSite: zoneSite(z),
 			})
 		}
 		d.RateZones = append(d.RateZones, RateZoneRender{
@@ -3056,6 +3113,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// The admin refuses one; a hand-edited config.yml can still carry it,
 	// and its rows are left out here rather than in nginx's hands.
 	d.siteWarning = dropUnkeyableSites(&d)
+	d.RateSites = rateSites(&d, s.Sites.DefinedSet())
 
 	// Without the community-bans maps the bucket still matters: a host name
 	// or an exact path over 46 bytes in any of unmask's maps overflows nginx's
@@ -3142,6 +3200,27 @@ func regexHostKeys(d *renderData, limit int) {
 			fit(&list[i].Host)
 		}
 	}
+	for _, z := range zoneSites(d) {
+		fit(&z.SiteKey)
+	}
+	for i := range d.RateSites {
+		fit(&d.RateSites[i])
+	}
+}
+
+// zoneSites: the zones that have a site.
+func zoneSites(d *renderData) (sites []*ZoneSite) {
+	for i := range d.RatePlainZones {
+		if z := &d.RatePlainZones[i].ZoneSite; z.Site != "" {
+			sites = append(sites, z)
+		}
+	}
+	for i := range d.RatePathZones {
+		if z := &d.RatePathZones[i].ZoneSite; z.Site != "" {
+			sites = append(sites, z)
+		}
+	}
+	return sites
 }
 
 // hostHasVariablesHash reports whether the host nginx config already declares a
@@ -3378,6 +3457,11 @@ func dropUnkeyableSites(d *renderData) string {
 	d.BypassPathsPerHostSafe = filterHosts(d.BypassPathsPerHostSafe, hostOf, keep)
 	d.GeoExemptPathsPerHost = filterHosts(d.GeoExemptPathsPerHost, hostOf, keep)
 	d.AsnExemptPathsPerHost = filterHosts(d.AsnExemptPathsPerHost, hostOf, keep)
+	for _, z := range zoneSites(d) {
+		if !keep(z.Site) {
+			z.SiteKey = ""
+		}
+	}
 	if len(bad) == 0 {
 		return ""
 	}
@@ -3425,6 +3509,9 @@ func longestHostKey(d renderData) string {
 		for _, r := range list {
 			keep(r.Host)
 		}
+	}
+	for _, h := range d.RateSites {
+		keep(h)
 	}
 	return longest
 }

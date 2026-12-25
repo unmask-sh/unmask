@@ -18,8 +18,9 @@ import (
 
 // startSite starts the nginx under test (UNMASK_TEST_NGINX, with the module)
 // on the render of yaml around a site of the test's own: serverLines are the
-// server block after server.inc, httpLines stand beside it, and DIR in either
-// is the directory of the rendered files.  The daemon is a stand-in that
+// server block after server.inc, httpLines stand beside it, and in either DIR
+// is the directory of the rendered files and LISTEN what a server block of the
+// test's own listens on to be reached.  The daemon is a stand-in that
 // answers every request with a 403 and the body "DAEMON".  The function it
 // returns sends a GET from the address from, with the headers given, and
 // gives back the status and the body.
@@ -44,13 +45,14 @@ func startSite(t *testing.T, yaml, httpLines, serverLines string) func(from, tar
 	}
 	s.Nginx.UpstreamAddr = strings.TrimPrefix(daemon.URL, "http://")
 	at := fmt.Sprintf("127.0.0.1:%d", freePorts(t, 1)[0])
+	place := strings.NewReplacer("DIR", dir, "LISTEN", at)
 	var b strings.Builder
 	fmt.Fprintf(&b, "load_module %s;\ndaemon off;\nmaster_process off;\npid %s/nginx.pid;\nerror_log %s/error.log notice;\nevents { worker_connections 64; }\nhttp {\n", mod, dir, dir)
 	for _, p := range []string{"client_body", "proxy", "fastcgi", "uwsgi", "scgi"} {
 		fmt.Fprintf(&b, "    %s_temp_path %s/tmp-%s;\n", p, dir, p)
 	}
-	fmt.Fprintf(&b, "    access_log off;\n    include %s/http.inc;\n    include %s/upstream.conf;\n%s", dir, dir, strings.ReplaceAll(httpLines, "DIR", dir))
-	fmt.Fprintf(&b, "    server {\n        listen %s;\n        server_name %s;\n        include %s/server.inc;\n%s    }\n}\n", at, siteHost, dir, strings.ReplaceAll(serverLines, "DIR", dir))
+	fmt.Fprintf(&b, "    access_log off;\n    include %s/http.inc;\n    include %s/upstream.conf;\n%s", dir, dir, place.Replace(httpLines))
+	fmt.Fprintf(&b, "    server {\n        listen %s;\n        server_name %s;\n        include %s/server.inc;\n%s    }\n}\n", at, siteHost, dir, place.Replace(serverLines))
 	conf := filepath.Join(dir, "nginx.conf")
 	if err := os.WriteFile(conf, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)

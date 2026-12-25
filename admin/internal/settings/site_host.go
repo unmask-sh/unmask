@@ -40,6 +40,19 @@ func SiteName(site string) string {
 	return strings.ToLower(strings.TrimRight(strings.TrimSpace(site), "."))
 }
 
+// RequestSite is a row's site in the form the daemon keeps a request's: an
+// IPv6 address without its brackets, and no more than SiteNameMax characters.
+// nginx's maps take the name as $host has it, whole and with the brackets, so
+// the row is in force there; compared as it is written, the daemon found no
+// request on it.
+func RequestSite(site string) string {
+	site = strings.Trim(SiteName(site), "[]")
+	if len(site) > SiteNameMax {
+		site = site[:SiteNameMax]
+	}
+	return site
+}
+
 // normalizeSiteNames puts the sites a config names in that form: a row's, and
 // the keys of the per-site records.  nginx's maps look a host up without
 // regard to case and the daemon compares the names as they are, so a row

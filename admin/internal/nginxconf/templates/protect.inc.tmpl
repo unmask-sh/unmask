@@ -58,11 +58,17 @@ limit_req zone={{ .DefaultRateZoneName }} burst={{ .DefaultRateZoneBurst }} node
 {{- range .RatePlainZones }}
 # All-paths {{ .Label }} "{{ .ZoneName }}": counts everywhere protect.inc is
 # included, in parallel with the default (its key map carries the exemptions).
+{{- if .Site }}
+# Its key is "" for any other site than {{ .Site }}.
+{{- end }}
 limit_req zone={{ .ZoneName }} burst={{ .Burst }} nodelay;
 {{- end }}
 {{- range .RatePathZones }}
 # Path-scoped zone "{{ .ZoneName }}": its key ({{ .KeyVar }}) is "" off-path, so
 # this limit only counts on the zone's PathPatterns (= no shadow location).
+{{- if .Site }}
+# It is "" for any other site than {{ .Site }} as well.
+{{- end }}
 limit_req zone={{ .ZoneName }} burst={{ .Burst }} nodelay;
 {{- end }}
 {{- range .AsnRateZones }}

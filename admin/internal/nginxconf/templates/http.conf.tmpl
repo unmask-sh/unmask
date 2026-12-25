@@ -2416,6 +2416,20 @@ map "$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key_{{ .Suffix }} 
 # of it later).  Read as sent alone, "/wp-login%2Ephp" was not on the paths of
 # a zone for ^/wp-login\.php, and nginx served it as /wp-login.php: one
 # character written as an escape, and the limit did not count the request.
+{{- if .RateSites }}
+
+# $unmask_rate_site: the site a request counts for in the zones that have one.
+# A host the settings name -- a zone's site, a declared one -- is itself.  For
+# any other it is the first name of the server block that took the request: a
+# site's own block answers to its aliases, and the default one to whatever Host
+# a client makes up, and neither is a way past the site's limit.
+map $host $unmask_rate_site {
+    default $server_name;
+{{- range .RateSites }}
+    "{{ nq . }}" $host;
+{{- end }}
+}
+{{- end }}
 {{- range .RatePathZones }}
 map $request_uri {{ .MatchVar }}_sent {
     default 0;
@@ -2433,19 +2447,45 @@ map "{{ .MatchVar }}_sent{{ .MatchVar }}_routed" {{ .MatchVar }} {
     default 1;
     "00"    0;
 }
+{{- if .Site }}
+# The requests of {{ .Site }} alone: for any other site the key is "", which
+# nginx neither counts nor limits.
+map {{ .MatchVar }} {{ .HereVar }} {
+    default "";
+    "1" {{ .BaseKey }};
+}
+map {{ if .SiteKey }}$unmask_rate_site{{ else }}""{{ end }} {{ .KeyVar }} {
+    default "";
+{{- if .SiteKey }}
+    "{{ nq .SiteKey }}" {{ .HereVar }};
+{{- end }}
+}
+{{- else }}
 map {{ .MatchVar }} {{ .KeyVar }} {
     default "";
     "1" {{ .BaseKey }};
 }
+{{- end }}
 {{- end }}
 {{- range .RatePlainZones }}
 {{- if .KeyVar }}
 # {{ .ZoneName }}: a named zone without paths.  The variable is the zone's own
 # and stays when what it counts changes: nginx refuses to reload a zone whose
 # key variable changed.
+{{- if .Site }}
+# The requests of {{ .Site }} alone: for any other site the key is "", which
+# nginx neither counts nor limits.
+map {{ if .SiteKey }}$unmask_rate_site{{ else }}""{{ end }} {{ .KeyVar }} {
+    default "";
+{{- if .SiteKey }}
+    "{{ nq .SiteKey }}" {{ .BaseKey }};
+{{- end }}
+}
+{{- else }}
 map "" {{ .KeyVar }} {
     default {{ .BaseKey }};
 }
+{{- end }}
 {{- end }}
 {{- end }}
 
