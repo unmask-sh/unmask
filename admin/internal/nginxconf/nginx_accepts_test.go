@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/cdn"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -219,6 +220,14 @@ nginx:
       - path: "^/api/"
         site: "example.com"
 `},
+		// The two CloudFront presets follow one list, and a row of one's own
+		// may hold it too: a network the geo is given twice is a warning at
+		// every nginx -t (checked below).
+		{name: "cloudfront-with-a-ja4-header", yaml: "\nnginx:\n  trusted_lb_presets: [aws_cloudfront]\n  trusted_lb_realip: true\n"},
+		{name: "cloudfront-both-presets", yaml: "\nnginx:\n  trusted_lb_presets: [cloudfront, aws_cloudfront]\n  trusted_lb_realip: true\n"},
+		{name: "cloudfront-and-a-row-with-its-ranges", yaml: "\nnginx:\n  trusted_lb_presets: [aws_cloudfront]\n  trusted_lb_realip: true\n", mutate: func(s *settings.Settings) {
+			s.Nginx.TrustedLBExtra = []settings.TrustedLBExtra{{ID: "ours", CIDRs: cdn.Snapshot().Ranges("cloudfront")}}
+		}},
 		// Every preset the tabs offer, switched on at once: a shipped pattern
 		// has to compile in the engine of every nginx in the range.
 		{name: "every-preset", mutate: everyPresetOn},
@@ -299,6 +308,9 @@ nginx:
 			// without a word -- it used to be said at every nginx -t and reload.
 			if strings.Contains(out, "is defined by the configuration as well") {
 				t.Errorf("nginx -t reports a module variable the render defines too:\n%s", out)
+			}
+			if strings.Contains(out, "duplicate network") {
+				t.Errorf("nginx -t warns of a range that is rendered twice:\n%.2000s", out)
 			}
 		})
 	}

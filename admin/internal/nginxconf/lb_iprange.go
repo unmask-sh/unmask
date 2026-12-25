@@ -12,9 +12,10 @@
 //
 //	if ($unmask_lb_gcp = 1) { set $effective_ja4 $http_x_client_ja4; }
 //
-// IP ranges are release snapshots (= updated manually).  The vendor's
-// official source is referenced from the Source field of each entry.
-// Automatic update is planned for a future `unmask update-iprange`.
+// IP ranges are release snapshots (= updated manually), but for the entries
+// with FromCDN: those follow the list the CDN publishes, by way of the hub.
+// The vendor's official source is referenced from the Source field of each
+// entry.
 package nginxconf
 
 import (
@@ -257,9 +258,12 @@ func LBPresets() []LBIPRange {
 	return out
 }
 
+// customLBSource is the Source of a row of the operator's own.
+const customLBSource = "(custom)"
+
 // effectiveLBs: return the merged list of user-enabled presets + custom
 // extras.  Both empty -> empty (= trust no LB.  secure default).  Extras
-// win on ID collisions.
+// win on ID collisions, and on the ranges they hold (oncePerRange).
 func effectiveLBs(enabledIDs []string, extras []settings.TrustedLBExtra) []LBIPRange {
 	on := map[string]bool{}
 	for _, id := range enabledIDs {
@@ -314,16 +318,69 @@ func effectiveLBs(enabledIDs []string, extras []settings.TrustedLBExtra) []LBIPR
 		replaced := false
 		for i, p := range out {
 			if p.ID == e.ID {
-				out[i] = LBIPRange{ID: e.ID, Label: label, Source: "(custom)", Header: hdr, CIDRs: e.CIDRs}
+				out[i] = LBIPRange{ID: e.ID, Label: label, Source: customLBSource, Header: hdr, CIDRs: e.CIDRs}
 				replaced = true
 				break
 			}
 		}
 		if !replaced {
-			out = append(out, LBIPRange{ID: e.ID, Label: label, Source: "(custom)", Header: hdr, CIDRs: e.CIDRs})
+			out = append(out, LBIPRange{ID: e.ID, Label: label, Source: customLBSource, Header: hdr, CIDRs: e.CIDRs})
+		}
+	}
+	return oncePerRange(out)
+}
+
+// oncePerRange leaves a range that two entries hold with one of them.  nginx's
+// geo takes the same network twice, but warns of it every time it reads the
+// configuration, and goes by the one it reads last.  The entry that stands
+// here is a row of the operator's own before a preset, and of two rows the
+// later one.  Of two presets that follow one CDN's list it is the first, the
+// one that reads no JA4 header: with both boxes ticked nothing says that the
+// site's function is there, and without it the header is the visitor's word.
+func oncePerRange(lbs []LBIPRange) []LBIPRange {
+	takes := func(i, j int) bool { // whether entry i takes over what entry j before it holds
+		if own := lbs[i].Source == customLBSource; own != (lbs[j].Source == customLBSource) {
+			return own
+		}
+		return lbs[i].FromCDN == "" || lbs[i].FromCDN != lbs[j].FromCDN
+	}
+	holder := map[string]int{}
+	for i, lb := range lbs {
+		for _, c := range lb.CIDRs {
+			n := oneSpelling(c)
+			if j, held := holder[n]; !held || takes(i, j) {
+				holder[n] = i
+			}
+		}
+	}
+	out := make([]LBIPRange, 0, len(lbs))
+	for i, lb := range lbs {
+		var own []string // a list of its own: a preset's CIDRs are shared
+		for _, c := range lb.CIDRs {
+			n := oneSpelling(c)
+			if j, held := holder[n]; held && j == i {
+				own = append(own, c)
+				delete(holder, n) // where one entry names it twice
+			}
+		}
+		if lb.CIDRs = own; len(own) > 0 || len(lb.XFFHops) > 0 {
+			out = append(out, lb)
 		}
 	}
 	return out
+}
+
+// oneSpelling is a range as nginx reads it, whatever way a row spells it: a
+// single address is a network of its own, and the bits past the prefix's
+// length do not count.
+func oneSpelling(cidr string) string {
+	if p, err := netip.ParsePrefix(cidr); err == nil {
+		return p.Masked().String()
+	}
+	if a, err := netip.ParseAddr(cidr); err == nil {
+		return netip.PrefixFrom(a, a.BitLen()).String()
+	}
+	return cidr
 }
 
 // withCDNRanges: a preset that follows a CDN's published list takes the
@@ -516,31 +573,18 @@ var LBIPRanges = []LBIPRange{
 	{
 		// For a site whose own function at CloudFront sets X-Client-JA4 on
 		// every request; for any other one it is "cloudfront" above.  The
-		// network tab says so beside the two (lbPresetNotes).
-		ID:     "aws_cloudfront",
-		Label:  "Amazon CloudFront, with X-Client-JA4 set by your own function",
-		Source: "https://d7uri8nf7uskq.cloudfront.net/tools/list-cloudfront-ips",
-		Header: "$http_x_client_ja4", // set by the site's own function (CloudFront Functions, Lambda@Edge)
-		CIDRs: []string{
-			// Source IP range of CloudFront edge -> origin traffic (snapshot).
-			// The CIDR count is large and changes often, so for production
-			// strongly recommend fetching the JSON automatically.
-			"3.5.140.0/22",
-			"3.5.36.0/25",
-			"13.32.0.0/15",
-			"13.224.0.0/14",
-			"54.182.0.0/16",
-			"54.192.0.0/16",
-			"54.230.0.0/16",
-			"54.239.128.0/18",
-			"54.239.192.0/19",
-			"99.84.0.0/16",
-			"99.86.0.0/16",
-			"108.138.0.0/15",
-			"143.204.0.0/16",
-			"205.251.192.0/19",
-			"216.137.32.0/19",
-		},
+		// network tab says so beside the two (lbPresetNotes).  The addresses
+		// are the same: the ones CloudFront reaches origins from, by the same
+		// list.  Until 0.1.64 this entry had 15 ranges of its own, most of
+		// them where visitors reach CloudFront, and from the rest of its
+		// addresses neither the header nor X-Forwarded-For was read.  With
+		// both entries on, the other one stands (oncePerRange).
+		ID:        "aws_cloudfront",
+		Label:     "Amazon CloudFront, with X-Client-JA4 set by your own function",
+		Source:    "https://ip-ranges.amazonaws.com/ip-ranges.json",
+		Header:    "$http_x_client_ja4", // set by the site's own function (CloudFront Functions, Lambda@Edge)
+		FromCDN:   "cloudfront",
+		UpdatedIn: "v0.1.64",
 	},
 	{
 		ID:     "aws_alb",

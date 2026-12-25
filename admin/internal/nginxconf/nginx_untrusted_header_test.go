@@ -15,14 +15,17 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/cdn"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -197,6 +200,72 @@ func TestNginxTakesNoWorkersWordForTheVisitor(t *testing.T) {
 	check(alone, "a visitor", map[string]string{"CF-Connecting-IP": "198.51.100.7", "X-Forwarded-For": "198.51.100.7"}, "198.51.100.7")
 	check(alone, "a Worker that writes an address of its own", map[string]string{"CF-Connecting-IP": worker, "X-Forwarded-For": "203.0.113.5, " + worker}, worker)
 	check(alone, "no CF-Connecting-IP: the peer, whatever X-Forwarded-For says", xff("203.0.113.5"), "127.0.0.1")
+}
+
+// TestNginxFindsTheVisitorBehindCloudFront: what address and what fingerprint
+// nginx takes for the visitor's behind CloudFront, by the preset.
+//
+// A request comes from one of the addresses CloudFront reaches origins from,
+// and X-Forwarded-For ends with the address the visitor connected to
+// CloudFront from.  Where a load balancer of the site's own stands between,
+// it appends CloudFront's address, which has to be read past.  The preset for
+// a site whose function at CloudFront sets X-Client-JA4 knew few of those
+// addresses: from the others the visitor was CloudFront, and the header
+// somebody's own word.
+//
+// 127.0.0.1 stands in for one of CloudFront's addresses, in a list like the
+// hub's; behind the load balancer they are the built-in list's own.
+func TestNginxFindsTheVisitorBehindCloudFront(t *testing.T) {
+	bin, mod := os.Getenv("UNMASK_TEST_NGINX"), os.Getenv("UNMASK_TEST_NGINX_MODULE")
+	if bin == "" || mod == "" {
+		t.Skip("UNMASK_TEST_NGINX / UNMASK_TEST_NGINX_MODULE are not set")
+	}
+	const (
+		visitor = "198.51.100.7"
+		ja4     = "t13d1516h2_8daaf6152771_02713d6af862"
+		answer  = "$remote_addr|$realip_remote_addr|$effective_ja4"
+	)
+	list, err := cdn.Compile(cdn.Doc{SchemaVersion: cdn.SchemaVersion, CDNs: map[string]cdn.Entry{
+		"cloudfront": {Name: "CloudFront", Ranges: append([]string{"127.0.0.1/32"}, cdn.Snapshot().Ranges("cloudfront")...)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cdn.Set(nil) })
+	for _, c := range []struct {
+		presets string
+		header  bool // X-Client-JA4 is read
+	}{
+		{"cloudfront", false},
+		{"aws_cloudfront", true},
+		{"cloudfront, aws_cloudfront", false},
+	} {
+		t.Run(c.presets, func(t *testing.T) {
+			check := func(ask nginxAsker, what, xff, want string, header bool) {
+				t.Helper()
+				headers := map[string]string{"X-Forwarded-For": xff, "X-Client-JA4": ja4}
+				addr, fp, _ := strings.Cut(ask(false, headers), "|127.0.0.1|")
+				if wantFP := map[bool]string{true: ja4}[header]; addr != want || fp != wantFP {
+					t.Errorf("%s: X-Forwarded-For %q gives the visitor %q with the fingerprint %q, want %q with %q", what, xff, addr, fp, want, wantFP)
+				}
+			}
+			cdn.Set(list)
+			direct := startNginx(t, bin, mod, "nginx:\n  trusted_lb_presets: ["+c.presets+"]\n  trusted_lb_realip: true\n", answer)
+			check(direct, "from CloudFront", visitor, visitor, c.header)
+			check(direct, "from CloudFront, over IPv6", "2001:db8::7", "2001:db8::7", c.header)
+			check(direct, "an address the visitor wrote ahead of its own", "203.0.113.99, "+visitor, visitor, c.header)
+
+			cdn.Set(nil)
+			behind := startNginx(t, bin, mod, "nginx:\n  trusted_lb_presets: ["+c.presets+"]\n  trusted_lb_realip: true\n"+
+				"  trusted_lb_extra:\n    - id: local\n      cidrs: [\"127.0.0.1\"]\n      header: \"$http_x_client_ja4\"\n", answer)
+			for _, edge := range []string{"15.158.1.9", "54.182.130.9", "130.176.1.9", "2600:9000:1000::9"} {
+				if !slices.ContainsFunc(cdn.Snapshot().Ranges("cloudfront"), func(r string) bool { return netip.MustParsePrefix(r).Contains(netip.MustParseAddr(edge)) }) {
+					t.Fatalf("%s is no address of the built-in list any more: take another", edge)
+				}
+				check(behind, "a load balancer behind CloudFront", visitor+", "+edge, visitor, true)
+			}
+			check(behind, "an address where visitors reach CloudFront is not one it reaches origins from", visitor+", 13.32.0.9", "13.32.0.9", true)
+		})
+	}
 }
 
 // The same rule as the rendered text says it, for the runs with no nginx at
