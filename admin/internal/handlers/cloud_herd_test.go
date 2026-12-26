@@ -944,3 +944,55 @@ func TestTheTextsOfTheRuleNameItsNumbers(t *testing.T) {
 		}
 	}
 }
+
+// A herd fails the CAPTCHA by the dozen, as it should: the over-block breaker
+// leaves out what the daemon marks as one's.  What a page says of itself is no
+// such mark: the same answers refused elsewhere open it, whatever they claim,
+// and one of a herd is left out under another reason too.
+func TestTheBreakerLeavesOutAHerd(t *testing.T) {
+	for _, c := range []struct {
+		name, ip, claim string
+		herd            bool
+	}{
+		{"a herd", "203.0.113.%d", `"force_reason":"cloud_herd","force_rule":"alibaba"`, true},
+		{"a herd, on a protected path", "203.0.113.%d", `"force_reason":"protected"`, true},
+		{"elsewhere, claiming to be one", "198.51.100.%d", `"force_reason":"cloud_herd","force_rule":"alibaba","herd":1`, false},
+	} {
+		h := herdHandler(t, nil)
+		counted(h.CloudHerds, herdUA, 101, 60)
+		for i := 1; i <= 6; i++ {
+			ip := fmt.Sprintf(c.ip, i)
+			bt := issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
+			beacon := func(phase string) {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodPost, "/unmask/api/debug", strings.NewReader(
+					`{"phase":"`+phase+`","flags":0,"reload_count":0,"orig_path":"/a",`+c.claim+`,"bt":"`+bt+`"}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("User-Agent", herdUA)
+				req.Header.Set("X-Real-IP", ip)
+				rr := httptest.NewRecorder()
+				if h.DebugBeacon(rr, req); rr.Code != http.StatusOK {
+					t.Fatalf("%s from %s: %d %s", phase, ip, rr.Code, rr.Body.String())
+				}
+			}
+			beacon("load")
+			obVerifyRefused(t, h, ip, bt)
+			beacon("verify_ng")
+		}
+		want := 6
+		if c.herd {
+			want = 0
+		}
+		if r := obStuck(t, h); r.Stuck != want || r.Loaders != want {
+			t.Errorf("%s: %d stuck of %d, want %d of %d", c.name, r.Stuck, r.Loaders, want, want)
+		}
+		h.checkOverBlock(context.Background(), true)
+		if got := h.overBlockTripped.Load(); got == c.herd {
+			t.Errorf("%s: the breaker open: %v", c.name, got)
+		}
+		// A report is no visit: a herd's beacons come by the dozen.
+		if hs := h.CloudHerds.Herds(time.Now()); len(hs) != 1 || hs[0].Addresses != 60 {
+			t.Errorf("%s: counted as visits: %+v", c.name, hs)
+		}
+	}
+}

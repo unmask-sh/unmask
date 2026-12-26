@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -244,5 +245,139 @@ func TestStuckVisitorsReadsARefusedPassForTheLoop(t *testing.T) {
 	if r.Stuck != 3 || r.Rechallenged != 3 || r.Passed != 0 || r.Loaders != 3 {
 		t.Errorf("refused passes: stuck %d (re-challenged %d), passed %d of %d loaders; want 3 (3), 0 of 3: %+v",
 			r.Stuck, r.Rechallenged, r.Passed, r.Loaders, r.Examples)
+	}
+}
+
+// stuckLog is an empty event log.
+func stuckLog(t *testing.T) *db.DB {
+	t.Helper()
+	d, err := db.Open(settings.DB{Driver: "sqlite", SQLitePath: t.TempDir() + "/s.sqlite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if err := db.Migrate(d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// stuckWriter writes to the log: a minute ago and at seconds after, every row
+// is on one page of one site, unless pl names another page (orig_path) or
+// another site (site, which is no part of the payload).
+func stuckWriter(t *testing.T, d *db.DB) func(ip, phase string, pl map[string]any, at int) {
+	start := time.Now().UTC().Add(-time.Minute)
+	return func(ip, phase string, pl map[string]any, at int) {
+		t.Helper()
+		all, site := map[string]any{"orig_path": "/a"}, "s1"
+		for k, v := range pl {
+			all[k] = v
+		}
+		if s, ok := pl["site"].(string); ok {
+			delete(all, "site")
+			site = s
+		}
+		if err := Insert(context.Background(), d, &Event{IPPacked: PackIP(ip), Site: site, Phase: phase, UserAgent: "Mozilla/5.0 Chrome/126",
+			Payload: all, OccurredAt: start.Add(time.Duration(at) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The box of the built-in CAPTCHA goes on to an arithmetic problem where its
+// score is short of the pass mark: a refused answer, and then a pass.  That
+// visitor is in, and not stuck; one whose last answer was refused is, whatever
+// it passed before, and so is one that passed on another page.
+func TestStuckVisitorsLeavesOutARefusalThatWasPassedAfter(t *testing.T) {
+	checkRefusedThenPassed(t, stuckLog(t))
+}
+
+// checkRefusedThenPassed: for the test on MariaDB too, as checkHerdLeftOut.
+func checkRefusedThenPassed(t *testing.T, d *db.DB) {
+	t.Helper()
+	ins := stuckWriter(t, d)
+	refused, vouched := map[string]any{"verify_refused": 1}, map[string]any{"pass_verified": 1}
+	elsewhere := func(mark string) map[string]any { return map[string]any{mark: 1, "orig_path": "/login"} }
+	for i := 1; i <= 9; i++ {
+		ins(fmt.Sprintf("192.0.2.%d", i), "load", nil, 0)
+	}
+	// .1: the sum was solved.
+	ins("192.0.2.1", "verify_ng", refused, 1)
+	ins("192.0.2.1", "bv_captcha_only", vouched, 5)
+	// .2: solved at the second try, within the second.
+	ins("192.0.2.2", "verify_ng", refused, 1)
+	ins("192.0.2.2", "verify_ng", refused, 5)
+	ins("192.0.2.2", "bv_captcha_only", vouched, 5)
+	// .3: passed, and refused later.
+	ins("192.0.2.3", "bv_captcha_only", vouched, 1)
+	ins("192.0.2.3", "verify_ng", refused, 5)
+	// .4: a pass by the page's word only.
+	ins("192.0.2.4", "verify_ng", refused, 1)
+	ins("192.0.2.4", "bv_captcha_only", nil, 5)
+	// .5: solved, and then shown the page again: that loop is one all the same.
+	ins("192.0.2.5", "verify_ng", refused, 1)
+	ins("192.0.2.5", "bv_captcha_only", vouched, 5)
+	ins("192.0.2.5", "serve", map[string]any{"force_reason": "none"}, 7)
+	// .6: the page of a path nobody gets into, and then another of the site.
+	ins("192.0.2.6", "verify_ng", elsewhere("verify_refused"), 1)
+	ins("192.0.2.6", "bv_pow_only", vouched, 5)
+	// .7: solved, and refused twice the next time.
+	ins("192.0.2.7", "verify_ng", refused, 1)
+	ins("192.0.2.7", "bv_captcha_only", vouched, 5)
+	ins("192.0.2.7", "verify_ng", refused, 9)
+	ins("192.0.2.7", "verify_ng", refused, 12)
+	// .8: a pass the daemon would not honour.
+	ins("192.0.2.8", "verify_ng", refused, 1)
+	ins("192.0.2.8", "bv_captcha_only", map[string]any{"pass_refused": 1}, 5)
+	// .9: the same path of another site.
+	ins("192.0.2.9", "verify_ng", refused, 1)
+	ins("192.0.2.9", "bv_pow_only", map[string]any{"pass_verified": 1, "site": "s2"}, 5)
+	r, err := StuckVisitors(context.Background(), d, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var who []string
+	for _, e := range r.Examples {
+		who = append(who, fmt.Sprintf("%s%s:%d+%d", strings.TrimPrefix(e.IP, "192.0.2"), e.Path, e.Rechallenged, e.VerifyFailed))
+	}
+	if got, want := fmt.Sprint(who), "[.7/a:0+2 .3/a:0+1 .4/a:0+1 .5/a:1+0 .6/login:0+1]"; got != want {
+		t.Errorf("stuck: %s, want %s", got, want)
+	}
+	if r.Stuck != 7 || r.VerifyFailed != 6 || r.Rechallenged != 1 || r.Loaders != 9 {
+		t.Errorf("stuck %d (%d refused, %d re-challenged) of %d, want 7 (6, 1) of 9", r.Stuck, r.VerifyFailed, r.Rechallenged, r.Loaders)
+	}
+}
+
+// A herd from a cloud is asked for a CAPTCHA to stay outside: it is on neither
+// side of the share, or it would open the breaker that lets it in.  The daemon's
+// own mark says who is of one; the reason of the page does not.
+func TestStuckVisitorsLeavesOutAHerdFromACloud(t *testing.T) {
+	checkHerdLeftOut(t, stuckLog(t))
+}
+
+func checkHerdLeftOut(t *testing.T, d *db.DB) {
+	t.Helper()
+	ins := stuckWriter(t, d)
+	herd := map[string]any{"force_reason": "protected", "herd": 1, "verify_refused": 1}
+	for i := 1; i <= 40; i++ {
+		ip := fmt.Sprintf("203.0.113.%d", i)
+		ins(ip, "serve", herd, 0)
+		ins(ip, "load", herd, 0)
+		ins(ip, "verify_ng", herd, 2)
+	}
+	for i := 1; i <= 5; i++ {
+		ins(fmt.Sprintf("192.0.2.%d", i), "load", map[string]any{"force_reason": "cloud_herd"}, 0)
+	}
+	ins("192.0.2.1", "verify_ng", map[string]any{"force_reason": "cloud_herd", "verify_refused": 1}, 1)
+	r, err := StuckVisitors(context.Background(), d, 10, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Stuck != 1 || r.Loaders != 5 {
+		t.Errorf("%d stuck of %d, want 1 of 5: %+v", r.Stuck, r.Loaders, r.Examples)
+	}
+	// The volume is what was served, to whomever.
+	if r.Serves != 40 || r.Loads != 45 {
+		t.Errorf("volume: %d serves, %d loads; want 40, 45", r.Serves, r.Loads)
 	}
 }

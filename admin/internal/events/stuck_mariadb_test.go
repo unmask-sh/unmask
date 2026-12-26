@@ -57,9 +57,17 @@ func TestMariaDB_StuckVisitors(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	// The container DB is shared across the TestMariaDB_* suite; start clean.
-	if _, err := d.ExecContext(context.Background(), "DELETE FROM unmask_event"); err != nil {
-		t.Fatalf("clear unmask_event: %v", err)
+	clear := func() {
+		t.Helper()
+		if _, err := d.ExecContext(context.Background(), "DELETE FROM unmask_event"); err != nil {
+			t.Fatalf("clear unmask_event: %v", err)
+		}
 	}
+	clear()
 	seedStuck(t, d)
 	checkStuck(t, d)
+	clear()
+	checkRefusedThenPassed(t, d)
+	clear()
+	checkHerdLeftOut(t, d)
 }

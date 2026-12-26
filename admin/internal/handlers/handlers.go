@@ -3631,6 +3631,14 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 				raw["verify_refused"] = 1
 			}
 		}
+		// herd: the visitor is one of a herd from a cloud, by the daemon's own
+		// look at the request.  The reason the page echoes is no word on it:
+		// a page the rule left as it was goes by another reason, and a script
+		// writes the one it likes.
+		delete(raw, "herd")
+		if h.cloudHerd(r, site, false) {
+			raw["herd"] = 1
+		}
 	}
 
 	// Written now, so that the row is there for whoever looks next (the

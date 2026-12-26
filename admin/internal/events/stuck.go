@@ -24,7 +24,7 @@ import (
 //
 // Both are counted per address, against the addresses that ran the challenge
 // at all, and both from what the daemon itself saw.  The beacon handler
-// writes three marks for this, and drops a page's claim to any of them:
+// writes four marks for this, and drops a page's claim to any of them:
 //
 //   - pass_verified: the pass beacon's own request carries a fresh _bv entry
 //     that verifies -- a pass the daemon vouches for;
@@ -33,7 +33,9 @@ import (
 //     in front whose addresses the web server was not told to look through,
 //     a script solving for other settings than the daemon holds);
 //   - verify_refused: on a verify_ng beacon, when the same address's
-//     /api/verify was refused under the same beacon token.
+//     /api/verify was refused under the same beacon token;
+//   - herd: the visitor is one of a herd from a cloud
+//     (settings.AsnConfig.CloudHerdDisabled).
 //
 // The first loop reads a pass the daemon vouched for or refused, the second
 // a refused answer; Passed counts vouched passes only.  The page's word
@@ -47,6 +49,15 @@ import (
 // in every per-address budget: one machine holds a whole /64 of addresses.
 // What remains open is in the comment on
 // settings.OverBlockConfig.AutoPassthrough.
+//
+// Not every refused answer is a visitor stuck.  The built-in CAPTCHA goes on
+// to an arithmetic problem where the box alone is not enough: that answer is
+// refused, the next one passes, and the visitor is in.  Refusals the daemon
+// vouched for a pass of the same page after are left out -- of that page: where
+// one path asks for a CAPTCHA that lets nobody in, its visitors pass elsewhere
+// on the site.  And a herd from a cloud is a crawler, asked for a CAPTCHA to
+// stay outside.  It counts on neither side, or it would open the breaker that
+// lets it in.
 //
 // The breaker used to divide challenge serves by addresses instead, and one
 // scanner hammering a site with a browser's user-agent lifted that average
@@ -77,11 +88,12 @@ const stuckExamples = 5
 type StuckReport struct {
 	Minutes int
 	// Loaders: distinct addresses that ran the challenge (a load event),
-	// an IPv6 address counted as its /64.
+	// an IPv6 address counted as its /64; without a herd from a cloud.
 	Loaders int
 	// Stuck: distinct addresses (an IPv6 one as its /64) either re-challenged
 	// on the same page right after a pass the daemon vouched for
-	// (Rechallenged) or refused by the daemon's verify (VerifyFailed).
+	// (Rechallenged) or refused by the daemon's verify and not let in on that
+	// page since (VerifyFailed).
 	Stuck        int
 	Rechallenged int
 	VerifyFailed int
@@ -133,11 +145,12 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 		phases = "'serve'," + phases
 	}
 	// Passes are counted below, where their payload is read (pass_verified).
+	herd := "COALESCE(" + d.JSONExtract("payload_json", "$.herd") + ", 0)"
 	err := d.QueryRowContext(ctx, `SELECT
 	           COALESCE(SUM(CASE WHEN phase = 'serve' THEN 1 ELSE 0 END), 0),
 	           COUNT(DISTINCT CASE WHEN phase = 'serve' THEN ip_address END),
 	           COALESCE(SUM(CASE WHEN phase = 'load' THEN 1 ELSE 0 END), 0),
-	           COUNT(DISTINCT CASE WHEN phase = 'load' THEN `+visitorSQL+` END)
+	           COUNT(DISTINCT CASE WHEN phase = 'load' AND `+herd+` = 0 THEN `+visitorSQL+` END)
 	         FROM unmask_event
 	         WHERE phase IN (`+phases+`) AND date_created > `+since).
 		Scan(&r.Serves, &r.ServeIPs, &r.Loads, &r.Loaders)
@@ -159,7 +172,14 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	// Answers the daemon's verify refused.  A verify_ng beacon without the
 	// daemon's mark is the page's word only: anyone holding a beacon token
 	// can send one, from as many addresses as they have.
-	rows, err := d.QueryContext(ctx, `SELECT ip_address, site, payload_json FROM unmask_event
+	type page struct{ visitor, site, path string }
+	type refusal struct {
+		ipb []byte
+		on  page
+		at  time.Time
+	}
+	var refused []refusal
+	rows, err := d.QueryContext(ctx, `SELECT ip_address, site, payload_json, date_created FROM unmask_event
 	         WHERE phase = 'verify_ng' AND date_created > `+since)
 	if err != nil {
 		return r, err
@@ -167,15 +187,17 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	for rows.Next() {
 		var ipb []byte
 		var site, payload *string
-		if err := rows.Scan(&ipb, &site, &payload); err != nil {
+		var at any
+		if err := rows.Scan(&ipb, &site, &payload, &at); err != nil {
 			rows.Close()
 			return r, err
 		}
 		m := readPayloadMarks(payload)
-		if !m.VerifyRefused {
+		if !m.VerifyRefused || m.Herd {
 			continue
 		}
-		mark(ipb, deref(site), m.Path).VerifyFailed++
+		t, _ := eventTime(at)
+		refused = append(refused, refusal{ipb, page{visitorKey(ipb), deref(site), m.Path}, t})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -193,7 +215,8 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	passedAt := map[key][]time.Time{}
 	var passIPs [][]byte
 	seenIP := map[string]bool{}
-	passed := map[string]bool{} // by visitorKey
+	passed := map[string]bool{}     // by visitorKey
+	vouched := map[page]time.Time{} // the last pass of a page the daemon vouched for
 	rows, err = d.QueryContext(ctx, `SELECT ip_address, site, payload_json, date_created FROM unmask_event
 	         WHERE phase IN (`+passIn+`) AND date_created > `+since)
 	if err != nil {
@@ -218,6 +241,9 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 		if !ok {
 			continue
 		}
+		if on := (page{visitorKey(ipb), deref(site), m.Path}); m.PassVerified && t.After(vouched[on]) {
+			vouched[on] = t
+		}
 		k := key{string(ipb), deref(site), m.Path}
 		passedAt[k] = append(passedAt[k], t)
 		if !seenIP[string(ipb)] {
@@ -230,6 +256,13 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 		return r, err
 	}
 	r.Passed = len(passed)
+	for _, no := range refused {
+		// Let in by a later answer: the arithmetic problem behind the box.
+		if in, ok := vouched[no.on]; ok && !in.Before(no.at) {
+			continue
+		}
+		mark(no.ipb, no.on.site, no.on.path).VerifyFailed++
+	}
 	for start := 0; start < len(passIPs); start += 200 {
 		chunk := passIPs[start:min(start+200, len(passIPs))]
 		args := make([]any, len(chunk))
@@ -308,12 +341,13 @@ func payloadPathReason(payload *string) (path, reason string) {
 
 // payloadMarks is what the breaker reads of an event's payload: the page and
 // the reason, and the daemon's own marks on a beacon (the beacon handler
-// drops a page's claim to either before it writes the row).
+// drops a page's claim to any before it writes the row).
 type payloadMarks struct {
 	Path, Reason  string
 	PassVerified  bool // pass_verified: the daemon vouched for the pass
 	PassRefused   bool // pass_refused: the pass's own cookie verified for nothing
 	VerifyRefused bool // verify_refused: the daemon's verify refused this client
+	Herd          bool // herd: the visitor is one of a herd from a cloud
 }
 
 func readPayloadMarks(payload *string) payloadMarks {
@@ -326,11 +360,12 @@ func readPayloadMarks(payload *string) payloadMarks {
 		PassVerified  any    `json:"pass_verified"`
 		PassRefused   any    `json:"pass_refused"`
 		VerifyRefused any    `json:"verify_refused"`
+		Herd          any    `json:"herd"`
 	}
 	_ = json.Unmarshal([]byte(*payload), &p)
 	return payloadMarks{Path: p.OrigPath, Reason: p.ForceReason,
 		PassVerified: p.PassVerified == float64(1), PassRefused: p.PassRefused == float64(1),
-		VerifyRefused: p.VerifyRefused == float64(1)}
+		VerifyRefused: p.VerifyRefused == float64(1), Herd: p.Herd == float64(1)}
 }
 
 // visitorSQL is visitorKey in SQL, for a COUNT(DISTINCT ...): the packed
