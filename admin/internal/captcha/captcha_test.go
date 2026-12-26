@@ -2,6 +2,7 @@ package captcha
 
 import (
 	"math"
+	"math/rand"
 	"strconv"
 	"strings"
 	"testing"
@@ -200,6 +201,70 @@ func TestScore_LongHumanTrailIsNotQuantised(t *testing.T) {
 	s := &Signal{HasMouseEvents: true, ClickAt: 3400, MouseTrail: trail, WindowSize: []float64{1440, 900}}
 	if got := Score(s, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15"); got < 0.9 {
 		t.Errorf("a long human trail must stay clean, got %f", got)
+	}
+}
+
+// handAt is a hand that takes secs to bring the cursor some 440 px to the box,
+// as the page notes it on a screen that refreshes hz times a second: setting
+// off, slowing down, along a bent path, one mousemove a frame, in whole pixels
+// and whole milliseconds, and none in a frame the pointer stayed where it was.
+func handAt(hz, secs float64, rnd *rand.Rand) *Signal {
+	s := &Signal{HasMouseEvents: true, ClickAt: 2400, WindowSize: []float64{1440, 900}, ScreenSize: []float64{2560, 1440}}
+	frame, phase, bend := 1000/hz, rnd.Float64(), 25+50*rnd.Float64()
+	last := [2]float64{-1, -1}
+	for n, i := secs*hz, 0.0; i <= n; i++ {
+		u := i / n
+		way := u * u * u * (10 - 15*u + 6*u*u) // the textbook's reach
+		at := [2]float64{
+			math.Round(200 + 400*way + 0.3*rnd.NormFloat64()),
+			math.Round(500 - 180*way + bend*math.Sin(math.Pi*way) + 0.3*rnd.NormFloat64()),
+		}
+		if at == last {
+			continue
+		}
+		last = at
+		if len(s.MouseTrail) < 200 { // as challenge.js
+			s.MouseTrail = append(s.MouseTrail, []float64{at[0], at[1], math.Round(4000 + (phase+i)*frame + 0.1*rnd.NormFloat64())})
+		}
+	}
+	return s
+}
+
+// On a fast screen a hand's steps are few pixels long and come at equal gaps,
+// and a slow hand's are as short on any: neither is a program's doing.
+func TestScore_AHandOnAnyScreen(t *testing.T) {
+	const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36"
+	rnd := rand.New(rand.NewSource(1))
+	for _, hz := range []float64{60, 75, 90, 100, 120, 144, 165, 240} {
+		for _, secs := range []float64{0.6, 0.9, 1.5, 2.5} {
+			if hz*secs > 500 {
+				continue // of so many moves the page notes the first 200, and a reach sets off straight
+			}
+			for i := 0; i < 100; i++ {
+				if s := handAt(hz, secs, rnd); Score(s, ua) < passMark {
+					t.Errorf("%v Hz, %v s: score %.2f, %+v", hz, secs, Score(s, ua), motionRegularity(s.MouseTrail))
+					break
+				}
+			}
+		}
+	}
+}
+
+// A program that goes from spot to spot in steps as short as those is told by
+// having none that is shorter: it neither sets off nor comes to rest.
+func TestScore_AProgramInSmallSteps(t *testing.T) {
+	gaps := []float64{11, 16, 31, 5, 26, 15, 17, 16, 7, 25, 14, 15}
+	var trail [][]float64
+	x, y, ts := 100.0, 100.0, 1500.0
+	for _, leg := range [][3]float64{{5, 1, 22}, {3, 4, 18}, {-2, 5, 25}, {4, 4, 20}} {
+		for i := 0; i < int(leg[2]); i++ {
+			x, y, ts = x+leg[0], y+leg[1], ts+gaps[len(trail)%len(gaps)]
+			trail = append(trail, []float64{x, y, ts})
+		}
+	}
+	s := &Signal{HasMouseEvents: true, ClickAt: 3400, MouseTrail: trail, WindowSize: []float64{1440, 900}}
+	if got := Score(s, ""); got >= 0.5 {
+		t.Errorf("steps of 5 and 6 px and no other: score %.2f, %+v", got, motionRegularity(trail))
 	}
 }
 

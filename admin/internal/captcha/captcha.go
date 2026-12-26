@@ -19,6 +19,9 @@
 //	mouseEvents present yet mouseTrail 2-4 pts    -0.3
 //	  (neither for a tap on a phone, a tablet or a laptop's screen)
 //	mouseTrail is a perfect line (mean dev <2px)  -0.3
+//	mouseTrail in steps of a few lengths, no short ones  -0.6
+//	mouseTrail's points at equal gaps, longer than a fast screen's frame  -0.4
+//	mouseTrail at one speed                       -0.4
 //	windowSize = [0,0] / missing (= headless)     -0.4
 package captcha
 
@@ -113,11 +116,23 @@ func Score(s *Signal, ua string) float64 {
 		// Only steps beyond a few pixels count.  Below that, integer
 		// coordinates quantise a slow hand's movement into a small set of
 		// lengths for reasons that have nothing to do with automation.
-		if m.qualifying >= 15 && m.distinctRatio <= 0.25 {
+		//
+		// They do so to a longer step as well.  A browser hands the page one
+		// mousemove a frame, so on a screen that refreshes 120 times a second
+		// or more, and under a slow hand on any, a step is four or five
+		// pixels, and whole pixels leave it a dozen lengths: as few as a
+		// driver has.  But a hand sets off and comes to rest, and those steps
+		// are short, where a driver's are all as long as the leg's: with a
+		// tenth of them three pixels or less, it is a hand.
+		if m.qualifying >= 15 && m.distinctRatio <= 0.25 && m.shortRatio < 0.1 {
 			score -= 0.6
 		}
-		// Equal gaps: the cruder shape, a loop dispatching on a timer.
-		if m.identicalRatio >= 0.8 {
+		// Equal gaps: the cruder shape, a loop dispatching on a timer.  Or a
+		// screen, by its frames: every gap is 10 ms at 100 Hz, nearly every
+		// one 7 ms at 144.  What is no longer than a frame of the fast ones
+		// says nothing; at 60 and 75 Hz the frames are no whole milliseconds,
+		// and two gaps take turns.
+		if m.identicalRatio >= 0.8 && m.commonGap > fastFrameMs {
 			score -= 0.4
 		}
 		if m.speedCV >= 0 && m.speedCV < 0.05 {
@@ -203,10 +218,15 @@ func Score(s *Signal, ua string) float64 {
 	return score
 }
 
+// fastFrameMs is the frame of a screen that refreshes 90 times a second, in
+// whole milliseconds; a faster one's is shorter.
+const fastFrameMs = 11
+
 // motionStats: what the trail's time axis says about who moved the cursor.
 type motionStats struct {
 	samples        int
 	identicalRatio float64 // share of inter-point gaps that are exactly equal
+	commonGap      int     // the most common gap, in whole milliseconds
 	speedCV        float64 // coefficient of variation of per-segment speed; -1 = not computable
 	distCV         float64 // coefficient of variation of per-segment distance; -1 = not computable
 	// qualifying: segments long enough to be deliberate movement rather than
@@ -215,6 +235,7 @@ type motionStats struct {
 	// handful of lengths spread over a long trail.
 	qualifying    int
 	distinctRatio float64
+	shortRatio    float64 // share of the moves that are shorter than those
 }
 
 // motionRegularity reads the timestamps the trail already carried.  A hand
@@ -250,9 +271,9 @@ func motionRegularity(trail [][]float64) motionStats {
 		return out
 	}
 	most := 0
-	for _, n := range gaps {
+	for gap, n := range gaps {
 		if n > most {
-			most = n
+			most, out.commonGap = n, gap
 		}
 	}
 	out.identicalRatio = float64(most) / float64(out.samples)
@@ -262,16 +283,19 @@ func motionRegularity(trail [][]float64) motionStats {
 
 	// Only movements of a few pixels or more: below that, rounding to integer
 	// coordinates gives a hand few distinct lengths for its own reasons.
-	seen := map[int]struct{}{}
+	seen, short := map[int]struct{}{}, 0
 	for _, d := range dists {
-		if d <= 3 {
-			continue
+		switch {
+		case d > 3:
+			out.qualifying++
+			seen[int(d*10)] = struct{}{} // 0.1px resolution
+		case d > 0:
+			short++
 		}
-		out.qualifying++
-		seen[int(d*10)] = struct{}{} // 0.1px resolution
 	}
 	if out.qualifying > 0 {
 		out.distinctRatio = float64(len(seen)) / float64(out.qualifying)
+		out.shortRatio = float64(short) / float64(short+out.qualifying)
 	}
 	return out
 }
