@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -85,38 +86,41 @@ func TestPruneOldEventsBatched(t *testing.T) {
 // A canceled context stops the loop, and what was already deleted stays
 // deleted -- the property the old single-statement DELETE lacked (its rollback
 // threw away every row of progress, so a backlog bigger than the deadline
-// never shrank).  The cancel lands in the first inter-batch pause: the batch
-// itself is milliseconds against a 200ms pause, so the timing has a wide
-// margin, and the assertion is the invariant (remaining == seeded - reported)
-// rather than an exact batch count.
+// never shrank).  The cancel lands in the first inter-batch pause: its timer
+// starts when the first batch has been committed and counted, and the pause is
+// far longer.  Started with the run, it could fire inside the first DELETE on
+// a busy machine, and that batch was committed but not reported.
 func TestPruneOldEventsCancelKeepsProgress(t *testing.T) {
 	d := pruneTestDB(t)
 	seedEvents(t, d, 250, time.Now().Add(-10*24*time.Hour))
 
 	origStart, origMax, origPause := pruneChunkStart, pruneChunkMax, pruneYieldMin
-	pruneChunkStart, pruneChunkMax, pruneYieldMin = 100, 100, 200*time.Millisecond
+	pruneChunkStart, pruneChunkMax, pruneYieldMin = 100, 100, time.Minute
 	defer func() { pruneChunkStart, pruneChunkMax, pruneYieldMin = origStart, origMax, origPause }()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
-	n, err := PruneOldEvents(ctx, d, 7)
-	if err == nil {
-		t.Fatal("want a context error from a canceled run")
+	defer cancel()
+	res, err := PruneOldEventsOpts(ctx, d, 7, PruneOptions{
+		Progress: func(PruneResult) { time.AfterFunc(20*time.Millisecond, cancel) },
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled from a canceled run, got %v", err)
 	}
-	if n >= 250 {
-		t.Fatalf("reported %d deletions -- the cancel should have stopped the loop early", n)
+	if res.Elapsed >= pruneYieldMin {
+		t.Errorf("the run took %v: the cancel did not end the pause", res.Elapsed)
 	}
-	if got, want := countEvents(t, d), 250-int(n); got != want {
-		t.Errorf("%d rows remain but %d were reported deleted (want remaining == seeded - reported: committed batches must survive the cancel)", got, n)
+	if got := countEvents(t, d); res.Deleted != 100 || got != 150 {
+		t.Errorf("%d rows remain and %d were reported deleted, want 150 and the first batch's 100: a committed batch must survive the cancel", got, res.Deleted)
 	}
 
 	// And the next run -- the daily retry -- drains the rest.
-	n2, err := PruneOldEvents(context.Background(), d, 7)
+	pruneYieldMin = origPause
+	n, err := PruneOldEvents(context.Background(), d, 7)
 	if err != nil {
 		t.Fatalf("follow-up prune: %v", err)
 	}
-	if n+n2 != 250 || countEvents(t, d) != 0 {
-		t.Errorf("runs deleted %d + %d, remaining=%d; want the follow-up run to finish the backlog", n, n2, countEvents(t, d))
+	if got := countEvents(t, d); n != 150 || got != 0 {
+		t.Errorf("the follow-up run deleted %d and left %d; want it to finish the backlog of 150", n, got)
 	}
 }
 
