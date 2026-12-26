@@ -1805,8 +1805,9 @@ const renderedFileReadMax = 64 << 20
 // http.inc signed a superadmin session for every node.  Every file under
 // nginx.output_dir is read; the key's value in any of them is an ERR, but
 // for the daemon's own config.yml: the container renders into the directory
-// it is in, and it is where the key belongs.  The
-// OK says where the key lives: config.yml, or the sidecar settings.Load
+// it is in, and it is where the key belongs.  A copy the operator keeps of
+// it (config.yml.bak) is left out as well while its owner alone can read it.
+// The OK says where the key lives: config.yml, or the sidecar settings.Load
 // keeps beside the runtime state.  Neither -- a key this process alone
 // holds -- is a WARN, because every restart then signs every operator out.
 func checkAdminSecretNotRendered(s settings.Settings, cfgPath string, addOK, addWarn, addErr func(t, m string)) {
@@ -1830,6 +1831,9 @@ func checkAdminSecretNotRendered(s settings.Settings, cfgPath string, addOK, add
 		}
 		info, ierr := d.Info()
 		if ierr != nil || !info.Mode().IsRegular() || info.Size() > renderedFileReadMax || os.SameFile(info, cfg) {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), filepath.Base(cfgPath)) && info.Mode().Perm()&0o077 == 0 {
 			return nil
 		}
 		b, rerr := os.ReadFile(p)

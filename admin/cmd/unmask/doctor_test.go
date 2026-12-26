@@ -331,7 +331,7 @@ func TestCheckAdminSecretNotRendered(t *testing.T) {
 		}
 	})
 	// The container's own: /etc/unmask holds config.yml and the includes.
-	t.Run("config.yml in the render directory -> OK, a copy of it -> ERR", func(t *testing.T) {
+	t.Run("config.yml in the render directory -> OK, a copy others can read -> ERR", func(t *testing.T) {
 		write("http.inc", `unmask_bv_secret "bvkey";`)
 		body, err := os.ReadFile(cfgPath)
 		if err != nil {
@@ -349,6 +349,30 @@ func TestCheckAdminSecretNotRendered(t *testing.T) {
 		checkAdminSecretNotRendered(mk("the-admin-key"), own, addOK, addWarn, addErr)
 		if len(cap.err) != 1 || !strings.Contains(cap.err[0], own+".bak") {
 			t.Errorf("want 1 ERR naming the copy, got ok=%v warn=%v err=%v", cap.ok, cap.warn, cap.err)
+		}
+		// The group is enough: nginx's worker may be in it.
+		for _, c := range []struct {
+			mode os.FileMode
+			errs int
+		}{{0o640, 1}, {0o600, 0}, {0o400, 0}} {
+			if err := os.Chmod(own+".bak", c.mode); err != nil {
+				t.Fatal(err)
+			}
+			cap, addOK, addWarn, addErr = newCaptures()
+			checkAdminSecretNotRendered(mk("the-admin-key"), own, addOK, addWarn, addErr)
+			if len(cap.err) != c.errs || len(cap.ok) != 1-c.errs || len(cap.warn) != 0 {
+				t.Errorf("a copy of mode %#o: want %d ERR, got ok=%v warn=%v err=%v", c.mode, c.errs, cap.ok, cap.warn, cap.err)
+			}
+		}
+		// A rendered file is read whatever its mode.
+		write("http.inc", "map \"\" $x { default \"the-admin-key\"; }\n")
+		if err := os.Chmod(filepath.Join(dir, "http.inc"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cap, addOK, addWarn, addErr = newCaptures()
+		checkAdminSecretNotRendered(mk("the-admin-key"), own, addOK, addWarn, addErr)
+		if len(cap.err) != 1 || !strings.Contains(cap.err[0], "http.inc") {
+			t.Errorf("want 1 ERR naming http.inc, got ok=%v warn=%v err=%v", cap.ok, cap.warn, cap.err)
 		}
 	})
 	t.Run("empty key -> silent", func(t *testing.T) {

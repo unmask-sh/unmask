@@ -16,6 +16,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-26) **In a container, `unmask doctor` no longer takes a backup of config.yml for a leak of the admin key.**  The container keeps config.yml in the directory nginx's files are rendered into, and a copy of it there was an error, with exit code 1 and the advice to change the key.  A copy that only its owner can read is left out now.  One that its group or others can read is still reported.
+
 - (2026-12-26) **A page at an address with two slashes after the domain opens after the challenge.**  Opened from a link on another site, `https://example.com//news/123.html` left the visitor on the site's home page: the step back that keeps the visit's referrer took the path for another host's address.  The visitor lands on the page now, referrer and all.  Typed in, or followed from the site itself, the address was not affected.
 
 ## [0.1.64-rc4] - 2026-12-26 (testing build)
