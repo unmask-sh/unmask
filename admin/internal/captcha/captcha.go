@@ -17,6 +17,7 @@
 //	clickAt < 500ms (= clicked immediately)       -0.5
 //	mouseEvents present yet mouseTrail <=1 pt     -0.6  (= headless click, no mousemove run)
 //	mouseEvents present yet mouseTrail 2-4 pts    -0.3
+//	  (neither for a tap on a phone, a tablet or a laptop's screen)
 //	mouseTrail is a perfect line (mean dev <2px)  -0.3
 //	windowSize = [0,0] / missing (= headless)     -0.4
 package captcha
@@ -145,7 +146,16 @@ func Score(s *Signal, ua string) float64 {
 	// human mousemove run, which is how a headless browser scored 0.7 and cleared
 	// the behavioral check on behavioral signal alone.  Penalize that hard; a
 	// merely short trail (2-4 pts, a fast but real cursor move) stays a soft -0.3.
-	if s.HasMouseEvents {
+	//
+	// A tap is not a mouse.  After touchend the browser sends the mouse events of
+	// a page that knows no touch: one mousemove at the spot, then down, up and
+	// click.  Read as a mouse, that sent every visitor on a phone or a tablet to
+	// the arithmetic.  A driver that plays a phone sends the same events, and
+	// tells itself apart by the touch points: one unless told otherwise (the
+	// default of the DevTools protocol), or none (WebKit off iOS), where phones
+	// and tablets report five and the oldest of them two.
+	tapped := s.HasTouchEvents && s.MaxTouchPoints >= 2
+	if s.HasMouseEvents && !tapped {
 		if len(s.MouseTrail) <= 1 {
 			score -= 0.6
 		} else if len(s.MouseTrail) < 5 {

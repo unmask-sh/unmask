@@ -232,6 +232,54 @@ func TestScore_MobileUAContradiction(t *testing.T) {
 	}
 }
 
+// A visitor on a phone or a tablet ticks the box with a finger, and the browser
+// follows the tap with the mouse events of a page that knows no touch: one
+// mousemove, down, up, click.  The signals here are what Chromium and WebKit
+// post for a tap; the touch points are what the browsers report on a device
+// (Chrome and Firefox on Android five, or two on an old one; Safari five) and
+// what the browser drivers' phone emulation reports.
+func TestScore_Tap(t *testing.T) {
+	const (
+		android = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
+		iphone  = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+		ipad    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+		laptop  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+	)
+	// tap: the moves the browser added (one a tap that met something to click)
+	// and the touch points the device reports.
+	tap := func(moves, points int) *Signal {
+		s := &Signal{HasMouseEvents: moves > 0, HasTouchEvents: true, ClickAt: 2700, MaxTouchPoints: points,
+			WindowSize: []float64{412, 839}, ScreenSize: []float64{412, 915}}
+		for i := 0; i < moves; i++ {
+			s.MouseTrail = append(s.MouseTrail, []float64{150 + 7*float64(i), 420 - 40*float64(i), 2782 + 640*float64(i)})
+		}
+		return s
+	}
+	click := tap(1, 10)
+	click.HasTouchEvents = false
+
+	for _, c := range []struct {
+		name string
+		s    *Signal
+		ua   string
+		want float64
+	}{
+		{"Android", tap(1, 5), android, 1},
+		{"an old Android phone", tap(1, 2), android, 1},
+		{"an iPhone", tap(1, 5), iphone, 1},
+		{"an iPad, which names itself a Mac", tap(1, 5), ipad, 1},
+		{"a laptop's touch screen", tap(1, 10), laptop, 1},
+		{"three taps beside the box, then one on it", tap(4, 5), android, 1},
+		{"a driver playing an Android phone", tap(1, 1), android, 0.4},
+		{"a driver playing an iPhone in WebKit", tap(1, 0), iphone, 0},
+		{"a driver's click() on a machine with a touch screen", click, laptop, 0.4},
+	} {
+		if got := Score(c.s, c.ua); got < c.want-0.01 || got > c.want+0.01 {
+			t.Errorf("%s: score %.2f, want %.2f", c.name, got, c.want)
+		}
+	}
+}
+
 // testBinding is the client the token tests issue for: one address, one
 // host, a Chrome-shaped fingerprint over TCP, the chain that ends in a
 // CAPTCHA.
