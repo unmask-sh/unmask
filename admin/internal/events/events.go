@@ -1033,7 +1033,7 @@ type Row struct {
 	Reason string `json:"reason,omitempty"`
 	// ForceReason: why a challenge was forced, sourced from payload
 	// "force_reason" (rate_limit / ja4_bot / honeypot / banned / protected /
-	// ua_target / test / none).  Present on phase=serve rows.  Distinct from Reason above
+	// ua_target / cloud_herd / test / none).  Present on phase=serve rows.  Distinct from Reason above
 	// (the roaming-rebind cause); notably surfaces rate_limit so a rate-limit
 	// block is greppable / countable from `unmask events`.
 	ForceReason string `json:"force_reason,omitempty"`

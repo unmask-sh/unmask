@@ -34,6 +34,7 @@ import (
 //	ua_tls          the contradiction (family / version)
 //	banned          the ban's source
 //	community_bans  what matched (ip / ja4 / ip_ja4)
+//	cloud_herd      the provider's id in the catalog
 //	ja4_bot         the verdict
 //
 // rate_limit, reuse_limit, test and none have no entry.
@@ -82,6 +83,10 @@ func (h *Handler) forceEntry(r *http.Request, reason, verdict, ja4, origPath, si
 				return kind
 			}
 		}
+	case cloudHerdReason:
+		if _, hp := h.cloudOf(clientIP(r)); hp != nil {
+			return hp.ID
+		}
 	case "ja4_bot":
 		return verdict
 	}
@@ -113,7 +118,8 @@ func uaTLSFiresForServe(r *http.Request, s settings.Settings) bool {
 // The page is the client's to rewrite, so the echoed value is kept only when
 // the daemon gets the same one again from what the beacon itself brings
 // (its UA, its address, its JA4), or when it is one of a set the settings
-// bound (a rule id, a verdict, a check, a trap's name, a protected path).
+// bound (a rule id, a verdict, a check, a trap's name, a protected path, a
+// provider).
 func (h *Handler) beaconForceEntry(r *http.Request, raw map[string]any, ja4, site string) string {
 	reason, _ := raw["force_reason"].(string)
 	echoed, _ := raw["force_rule"].(string)
@@ -136,6 +142,8 @@ func (h *Handler) beaconForceEntry(r *http.Request, raw map[string]any, ja4, sit
 		ok = h.knownProtectedPattern(echoed, site)
 	case "community_bans":
 		ok = echoed == communitybans.HitKindIP || echoed == communitybans.HitKindJA4 || echoed == communitybans.HitKindIPJA4
+	case cloudHerdReason:
+		ok = settings.HostingProviderByID(echoed) != nil
 	case "ua_target", "asn", "geo", "stale", "banned":
 		ok = h.forceEntry(r, reason, "", ja4, "", site) == echoed
 	}
@@ -243,7 +251,8 @@ func staleBrowserEntry(ua string) string {
 
 // forceEntryName: what the page calls an entry -- a custom rule by its
 // label, a UA preset by its label, an ASN rule with its note, a browser
-// capitalised, a header check in words; the rest as recorded.
+// capitalised, a header check in words, a cloud by its name; the rest as
+// recorded.
 func (h *Handler) forceEntryName(lang i18n.Lang, reason, entry string) string {
 	if entry == "" {
 		return ""
@@ -303,6 +312,10 @@ func (h *Handler) forceEntryName(lang i18n.Lang, reason, entry string) string {
 	case "ua_tls":
 		if uaTLSCheckNames[entry] {
 			return i18n.T(lang, "captcha_force.ua_tls."+entry)
+		}
+	case cloudHerdReason:
+		if hp := settings.HostingProviderByID(entry); hp != nil {
+			return hp.Label
 		}
 	}
 	return entry

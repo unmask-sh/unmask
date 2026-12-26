@@ -1389,7 +1389,7 @@ func resolveCompSegs(r *http.Request) map[string]bool {
 // daemon writes that is not here still gets a row, under its raw value.
 var overviewReasonOrder = []string{
 	"ja4_bot", "ua_target", "custom_rule", "protected", "honeypot", "banned", "community_bans",
-	"ua_tls", "header", "stale", "asn", "geo", "rate_limit", "reuse_limit",
+	"ua_tls", "header", "stale", "asn", "geo", "cloud_herd", "rate_limit", "reuse_limit",
 	"ua_deny", "ja4_deny", "asn_deny", "geo_deny", "community_deny", "honeypot_deny", "posture_deny", "stale_deny", "axis_deny",
 	"none", "test",
 }
@@ -1418,6 +1418,7 @@ var overviewReasonSettings = map[string]struct{ path, name string }{
 	"community_deny": {"settings/community-bans/", "settings.tab.community_bans"},
 	"asn":            {"settings/asn/", "settings.tab.asn"},
 	"asn_deny":       {"settings/asn/", "settings.tab.asn"},
+	"cloud_herd":     {"settings/asn/#cloud-herd", "settings.tab.asn"},
 	"geo":            {"settings/geo/", "settings.tab.geo"},
 	"geo_deny":       {"settings/geo/", "settings.tab.geo"},
 	"rate_limit":     {"settings/rate-limit/", "settings.tab.rate_limit"},

@@ -62,7 +62,7 @@ func HoneypotGroupHeld(n settings.Nginx, g HoneypotGroup) bool {
 
 // HeldPreset is one enforcement preset currently held pending upgrade review.
 type HeldPreset struct {
-	Category string // "ja4" | "challenge-target" | "honeypot" | "rate-limit" | "ua" | "deny" | "gateway"
+	Category string // "ja4" | "challenge-target" | "honeypot" | "rate-limit" | "ua" | "asn" | "deny" | "gateway"
 	ID       string
 	Label    string
 	AddedIn  string
@@ -150,6 +150,12 @@ func HeldEnforcementPresets(s settings.Settings) []HeldPreset {
 			Label: "UA-TLS consistency check", AddedIn: settings.UATLSAddedIn})
 	}
 
+	// The rule on herds from a cloud: default-on since CloudHerdAddedIn.
+	if n.Asn.CloudHerdEnabled() && EnforcementHeld(n, settings.CloudHerdAddedIn) {
+		out = append(out, HeldPreset{Category: "asn", ID: "cloud_herd",
+			Label: "CAPTCHA for one browser from dozens of a cloud's addresses", AddedIn: settings.CloudHerdAddedIn})
+	}
+
 	// Honeypot: only the default-on (non-opt-in) groups.  An opt-in group is
 	// active only when the operator listed it -- that is consent, not a surprise.
 	disH := toSet(n.Honeypot.DisabledPresets)
@@ -190,6 +196,13 @@ func ReusePassActive(s settings.Settings) bool {
 // serve both ask this, so the two wires cannot disagree.
 func UATLSActive(s settings.Settings) bool {
 	return s.Global.UATLSEnabled() && !EnforcementHeld(s.Nginx, settings.UATLSAddedIn)
+}
+
+// CloudHerdActive: whether the rule on herds from a cloud is in force -- on
+// (the default) and not held by the upgrade review.  The daemon's alone: the
+// module never hears of it, and no reload is needed.
+func CloudHerdActive(s settings.Settings) bool {
+	return s.Nginx.Asn.CloudHerdEnabled() && !EnforcementHeld(s.Nginx, settings.CloudHerdAddedIn)
 }
 
 // PassBudgetActive: whether the proof-of-work pass budget is in force -- on

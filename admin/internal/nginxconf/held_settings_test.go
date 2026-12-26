@@ -162,9 +162,11 @@ func TestTheGatewaysListWaitsForTheReview(t *testing.T) {
 		t.Error("an install without a gateway waits for its list")
 	}
 
-	// On 443 alone the handshake holds the list, as before: nothing waits, and
-	// a setting made on the page after the upgrade has nothing to wait behind.
-	_, s := include(settings.GatewayConfig{Listen: []string{"https"}, Hostnames: list, Certificates: []settings.GatewayCertificate{{Mode: settings.GatewayTLSFiles, Domains: "example.test", CertPath: "/c.pem", KeyPath: "/k.pem"}}}, awaitingReview)
+	// On 443 alone the handshake holds the list, as before: nothing waits (with
+	// the release's one new preset off), and a setting made on the page after the
+	// upgrade has nothing to wait behind.
+	noPreset := func(s *settings.Settings) { s.Nginx.Asn.CloudHerdDisabled = true }
+	_, s := include(settings.GatewayConfig{Listen: []string{"https"}, Hostnames: list, Certificates: []settings.GatewayCertificate{{Mode: settings.GatewayTLSFiles, Domains: "example.test", CertPath: "/c.pem", KeyPath: "/k.pem"}}}, awaitingReview, noPreset)
 	if held := HeldEnforcementPresets(s); GatewayListWaits(s) || len(held) != 0 {
 		t.Errorf("a gateway without :80 waits for %+v", held)
 	}

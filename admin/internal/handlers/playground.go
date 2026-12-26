@@ -169,8 +169,9 @@ func matchedJA4(pat, s string) bool {
 	return re != nil && re.MatchString(s)
 }
 
-// playgroundAnswer is what a first visit gets -- no pass cookie, and a page
-// that no path, country, network or custom rule names -- and its mark: ok,
+// playgroundAnswer is what a first visit gets -- no pass cookie, a page that
+// no path, country, network or custom rule names, and a visitor who is of no
+// herd from a cloud -- and its mark: ok,
 // cond, warn, block or human.  In nginx's order: the bypass IPs, an outright
 // denial, the stop list, a crawler known by its name, the global posture.  An
 // old browser, and a name that its TLS fingerprint contradicts, get the page of

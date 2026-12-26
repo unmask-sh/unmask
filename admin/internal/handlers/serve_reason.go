@@ -31,7 +31,8 @@ import (
 //	"ua_target"      : the UA matched the black list (ua-filter tab)
 //
 // The page adds "test" for the operator's test routes, and what is recorded
-// may name a custom rule instead (recordedReason).
+// may name a custom rule instead (recordedReason), or a herd from a cloud
+// (forHerd).
 type serveReason struct {
 	axis     string
 	ppMode   string // protected: the path's mode

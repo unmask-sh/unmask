@@ -50,7 +50,9 @@ const powProofEntriesMax = 16
 // from the verify's own field first, then from any _bv entry the request
 // carries.  The seed is derived from the second the page was served, which
 // is the second the ct carries, so a proof of an earlier page, or of this
-// client's page on another host, does not answer for this one.
+// client's page on another host, does not answer for this one.  The proof of a
+// page whose seed was made to do for no pass (cookies.CaptchaLegHost) answers
+// for it as well: this is what it is for.
 func (h *Handler) powProofFor(r *http.Request, proof string, issued int64, bindKey, host, site string) bool {
 	cfg := h.cfg()
 	ch := cfg.Challenge.Resolve(site)
@@ -60,8 +62,13 @@ func (h *Handler) powProofFor(r *http.Request, proof string, issued int64, bindK
 		if entry == "" || len(entry) > 128 {
 			return false
 		}
-		_, kind, at, ok := cookies.MatchingEntry(entry, cfg.Secret.BVSecret, bindKey, host, pow, cap, diff)
-		return ok && kind == "pow2" && at == issued
+		for _, seedHost := range []string{host, cookies.CaptchaLegHost(host)} {
+			_, kind, at, ok := cookies.MatchingEntry(entry, cfg.Secret.BVSecret, bindKey, seedHost, pow, cap, diff)
+			if ok && kind == "pow2" && at == issued {
+				return true
+			}
+		}
+		return false
 	}
 	if check(proof) {
 		return true

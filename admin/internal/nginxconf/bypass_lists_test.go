@@ -347,6 +347,7 @@ func TestConsentBySave(t *testing.T) {
 	}
 	save := func(reviewed string, before, change func(*settings.Settings)) string {
 		s := settings.Settings{Nginx: settings.Nginx{BypassIPEnabledPresets: shippedPresets(t), UpgradeReviewPolicy: settings.UpgradeReviewReview, EnforcementReviewedVersion: reviewed}}
+		s.Nginx.Asn.CloudHerdDisabled = true // the one preset of v0.1.64, which would wait as well
 		if before != nil {
 			before(&s)
 		}

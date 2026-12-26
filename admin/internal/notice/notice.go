@@ -12,7 +12,8 @@
 // where mail had to pick one at send time.  Bans fold into one row per hour
 // -- a honeypot that trips all day is a row an hour, not hundreds -- the row
 // counting them, by source, and naming the latest.  So do the requests let
-// through on no ground (KindLetFault), the row counting them by site.
+// through on no ground (KindLetFault), the row counting them by site, and the
+// herds from a cloud (KindCloudHerd), the row naming the latest.
 //
 // Read state is a mark per account (unmask_notice_seen): the id of the newest
 // row the account had opened the list to.  Unread is what is above it, so
@@ -66,6 +67,13 @@ const (
 	// (handlers.noticeLogFeed, with Write).  For the list alone: it is the
 	// outcome of a setting, not of what a visitor did.
 	KindLogFeed = "log_feed"
+	// KindCloudHerd: one browser came from dozens of a cloud's addresses
+	// within a day, and its visitors there are asked for a CAPTCHA from now on
+	// (handlers.noticeCloudHerd, with Write).  For the list alone: no mail and
+	// no webhook carries it, as it needs nothing done.  Folded by the hour:
+	// somebody who has a cloud's addresses and changes the User-Agent makes
+	// one after another.
+	KindCloudHerd = "cloud_herd"
 )
 
 // How a row is marked: the notifier's table (notifier.Severity), one answer
@@ -213,6 +221,11 @@ func (s *Store) RetryHeld() int {
 	return n
 }
 
+// HourKey is the group key that folds a kind's rows of one hour into one.
+func HourKey(kind string, at int64) string {
+	return fmt.Sprintf("%s:%d", kind, at/3600*3600)
+}
+
 // fromEvent turns a webhook payload into a row: event, site and ts become
 // columns, the rest is the detail.
 func fromEvent(event string, fields map[string]any) Entry {
@@ -241,7 +254,7 @@ func fromEvent(event string, fields map[string]any) Entry {
 	e.Events = 1
 	switch event {
 	case KindBan:
-		e.GroupKey = fmt.Sprintf("%s:%d", KindBan, e.CreatedAt/3600*3600)
+		e.GroupKey = HourKey(KindBan, e.CreatedAt)
 	case KindLetFault:
 		// The row counts requests, and its hour is the one the access log
 		// counted them in -- a line of the hour before, written a minute
@@ -291,6 +304,12 @@ func (s *Store) Put(ctx context.Context, e Entry) error {
 			switch e.Kind {
 			case KindLetFault:
 				merged = foldLetFault(prev, e)
+			case KindCloudHerd:
+				latest, err := json.Marshal(e.Detail)
+				if err != nil {
+					return err
+				}
+				merged = string(latest)
 			default:
 				merged = fold(prev, e)
 			}

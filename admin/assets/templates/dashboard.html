@@ -342,7 +342,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
             <span class="help-dotted" data-help-key="captcha_force.kind.protected" style="color:#1d4ed8;border-bottom-color:#1d4ed8;font-weight:600">{{.Verdict}}</span>
           {{- else if eq .Verdict "stale" -}}
             <span class="help-dotted" data-help-key="captcha_force.kind.stale" style="color:#0f766e;border-bottom-color:#0f766e;font-weight:600">{{.Verdict}}</span>
-          {{- else if or (eq .Verdict "header") (eq .Verdict "ua_tls") (eq .Verdict "asn") (eq .Verdict "geo") -}}
+          {{- else if or (eq .Verdict "header") (eq .Verdict "ua_tls") (eq .Verdict "asn") (eq .Verdict "geo") (eq .Verdict "cloud_herd") -}}
             <span class="help-dotted" data-help-key="captcha_force.kind.{{.Verdict}}" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Verdict}}</span>
           {{- else if eq .Verdict "TOTAL" -}}
             <span class="help-dotted" data-help-key="verdict.TOTAL" style="color:#4338ca;border-bottom-color:#4338ca">TOTAL</span>
@@ -689,6 +689,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
           {{else if eq .Kind "ua_tls"}}<span class="help-dotted" data-help-key="captcha_force.kind.ua_tls" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Kind}}</span>
           {{else if eq .Kind "asn"}}<span class="help-dotted" data-help-key="captcha_force.kind.asn" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Kind}}</span>
           {{else if eq .Kind "geo"}}<span class="help-dotted" data-help-key="captcha_force.kind.geo" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Kind}}</span>
+          {{else if eq .Kind "cloud_herd"}}<span class="help-dotted" data-help-key="captcha_force.kind.cloud_herd" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Kind}}</span>
           {{else if eq .Kind "ua_target"}}<span class="help-dotted" data-help-key="captcha_force.kind.ua_target" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Kind}}</span>
           {{else if eq .Kind "custom_rule"}}<span class="help-dotted" data-help-key="captcha_force.kind.custom_rule" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Kind}}</span>
           {{else}}<span class="help-dotted" data-help-key="captcha_force.kind.unknown" style="color:#94a3b8">{{.Kind}}</span>{{end}}

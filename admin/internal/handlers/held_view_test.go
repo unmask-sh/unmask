@@ -21,6 +21,7 @@ func TestThePagesSayWhatWaitsForTheReview(t *testing.T) {
 	h := stoppedInstall(t)
 	h.Version = "0.1.64"
 	base := h.snapshotSettings()
+	base.Nginx.Asn.CloudHerdDisabled = true // the one preset of v0.1.64, which would wait as well
 	install := func(reviewed string, set func(*settings.Settings)) {
 		s := base
 		s.Nginx.UpgradeReviewPolicy, s.Nginx.EnforcementReviewedVersion = settings.UpgradeReviewReview, reviewed
@@ -121,6 +122,7 @@ func TestADenyPickedAfterTheUpgradeWaitsForNothing(t *testing.T) {
 		t.Helper()
 		s := onDisk()
 		s.Nginx.UpgradeReviewPolicy, s.Nginx.EnforcementReviewedVersion = settings.UpgradeReviewReview, "v0.1.63"
+		s.Nginx.Asn.CloudHerdDisabled = true // the one preset of v0.1.64, which would wait as well
 		s.Global.UnknownUAAction, s.Global.StaleBrowserAction = "", ""
 		set(&s)
 		if err := settings.Save(s, h.ConfigPath); err != nil {

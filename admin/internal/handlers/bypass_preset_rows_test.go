@@ -282,6 +282,7 @@ func TestTheUATabSaysThatStopWaitsForTheReview(t *testing.T) {
 	install := func(f func(*settings.Nginx)) {
 		change(t, h, func(n *settings.Nginx) {
 			n.UpgradeReviewPolicy, n.EnforcementReviewedVersion = settings.UpgradeReviewReview, "v0.1.63"
+			n.Asn.CloudHerdDisabled = true // the one preset of v0.1.64, which would wait as well
 			n.SearchBots.UpstreamPatternMode = nil
 			f(n)
 		})

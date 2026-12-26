@@ -703,6 +703,7 @@ func cmdServe(args []string) error {
 		NginxLog:      nlog,
 		Live:          liveCounter,
 		RuleHits:      ruleHits,
+		CloudHerds:    loadCloudHerds(),
 		BanMgr:        banMgr,
 		UserRepo:      userRepo,
 		Notifier:      notifierInst,
@@ -804,6 +805,9 @@ func cmdServe(args []string) error {
 	// an edit, a configuration manager): re-read a few seconds after it
 	// changes, and adopted like a save (handlers/config_watch.go).
 	workers.Go("config-watch", h.RunConfigWatch)
+	// The herds from a cloud that were found (package cloudherd), kept over a
+	// restart.
+	workers.Go("cloud-herds", func(ctx context.Context) { saveCloudHerds(ctx, h.CloudHerds, time.Minute) })
 
 	// First run: pull a missing managed DB-IP Lite mmdb in the background (from
 	// the unmask.sh mirror, CC BY 4.0) so geo features come up without a manual

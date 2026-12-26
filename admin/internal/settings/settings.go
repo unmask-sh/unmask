@@ -2184,7 +2184,25 @@ type AsnConfig struct {
 	// For endpoints that legitimately draw datacenter bots -- RSS/Atom feeds
 	// pulled by Feedly / Inoreader from AWS/GCP.  Reuses BypassPath rows.
 	ExemptPaths []BypassPath `yaml:"exempt_paths,omitempty"`
+	// CloudHerdDisabled turns off the rule on herds from a cloud (package
+	// cloudherd): one browser that comes from dozens of a catalog provider's
+	// addresses within a day, and hardly ever from a search or another site,
+	// is asked for a CAPTCHA where the proof of work alone would have let it
+	// in.  On by default (a tightening added in CloudHerdAddedIn, held for
+	// review on an install that reviews its upgrades).  It is no rule on a
+	// network: a provider an enabled row or a custom rule above is about is
+	// that row's, and so is one with the action skip.
+	CloudHerdDisabled bool `yaml:"cloud_herd_disabled,omitempty"`
 }
+
+// CloudHerdAddedIn: the release that turned the rule on herds from a cloud on,
+// for the upgrade review.
+const CloudHerdAddedIn = "v0.1.64"
+
+// CloudHerdEnabled: the rule on herds from a cloud is on (the default).
+// Whether it is in force also depends on the upgrade review:
+// nginxconf.CloudHerdActive.
+func (a AsnConfig) CloudHerdEnabled() bool { return !a.CloudHerdDisabled }
 
 // ResolveExemptPaths filters ExemptPaths by site: an empty Site matches every
 // host, a set Site matches only that host.  Order is preserved.
@@ -3645,7 +3663,9 @@ const (
 type SiteAcceptanceConfig struct {
 	// Mode: "auto" (default) | "defined".  Empty / unrecognized -> auto.
 	Mode string `yaml:"mode,omitempty"`
-	// Defined: the known sites.  Consulted only in "defined" mode.
+	// Defined: the known sites.  What is accepted goes by them in "defined"
+	// mode only; in either mode they are the operator's own, and a link from
+	// one is no visit from outside (handlers.fromOutside).
 	Defined []string `yaml:"defined,omitempty"`
 	// DefinedTitle / DefinedDisabled: parallel note + per-row OFF flag (=
 	// rule-list convention).  A disabled row reverts the site to ghost

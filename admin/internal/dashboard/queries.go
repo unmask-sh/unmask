@@ -1748,6 +1748,7 @@ func orderFlagsRows(by map[int]FlagsRow) []FlagsRow {
 //	"test"       debug path (_test_ja4 / _force=captcha)
 //	"stale" / "header" / "ua_tls" / "ua_target" / "asn" / "geo"  the page-side axes
 //	"custom_rule" one of the operator's custom rules picked the challenge
+//	"cloud_herd" one browser from dozens of a cloud's addresses: a CAPTCHA behind the proof of work
 //	"unknown"    flag not recorded (= old challenge.html etc.; normally absent)
 type CaptchaForceRow struct {
 	Kind   string
@@ -1761,7 +1762,7 @@ type CaptchaForceRow struct {
 // so a reason added here is counted under its own name on both paths.  (The
 // two used to carry copies of their own, and the reasons added since --
 // community_bans, ua_target, custom_rule -- were counted as "unknown".)
-var captchaForceKinds = []string{"none", "ja4_bot", "honeypot", "banned", "community_bans", "protected", "rate_limit", "reuse_limit", "test", "stale", "header", "ua_tls", "ua_target", "asn", "geo", "custom_rule", "unknown"}
+var captchaForceKinds = []string{"none", "ja4_bot", "honeypot", "banned", "community_bans", "protected", "rate_limit", "reuse_limit", "test", "stale", "header", "ua_tls", "ua_target", "asn", "geo", "cloud_herd", "custom_rule", "unknown"}
 
 // captchaForceNamed: captchaForceKinds without the "unknown" fallback.
 var captchaForceNamed = func() map[string]bool {

@@ -188,12 +188,11 @@ c.commit()
   }));
   ok(pageInfo.rows >= 3, 'the page lists ' + pageInfo.rows + ' rows');
   ok(pageInfo.h1 === '通知', 'the page title: ' + pageInfo.h1);
-  // "all" + the ten kinds: bans, challenge burst, link previews stopped,
+  // "all" + the eleven kinds: bans, challenge burst, link previews stopped,
   // requests let through on no ground, over-block, nginx module stopped (the
   // native fail-safe), a country or ASN filter at rest, nginx's access log not
-  // received, a daemon loop's fault,
-  // AI advisor.
-  ok(pageInfo.filters.length === 11 && pageInfo.filters[0] === 'すべて', 'the kind filter: ' + pageInfo.filters.join(','));
+  // received, a herd from a cloud, a daemon loop's fault, AI advisor.
+  ok(pageInfo.filters.length === 12 && pageInfo.filters[0] === 'すべて', 'the kind filter: ' + pageInfo.filters.join(','));
   ok(/ログ管理/.test(pageInfo.meta), 'the retention line is missing');
   ok(pageInfo.newTags === 0, 'rows read from the panel are marked new on the page: ' + pageInfo.newTags);
   if (SHOTS) {

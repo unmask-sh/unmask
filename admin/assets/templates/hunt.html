@@ -696,6 +696,7 @@ document.querySelector('#hunt-tip-static-assets .tip-dismiss').addEventListener(
       <option value="stale"      {{ if eq .ForceReason "stale"      }}selected{{ end }}>stale</option>
       <option value="asn"        {{ if eq .ForceReason "asn"        }}selected{{ end }}>asn</option>
       <option value="geo"        {{ if eq .ForceReason "geo"        }}selected{{ end }}>geo</option>
+      <option value="cloud_herd" {{ if eq .ForceReason "cloud_herd" }}selected{{ end }}>cloud_herd</option>
       <option value="honeypot"   {{ if eq .ForceReason "honeypot"   }}selected{{ end }}>honeypot</option>
       <option value="banned"     {{ if eq .ForceReason "banned"     }}selected{{ end }}>banned</option>
       <option value="protected"  {{ if eq .ForceReason "protected"  }}selected{{ end }}>protected</option>

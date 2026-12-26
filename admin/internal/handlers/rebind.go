@@ -405,8 +405,12 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	// lineage born of a CAPTCHA is worth trying.  This path runs only for a
 	// request no stronger axis claimed, which is exactly where the posture
 	// decides.
+	//
+	// So does the rule on herds from a cloud (cloud_herd.go), of which the gate
+	// knows nothing: a proof of work solved at one of a herd's addresses, or
+	// before it was found, would open the others, one after another.
 	if ua := r.Header.Get("User-Agent"); gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *cfg) ||
-		((uaRequiresCaptchaGrade(ua, *cfg) || postureNeedsCaptchaGrade(ua, *cfg)) && !gradeSatisfies(claims.Kind)) {
+		!gradeSatisfies(claims.Kind) && (uaRequiresCaptchaGrade(ua, *cfg) || postureNeedsCaptchaGrade(ua, *cfg) || h.cloudHerd(r, site, false)) {
 		return refuse("grade", claims.Lineage, claims.ASN, 0)
 	}
 	asnVeto := cfg.Rebind.ASNVetoResolved() == "auto" && h.IPGeo != nil && h.IPGeo.ASNLoaded()

@@ -924,6 +924,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		"AxisDB":               axisDBViewOf(tab, full, i18n.Resolve(r)),
 		"AsnProviders":         h.asnProviderView(cur.Asn),
 		"AsnCustomRules":       asnCustomRuleView(cur.Asn),
+		"CloudHerds":           h.cloudHerdList(i18n.Resolve(r)),
 		"AsnDefaultRate":       cur.Asn.DefaultRatePerMin,
 		"AsnDefaultRuleAction": cur.Asn.ResolvedDefaultRuleAction(), // what a blank row action inherits
 		"GeoDefaultRuleAction": cur.Geo.ResolvedDefaultRuleAction(),
@@ -6074,6 +6075,9 @@ func applyAsnForm(c *settings.AsnConfig, r *http.Request, lang i18n.Lang) error 
 			c.DefaultRatePerMin = v
 		}
 	}
+
+	// The rule on herds from a cloud: on unless its box is clear.
+	c.CloudHerdDisabled = r.FormValue("cloud_herd") != "1"
 
 	// ── preset providers (catalog) ───
 	// One checkbox + action select per catalog provider.  Store only enabled

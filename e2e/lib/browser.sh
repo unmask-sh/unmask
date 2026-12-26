@@ -1,4 +1,4 @@
-# Shared helper for the browser-driven scenarios (27/28/31).  Runs a Playwright
+# Shared helper for the browser-driven scenarios (27/28/31/60/89).  Runs a Playwright
 # test script in the official image via `docker run`, so no host install is
 # needed.  Skips gracefully (returns 0) if docker / the image is unavailable.
 #

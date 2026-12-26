@@ -30,6 +30,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/browsermajors"
 	"github.com/unmask-sh/unmask/admin/internal/captcha"
 	"github.com/unmask-sh/unmask/admin/internal/classify"
+	"github.com/unmask-sh/unmask/admin/internal/cloudherd"
 	"github.com/unmask-sh/unmask/admin/internal/communitybans"
 	"github.com/unmask-sh/unmask/admin/internal/cookies"
 	"github.com/unmask-sh/unmask/admin/internal/crawlerverify"
@@ -207,6 +208,7 @@ type Handler struct {
 	NginxLog      *nginxlog.Reader        // optional, may be nil/empty (access_log_path unset)
 	BanMgr        *ban.Manager            // optional, may be nil (ban_file_path unset)
 	AutoBan       *autoban.Engine         // the automatic bans' rules (BAN > Auto ban)
+	CloudHerds    *cloudherd.Watch        // optional, may be nil: the rule on herds from a cloud then finds none (cloud_herd.go)
 	Live          *live.Counter           // optional, may be nil: the dashboard's "right now" strip then stays off
 	RuleHits      *rulehits.Counter       // optional, may be nil: the custom-rules tab then shows no counts
 	RenderWatch   *renderwatch.Watch      // optional, may be nil: no "nginx has not reloaded" notice then
@@ -933,8 +935,8 @@ func challengeRetryAfter(r *http.Request) int {
 //	  "error":         "challenge_required",
 //	  "challenge_url": "/unmask/challenge/?_orig=%2Fapi%2Ffoo",
 //	  "retry_after":   600,  // seconds, as Retry-After (challengeRetryAfter)
-//	  "reason":        "protected"  // recordedReason: serveReason's axes, or
-//	                                // "custom_rule"
+//	  "reason":        "protected"  // the page's: serveReason's axes,
+//	                                // "custom_rule" or "cloud_herd"
 //	}
 //
 // Clients can detect the JSON error and either retry after the
@@ -973,11 +975,17 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 		uaListed: cat == "challenge", uaRowAction: rowAction, cbHitKind: why.feedKind,
 		banAction: h.banPageAction(r, ja4),
 	}
-	if h.serveChain(r, chain) == settings.RateChallengeDeny {
+	chMode := h.serveChain(r, chain)
+	if chMode == settings.RateChallengeDeny {
 		h.serveRefused(w, r, site, ja4, chain)
 		return
 	}
 	reason := recordedReason(r, why.axis)
+	// Of a herd from a cloud, as its page would say.  Only looked up: there is
+	// no proof of work to be had here.
+	if h.cloudHerd(r, site, false) {
+		_, reason = forHerd(chMode, reason)
+	}
 
 	// challenge_url the client can redirect the user to.  Default-site form;
 	// per-site challenges still work because the visit reaches the same
@@ -1667,12 +1675,6 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	if forceReason == "none" {
 		forceReason, why.netMode = h.axisReason(r, site, uaListed)
 	}
-	recordReason := recordedReason(r, forceReason)
-	// recordRule: the entry behind the reason -- the rule, preset, country,
-	// verdict that fired (forceEntry).  The page echoes it on every beacon
-	// the way it echoes force_reason, so the stats page can say which one
-	// raised the challenge, not only which axis.
-	recordRule := h.forceEntry(r, recordReason, verdict, ja4, h.entryURI(r), site)
 	// The chain the page runs, before anything of the page: a deny has none.
 	chain := serveChainInputs{
 		forceReason: forceReason, forceQuery: forceQuery,
@@ -1689,6 +1691,20 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		// A test page and a preview are there to show the challenge.
 		chMode = settings.RateChallengePoWOnly
 	}
+	recordReason := recordedReason(r, forceReason)
+	// A crawler that comes from a cloud's addresses by the dozen, each time as
+	// the same browser (cloud_herd.go): a CAPTCHA goes behind the proof of
+	// work, on whatever page.  Not on a test route's that was told what to run.
+	// Counted with every page that goes out, which one to a HEAD does not.
+	herd := h.cloudHerd(r, site, r.Method != http.MethodHead)
+	if herd && forceQuery == "" {
+		chMode, recordReason = forHerd(chMode, recordReason)
+	}
+	// recordRule: the entry behind the reason -- the rule, preset, country,
+	// verdict that fired (forceEntry).  The page echoes it on every beacon
+	// the way it echoes force_reason, so the stats page can say which one
+	// raised the challenge, not only which axis.
+	recordRule := h.forceEntry(r, recordReason, verdict, ja4, h.entryURI(r), site)
 	// One nonce per serve, for the page's own scripts (see challengeCSP).
 	nonce := cspNonce()
 
@@ -2007,7 +2023,15 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	chHost := requestHost(r)
 	body = bytes.ReplaceAll(body, []byte(issuedAtPlaceholder),
 		[]byte(fmt.Sprintf("/*__ISSUED_AT__*/%d", issued)))
-	powSeed := cookies.PowSeedH(h.sigHash(), h.cfg().Secret.BVSecret, chIP, chHost, issued)
+	seedHost := chHost
+	if herd {
+		// The proof of work of a page for a herd is no pass by itself,
+		// whatever the page asks for beside it.  nginx knows nothing of herds
+		// and takes a proof solved from any page's seed: a client that works
+		// it out for itself would have left the CAPTCHA unanswered.
+		seedHost = cookies.CaptchaLegHost(chHost)
+	}
+	powSeed := cookies.PowSeedH(h.sigHash(), h.cfg().Secret.BVSecret, chIP, seedHost, issued)
 	powSeedJSON, _ := json.Marshal(powSeed)
 	body = bytes.ReplaceAll(body, []byte(powSeedPlaceholder),
 		append([]byte(`/*__POW_SEED__*/`), powSeedJSON...))

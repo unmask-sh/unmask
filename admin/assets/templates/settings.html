@@ -408,6 +408,14 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 .settings-preset:not(.asn-preset-table) .added{margin-left:.5rem;font-size:.7rem;color:#94a3b8;font-family:ui-monospace,Menlo,monospace}
 .settings-preset .added.list-state{display:inline-block;margin-left:.45rem;padding:.05rem .4rem;font-size:.68rem;font-weight:600;font-family:inherit;border-radius:.25rem;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;cursor:help}
 .settings-preset .added.list-state.wait{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+/* the herds from a cloud: what a cell adds to its first line, and the links */
+.herd-list{max-height:32rem;overflow:auto}
+.herd-table{margin-top:0}
+.herd-table thead th{position:sticky;top:0;background:#fff;box-shadow:inset 0 -1px #e2e8f0;word-break:keep-all}
+.herd-table tbody td{vertical-align:top}
+.herd-table .herd-sub{margin-top:.15rem;font-size:.72rem;line-height:1.5;color:#64748b;overflow-wrap:anywhere}
+.herd-table .herd-when{white-space:nowrap}
+.herd-table tbody td.herd-act a{display:block;font-family:inherit;font-size:.78rem;line-height:1.7;color:#4338ca;white-space:nowrap}
 /* asn preset: the whole provider row toggles the checkbox (a pinpoint checkbox
    is a poor target) -- everything but the action <td> is a click surface. */
 .asn-preset-table tbody tr{cursor:pointer}
@@ -4961,6 +4969,57 @@ function secToHuman(s){
         <script{{ nonceAttr . }} type="text/html" id="asn-defrate-help">{{ safeHTML (t .Lang "settings.asn.default_rate_hint") }}</script>
       </label>
     </div>
+  </div>
+
+  {{/* ── One browser from dozens of a provider's addresses.  The id is where the
+       detections-by-reason card and the notice send "cloud_herd". ── */}}
+  <div class="bcd-card" id="cloud-herd">
+    <h2 style="display:flex;align-items:center;gap:.6rem">
+      {{ t .Lang "settings.asn.herd.h" }}
+      <button type="button" class="ua-help-trigger" data-help-target="cloud-herd-help" aria-label="?">?</button>
+      <script{{ nonceAttr . }} type="text/html" id="cloud-herd-help">{{ safeHTML (t .Lang "settings.asn.herd.help") }}</script>
+    </h2>
+    <div class="field" style="padding:.75rem .9rem;background:#eff6ff;border:1px solid #93c5fd;border-radius:.3rem">
+      <label style="display:flex;align-items:center;gap:.5rem;font-weight:600;color:#1e40af;margin:0">
+        <input type="checkbox" name="cloud_herd" value="1" {{ if not .Nginx.Asn.CloudHerdDisabled }}checked{{ end }}>
+        {{ t .Lang "settings.asn.herd.toggle" }} {{ if index .Held "asn/cloud_herd" }}{{ template "heldMark" . }}{{ end }}
+      </label>
+      <div class="note" style="margin-top:.55rem;color:#1e40af;line-height:1.65">{{ safeHTML (t .Lang "settings.asn.herd.note") }}</div>
+    </div>
+    {{ if and (not .IPGeoASNLoaded) (not .Nginx.Asn.CloudHerdDisabled) }}
+    <p class="note" id="cloud-herd-rests" style="margin:.8rem 0 0;color:#92400e">⚠ {{ safeHTML (t .Lang "settings.asn.herd.rests") }}</p>
+    {{ else if .CloudHerds.Rows }}
+    <h3 style="font-size:.95rem;margin:1.1rem 0 .5rem">{{ t .Lang "settings.asn.herd.list_h" }}</h3>
+    <div class="herd-list">
+    <table class="settings-preset herd-table">
+      <thead>
+        <tr>
+          <th>{{ t .Lang "settings.asn.preset.col.provider" }}</th>
+          <th>{{ t .Lang "settings.asn.herd.col_browser" }}</th>
+          <th class="num">{{ t .Lang "settings.asn.herd.col_addresses" }}</th>
+          <th class="num">{{ t .Lang "settings.asn.herd.col_outside" }}</th>
+          <th>{{ t .Lang "settings.asn.herd.col_since" }}</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range .CloudHerds.Rows }}
+        <tr>
+          <td>{{ .Provider }}{{ with .Networks }}<div class="herd-sub">{{ . }}</div>{{ end }}</td>
+          <td>{{ .Browser }}<div class="herd-sub">{{ .UA }}</div></td>
+          <td class="num">{{ comma .Addresses }}</td>
+          <td class="num">{{ comma .Outside }}</td>
+          <td class="herd-when"><time class="js-datetime" data-ts="{{ .Since }}">{{ .Since }}</time><div class="herd-sub">{{ t $.Lang "settings.asn.herd.last" }} <time class="js-datetime" data-ts="{{ .LastMet }}">{{ .LastMet }}</time></div></td>
+          <td class="herd-act"><a href="{{ $.BasePath }}/admin/hunt/{{ .Hunt }}">{{ t $.Lang "settings.asn.herd.hunt" }}</a>{{ if .Deny }}<a href="{{ $.BasePath }}/admin/settings/custom-rules/{{ .Deny }}">{{ t $.Lang "settings.asn.herd.deny" }}</a>{{ end }}</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    </div>
+    {{ if .CloudHerds.More }}<p class="muted" style="font-size:.8rem;margin:.5rem 0 0">{{ tf .Lang "settings.asn.herd.more" .CloudHerds.More }}</p>{{ end }}
+    {{ else if not .Nginx.Asn.CloudHerdDisabled }}
+    <p class="muted" style="font-size:.8rem;margin:.8rem 0 0">{{ t .Lang "settings.asn.herd.none" }}</p>
+    {{ end }}
   </div>
 
   {{/* ── Preset: hosting-provider catalog (enable + action, like bypass-ips presets) ── */}}

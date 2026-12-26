@@ -435,6 +435,13 @@ func PowSeedH(h SigHash, bvSecret, remoteIP, host string, issued int64) string {
 	return h.mac(bvSecret, msg)[:40]
 }
 
+// CaptchaLegHost is the host the seed of a page is derived for whose proof of
+// work is only the first leg, a CAPTCHA behind it, and must not do as a pass:
+// PowSeed's message then names a host no request can be for, so neither the
+// module nor Verify takes the proof, and the verify of that CAPTCHA, which
+// asks for it, does (powProofFor).  nginx refuses a Host with a slash in it.
+func CaptchaLegHost(host string) string { return host + "/captcha" }
+
 // verifyPowSHA256 reports whether the entry solves the proof-of-work for one
 // of the seeds this address and host could have been handed (PowSeedH, with
 // each MAC of SigHashes), and that seed: the pass's identity is derived from

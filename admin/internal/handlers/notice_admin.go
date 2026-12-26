@@ -17,9 +17,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/notice"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
 
@@ -29,7 +31,7 @@ const (
 )
 
 // noticeKinds is the order the page's filter lists the kinds in.
-var noticeKinds = []string{notice.KindBan, notice.KindBurst, notice.KindPreview, notice.KindLetFault, notice.KindOverBlock, notice.KindFailsafe, notice.KindAxisRest, notice.KindLogFeed, notice.KindPanic, notice.KindAdvisor}
+var noticeKinds = []string{notice.KindBan, notice.KindBurst, notice.KindPreview, notice.KindLetFault, notice.KindOverBlock, notice.KindFailsafe, notice.KindAxisRest, notice.KindLogFeed, notice.KindCloudHerd, notice.KindPanic, notice.KindAdvisor}
 
 // noticeLetFaultSites: the sites a let-through fault's line names; the rest
 // are a count.
@@ -362,6 +364,24 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 	case notice.KindLogFeed:
 		href = base + "/admin/settings/retention/#nginx-log"
 		title, body = logFeedNoticeText(lang, e)
+		if host := e.Str("host"); host != "" {
+			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body
+		}
+	case notice.KindCloudHerd:
+		// The switch, and the ones there are now, on the ASN tab.
+		href = base + "/admin/settings/asn/#cloud-herd"
+		provider := e.Str("provider")
+		if hp := settings.HostingProviderByID(provider); hp != nil {
+			provider = hp.Label
+		}
+		browser, addresses, outside := classify.UASummary(e.Str("ua")), e.Int("addresses"), e.Int("from_outside")
+		if e.Events > 1 { // the row is the hour's, and has the latest of them
+			title = i18n.Tf(lang, "notice.cloud_herd.title_many", e.Events)
+			body = i18n.Tf(lang, "notice.cloud_herd.body_many", browser, provider, addresses, outside)
+		} else {
+			title = i18n.Tf(lang, "notice.cloud_herd.title", provider)
+			body = i18n.Tf(lang, "notice.cloud_herd.body", browser, addresses, outside)
+		}
 		if host := e.Str("host"); host != "" {
 			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body
 		}

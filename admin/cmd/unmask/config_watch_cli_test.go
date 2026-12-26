@@ -21,6 +21,11 @@ import (
 // The config watch re-reads the file a few seconds after the command, and
 // the daemon's renders are the acknowledged configuration from then on.
 func TestUpgradeReviewApplyReachesTheRunningDaemon(t *testing.T) {
+	// A release is never older than a preset it ships; a tree on the way to the
+	// next one can be, and what it acknowledges would leave that preset waiting.
+	built := Version
+	Version = "9.9.9"
+	t.Cleanup(func() { Version = built })
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.yml")
 	out := filepath.Join(dir, "nginx")

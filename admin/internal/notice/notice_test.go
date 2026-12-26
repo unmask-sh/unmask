@@ -71,6 +71,38 @@ func TestBansFoldPerHour(t *testing.T) {
 	}
 }
 
+// A herd from a cloud is written by its finder, under the hour's key: the
+// hour's are one row, which has the latest of them and nothing of the others.
+func TestHerdsFoldPerHour(t *testing.T) {
+	s := testStore(t)
+	h := time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC).Unix()
+	herd := func(ua string, at int64) {
+		s.Write(Entry{Kind: KindCloudHerd, Severity: SeverityInfo, CreatedAt: at, GroupKey: HourKey(KindCloudHerd, at),
+			Detail: map[string]any{"provider": "ovh", "ua": ua, "addresses": 50, "from_outside": 0}})
+	}
+	herd("first", h+10)
+	herd("second", h+3599)
+	herd("third", h+3600)
+	s.Add(KindBan, ban("203.0.113.1", "honeypot", h+20)) // the bans of the hour are another row
+	rows, err := s.List(context.Background(), 1, KindCloudHerd, 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Str("ua") != "third" || rows[0].Events != 1 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	hour := rows[1]
+	if hour.Events != 2 || hour.Str("ua") != "second" || hour.Str("provider") != "ovh" || hour.Int("addresses") != 50 || hour.CreatedAt != h+10 || hour.UpdatedAt != h+3599 {
+		t.Errorf("the hour's row: %+v", hour)
+	}
+	if len(hour.Detail) != 4 {
+		t.Errorf("the row took more than the latest: %v", hour.Detail)
+	}
+	if rows, _ := s.List(context.Background(), 1, KindBan, 50, 0); len(rows) != 1 || rows[0].Events != 1 {
+		t.Errorf("the bans' row: %+v", rows)
+	}
+}
+
 // A mark per account: unread is what is above it, opening the list moves it
 // to the newest row, never back, and a row for one account is unread for that
 // account alone.

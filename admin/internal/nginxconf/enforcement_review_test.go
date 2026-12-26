@@ -65,7 +65,7 @@ func TestHeldEnforcementPresets(t *testing.T) {
 	foundSynthetic := false
 	for _, h := range held {
 		switch h.Category {
-		case "ja4", "challenge-target", "honeypot", "rate-limit", "ua", "deny", "gateway": // rate-limit: the reuse cap; ua: the UA-TLS tier
+		case "ja4", "challenge-target", "honeypot", "rate-limit", "ua", "asn", "deny", "gateway": // rate-limit: the reuse cap; ua: the UA-TLS tier; asn: the rule on herds from a cloud
 		default:
 			t.Errorf("held a non-tightening category %q (rescue presets must never be held)", h.Category)
 		}
@@ -126,5 +126,35 @@ func TestRenderHoldsNewTighteningButNeverRescue(t *testing.T) {
 	// review + reviewed at the preset version: acknowledged, so it renders.
 	if v, _ := verdictRendered(settings.UpgradeReviewReview, "v9.9.9"); !v {
 		t.Error("review + acknowledged: the preset must render once reviewed up to its version")
+	}
+}
+
+// The rule on herds from a cloud is on by default, and new: where upgrades are
+// reviewed it waits, and is listed once; switched off it neither waits nor
+// acts.
+func TestTheRuleOnHerdsWaitsForTheReview(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		set              func(*settings.Settings)
+		waiting, applies bool
+	}{
+		{"an install that applies upgrades", func(*settings.Settings) {}, false, true},
+		{"one that reviews them, from before", awaitingReview, true, false},
+		{"reviewed", func(s *settings.Settings) {
+			awaitingReview(s)
+			s.Nginx.EnforcementReviewedVersion = settings.CloudHerdAddedIn
+		}, false, true},
+		{"switched off, before the review", func(s *settings.Settings) { awaitingReview(s); s.Nginx.Asn.CloudHerdDisabled = true }, false, false},
+		{"switched off", func(s *settings.Settings) { s.Nginx.Asn.CloudHerdDisabled = true }, false, false},
+	} {
+		var s settings.Settings
+		c.set(&s)
+		h := heldByID(s, "cloud_herd")
+		if (h != nil) != c.waiting || h != nil && (h.Category != "asn" || h.Own || h.AddedIn != settings.CloudHerdAddedIn) {
+			t.Errorf("%s: held as %+v, want held: %v", c.name, h, c.waiting)
+		}
+		if got := CloudHerdActive(s); got != c.applies {
+			t.Errorf("%s: active %v, want %v", c.name, got, c.applies)
+		}
 	}
 }
