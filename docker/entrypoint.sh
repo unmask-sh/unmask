@@ -115,7 +115,7 @@ challenge:
         captcha_cookie_valid_seconds: 1209600  # 14 days
         captcha:
             provider: builtin
-            builtin_score_threshold: 0.5
+            builtin_score_threshold: 0.8
 
 server:
     # The name this install's events are recorded under (Settings > Sites /

@@ -35,7 +35,7 @@
 //	                                       # as it is; nginx compresses it or not
 //	    captcha:
 //	      provider: builtin
-//	      builtin_score_threshold: 0.5     # behavioral pass threshold (builtin only)
+//	      builtin_score_threshold: 0.8     # behavioral pass threshold (builtin only)
 //	server:
 //	  bind: 127.0.0.1
 //	  port: 9477
@@ -721,8 +721,9 @@ func (b BrandingValues) ResolvedDenyBanCopyPreset() string {
 // but cannot bypass unmask's protection).
 type Captcha struct {
 	Provider string `yaml:"provider,omitempty"` // "builtin" (default) | "turnstile" | "hcaptcha" | "recaptcha"
-	// BuiltinScoreThreshold: 0.0-1.0. Pass threshold for the unmask builtin
-	// behavioral CAPTCHA (= 5-axis score on the challenge page). default 0.5.
+	// BuiltinScoreThreshold: above 0 and at most 1; unset is
+	// DefaultBuiltinScoreThreshold (BuiltinScoreThresholdResolved). The pass
+	// threshold for the unmask builtin behavioral CAPTCHA (captcha.Score).
 	// Only consulted when Provider == "builtin"; the third-party providers
 	// hand verification off to their own siteverify endpoint.
 	BuiltinScoreThreshold float64 `yaml:"builtin_score_threshold,omitempty"`
@@ -733,6 +734,25 @@ type Captcha struct {
 	RecaptchaSiteKey      string  `yaml:"recaptcha_site_key,omitempty"`
 	RecaptchaSecretKey    string  `yaml:"recaptcha_secret_key,omitempty"`
 	RecaptchaMinScore     float64 `yaml:"recaptcha_min_score,omitempty"` // reCAPTCHA v3 score threshold. default 0.5
+}
+
+// DefaultBuiltinScoreThreshold is the score the built-in CAPTCHA passes a
+// visitor at where the configuration names none.  A signal starts at 1.0 and
+// the smallest deduction is 0.3 (captcha.Score), so at 0.8 a single sign of a
+// machine is enough to be asked the arithmetic, which a person solves and is
+// through.  It was 0.5 until 0.1.64: a browser driven by a program that moves
+// its cursor to the box in a few steps scores 0.7, and passed.  An install
+// from before has the 0.5 written in its file, and keeps it.
+const DefaultBuiltinScoreThreshold = 0.8
+
+// BuiltinScoreThresholdResolved is the threshold in force: a file with the
+// provider and no threshold (0) has the default, as a score of 0 would pass
+// everything.
+func (c Captcha) BuiltinScoreThresholdResolved() float64 {
+	if c.BuiltinScoreThreshold <= 0 {
+		return DefaultBuiltinScoreThreshold
+	}
+	return c.BuiltinScoreThreshold
 }
 
 // MapLocation is a point on the dashboard's map: the server's own position,
@@ -5117,7 +5137,7 @@ func defaults() Settings {
 				DebugRateLimitPer5Min:     20,
 				CaptchaProvider: Captcha{
 					Provider:              "builtin",
-					BuiltinScoreThreshold: 0.5,
+					BuiltinScoreThreshold: DefaultBuiltinScoreThreshold,
 					RecaptchaMinScore:     0.5,
 				},
 			},

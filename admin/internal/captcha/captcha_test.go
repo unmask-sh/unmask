@@ -6,7 +6,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
+
+// passMark is what a visitor passes at on an install that has not chosen
+// another threshold.
+const passMark = settings.DefaultBuiltinScoreThreshold
 
 // Fully human-like signal: input events present, slow click, jittery trail.
 func TestScore_HumanLike(t *testing.T) {
@@ -56,9 +62,11 @@ func TestScore_HeadlessEmptyTrail(t *testing.T) {
 	}
 }
 
-// A fast but real cursor move (2-4 trail points) should stay above threshold:
-// the <=1-pt headless penalty must not catch a hurried human.
-func TestScore_ShortButRealTrail(t *testing.T) {
+// A trail of 2-4 points is a hurried hand's or a program's that moves the
+// cursor in a few steps, and nothing in it says which: it takes 0.3, far from
+// the penalty of the <=1-pt trail, and at the default threshold that is the
+// arithmetic -- which a person solves -- and no pass.
+func TestScore_ShortTrailIsAskedTheArithmetic(t *testing.T) {
 	s := &Signal{
 		HasMouseEvents: true,
 		ClickAt:        1500,
@@ -66,8 +74,8 @@ func TestScore_ShortButRealTrail(t *testing.T) {
 		WindowSize:     []float64{1280, 800},
 		ScreenSize:     []float64{1920, 1080},
 	}
-	if got := Score(s, ""); got < 0.5 {
-		t.Errorf("short-but-real trail should stay above threshold, got %f", got)
+	if got := Score(s, ""); got < 0.69 || got > 0.71 || got >= passMark {
+		t.Errorf("a trail of three points: %f, want 0.7, below the default threshold %v", got, passMark)
 	}
 }
 
@@ -87,8 +95,8 @@ func TestScore_StraightLine(t *testing.T) {
 		MouseTrail:     trail,
 		WindowSize:     []float64{1200, 800},
 	}
-	if got := Score(s, ""); got > 0.71 || got < 0.69 {
-		t.Errorf("straight line should give ~0.7, got %f", got)
+	if got := Score(s, ""); got > 0.71 || got < 0.69 || got >= passMark {
+		t.Errorf("a straight line: %f, want 0.7, below the default threshold %v", got, passMark)
 	}
 }
 
@@ -111,15 +119,14 @@ func TestScore_SyntheticMotionIsCaught(t *testing.T) {
 		MouseTrail:     trail,
 		WindowSize:     []float64{1200, 800},
 	}
-	// One tell alone is deliberately survivable -- real hardware can produce a
-	// regular interval -- so this fixture is penalised but still passes.  What
-	// must not happen is it scoring clean.
-	if got := Score(s, ""); got >= 1.0 {
-		t.Errorf("driver-stepped motion must not score clean, got %f", got)
+	// One tell alone leads to the arithmetic and no further: real hardware can
+	// produce a regular interval.
+	if got := Score(s, ""); got >= passMark || got < 0.5 {
+		t.Errorf("driver-stepped motion: %f, want one deduction, below the default threshold %v", got, passMark)
 	}
 
-	// Fixed interval AND constant speed: no hand does both, and together they
-	// take it below the threshold.
+	// Fixed interval AND constant speed: no hand does both, and an install
+	// with the old threshold of 0.5 refuses it as well.
 	flat := make([][]float64, 0, 20)
 	for i := 0; i < 20; i++ {
 		flat = append(flat, []float64{float64(i * 12), float64(i * 9), float64(i * 16)})

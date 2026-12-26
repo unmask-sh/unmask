@@ -1092,6 +1092,10 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		// default only.  Per-site captcha provider override is part of the
 		// per-site card UI on the challenge tab.
 		"Captcha": h.snapshotSettings().Challenge.Default.CaptchaProvider,
+		// Named beside the built-in CAPTCHA's threshold: an install set up
+		// under an earlier default has that one in its file, and nothing else
+		// would tell its operator that the default has moved.
+		"DefaultScoreThreshold": settings.DefaultBuiltinScoreThreshold,
 		// The records whose outside provider lacks a key, from a config.yml
 		// written by hand or a restore: the save refuses one.
 		"CaptchaKeysMissing": h.snapshotSettings().Challenge.CaptchaKeysMissing(),
@@ -5258,9 +5262,7 @@ func applyCaptchaForm(c *settings.Captcha, r *http.Request, lang i18n.Lang) erro
 		}
 		c.BuiltinScoreThreshold = f
 	}
-	if c.BuiltinScoreThreshold <= 0 {
-		c.BuiltinScoreThreshold = 0.5
-	}
+	c.BuiltinScoreThreshold = c.BuiltinScoreThresholdResolved()
 	return nil
 }
 

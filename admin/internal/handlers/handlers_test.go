@@ -210,6 +210,31 @@ func TestVerifyJSON_BehavioralPass(t *testing.T) {
 	}
 }
 
+// The threshold the visitor is judged at is the site's, and the default where
+// the file names none: a cursor that reaches the box in three steps (0.7) is
+// asked the arithmetic at the default, and passes on an install that has kept
+// the 0.5 of an earlier version.
+func TestVerifyJSON_ThresholdOfTheSettings(t *testing.T) {
+	for _, c := range []struct {
+		threshold float64
+		want      int
+	}{{0, http.StatusForbidden}, {settings.DefaultBuiltinScoreThreshold, http.StatusForbidden}, {0.5, http.StatusOK}} {
+		h := newTestHandler(t)
+		h.updateSettingsInMemory(func(s *settings.Settings) {
+			s.Challenge.Default.CaptchaProvider.BuiltinScoreThreshold = c.threshold
+		})
+		body := `{"token":"x","ct":"` + agedCT("test-base", "1.2.3.4") + `","sig":{"hasMouseEvents":true,"clickAt":3000,"mouseTrail":[[10,10,1],[40,33,80],[70,55,160]],"windowSize":[1280,800]}}`
+		req := httptest.NewRequest(http.MethodPost, "/unmask/api/verify", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Real-IP", "1.2.3.4")
+		rr := httptest.NewRecorder()
+		h.VerifyJSON(rr, req)
+		if rr.Code != c.want || c.want == http.StatusForbidden && !strings.Contains(rr.Body.String(), "low_score") {
+			t.Errorf("threshold %v: %d %s, want %d", c.threshold, rr.Code, rr.Body, c.want)
+		}
+	}
+}
+
 // TestVerifyJSON_BehavioralForgedCt locks the #2 fix: a behavioral submit whose
 // signal scores high but whose proof-of-load token (ct) is missing/forged is
 // rejected with no cookie, so a bot can't clear the CAPTCHA with a blind POST.

@@ -2098,7 +2098,7 @@ challenge:
     challenge_html_path: ""   # empty -> use the embedded version inside the binary
     captcha:
       provider: builtin
-      builtin_score_threshold: 0.5   # behavioral pass threshold (builtin only)
+      builtin_score_threshold: 0.8   # behavioral pass threshold (builtin only)
 
 server:
   bind: 127.0.0.1

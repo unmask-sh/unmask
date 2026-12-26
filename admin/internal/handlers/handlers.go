@@ -3253,15 +3253,7 @@ func (h *Handler) VerifyJSON(w http.ResponseWriter, r *http.Request) {
 		// say exactly how the signal scored, which made the endpoint an oracle
 		// for shaping a fabricated one; the page has no use for the number.
 		h.verifyScores.put(payload.BT, round3(score), now)
-		// Zero-guard the threshold the same way the reCAPTCHA path does above:
-		// a hand-edited config with provider:builtin but no builtin_score_threshold
-		// yields 0, and `score >= 0` would pass every CAPTCHA (a 0.0-scoring bot
-		// clears it).  defaults()/the form clamp to 0.5, but Load() does not.
-		minScore := ch.CaptchaProvider.BuiltinScoreThreshold
-		if minScore <= 0 {
-			minScore = 0.5
-		}
-		if score >= minScore {
+		if score >= ch.CaptchaProvider.BuiltinScoreThresholdResolved() {
 			if !h.usedCT.Consume(payload.Ct, captcha.TokenTTL) {
 				writeJSON(w, http.StatusForbidden, map[string]any{"ok": 0, "error": "stale_challenge"})
 				return

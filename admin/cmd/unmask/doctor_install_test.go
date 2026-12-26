@@ -200,6 +200,30 @@ func TestDoctorTakesTheLifetimesOfTheSettingsPage(t *testing.T) {
 	}
 }
 
+// An install that was set up under an earlier default has it in its file: the
+// line names today's.  Another provider does not go by the value at all.
+func TestDoctorNamesTheDefaultScoreOverALowerOne(t *testing.T) {
+	for _, c := range []struct {
+		in     settings.Captcha
+		ok     bool
+		want   string
+		remark bool
+	}{
+		{settings.Captcha{Provider: "builtin", BuiltinScoreThreshold: 0.5}, true, "0.50", true},
+		{settings.Captcha{BuiltinScoreThreshold: 0.75}, true, "0.75", true},
+		{settings.Captcha{Provider: "builtin", BuiltinScoreThreshold: 0.8}, true, "0.80", false},
+		{settings.Captcha{Provider: "builtin"}, true, "0.80", false},
+		{settings.Captcha{Provider: "turnstile", BuiltinScoreThreshold: 0.5}, true, "0.50", false},
+		{settings.Captcha{Provider: "builtin", BuiltinScoreThreshold: 1.5}, false, "value 1.50", false},
+		{settings.Captcha{Provider: "builtin", BuiltinScoreThreshold: -1}, false, "value -1.00", false},
+	} {
+		line, ok := scoreThresholdLine(c.in)
+		if ok != c.ok || !strings.HasPrefix(line, c.want) || strings.Contains(line, "the default is 0.80") != c.remark {
+			t.Errorf("%+v: %v %q", c.in, ok, line)
+		}
+	}
+}
+
 // A table that could not be read is not a missing one, and a schema of a
 // newer version is not "up to date".
 func TestDoctorTellsWhatIsTheMatterWithTheTables(t *testing.T) {

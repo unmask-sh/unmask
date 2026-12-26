@@ -95,8 +95,8 @@ func Score(s *Signal, ua string) float64 {
 	// unguarded: a driver can shape a curve to satisfy the geometry checks
 	// below while still stepping it at a fixed interval and a constant speed,
 	// neither of which survives contact with a human arm.  Both tests are
-	// deliberately extreme -- real hardware jitters -- so a person tripping one
-	// still clears the threshold on the rest.
+	// deliberately extreme -- real hardware jitters -- as a person who trips
+	// one is asked the arithmetic.
 	if m := motionRegularity(s.MouseTrail); m.samples >= 8 {
 		// How many DIFFERENT step lengths the movement contains.  A driver
 		// interpolating a path divides each leg by a step count and emits that
@@ -144,8 +144,10 @@ func Score(s *Signal, ua string) float64 {
 	// a trail of <=1 point (just the click coordinate) is a headless-automation
 	// tell -- Playwright/Puppeteer .click() synthesizes the click without the
 	// human mousemove run, which is how a headless browser scored 0.7 and cleared
-	// the behavioral check on behavioral signal alone.  Penalize that hard; a
-	// merely short trail (2-4 pts, a fast but real cursor move) stays a soft -0.3.
+	// the behavioral check on behavioral signal alone.  Penalize that hard.  A
+	// merely short trail (2-4 pts) can be a fast but real cursor move and takes
+	// 0.3: enough, at the default threshold, for the arithmetic, since a program
+	// that moves the cursor to the box in a few steps leaves the same trail.
 	//
 	// A tap is not a mouse.  After touchend the browser sends the mouse events of
 	// a page that knows no touch: one mousemove at the spot, then down, up and

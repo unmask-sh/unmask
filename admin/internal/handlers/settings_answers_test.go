@@ -29,6 +29,32 @@ func TestACaptchaThresholdOfZeroIsRefused(t *testing.T) {
 	}
 }
 
+// An install that was set up under an earlier default has it in its file, and
+// saves it again with the tab: the page names today's default beside the field,
+// and says what a value below it lets pass.
+func TestTheCaptchaTabNamesTheDefaultThreshold(t *testing.T) {
+	for _, c := range []struct {
+		stored float64
+		field  string
+		low    bool
+	}{{0.5, "0.5", true}, {settings.DefaultBuiltinScoreThreshold, "0.8", false}, {0, "0.8", false}, {1, "1", false}} {
+		h := networkTabHandler(t, func(*settings.Settings) {})
+		h.updateSettingsInMemory(func(s *settings.Settings) {
+			s.Challenge.Default.CaptchaProvider.BuiltinScoreThreshold = c.stored
+		})
+		page := settingsPage(t, h, "captcha", "")
+		if got := tabForm(t, h, "captcha", "captcha", func(url.Values) {}).Get("builtin_score_threshold"); got != c.field {
+			t.Errorf("stored %v: the field has %q, want %q", c.stored, got, c.field)
+		}
+		if !strings.Contains(page, "default 0.8") {
+			t.Errorf("stored %v: the page does not name the default", c.stored)
+		}
+		if got := strings.Contains(page, `id="builtin-score-low"`); got != c.low {
+			t.Errorf("stored %v: the note on a low value: %v, want %v", c.stored, got, c.low)
+		}
+	}
+}
+
 // The answer to a database's download may take longer than the server gives
 // an answer by itself.
 func TestADownloadsAnswerIsWaitedFor(t *testing.T) {

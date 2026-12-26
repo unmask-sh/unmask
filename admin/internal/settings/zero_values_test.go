@@ -45,7 +45,7 @@ var zeroMeansDefault = map[string]string{
 
 	// A quantity that has to be positive.  The settings page refuses a zero
 	// or puts the default in its place before it saves.
-	"challenge.default.captcha.builtin_score_threshold": "applyCaptchaForm replaces a value <= 0 with 0.5",
+	"challenge.default.captcha.builtin_score_threshold": "0 reads as the default (BuiltinScoreThresholdResolved) and the page refuses it",
 	"challenge.default.captcha.recaptcha_min_score":     "applyCaptchaForm replaces a value <= 0 with 0.5",
 	"challenge.default.captcha_cookie_valid_seconds":    "a lifetime; 0 reads as the default (CaptchaCookieValidSecondsResolved)",
 	"challenge.default.pow_cookie_valid_seconds":        "a lifetime; 0 reads as the default (PowCookieValidSecondsResolved)",

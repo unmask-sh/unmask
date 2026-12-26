@@ -452,10 +452,10 @@ func cmdDoctor(args []string) error {
 	// the helpers so an unset value falls back to its hard default.
 	checkPassLifetime("pow_cookie_valid_seconds", chDefault.PowCookieValidSecondsResolved(), addOK, addWarn)
 	checkPassLifetime("captcha_cookie_valid_seconds", chDefault.CaptchaCookieValidSecondsResolved(), addOK, addWarn)
-	if th := chDefault.CaptchaProvider.BuiltinScoreThreshold; th < 0 || th > 1 {
-		addWarn("captcha.builtin_score_threshold", fmt.Sprintf("value %.2f is outside (0.0-1.0)", th))
+	if line, ok := scoreThresholdLine(chDefault.CaptchaProvider); ok {
+		addOK("captcha.builtin_score_threshold", line)
 	} else {
-		addOK("captcha.builtin_score_threshold", fmt.Sprintf("%.2f", th))
+		addWarn("captcha.builtin_score_threshold", line)
 	}
 
 	// 8. nginx output_dir writable
@@ -1165,6 +1165,24 @@ func checkAllowlist(title string, rows []string, off []bool, open string, addOK,
 	default:
 		addOK(title, fmt.Sprintf("%d entr(ies)", on))
 	}
+}
+
+// scoreThresholdLine: the score the built-in CAPTCHA passes a visitor at, and
+// whether it is one the settings page takes.  A value under the default is the
+// operator's choice, or the default of the version the install was set up
+// with, which its file keeps over the updates: the line says which side of
+// today's default it is on.
+func scoreThresholdLine(c settings.Captcha) (line string, ok bool) {
+	if th := c.BuiltinScoreThreshold; th < 0 || th > 1 {
+		return fmt.Sprintf("value %.2f is outside (0.0-1.0)", th), false
+	}
+	th := c.BuiltinScoreThresholdResolved()
+	line = fmt.Sprintf("%.2f", th)
+	if th < settings.DefaultBuiltinScoreThreshold && (c.Provider == "" || c.Provider == "builtin") {
+		line += fmt.Sprintf(" (the default is %.2f: under it, a visitor with one sign of a machine can pass without the arithmetic; settings > CAPTCHA)",
+			settings.DefaultBuiltinScoreThreshold)
+	}
+	return line, true
 }
 
 // checkPassLifetime: how long a pass cookie holds, within what the settings
