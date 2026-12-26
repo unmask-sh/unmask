@@ -14,7 +14,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- (2026-12-27) **One browser that comes from dozens of a cloud's addresses gets a CAPTCHA.**  Some crawlers go by a browser's name and solve the proof of work at one cloud address after another.  When the challenge page has gone to one User-Agent at 60 or more of a hosting provider's addresses within 24 hours, and hardly any of them came from a search or another site, its visitors there get a CAPTCHA as well.  Settings > ASN lists them and has the switch; it needs an ASN database.
+
+- (2026-12-27) **Six hosts in Japan are on the ASN tab.**  SAKURA internet, Xserver, GMO Internet / ConoHa, IDC Frontier, KDDI Web Communications and KAGOYA JAPAN can be given a CAPTCHA, a rate or a refusal with one tick each, like the clouds already in the list.  An update switches none of them on.
+
+### Changed
+
+- (2026-12-27) **The built-in CAPTCHA lets a visitor in at a score of 0.8, not 0.5.**  One sign of a machine, such as a cursor that a program moved to the box, now leads to the sum (a + b).  This is for new installs, and for a config.yml without `builtin_score_threshold`; one with 0.5 in it keeps it, and Settings > CAPTCHA and `unmask doctor` name the new default.
+
 ### Fixed
+
+- (2026-12-27) **A mouse on a fast screen passes the built-in CAPTCHA.**  On a screen that redraws 90 times a second or more, a hand's moves come evenly timed and in few different lengths, as a program's do, and the visitor often got the sum (a + b) after the box.  The score now looks for the small steps a hand sets off and stops with, which a program's even course lacks.
+
+- (2026-12-27) **A cloud's row on the ASN tab stops at the cloud.**  A row went by a part of the network's name: "Google" also held its fiber customers and its VPN, "AWS" any name with those letters.  Amazon, Google, Vultr, Oracle, Alibaba, Huawei and QuadraNet now go by the networks they rent machines out on.  For more of such a company than its cloud, add the AS number as a row of your own.
+
+- (2026-12-27) **A visitor who needed the sum is not counted as stuck.**  The box refused them, the sum let them in, and the over-block breaker counted the refusal: on a site where many needed it, its alarm could go off although everyone got through.  A refusal that is followed by a pass on that page no longer counts.
 
 - (2026-12-26) **A tap on "I'm not a robot" is enough on a phone or a tablet.**  A browser follows a tap with one mouse move and a click, for pages that know no touch, and the built-in CAPTCHA took them for a click with no movement before it, the mark of a headless browser: a visitor with a touch screen got the arithmetic after the box.  A tap is not counted as a mouse now.  A browser driver that plays a phone still gets the arithmetic.
 

@@ -61,7 +61,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.64** | Reload | -- | 9 new values, optional | 0057 |
+| **0.1.64** | Reload | -- | 1 new; 15 new values, optional | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
 | **0.1.61** | Reload | -- | 2 new values, optional | -- |
@@ -84,16 +84,39 @@ render.
 - **nginx: reload once.**  The rendered configuration changed in several
   places; the module did not.  The changes to path rules, Cloudflare and bans
   below are in force once nginx has loaded it.
-- **Three changes wait for your go-ahead** where config.yml says
+- **Four changes wait for your go-ahead** where config.yml says
   `upgrade_review_policy: review`, as it does on an install set up with
-  0.1.26 or later: `deny` refusing, a crawler on "Stop" at its vendor's own
+  0.1.26 or later: the CAPTCHA for one browser from dozens of a cloud's
+  addresses, `deny` refusing, a crawler on "Stop" at its vendor's own
   addresses, and a gateway's list of hostnames on port 80.  Each has a section
-  below.  Until you have applied them they do what they did in 0.1.63, with a
-  reload or without.  The dashboard lists the ones your settings have, with a
+  below.  Until you have applied them, unmask does what it did in 0.1.63, with
+  a reload or without.  The dashboard lists the ones your settings have, with a
   button, and so does `sudo unmask upgrade-review` (`--apply` applies them);
-  reload nginx after that.  Such a setting made on the settings page after the
-  upgrade is in force at once, unless one from before still waits.  Any other
-  install has the three from the reload on.
+  reload nginx after that.  The first is on by default, so every such install
+  has it to apply.  Until you do, a `deny` or a "Stop" that you set on the
+  settings page after the upgrade waits as well; once nothing is left to
+  apply, such a setting is in force as soon as nginx has loaded it.  Any other
+  install has the first from the upgrade on, and the other three from the
+  reload on.
+- **One browser from dozens of a cloud's addresses gets a CAPTCHA.**  When the
+  challenge page has gone to one User-Agent at 60 or more of a hosting
+  provider's addresses within 24 hours, and hardly any of them (one in twenty
+  at most) was sent by a search or another site, its visitors from that provider
+  get a CAPTCHA behind the proof of work.  That goes for every challenge page, a
+  protected path in `pow` mode too: a pass from one page opens the whole site.
+  The daemon does this by itself, with no reload, and needs an ASN database.
+  Settings > ASN lists what it found, and the notification list says when.
+  Dozens of people who open a site from their bookmarks through a VPN or
+  virtual desktops in a cloud can look like that too, and so can browser tests
+  of your own that run in one.  To leave a provider out, tick its row on that
+  tab and pick `skip`; for one browser, make a custom rule on its ASN and
+  User-Agent, with no path in it and the action `pow_only`.  The box above the
+  list switches the whole rule off.
+- **The built-in CAPTCHA passes at 0.8 by default, not 0.5.**  An install that
+  has `builtin_score_threshold` in its config.yml, as those set up before have,
+  keeps its value.  Settings > CAPTCHA and `unmask doctor` name the new
+  default; type it in there, and one sign of a machine is enough for the sum
+  (a + b).  A config.yml without the key passes at 0.8 from the upgrade on.
 - **Rate limits: every zone's mode works now.**  The daemon goes by it from
   the upgrade on, so look them over under Settings > Rate limit right after
   it.  The mode of a named zone, and of a second row of the default card, had
@@ -145,6 +168,13 @@ render.
     not at its start alone, so a row that blocks can stop more visitors.
     Where the start was meant, switch the row to "regex": the text stays.
     One set to `deny` refuses whichever row stands before it.
+  - **A cloud's row on the ASN tab stops at the cloud.**  The rows of Amazon,
+    Google, Vultr, Oracle, Alibaba and Huawei went by a part of the name, which
+    other companies and the same company's other networks share.  They go by the
+    networks machines are rented out on now.  Where a row was meant for more
+    than the cloud, add the AS number as a row of your own.  The row of
+    QuadraNet had found nothing since that network changed its name, and does
+    what it says again.
   - **An AS number in a custom rule** no longer takes that network out of the
     ASN filter.  An organisation row or a preset that denies it does so again.
   - **A filter without its database rests.**  Where the default action was to
