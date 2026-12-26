@@ -49,6 +49,12 @@ type Info struct {
 	CountryDB string
 }
 
+// override is one entry of UNMASK_TEST_GEO_OVERRIDE (Open).
+type override struct {
+	net  netip.Prefix // a single address is its own /32 or /128
+	info Info
+}
+
 type Reader struct {
 	// mu guards the databases and what describes them (the paths and the
 	// loaded flags).  A lookup holds it shared for the duration of its
@@ -57,7 +63,7 @@ type Reader struct {
 	mu        sync.RWMutex
 	geoDB     *maxminddb.Reader // Country or City DB
 	asnDB     *maxminddb.Reader // ASN DB
-	overrides map[string]Info   // test-only IP -> Info override.  populated by Open() from env.
+	overrides []override        // test-only address -> Info override.  populated by Open() from env.
 	geoPath   string
 	asnPath   string
 	geoFile   os.FileInfo // the files at the paths as they were opened (ReloadReplaced); nil = none there
@@ -101,9 +107,11 @@ const cacheGenSize = 32768
 // passing "" for either disables that lookup.
 //
 // Reads the env var `UNMASK_TEST_GEO_OVERRIDE` (= comma-separated
-// `<ip>:<country>` pairs) to seed the override table.  Used by the e2e
-// harness so country-dependent axes (= geo rules) can be tested without
-// bundling a real GeoLite2 mmdb in the test container.  Unset in production.
+// `<ip or CIDR>:<country>[:<asn>]` entries, IPv4 only; the first that has an
+// address says what it is) to seed the override table.  Used by the e2e
+// harness so country- and network-dependent axes (= geo rules) can be tested
+// without bundling a real GeoLite2 mmdb in the test container.  Unset in
+// production.
 func Open(geoPath, asnPath string) *Reader {
 	r := &Reader{
 		cacheCur: map[string]Info{},
@@ -124,7 +132,6 @@ func Open(geoPath, asnPath string) *Reader {
 		}
 	}
 	if env := strings.TrimSpace(os.Getenv("UNMASK_TEST_GEO_OVERRIDE")); env != "" {
-		r.overrides = map[string]Info{}
 		for _, pair := range strings.Split(env, ",") {
 			// <ip>:<country>[:<asn>].  The optional 3rd field seeds Info.ASN so the
 			// e2e harness can exercise the roaming ASN veto without bundling a real
@@ -135,9 +142,16 @@ func Open(geoPath, asnPath string) *Reader {
 			if len(parts) < 2 {
 				continue
 			}
-			ip := strings.TrimSpace(parts[0])
+			at, err := netip.ParsePrefix(strings.TrimSpace(parts[0]))
+			if err != nil {
+				addr, err := netip.ParseAddr(strings.TrimSpace(parts[0]))
+				if err != nil {
+					continue
+				}
+				at = netip.PrefixFrom(addr, addr.BitLen())
+			}
 			cc := strings.ToUpper(strings.TrimSpace(parts[1]))
-			if ip == "" || len(cc) != 2 {
+			if len(cc) != 2 {
 				continue
 			}
 			info := Info{Country: cc, CountryName: cc}
@@ -147,7 +161,7 @@ func Open(geoPath, asnPath string) *Reader {
 					r.asnReady = true
 				}
 			}
-			r.overrides[ip] = info
+			r.overrides = append(r.overrides, override{at, info})
 		}
 		if len(r.overrides) > 0 {
 			r.loaded = true
@@ -426,6 +440,23 @@ func withRelay(ip string, info Info) Info {
 	return info
 }
 
+// overridden is what the test-only override table says of an address.
+func (r *Reader) overridden(ip string) (Info, bool) {
+	if len(r.overrides) == 0 {
+		return Info{}, false
+	}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return Info{}, false
+	}
+	for _, o := range r.overrides {
+		if o.net.Contains(addr) {
+			return o.info, true
+		}
+	}
+	return Info{}, false
+}
+
 // lookupDB is LookupInfo without the relay list: what the databases say.
 func (r *Reader) lookupDB(ip string) Info {
 	if r == nil {
@@ -433,10 +464,8 @@ func (r *Reader) lookupDB(ip string) Info {
 	}
 	// test-only override table wins over mmdb (= seeded from
 	// UNMASK_TEST_GEO_OVERRIDE in Open).
-	if r.overrides != nil {
-		if info, ok := r.overrides[ip]; ok {
-			return info
-		}
+	if info, ok := r.overridden(ip); ok {
+		return info
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -514,10 +543,8 @@ func (r *Reader) LookupASN(ip string) (uint, string) {
 	if r == nil {
 		return 0, ""
 	}
-	if r.overrides != nil {
-		if info, ok := r.overrides[ip]; ok {
-			return info.ASN, info.ASNOrg
-		}
+	if info, ok := r.overridden(ip); ok {
+		return info.ASN, info.ASNOrg
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()

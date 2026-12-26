@@ -7,7 +7,7 @@ import "testing"
 // carrying an ASN flips ASNLoaded() on, so the e2e harness can exercise the
 // roaming ASN veto without a real ASN mmdb.
 func TestOpenOverrideASN(t *testing.T) {
-	t.Setenv("UNMASK_TEST_GEO_OVERRIDE", "192.0.2.91:JP:64500, 192.0.2.92:JP:64501 ,192.0.2.93:JP")
+	t.Setenv("UNMASK_TEST_GEO_OVERRIDE", "192.0.2.91:JP:64500, 192.0.2.92:JP:64501 ,192.0.2.93:JP,192.0.2.96/28:SG:45102,192.0.2.0/24:DE")
 	r := Open("", "")
 	defer r.Close()
 
@@ -24,7 +24,11 @@ func TestOpenOverrideASN(t *testing.T) {
 	}{
 		{"192.0.2.91", "JP", 64500},
 		{"192.0.2.92", "JP", 64501},
-		{"192.0.2.93", "JP", 0}, // no ASN field -> ASN stays 0
+		{"192.0.2.93", "JP", 0},     // no ASN field -> ASN stays 0
+		{"192.0.2.96", "SG", 45102}, // a range
+		{"192.0.2.111", "SG", 45102},
+		{"192.0.2.112", "DE", 0}, // the first entry that has it
+		{"192.0.3.1", "", 0},
 	} {
 		got := r.LookupInfo(c.ip)
 		if got.Country != c.cc || got.ASN != c.asn {
