@@ -12,14 +12,24 @@ func TestResolveSuggestTokens(t *testing.T) {
 		q    string
 		want []string
 	}{
-		// single brand token -> its primary pattern (junk raw form not searched)
-		{"microsoft", []string{"Microsoft"}},
+		// single brand token -> the name the networks have (junk raw form not searched)
 		{"azure", []string{"Microsoft"}},
+		{"gcp", []string{"Google"}},
+		{"conoha", []string{"GMO Internet"}},
+		{"idcf", []string{"IDC Frontier"}},
 		// AND: a brand token is bridged, a plain qualifier stays literal
 		{"azure china", []string{"Microsoft", "china"}},
-		{"amazon data", []string{"Amazon", "data"}},
-		// a catalog-provider token bridges to canonical case
-		{"ovh", []string{"OVH"}},
+		{"aws data", []string{"Amazon", "data"}},
+		// a word the name has in it finds the provider as it is, and the
+		// others of the name: a row of one is not to take the word over
+		{"microsoft", []string{"microsoft"}},
+		{"ovh", []string{"ovh"}},
+		{"japan", []string{"japan"}},
+		{"KDDI", []string{"KDDI"}},
+		{"idc", []string{"idc"}},
+		{"frontier", []string{"frontier"}},
+		{"communications", []string{"communications"}},
+		{"huawei", []string{"huawei"}},
 		// numbers name no provider -> literal
 		{"16509", []string{"16509"}},
 		{"16509 13335", []string{"16509", "13335"}},
@@ -29,8 +39,8 @@ func TestResolveSuggestTokens(t *testing.T) {
 		// "Alibaba Cloud"...) is kept literal rather than bridged to one.
 		{"cloud", []string{"cloud"}},
 		// 1-char tokens dropped
-		{"a ovh", []string{"OVH"}},
-		{"  amazon   data ", []string{"Amazon", "data"}},
+		{"a ovh", []string{"ovh"}},
+		{"  amazon   data ", []string{"amazon", "data"}},
 	}
 	for _, c := range cases {
 		got := resolveSuggestTokens(c.q)

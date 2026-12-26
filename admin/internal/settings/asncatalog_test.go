@@ -80,6 +80,107 @@ func TestCatalogCleanup(t *testing.T) {
 	}
 }
 
+// TestCatalogStopsAtTheCloud: a provider's row takes in the networks that rent
+// machines out, under the names of either ASN database, and nothing else that
+// happens to carry the name -- its owner's offices, home lines, VPN and
+// crawlers, or a company called something like it.  Most of the second list
+// was caught through 0.1.63.
+func TestCatalogStopsAtTheCloud(t *testing.T) {
+	match := func(asn uint, org string) (ids []string) {
+		for _, hp := range HostingProviders {
+			if hp.Matches(asn, org) {
+				ids = append(ids, hp.ID)
+			}
+		}
+		return ids
+	}
+	for _, n := range []struct {
+		asn  uint
+		org  string // DB-IP's name, or GeoLite2's
+		want string
+	}{
+		{16509, "Amazon.com, Inc.", "amazon"},
+		{16509, "AMAZON-02", "amazon"},
+		{14618, "AMAZON-AES", "amazon"},
+		{801, "Amazon Technologies Inc.", "amazon"},
+		{214101, "Amazon Data Services European Sovereign Cloud GmbH", "amazon"},
+		{55960, "Beijing Guanghuan Xinwang Digital", "amazon"},
+		{396982, "Google LLC", "google"},
+		{396982, "GOOGLE-CLOUD-PLATFORM", "google"},
+		{214609, "Google Cloud EMEA Ltd", "google"},
+		{8075, "MICROSOFT-CORP-MSN-AS-BLOCK", "microsoft"},
+		{31898, "Oracle Corporation", "oracle"},
+		{31898, "ORACLE-BMC-31898", "oracle"},
+		{45102, "Alibaba (US) Technology Co., Ltd.", "alibaba"},
+		{45102, "Alibaba US Technology Co., Ltd.", "alibaba"},
+		{37963, "Hangzhou Alibaba Advertising Co.,Ltd.", "alibaba"},
+		{134963, "Alibaba Cloud (Singapore) Private Limited", "alibaba"},
+		{136907, "HUAWEI INTERNATIONAL PTE. LTD.", "huawei"},
+		{136907, "HUAWEI CLOUDS", "huawei"},
+		{20473, "The Constant Company, LLC", "vultr"},
+		{20473, "AS-VULTR", "vultr"},
+		{8100, "Splice Internet", "quadranet"},
+		{8100, "ASN-QUADRANET-GLOBAL", "quadranet"},
+		{7684, "SAKURA Internet Inc.", "sakura"},
+		{55897, "SAKURA Internet Inc.", "sakura"},
+		{131965, "Xserver Inc.", "xserver"},
+		{7506, "GMO Internet Group, Inc.", "gmo"},
+		{58791, "GMO Internet,Inc", "gmo"},
+		{131921, "GMO GlobalSign Holdings K.K.", "gmo"},
+		{4694, "IDC Frontier Inc.", "idcf"},
+		{9597, "KDDI Web Communications Inc.", "kddiweb"},
+		{24282, "KAGOYA JAPAN Inc.", "kagoya"},
+	} {
+		if got := match(n.asn, n.org); len(got) != 1 || got[0] != n.want {
+			t.Errorf("AS%d %q is taken in by %v, want %s alone", n.asn, n.org, got, n.want)
+		}
+	}
+	for _, n := range []struct {
+		asn uint
+		org string
+	}{
+		{16591, "Google Fiber Inc."}, // home lines
+		{16591, "GOOGLE-FIBER"},
+		{15169, "Google LLC"}, // its crawlers, and the exits of its VPN
+		{15169, "GOOGLE"},
+		{36492, "Google, LLC"},
+		{394089, "Google LLC"}, // what companies browse through, not what they rent
+		{64496, "Krawska Telewizja Kablowa"},
+		{64497, "Politechnika Warszawska"},
+		{64498, "AMAZONIA TELECOMUNICACOES LTDA"},
+		{64499, "AMAZONET TELECOM LTDA"},
+		{1215, "Oracle Corporation"}, // offices
+		{64500, "Alibaba Travel Company (LTD)"},
+		{64501, "Example trading as Vultris"},
+		{64502, "Huawei Technologies (Netherlands) B.V."},
+		{17947, "SAKURA KCS Corporation."},
+		{2514, "NTT PC Communications, Inc."}, // an access provider with a hosting brand
+		{2516, "KDDI CORPORATION"},
+	} {
+		if got := match(n.asn, n.org); len(got) != 0 {
+			t.Errorf("AS%d %q is taken in by %v, want none", n.asn, n.org, got)
+		}
+	}
+}
+
+// TestProviderSearchTerm: a suggest query for a brand looks for the name all
+// the provider's networks have, not for the pattern that decides.
+func TestProviderSearchTerm(t *testing.T) {
+	for id, want := range map[string]string{
+		"amazon": "Amazon", "google": "Google", "oracle": "Oracle", "alibaba": "Alibaba",
+		"microsoft": "Microsoft", "digitalocean": "DigitalOcean", "sakura": "SAKURA Internet",
+	} {
+		hp := HostingProviderByID(id)
+		if hp == nil {
+			t.Fatalf("%s is not in the catalog", id)
+			return // staticcheck does not read t.Fatal as terminating (SA5011)
+		}
+		if got := hp.SearchTerm(); got != want {
+			t.Errorf("%s: SearchTerm = %q, want %q", id, got, want)
+		}
+	}
+}
+
 // privateRelayNetworks: the networks Apple's iCloud Private Relay leaves from,
 // as the two ASN databases name them.  One address there is shared by every
 // relay user it serves, so no provider may take them in: enabling a provider

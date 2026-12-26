@@ -814,10 +814,8 @@ func (c Candidate) SharedEgress() bool {
 // hosting / cloud provider (the only axis that held against the
 // CAPTCHA-solving JS crawlers).
 func hostingMatch(asn uint, asnOrg string) string {
-	for _, hp := range settings.HostingProviders {
-		if hp.Matches(asn, asnOrg) {
-			return hp.Label
-		}
+	if hp := settings.HostingProviderOf(asn, asnOrg); hp != nil {
+		return hp.Label
 	}
 	return ""
 }

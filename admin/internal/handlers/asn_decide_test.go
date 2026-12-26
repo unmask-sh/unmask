@@ -48,7 +48,7 @@ func TestAsnConfigResolveRule(t *testing.T) {
 		t.Errorf("action rule = (%q, %d, %v), want (deny, 0, true)", act, rate, ok)
 	}
 	// Provider match: rate 0 (providers have no rate cap).
-	if act, rate, ok := cfg.ResolveRule(15169, "Google LLC"); !ok || act != settings.GeoActionDeny || rate != 0 {
+	if act, rate, ok := cfg.ResolveRule(396982, "Google LLC"); !ok || act != settings.GeoActionDeny || rate != 0 {
 		t.Errorf("provider = (%q, %d, %v), want (deny, 0, true)", act, rate, ok)
 	}
 }

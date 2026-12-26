@@ -15,9 +15,11 @@ const maxSuggestTokens = 8
 
 // resolveSuggestTokens splits a query on whitespace and resolves each token:
 //   - a token that names EXACTLY ONE catalog provider (by id/label/alias) becomes
-//     that provider's PRIMARY OrgPattern -- so "azure" -> "Microsoft" and "china"
+//     that provider's SearchTerm -- so "azure" -> "Microsoft" and "china"
 //     stays literal, letting "azure china" AND-narrow to "Microsoft (China)…";
-//   - an ambiguous or unknown token is kept literal (org substring / AS number).
+//   - an ambiguous or unknown token is kept literal (org substring / AS number),
+//     and so is one the SearchTerm has in it: it finds that provider too, and
+//     everybody else of the name ("japan" is more than KAGOYA JAPAN).
 //
 // Tokens shorter than 2 chars are dropped (they match most of the DB).
 func resolveSuggestTokens(q string) []string {
@@ -30,9 +32,10 @@ func resolveSuggestTokens(q string) []string {
 		if len([]rune(tok)) < 2 {
 			continue
 		}
-		if m := settings.ProvidersMatchingQuery(tok); len(m) == 1 && len(m[0].OrgPatterns) > 0 {
-			out = append(out, m[0].OrgPatterns[0])
-			continue
+		if m := settings.ProvidersMatchingQuery(tok); len(m) == 1 {
+			if name := m[0].SearchTerm(); name != "" && !settings.OrgMatchesAny(name, []string{tok}) {
+				tok = name
+			}
 		}
 		out = append(out, tok)
 	}
