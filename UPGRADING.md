@@ -61,6 +61,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
+| **0.1.65** | Reload, where a custom rule has a rate limit | -- | -- | 0058 (SQLite) |
 | **0.1.64** | Reload | -- | 1 new; 15 new values, optional | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
@@ -78,6 +79,43 @@ render.
 | **0.1.50** | Reload | -- | -- | -- |
 
 ## Details
+
+### 0.1.65
+
+- **rpm, from a pre-release of 0.1.64: `dnf update 'unmask*'`.**  The module
+  and the nginx snippets of those builds asked for the core's version without
+  its release, so `dnf update unmask` moves the core alone from one build of
+  0.1.64 to another, the final one included.  From the released 0.1.64 to
+  0.1.65 either command moves all three, and from 0.1.65 on always.
+- **A custom rule's rate limit counts for that rule alone.**  nginx: reload
+  once, if a custom rule of yours has one; on any other install the
+  configuration did not change.  A rule's action has always gone to the first
+  rule whose conditions hold, but every rule that held counted the request
+  against its own limit: a partner's 600 a minute above a general 60 was 60
+  for the partner as well.  The limit is the deciding rule's now.  **Look at
+  the rules that stand above one with a rate limit and have none themselves:**
+  the visitors they decide on are no longer held to the lower rule's.  Give
+  such a rule a limit of its own where you want one.  On a path that is let
+  through without a check, what a rule answers does nothing, and one that has
+  only an answer leaves the limits below it as they are.
+- **Mails for a password reset or a new account may lose their link.**  Where
+  Settings > Network has no public address for the admin, and the hostnames it
+  allows are patterns only, the mail gives the path
+  (`/unmask/admin/reset-password?...`) and no host: the link used to be built
+  on the host name the request came with.  Set the public address, or list one
+  host by its full name, for a whole link.
+- **Community Bans: the hub is told your handle name once.**  An install that
+  reports or fetches sends the name it shows in the settings after the
+  upgrade, an empty one included, which goes back to the derived name.  Names
+  on reports, comments and votes sent before stay.
+- **The AI advisor with Ollama and no endpoint starts to work.**  It was taken
+  for not set up, though the field says that an empty one is Ollama's own
+  address (this host, port 11434).  If you left the switch on for that reason,
+  look at Settings > AI advisor before the upgrade.
+- **Statistics: "Abandoned" comes out a little lower and "bots blocked" a
+  little higher.**  A visitor who solved the proof of work and left before the
+  page went on was counted as passed and as gone.  Hours counted before the
+  upgrade keep their figures.
 
 ### 0.1.64
 
