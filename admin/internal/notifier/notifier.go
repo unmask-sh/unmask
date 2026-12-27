@@ -233,7 +233,8 @@ func (n *Notifier) currentCfg() Config {
 	return n.cfg
 }
 
-// BanCreated: called from places like the ban manager.  ip / ja4 / source / reason / bannedBy.
+// BanCreated: called from places like the ban manager.  ip / ja4 / source /
+// reason / bannedBy; ip is "" for a ban on a fingerprint from any address.
 // Sends webhook + mail in parallel (= no-op when both are disabled).
 // The BanEvents flag is a shared switch for webhook / mail.  Mail is still
 // sent even if the webhook URL is empty.  A clock hour's first few bans go
@@ -265,18 +266,28 @@ func (n *Notifier) BanCreated(ip, ja4, source, reason, bannedBy string) {
 	if cfg.Disabled || !cfg.BanEvents {
 		return
 	}
-	if !n.banOneByOne(ip, source) {
+	what := BanTarget(ip, ja4)
+	if !n.banOneByOne(what, source) {
 		return
 	}
 	text := formatBanText(ip, ja4, source, reason, bannedBy, cfg.Sites)
 	if u, f := cfg.hookFor(EventBanCreated, fields); u != "" {
 		go n.send(u, f, EventBanCreated, fields, text)
 	}
-	subject := "[unmask] BAN: " + ip
+	subject := "[unmask] BAN: " + what
 	if cfg.Sites != "" {
-		subject = "[unmask:" + cfg.Sites + "] BAN: " + ip
+		subject = "[unmask:" + cfg.Sites + "] BAN: " + what
 	}
 	go n.sendMail(subject, text)
+}
+
+// BanTarget names what a ban is on, in a line of its own: the address, or the
+// fingerprint, said to be one, when the ban holds from any address.
+func BanTarget(ip, ja4 string) string {
+	if ip == "" && ja4 != "" {
+		return "JA4 " + ja4
+	}
+	return ip
 }
 
 // sendMail: send the same mail to every alert recipient.  Recipients come
@@ -475,9 +486,11 @@ func formatBanText(ip, ja4, source, reason, bannedBy, site string) string {
 	var b strings.Builder
 	b.WriteString("[BLOCK] unmask: ban created")
 	b.WriteString(siteSuffix(site))
-	b.WriteString("\n• ip: `")
-	b.WriteString(ip)
-	b.WriteString("`")
+	if ip != "" {
+		b.WriteString("\n• ip: `")
+		b.WriteString(ip)
+		b.WriteString("`")
+	}
 	if ja4 != "" {
 		b.WriteString("\n• ja4: `")
 		b.WriteString(ja4)

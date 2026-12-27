@@ -233,13 +233,13 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 	switch e.Kind {
 	case notice.KindBan:
 		href = base + "/admin/bans/"
-		ip := e.Str("ip")
-		latest := ip
+		what := notifier.BanTarget(e.Str("ip"), e.Str("ja4"))
+		latest := what
 		if reason := e.Str("reason"); reason != "" {
 			latest += " (" + reason + ")"
 		}
 		if e.Events <= 1 {
-			title = i18n.Tf(lang, "notice.ban.one", ip)
+			title = i18n.Tf(lang, "notice.ban.one", what)
 			parts := []string{e.Str("source")}
 			if reason := e.Str("reason"); reason != "" {
 				parts = append(parts, reason)

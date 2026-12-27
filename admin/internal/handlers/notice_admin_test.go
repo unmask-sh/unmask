@@ -215,6 +215,27 @@ func TestNoticeTextLoopStuck(t *testing.T) {
 	}
 }
 
+// TestNoticeTextFingerprintBan: a ban on a fingerprint has no address, and
+// its row names the fingerprint -- alone, and as the latest of several.
+func TestNoticeTextFingerprintBan(t *testing.T) {
+	const ja4 = "t13d1516h2_8daaf6152771_02713d6af862"
+	e := notice.Entry{Kind: notice.KindBan, Events: 1, Detail: map[string]any{"ip": "", "ja4": ja4, "source": "manual", "reason": "a tool"}}
+	for lang, want := range map[i18n.Lang]string{"en": "Ban: JA4 " + ja4, "ja": "BAN: JA4 " + ja4} {
+		if title, _, _ := noticeText(e, lang, "/unmask"); title != want {
+			t.Errorf("%s: title %q, want %q", lang, title, want)
+		}
+	}
+	e.Events = 3
+	if _, body, _ := noticeText(e, "en", "/unmask"); !strings.HasSuffix(body, "latest JA4 "+ja4+" (a tool)") {
+		t.Errorf("the latest of several: %q", body)
+	}
+	// One on an address keeps naming it, whatever fingerprint it came with.
+	e.Events, e.Detail["ip"] = 1, "203.0.113.7"
+	if title, _, _ := noticeText(e, "en", "/unmask"); title != "Ban: 203.0.113.7" {
+		t.Errorf("a ban on an address: title %q", title)
+	}
+}
+
 // TestNoticeTextLetFault: a row of requests let through on no ground says how
 // many, names the busiest sites and counts the rest, and links to that
 // ground in the list of what was let through -- in the day's window while

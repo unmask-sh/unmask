@@ -62,7 +62,8 @@ func (f *banFold) take() banSummary {
 // on its own.  The hour's first banSentEach do; the rest are held for the
 // hour's summary, which a timer sends when the hour ends.  A ban in a new
 // hour sends the summary of the hour before at once, if the timer has not.
-func (n *Notifier) banOneByOne(ip, source string) bool {
+// what is the ban's address or fingerprint, as BanTarget names it.
+func (n *Notifier) banOneByOne(what, source string) bool {
 	now := n.clock()
 	hour := now.Unix() / 3600
 	n.mu.Lock()
@@ -88,7 +89,7 @@ func (n *Notifier) banOneByOne(ip, source string) bool {
 		}
 		f.bySource[source]++
 		if len(f.named) < banNamedMax {
-			f.named = append(f.named, ip)
+			f.named = append(f.named, what)
 		}
 		if f.stop == nil {
 			end := time.Unix((hour+1)*3600, 0)

@@ -198,7 +198,8 @@ type Manager struct {
 
 	// OnCreated: callback invoked when a ban is successfully added (= so
 	// notifier can stay decoupled).  Nil is fine.  Assigned by the caller
-	// (= so the ban package does not depend on notifier).
+	// (= so the ban package does not depend on notifier).  ip is "" when the
+	// ban is on a fingerprint whatever address it comes from (created).
 	OnCreated func(ip, ja4, source, reason, bannedBy string)
 
 	// held: the bans that arrived while the database's writes were held by a
@@ -806,9 +807,7 @@ func (m *Manager) AddWithSourceAction(ctx context.Context, ip, ja4, source, reas
 		bannedBy: bannedBy, bannedAt: now, expiresAt: expires})
 	m.markDirty()
 	m.requestFlush()
-	if m.OnCreated != nil {
-		m.OnCreated(ip, ja4, source, reason, bannedBy)
-	}
+	m.created(ip, ja4, DeriveScope(ip, ja4), source, reason, bannedBy)
 	if bannedBy == "" {
 		if ja4 != "" {
 			m.escalateIP(ctx, asked)
@@ -913,9 +912,7 @@ func (m *Manager) addAuto(ctx context.Context, ip, ja4, scope, source, reason, a
 	m.mirrorPut(mirrorEntry{ip: ip, ja4: ja4, scope: scope, source: source, action: action, bannedAt: now, expiresAt: expires})
 	m.markDirty()
 	m.requestFlush()
-	if m.OnCreated != nil {
-		m.OnCreated(ip, ja4, source, reason, "")
-	}
+	m.created(ip, ja4, scope, source, reason, "")
 	if scope == ScopeIPJA4 && ja4 != "" {
 		m.escalateIP(ctx, asked)
 	}
@@ -988,9 +985,7 @@ func (m *Manager) AddManualWithScope(ctx context.Context, ip, ja4, scope, reason
 			action: strings.TrimSpace(action), scope: scope, bannedAt: now, expiresAt: expiresAt, announced: true}) {
 			return ErrHeldFull
 		}
-		if m.OnCreated != nil {
-			m.OnCreated(ip, ja4, SourceManual, reason, bannedBy)
-		}
+		m.created(ip, ja4, scope, SourceManual, reason, bannedBy)
 		return nil
 	}
 	if err := m.upsert(ctx, ip, ja4, SourceManual, reason, now, expiresAt, bannedBy, strings.TrimSpace(action), scope); err != nil {
@@ -1000,10 +995,22 @@ func (m *Manager) AddManualWithScope(ctx context.Context, ip, ja4, scope, reason
 		bannedBy: bannedBy, bannedAt: now, expiresAt: expiresAt})
 	m.markDirty()
 	m.requestFlush()
-	if m.OnCreated != nil {
-		m.OnCreated(ip, ja4, SourceManual, reason, bannedBy)
-	}
+	m.created(ip, ja4, scope, SourceManual, reason, bannedBy)
 	return nil
+}
+
+// created hands a new ban to OnCreated.  A ban on a fingerprint alone goes
+// without the address the operator filled in beside it: it is a note of where
+// the client was seen, the ban stops the fingerprint from everywhere, and a
+// notice that names the address reads as a ban on that one address.
+func (m *Manager) created(ip, ja4, scope, source, reason, bannedBy string) {
+	if m.OnCreated == nil {
+		return
+	}
+	if scope == ScopeJA4Only {
+		ip = ""
+	}
+	m.OnCreated(ip, ja4, source, reason, bannedBy)
 }
 
 // validateScopeKey checks that the key fields a scope matches on are there,
@@ -1540,8 +1547,8 @@ func (m *Manager) writeHeld() {
 			continue
 		}
 		n++
-		if m.OnCreated != nil && !b.announced {
-			m.OnCreated(b.ip, b.ja4, b.source, b.reason, b.bannedBy)
+		if !b.announced {
+			m.created(b.ip, b.ja4, b.scope, b.source, b.reason, b.bannedBy)
 		}
 	}
 	// The mirror reads the rows back before the kept bans leave the list:
@@ -2565,9 +2572,7 @@ func (m *Manager) escalateIP(ctx context.Context, asked autoBan) {
 	m.mirrorPut(mirrorEntry{ip: ip, scope: ScopeIPOnly, source: b.source, action: b.action, bannedAt: now, expiresAt: b.expiresAt})
 	m.markDirty()
 	m.requestFlush()
-	if m.OnCreated != nil {
-		m.OnCreated(ip, "", b.source, b.reason, "")
-	}
+	m.created(ip, "", ScopeIPOnly, b.source, b.reason, "")
 }
 
 // HeldSpillFile is the file the bans kept through a hold are carried in

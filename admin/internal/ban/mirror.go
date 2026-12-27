@@ -918,7 +918,5 @@ func (m *Manager) escalate64(ctx context.Context, asked autoBan) {
 	m.mirrorPut(mirrorEntry{ip: key, scope: ScopeIPOnly, source: b.source, action: b.action, bannedAt: now, expiresAt: b.expiresAt})
 	m.markDirty()
 	m.requestFlush()
-	if m.OnCreated != nil {
-		m.OnCreated(key, "", b.source, b.reason, "")
-	}
+	m.created(key, "", ScopeIPOnly, b.source, b.reason, "")
 }
