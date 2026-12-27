@@ -3278,9 +3278,10 @@ type GlobalConfig struct {
 	//
 	// KnownBrowserAction: chain for no-match requests whose UA looks like a
 	// real browser (= classify.IsKnownBrowser).  Default "pow_only" = a
-	// transparent first-visit PoW (defense in depth behind the JA4 axis).  Set
-	// "pass" for zero-friction pass-through of JA4-confirmed real browsers, or
-	// pow_then_captcha / captcha_only / deny to gate harder.
+	// transparent first-visit PoW.  "pass" lets all of them through, whatever
+	// their JA4 verdict: a block verdict raises the screen of a challenge and
+	// asks for none by itself.  pow_then_captcha / captcha_only / deny gate
+	// harder.
 	KnownBrowserAction string `yaml:"known_browser_action,omitempty"`
 	// UnknownUAAction: chain for no-match requests whose UA is NOT a known
 	// browser (= curl / library / empty / oddball).  Default (unset) ==
@@ -5212,9 +5213,9 @@ func defaults() Settings {
 			// box every no-match request is gated with a PoW a script can't
 			// solve -- defense in depth behind the JA4 axis.  One solve sets the
 			// _bv cookie and the rest of its validity window sails through, so a
-			// genuine user only feels it on the first visit.  Set
-			// known_browser_action: pass to instead let JA4-confirmed real
-			// browsers through with zero friction (trades depth for UX).
+			// genuine user only feels it on the first visit.
+			// known_browser_action: pass lets every browser UA through with
+			// zero friction, one with a block verdict from its JA4 included.
 			// Unknown UAs likewise PoW, via the empty UnknownUAAction.
 			KnownBrowserAction: "pow_only",
 			// Header integrity on by default.  A UA claiming Chrome / Edge /
