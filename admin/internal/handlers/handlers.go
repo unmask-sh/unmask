@@ -1391,6 +1391,7 @@ func (h *Handler) writeAxisDeny(w http.ResponseWriter, r *http.Request, site, ja
 			Payload:      payload,
 		})
 	}
+	h.notePreviewStopped(r, strings.TrimSuffix(denyReason, "_deny"))
 
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow, noarchive")
@@ -2279,14 +2280,20 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 
 	// Burst notification (one webhook when count exceeds N in the last 5 min).  Aggregated by the notifier.
 	h.Notifier.ChallengeServed()
-	// A link-preview fetcher the country or ASN axis stopped is a card that
-	// did not render: the notifier tells the admin's list (notifier/preview.go).
-	// Only a fetcher passed on its name gets here from those axes -- one the
-	// pair verified never meets them.
-	if (forceReason == "geo" || forceReason == "asn") && namedRescueClaim(r) {
-		if name, tag := classify.LookupCrawler(r.Header.Get("User-Agent")); tag == "social-preview" {
-			h.Notifier.PreviewChallenged(name, forceReason)
-		}
+	h.notePreviewStopped(r, forceReason)
+}
+
+// notePreviewStopped: a link-preview fetcher that the country or ASN axis
+// stopped, with the challenge or with a deny, is a card that did not render,
+// and the notifier tells the admin's list (notifier/preview.go).  Only a
+// fetcher passed on its name gets here from those axes: one that its name and
+// network verified never meets them.
+func (h *Handler) notePreviewStopped(r *http.Request, axis string) {
+	if (axis != "geo" && axis != "asn") || !namedRescueClaim(r) {
+		return
+	}
+	if name, tag := classify.LookupCrawler(r.Header.Get("User-Agent")); tag == "social-preview" {
+		h.Notifier.PreviewStopped(name, axis)
 	}
 }
 
