@@ -12,7 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.64-rc6] - 2026-12-27 (testing build)
+
+### Since rc5
+
+- The last lines of a package upgrade name the reload nginx needs.  Since rc1 they could say that nothing nginx reads had changed.
 
 ### Fixed
 
