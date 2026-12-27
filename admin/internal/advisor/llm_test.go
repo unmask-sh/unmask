@@ -3,9 +3,12 @@ package advisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/unmask-sh/unmask/admin/internal/aicatalog"
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -817,5 +820,103 @@ func TestReviewBatchesRunInParallel(t *testing.T) {
 	}
 	if res.Usage.Input != 300 || res.Usage.Output != 30 {
 		t.Errorf("usage summed over the batches: %+v", res.Usage)
+	}
+}
+
+// The model gets the paths a client asked for without their query strings:
+// a visitor's mail address or a sign-in token travels there.  What is the same
+// without it is one path.
+func TestBundleLeavesTheQueryOut(t *testing.T) {
+	counted := Candidate{Type: "ip", Target: "203.0.113.10", DistinctPaths: 40, Paths: []PathCount{
+		{Path: "/reset?token=s3cret-token", Hits: 5}, {Path: "/search?q=alice@example.test", Hits: 3}, {Path: "/reset?token=0ther", Hits: 2}, {Path: "/plain", Hits: 1}}}
+	stored := Candidate{Type: "ip", Target: "203.0.113.11", SamplePaths: []string{"/reset?token=s3cret-token", "/a"}}
+	b, err := json.Marshal(buildBundle([]Candidate{counted, stored}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"token", "alice", "?"} {
+		if strings.Contains(string(b), gone) {
+			t.Errorf("%q went to the model: %s", gone, b)
+		}
+	}
+	for _, want := range []string{
+		`"paths":[{"path":"/reset","hits":7},{"path":"/search","hits":3},{"path":"/plain","hits":1}],"distinct_paths":40`,
+		`"paths":[{"path":"/reset"},{"path":"/a"}]`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the bundle lacks %s: %s", want, b)
+		}
+	}
+	// The row itself keeps the address: the page shows the operator all of it.
+	if counted.Paths[0].Path != "/reset?token=s3cret-token" {
+		t.Error("the row lost its query strings with the bundle's")
+	}
+}
+
+// The part of a review's prompt the provider read from its cache is counted
+// apart, as a question's is, down to the run log: it has a price of its own.
+func TestReviewCountsTheCachedPrompt(t *testing.T) {
+	useCatalog(t, map[string]aicatalog.Model{
+		"m-openai":    {Provider: "openai", In: 1, Out: 10, CacheRead: 0.1},
+		"m-anthropic": {Provider: "anthropic", In: 1, Out: 10, CacheRead: 0.1, CacheWrite: 1.25},
+	})
+	const answer = `"{\"reviews\":[{\"target\":\"203.0.113.10\",\"priority\":\"high\",\"reasoning\":\"r\"}]}"`
+	for _, c := range []struct {
+		provider, body string
+		want           Usage
+		usd            float64
+	}{
+		{"openai", `{"choices":[{"message":{"content":` + answer + `}}],"usage":{"prompt_tokens":1000000,"completion_tokens":100000,"prompt_tokens_details":{"cached_tokens":800000}}}`,
+			Usage{Input: 1_000_000, Output: 100_000, CacheRead: 800_000}, 0.2*1 + 0.8*0.1 + 1},
+		{"anthropic", `{"stop_reason":"end_turn","content":[{"type":"text","text":` + answer + `}],"usage":{"input_tokens":100000,"output_tokens":100000,"cache_read_input_tokens":800000,"cache_creation_input_tokens":100000}}`,
+			Usage{Input: 1_000_000, Output: 100_000, CacheRead: 800_000, CacheWrite: 100_000}, 0.1*1 + 0.8*0.1 + 0.1*1.25 + 1},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("content-type", "application/json")
+			_, _ = w.Write([]byte(c.body))
+		}))
+		cfg := settings.AIAdvisorConfig{Enabled: true, Provider: c.provider, APIKey: "k", Endpoint: srv.URL, Model: "m-" + c.provider}
+		sent := sampleCandidates()
+		res, err := ReviewWithPool(context.Background(), cfg, sent, Pool{}, "")
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", c.provider, err)
+		}
+		if res.Usage != c.want {
+			t.Errorf("%s: usage %+v, want %+v", c.provider, res.Usage, c.want)
+		}
+		d := newTestDB(t)
+		key := "w1440|" + c.provider + "|cached"
+		st := Merge(Stored{}, sent, res, Pool{}, nil, nil)
+		st.Model = cfg.Model
+		StoreLast(d, key, st)
+		if tot := Totals(d, time.Now().Add(-time.Hour)); tot.CacheReadTokens != int64(c.want.CacheRead) || tot.CacheWriteTokens != int64(c.want.CacheWrite) || math.Abs(tot.CostUSD-c.usd) > 1e-9 {
+			t.Errorf("%s: the run log says %+v, want $%.4f", c.provider, tot, c.usd)
+		}
+		ForgetInMemory()
+		if back, ok := LastResult(d, key); !ok || back.CacheRead != c.want.CacheRead || back.CacheWrite != c.want.CacheWrite {
+			t.Errorf("%s: read back %+v", c.provider, back)
+		}
+	}
+}
+
+// ChatTotals is the questions alone, however many reviews ran beside them.
+func TestChatTotalsCountTheQuestions(t *testing.T) {
+	useCatalog(t, map[string]aicatalog.Model{"m1": {Provider: "anthropic", In: 1, Out: 10}})
+	d := newTestDB(t)
+	cfg := settings.AIAdvisorConfig{Enabled: true, Provider: "anthropic", APIKey: "k", Model: "m1"}
+	StoreLast(d, ResultKey(cfg, 1440, "ja"), Stored{At: time.Now(), Model: "m1", Reviewed: 3, InTokens: 1_000_000})
+	RecordChatRun(d, cfg, ChatResult{Usage: Usage{Input: 1_000_000, Output: 100_000}}, nil)
+	RecordChatRun(d, cfg, ChatResult{Usage: Usage{Input: 500_000}}, nil)
+	RecordChatRun(d, cfg, ChatResult{}, errors.New("the provider refused"))
+	since := time.Now().Add(-time.Hour)
+	if got := ChatTotals(d, since); got.Runs != 3 || got.Failed != 1 || got.PricedRuns != 2 || math.Abs(got.CostUSD-2.5) > 1e-9 {
+		t.Errorf("the questions: %+v, want 3 runs, 2 priced, $2.50", got)
+	}
+	if got := Totals(d, since); got.Runs != 4 || math.Abs(got.CostUSD-3.5) > 1e-9 {
+		t.Errorf("everything: %+v, want 4 runs, $3.50", got)
+	}
+	if got := ChatTotals(d, time.Now().Add(time.Hour)); got.Runs != 0 || got.PricedRuns != 0 {
+		t.Errorf("nothing since: %+v", got)
 	}
 }

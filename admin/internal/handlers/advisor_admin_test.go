@@ -353,6 +353,11 @@ func TestAdvisorAIRunStoresAndShows(t *testing.T) {
 	if !strings.Contains(body, `data-reviewed="0" data-kept="2"`) || !strings.Contains(body, "contained scanner, cost only") || !strings.Contains(body, "second scanner") {
 		t.Fatal("an unchanged rerun keeps both reviews and says nothing was sent")
 	}
+	// Nor does it cost anything: the last call's tokens went into the
+	// month's sum again with every click.
+	if month := advisor.Totals(h.DB, time.Now().Add(-time.Hour)); month.Runs != 1 || month.InTokens != 4321 || month.OutTokens != 210 {
+		t.Errorf("after two clicks that called nobody the month has %d runs, %d tokens in, %d out; want the first run's alone", month.Runs, month.InTokens, month.OutTokens)
+	}
 	// One candidate's evidence steps (its volume doubles -- a single extra
 	// serve is drift, which keeps the review): only that one is sent, the
 	// other review is carried over.

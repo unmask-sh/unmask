@@ -468,6 +468,11 @@ func TestAskHistoryCostAndAddresses(t *testing.T) {
 		if err := h.DB.Gorm.Create(&row).Error; err != nil {
 			t.Fatal(err)
 		}
+		// Every question has a row in the run log too (advisor.RecordChatRun),
+		// which is where the month is summed.
+		if err := h.DB.Gorm.Create(&db.AdvisorRun{RanAt: row.AskedAt, ResultKey: "chat|anthropic|" + row.Model, Model: row.Model, InTokens: row.InTokens, OutTokens: row.OutTokens, Err: row.Err}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.AdminAskHistory(rec, askReq("GET", "/unmask/admin/ask/history/", "", "admin"))
@@ -488,6 +493,15 @@ func TestAskHistoryCostAndAddresses(t *testing.T) {
 	}
 	if strings.Contains(body, `data-ip="120.0.0.0"`) || strings.Contains(body, `data-ip="14:42:28"`) {
 		t.Error("a version or a time is marked as an address")
+	}
+	// A question that is deleted was billed all the same: the month stays.
+	if err := h.DB.Gorm.Where("user_id = ?", 8).Delete(&db.AIChat{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.AdminAskHistory(rec, askReq("GET", "/unmask/admin/ask/history/", "", "admin"))
+	if body = rec.Body.String(); !strings.Contains(body, "$0.61") || !strings.Contains(body, "(2 ") {
+		t.Error("the month's sum went down with the history")
 	}
 	// A local provider bills nothing: no cost, no month.
 	s = h.snapshotSettings()

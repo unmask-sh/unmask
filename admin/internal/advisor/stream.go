@@ -128,6 +128,12 @@ type streamUsage struct {
 	Output     int `json:"output_tokens"`
 }
 
+// total is those counts as the pages show them and the prices take them: the
+// whole prompt, with the cached parts named.
+func (u streamUsage) total() Usage {
+	return Usage{Input: u.Input + u.CacheRead + u.CacheWrite, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
+}
+
 // apply reads one event; done is the message's end.
 func (m *streamedMessage) apply(data []byte) (done bool, err error) {
 	var ev struct {

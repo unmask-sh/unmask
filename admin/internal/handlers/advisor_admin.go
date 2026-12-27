@@ -101,7 +101,7 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 	aiHave, aiFailed, aiAt, aiAge, aiModel, aiErr, aiErrAt := false, false, "", "", "", "", ""
 	var aiErrAtTs int64
 	aiReviewed, aiKept := 0, 0
-	aiIn, aiOut := 0, 0
+	var aiUse advisor.Usage
 	var aiAtTs int64
 	lang := string(i18n.Resolve(r))
 	aiRunning, aiSince := false, 0
@@ -128,7 +128,7 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 				aiAtTs = st.At.Unix()
 				aiAge = humanAge(time.Since(st.At))
 				aiReviewed, aiKept = st.Reviewed, st.Kept
-				aiIn, aiOut = st.InTokens, st.OutTokens
+				aiUse = advisor.Usage{Input: st.InTokens, Output: st.OutTokens, CacheRead: st.CacheRead, CacheWrite: st.CacheWrite}
 				reviews = st.Reviews
 				for i := range cands {
 					if v := st.RDNS[cands[i].Target]; v != "" && cands[i].Type == "ip" {
@@ -239,8 +239,8 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 		"AIAtTs":         aiAtTs,
 		"AIReviewed":     aiReviewed,
 		"AIKept":         aiKept,
-		"AIInTokens":     aiIn,
-		"AIOutTokens":    aiOut,
+		"AIInTokens":     aiUse.Input,
+		"AIOutTokens":    aiUse.Output,
 		"AIAge":          aiAge,
 		"AIModel":        aiModel,
 		"AIErrAt":        aiErrAt,
@@ -250,7 +250,7 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 		"AIMonthIn":      int(month.InTokens),
 		"AIMonthOut":     int(month.OutTokens),
 		"AIMonthCost":    advisorMonthCost(aiCfg.ResolvedProvider(), month),
-		"AICost":         askCostOf(aiCfg.ResolvedProvider(), aiModel, advisor.Usage{Input: aiIn, Output: aiOut}),
+		"AICost":         askCostOf(aiCfg.ResolvedProvider(), aiModel, aiUse),
 		// A run in flight: the bar says so, the rows show they are being
 		// analysed, and the page's script polls until the answer lands.
 		"AIRunning":      aiRunning,
@@ -501,6 +501,7 @@ func (h *Handler) AdminAdvisorAIRun(w http.ResponseWriter, r *http.Request) {
 		// (and a failed attempt in between is moot -- cleared).
 		st := prep.prev
 		st.At, st.Model, st.Reviewed, st.Kept = time.Now(), aiCfg.ResolvedModel(), 0, len(prep.kept)
+		st.InTokens, st.OutTokens, st.CacheRead, st.CacheWrite = 0, 0, 0, 0
 		st.Err, st.ErrAt = "", time.Time{}
 		advisor.StoreLast(h.DB, key, st)
 		respond(http.StatusOK, map[string]any{"running": false, "nochange": true, "kept": len(prep.kept)})
@@ -687,7 +688,8 @@ func (h *Handler) finishAdvisorAI(ctx context.Context, aiCfg settings.AIAdvisorC
 		// the tokens go to the run log, the provider bills a failed run too.
 		log.Printf("advisor run failed: sent %d, model %s after %s, tokens in %d out %d: %v",
 			len(prep.send), aiCfg.ResolvedModel(), time.Since(t2).Round(time.Millisecond), res.Usage.Input, res.Usage.Output, err)
-		return advisor.Stored{Model: aiCfg.ResolvedModel(), Err: err.Error(), ErrAt: time.Now(), InTokens: res.Usage.Input, OutTokens: res.Usage.Output}
+		return advisor.Stored{Model: aiCfg.ResolvedModel(), Err: err.Error(), ErrAt: time.Now(),
+			InTokens: res.Usage.Input, OutTokens: res.Usage.Output, CacheRead: res.Usage.CacheRead, CacheWrite: res.Usage.CacheWrite}
 	}
 	// Where a consultation's time goes, for the operator asking why it took
 	// minutes: the pool's queries, the collateral lookups, the model.
@@ -696,7 +698,7 @@ func (h *Handler) finishAdvisorAI(ctx context.Context, aiCfg settings.AIAdvisorC
 		tPool.Round(time.Millisecond), tCollateral.Round(time.Millisecond), time.Since(t2).Round(time.Millisecond), res.Batches, res.Usage.Input, res.Usage.Output)
 	merged := advisor.Merge(prep.prev, prep.send, res, pool, prep.kept, prep.current)
 	st.Reviews, st.Nominated, st.Reviewed, st.Kept = merged.Reviews, merged.Nominated, merged.Reviewed, merged.Kept
-	st.InTokens, st.OutTokens = merged.InTokens, merged.OutTokens
+	st.InTokens, st.OutTokens, st.CacheRead, st.CacheWrite = merged.InTokens, merged.OutTokens, merged.CacheRead, merged.CacheWrite
 	st.RDNS = map[string]string{}
 	for _, row := range pool.IPs {
 		if row.RDNS != "" {

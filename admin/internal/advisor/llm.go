@@ -149,7 +149,9 @@ is a scraper, a fingerprint herd spread over many is a pool of browsers. paths
 lists the most requested ones with their hits and distinct_paths how many
 different ones there were: thousands is a crawler walking the site, a handful
 of admin, login or backup paths hit again and again is a scanner or a
-password guesser. A page's own parts (images, scripts, fetches) that come
+password guesser. A path is given without its query string, and addresses that
+differ in nothing else are still different ones in distinct_paths. A page's
+own parts (images, scripts, fetches) that come
 without a pass are refused with no challenge: requests and paths count them,
 challenges_served does not, and one page a person left open can make many.
 reverse_dns and network name the operator; a hosting or
@@ -264,10 +266,25 @@ type bundleLet struct {
 }
 
 // bundlePath: a path and its hits, without the origin the row keeps for
-// the popover.
+// the popover, and without the query string (addPath).
 type bundlePath struct {
 	Path string `json:"path"`
 	Hits int    `json:"hits,omitempty"`
+}
+
+// addPath adds one of a row's requested addresses to what the model reads,
+// without its query string: a visitor's mail address or a sign-in token
+// travels there, and neither is evidence.  Addresses that are the same without
+// it are one path, their hits added up.
+func addPath(paths []bundlePath, uri string, hits int) []bundlePath {
+	path, _, _ := strings.Cut(uri, "?")
+	for i := range paths {
+		if paths[i].Path == path {
+			paths[i].Hits += hits
+			return paths
+		}
+	}
+	return append(paths, bundlePath{Path: path, Hits: hits})
 }
 
 // maxUAForBundle keeps one absurd user agent from dominating the request;
@@ -317,11 +334,11 @@ func buildBundle(cands []Candidate) []bundleCandidate {
 		}
 		var paths []bundlePath
 		for _, p := range c.Paths {
-			paths = append(paths, bundlePath{Path: p.Path, Hits: p.Hits})
+			paths = addPath(paths, p.Path, p.Hits)
 		}
 		if len(paths) == 0 {
 			for _, p := range c.SamplePaths {
-				paths = append(paths, bundlePath{Path: p})
+				paths = addPath(paths, p, 0)
 			}
 		}
 		var stops *bundleCaught
@@ -708,11 +725,15 @@ type Stored struct {
 	Kept      int // candidates whose evidence had not changed: review carried over, nothing sent
 	InTokens  int // what the run cost, as the provider reported it (0 = not reported / no call)
 	OutTokens int
-	Reviews   map[string]Review
-	Nominated []Candidate
-	RDNS      map[string]string // reverse DNS the pool resolved, for the engine's rows too
-	Err       string            // the latest attempt failed with this; cleared by the next success
-	ErrAt     time.Time         // when that attempt failed
+	// CacheRead / CacheWrite: the part of InTokens the provider served from
+	// its prompt cache, and wrote to it; each has its own price.
+	CacheRead  int
+	CacheWrite int
+	Reviews    map[string]Review
+	Nominated  []Candidate
+	RDNS       map[string]string // reverse DNS the pool resolved, for the engine's rows too
+	Err        string            // the latest attempt failed with this; cleared by the next success
+	ErrAt      time.Time         // when that attempt failed
 }
 
 // HasResult reports whether an answer is stored (a failure alone is not one).
@@ -736,7 +757,8 @@ func recordRun(conn *db.DB, key string, st Stored) {
 	if at.IsZero() {
 		at = time.Now()
 	}
-	row := db.AdvisorRun{RanAt: at.UTC().Unix(), ResultKey: key, Model: st.Model, Reviewed: st.Reviewed, Kept: st.Kept, InTokens: st.InTokens, OutTokens: st.OutTokens, Err: st.Err}
+	row := db.AdvisorRun{RanAt: at.UTC().Unix(), ResultKey: key, Model: st.Model, Reviewed: st.Reviewed, Kept: st.Kept,
+		InTokens: st.InTokens, OutTokens: st.OutTokens, CacheReadTokens: st.CacheRead, CacheWriteTokens: st.CacheWrite, Err: st.Err}
 	if err := conn.Gorm.Create(&row).Error; err != nil {
 		log.Printf("advisor: record run: %v", err)
 		return
@@ -768,6 +790,19 @@ type RunTotals struct {
 // number the operator compares with the provider's bill.  The cost is
 // summed per model, each at its own price.
 func Totals(conn *db.DB, since time.Time) RunTotals {
+	return runTotals(conn, since, "")
+}
+
+// ChatTotals is Totals for the ask page's questions alone (RecordChatRun).
+// The history is no place to sum them from: a question a user deletes from it,
+// or that its retention removes, was billed all the same.
+func ChatTotals(conn *db.DB, since time.Time) RunTotals {
+	return runTotals(conn, since, " AND result_key LIKE '"+chatRunKey+"%'")
+}
+
+// runTotals sums the rows since `since` that the SQL condition only picks
+// ("" for all of them).
+func runTotals(conn *db.DB, since time.Time, only string) RunTotals {
 	var t RunTotals
 	if conn == nil {
 		return t
@@ -775,13 +810,13 @@ func Totals(conn *db.DB, since time.Time) RunTotals {
 	row := conn.Gorm.Raw(`SELECT COUNT(*) AS runs, COALESCE(SUM(CASE WHEN err <> '' THEN 1 ELSE 0 END), 0) AS failed,
 		COALESCE(SUM(in_tokens), 0) AS in_tokens, COALESCE(SUM(out_tokens), 0) AS out_tokens,
 		COALESCE(SUM(cache_read_tokens), 0) AS cache_read, COALESCE(SUM(cache_write_tokens), 0) AS cache_write
-		FROM unmask_advisor_run WHERE ran_at >= ?`, since.UTC().Unix()).Row()
+		FROM unmask_advisor_run WHERE ran_at >= ?`+only, since.UTC().Unix()).Row()
 	if err := row.Scan(&t.Runs, &t.Failed, &t.InTokens, &t.OutTokens, &t.CacheReadTokens, &t.CacheWriteTokens); err != nil {
 		log.Printf("advisor: run totals: %v", err)
 	}
 	rows, err := conn.Gorm.Raw(`SELECT model, COUNT(*), COALESCE(SUM(in_tokens), 0), COALESCE(SUM(out_tokens), 0),
 		COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_write_tokens), 0)
-		FROM unmask_advisor_run WHERE ran_at >= ? AND in_tokens + out_tokens > 0 GROUP BY model`, since.UTC().Unix()).Rows()
+		FROM unmask_advisor_run WHERE ran_at >= ? AND in_tokens + out_tokens > 0`+only+` GROUP BY model`, since.UTC().Unix()).Rows()
 	if err != nil {
 		log.Printf("advisor: run cost: %v", err)
 		return t
@@ -809,14 +844,16 @@ var lastResults = struct {
 
 // storedPayload is what goes into unmask_advisor_result.payload.
 type storedPayload struct {
-	Reviews   map[string]Review `json:"reviews,omitempty"`
-	Nominated []Candidate       `json:"nominated,omitempty"`
-	RDNS      map[string]string `json:"rdns,omitempty"`
-	Reviewed  int               `json:"reviewed,omitempty"`
-	Kept      int               `json:"kept,omitempty"`
-	InTokens  int               `json:"in_tokens,omitempty"`
-	OutTokens int               `json:"out_tokens,omitempty"`
-	ErrAt     int64             `json:"err_at,omitempty"` // unix seconds; beside the err column
+	Reviews    map[string]Review `json:"reviews,omitempty"`
+	Nominated  []Candidate       `json:"nominated,omitempty"`
+	RDNS       map[string]string `json:"rdns,omitempty"`
+	Reviewed   int               `json:"reviewed,omitempty"`
+	Kept       int               `json:"kept,omitempty"`
+	InTokens   int               `json:"in_tokens,omitempty"`
+	OutTokens  int               `json:"out_tokens,omitempty"`
+	CacheRead  int               `json:"cache_read_tokens,omitempty"`
+	CacheWrite int               `json:"cache_write_tokens,omitempty"`
+	ErrAt      int64             `json:"err_at,omitempty"` // unix seconds; beside the err column
 }
 
 func keyHash(key string) string {
@@ -864,7 +901,8 @@ func StoreLast(conn *db.DB, key string, st Stored) {
 	if conn == nil {
 		return
 	}
-	pl := storedPayload{Reviews: st.Reviews, Nominated: st.Nominated, RDNS: st.RDNS, Reviewed: st.Reviewed, Kept: st.Kept, InTokens: st.InTokens, OutTokens: st.OutTokens}
+	pl := storedPayload{Reviews: st.Reviews, Nominated: st.Nominated, RDNS: st.RDNS, Reviewed: st.Reviewed, Kept: st.Kept,
+		InTokens: st.InTokens, OutTokens: st.OutTokens, CacheRead: st.CacheRead, CacheWrite: st.CacheWrite}
 	if !st.ErrAt.IsZero() {
 		pl.ErrAt = st.ErrAt.UTC().Unix()
 	}
@@ -910,7 +948,8 @@ func LastResult(conn *db.DB, key string) (Stored, bool) {
 			return Stored{}, false
 		}
 	}
-	st = Stored{Model: row.Model, Reviews: pl.Reviews, Nominated: pl.Nominated, RDNS: pl.RDNS, Reviewed: pl.Reviewed, Kept: pl.Kept, InTokens: pl.InTokens, OutTokens: pl.OutTokens, Err: row.Err}
+	st = Stored{Model: row.Model, Reviews: pl.Reviews, Nominated: pl.Nominated, RDNS: pl.RDNS, Reviewed: pl.Reviewed, Kept: pl.Kept,
+		InTokens: pl.InTokens, OutTokens: pl.OutTokens, CacheRead: pl.CacheRead, CacheWrite: pl.CacheWrite, Err: row.Err}
 	if row.RanAt > 0 {
 		st.At = time.Unix(row.RanAt, 0).UTC()
 	}
@@ -1164,15 +1203,12 @@ func callAnthropic(ctx context.Context, cfg settings.AIAdvisorConfig, userMsg st
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
-		Usage struct {
-			Input  int `json:"input_tokens"`
-			Output int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage streamUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return "", Usage{}, err
 	}
-	usage := Usage{Input: resp.Usage.Input, Output: resp.Usage.Output}
+	usage := resp.Usage.total()
 	if err := stopError(resp.StopReason, body["max_tokens"]); err != nil {
 		return "", usage, err
 	}
@@ -1229,6 +1265,21 @@ func openaiReviewBody(cfg settings.AIAdvisorConfig, userMsg string) map[string]a
 	return body
 }
 
+// openaiUsage is the token counts of a /v1/chat/completions answer.  Prompt
+// has the part read from the provider's cache in it, which is billed at its
+// own rate; a server that does not count that part leaves the details out.
+type openaiUsage struct {
+	Prompt     int `json:"prompt_tokens"`
+	Completion int `json:"completion_tokens"`
+	Details    struct {
+		Cached int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (u openaiUsage) total() Usage {
+	return Usage{Input: u.Prompt, Output: u.Completion, CacheRead: u.Details.Cached}
+}
+
 // callOpenAICompatible targets any /v1/chat/completions server (OpenAI itself,
 // vLLM, LM Studio, an ollama in OpenAI mode).
 func callOpenAICompatible(ctx context.Context, cfg settings.AIAdvisorConfig, userMsg string) (string, Usage, error) {
@@ -1247,15 +1298,12 @@ func callOpenAICompatible(ctx context.Context, cfg settings.AIAdvisorConfig, use
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
-		Usage struct {
-			Prompt     int `json:"prompt_tokens"`
-			Completion int `json:"completion_tokens"`
-		} `json:"usage"`
+		Usage openaiUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return "", Usage{}, err
 	}
-	usage := Usage{Input: resp.Usage.Prompt, Output: resp.Usage.Completion}
+	usage := resp.Usage.total()
 	if len(resp.Choices) == 0 {
 		return "", usage, fmt.Errorf("no choices in the response")
 	}
@@ -1367,5 +1415,6 @@ func Merge(prev Stored, sent []Candidate, res Result, pool Pool, kept map[string
 			}
 		}
 	}
-	return Stored{At: time.Now(), Reviews: reviews, Nominated: nominated, Reviewed: len(sent), Kept: len(kept), InTokens: res.Usage.Input, OutTokens: res.Usage.Output}
+	return Stored{At: time.Now(), Reviews: reviews, Nominated: nominated, Reviewed: len(sent), Kept: len(kept),
+		InTokens: res.Usage.Input, OutTokens: res.Usage.Output, CacheRead: res.Usage.CacheRead, CacheWrite: res.Usage.CacheWrite}
 }

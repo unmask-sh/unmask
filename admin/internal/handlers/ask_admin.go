@@ -546,25 +546,15 @@ func (h *Handler) askPage(w http.ResponseWriter, r *http.Request, tab string) {
 		turns[i].Cost = askCostOf(cfg.ResolvedProvider(), turns[i].Model, advisor.Usage{Input: turns[i].InTokens, Output: turns[i].OutTokens, CacheRead: turns[i].CacheRead, CacheWrite: turns[i].CacheWrite})
 	}
 	// The history tab sums the month -- every account's questions, since the
-	// provider bills the install -- in the operator's month.
+	// provider bills the install, the deleted ones too -- in the operator's
+	// month.
 	monthCost, monthCount := "", 0
 	if tab == "history" && cfg.ResolvedProvider() != "ollama" {
 		loc := resolveLocation(r)
 		now := time.Now().In(loc)
-		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).Unix()
-		var month []db.AIChat
-		if err := h.DB.Gorm.WithContext(r.Context()).Select("model", "in_tokens", "out_tokens", "cache_read_tokens", "cache_write_tokens").Where("asked_at >= ?", start).Find(&month).Error; err != nil {
-			log.Printf("ask: month: %v", err)
-		}
-		usd := 0.0
-		for _, c := range month {
-			if v, ok := advisor.CostOf(c.Model, advisor.Usage{Input: c.InTokens, Output: c.OutTokens, CacheRead: c.CacheReadTokens, CacheWrite: c.CacheWriteTokens}); ok && c.InTokens+c.OutTokens > 0 {
-				usd += v
-				monthCount++
-			}
-		}
-		if monthCount > 0 {
-			monthCost = advisor.FormatUSD(usd)
+		month := advisor.ChatTotals(h.DB, time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc))
+		if month.PricedRuns > 0 {
+			monthCost, monthCount = advisor.FormatUSD(month.CostUSD), int(month.PricedRuns)
 		}
 	}
 	data := map[string]any{

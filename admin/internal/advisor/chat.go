@@ -263,17 +263,12 @@ func (a *anthropicChat) step(ctx context.Context) (turn, error) {
 	var resp struct {
 		StopReason string            `json:"stop_reason"`
 		Content    []json.RawMessage `json:"content"`
-		Usage      struct {
-			Input      int `json:"input_tokens"` // the uncached part only
-			Output     int `json:"output_tokens"`
-			CacheRead  int `json:"cache_read_input_tokens"`
-			CacheWrite int `json:"cache_creation_input_tokens"`
-		} `json:"usage"`
+		Usage      streamUsage       `json:"usage"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return turn{}, err
 	}
-	t := turn{usage: Usage{Input: resp.Usage.Input + resp.Usage.CacheRead + resp.Usage.CacheWrite, Output: resp.Usage.Output, CacheRead: resp.Usage.CacheRead, CacheWrite: resp.Usage.CacheWrite}}
+	t := turn{usage: resp.Usage.total()}
 	if err := stopError(resp.StopReason, body["max_tokens"]); err != nil {
 		return t, err
 	}
@@ -430,18 +425,12 @@ func (o *openaiChat) step(ctx context.Context) (turn, error) {
 		Choices []struct {
 			Message json.RawMessage `json:"message"`
 		} `json:"choices"`
-		Usage struct {
-			Prompt     int `json:"prompt_tokens"` // the cached part included
-			Completion int `json:"completion_tokens"`
-			Details    struct {
-				Cached int `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
-		} `json:"usage"`
+		Usage openaiUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return turn{}, err
 	}
-	t := turn{usage: Usage{Input: resp.Usage.Prompt, Output: resp.Usage.Completion, CacheRead: resp.Usage.Details.Cached}}
+	t := turn{usage: resp.Usage.total()}
 	if len(resp.Choices) == 0 {
 		return t, errors.New("no choices in the response")
 	}
@@ -710,6 +699,10 @@ func (o *ollamaChat) resolve(t turn, results []toolResult) {
 	}
 }
 
+// chatRunKey starts the result_key of a question's row in unmask_advisor_run;
+// a review's starts with its window.
+const chatRunKey = "chat|"
+
 // RecordChatRun logs one question's provider usage beside the advisor's runs,
 // so the advisor page's monthly total counts both.  A question that reached
 // no model (the provider refused before answering) is still a row when it
@@ -728,7 +721,7 @@ func RecordChatRun(conn *db.DB, cfg settings.AIAdvisorConfig, res ChatResult, er
 	now := time.Now()
 	row := db.AdvisorRun{
 		RanAt:            now.Unix(),
-		ResultKey:        "chat|" + cfg.ResolvedProvider() + "|" + cfg.ResolvedModel(),
+		ResultKey:        chatRunKey + cfg.ResolvedProvider() + "|" + cfg.ResolvedModel(),
 		Model:            cfg.ResolvedModel(),
 		InTokens:         res.Usage.Input,
 		OutTokens:        res.Usage.Output,
