@@ -3006,6 +3006,7 @@ var dict = map[Lang]map[string]string{
 		"err.value_long":                                "%d 文字までです。",
 		"err.value_now":                                 "現在 %d 文字です。",
 		"err.hn_override_format":                        "3〜32 文字の半角英数と - _ だけです (先頭と末尾は英数)。",
+		"err.host_id_format":                            "自ホスト ID に使えるのは、半角英数と . _ - だけです。",
 
 		// docs
 		"docs.title":         "ドキュメント",
@@ -6535,6 +6536,7 @@ Matching requests are <strong>added to the BAN list</strong>; what happens after
 		"err.value_long":                                "At most %d characters.",
 		"err.value_now":                                 "Now %d characters.",
 		"err.hn_override_format":                        "3-32 characters: letters, digits, - and _ only, starting and ending with a letter or digit.",
+		"err.host_id_format":                            "This host's id takes letters, digits, dots, underscores and hyphens only.",
 
 		"docs.title":         "Documentation",
 		"docs.subtitle":      "Challenge flow and design notes.",

@@ -2082,7 +2082,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 			if r.FormValue("host_id_mode") == "custom" {
 				hid := strings.TrimSpace(r.FormValue("host_id"))
 				if hid != "" && !hostIDRE.MatchString(hid) {
-					refuse(nil, errors.New("invalid host id (allowed: letters, digits, dot, underscore, hyphen)"))
+					refuse(nil, errors.New(i18n.T(lang, "err.host_id_format")))
 					return errSettingsAnswered
 				}
 				cur.Server.HostID = hid

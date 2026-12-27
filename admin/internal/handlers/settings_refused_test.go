@@ -63,7 +63,7 @@ func TestARefusedFormIsAnsweredOnItsPage(t *testing.T) {
 			f["zone_0_name"], f["zone_0_rpm"], f["zone_0_burst"], f["zone_0_paths"] = []string{"api"}, []string{"5"}, []string{"2"}, []string{"^/api/("}
 		}), "api", "zone_0_name", 0},
 		{"a custom rule's condition", "custom-rules", url.Values{"cr_id": {""}, "cr_key": {"n1"}, "cr_label": {"scraper"}, "cr_enabled": {"1"}, "cr_action": {"deny"}, "cc_n1_kind": {"ja4"}, "cc_n1_values": {"not a ja4!"}}, "rule 1", "cr_id", 0},
-		{"this host's id", "sites", url.Values{"host_id_mode": {"custom"}, "host_id": {"two words"}}, "host id", "", -1},
+		{"this host's id", "sites", url.Values{"host_id_mode": {"custom"}, "host_id": {"two words"}}, "This host's id", "", -1},
 		{"the third address of a list", "network", form("network", "network", func(f url.Values) {
 			f["admin_allowed_ips"] = []string{"127.0.0.0/8", "192.0.2.0/24", "192.0.2.999"}
 		}), "192.0.2.999", "admin_allowed_ips", 2},

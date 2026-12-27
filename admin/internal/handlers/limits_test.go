@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"html"
 	"io/fs"
 	"net/http/httptest"
 	"net/url"
@@ -142,4 +143,107 @@ func TestLimitsOnThePage(t *testing.T) {
 	if !strings.Contains(body, `name="hn_override"`) || !strings.Contains(body, `data-invalid-msg="`+i18n.T(i18n.LangEN, "err.hn_override_format")+`"`) {
 		t.Error("the hub name field does not carry the rule for its bubble")
 	}
+	// The browser refuses nothing the save takes: a name typed with capitals
+	// is lowercased there, and the field said it broke the rule; one pasted
+	// with a space at its end is trimmed.
+	same := func(field string, takes func(string) bool, values ...string) {
+		t.Helper()
+		m := regexp.MustCompile(`<input[^>]*name="` + field + `"[^>]*pattern="([^"]+)"`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("%s: the field has no pattern", field)
+		}
+		pattern := regexp.MustCompile("^(?:" + html.UnescapeString(m[1]) + ")$")
+		for _, v := range append(values, "", "  ") {
+			if ok := takes(v); pattern.MatchString(v) != ok {
+				t.Errorf("%s, %q: the field takes it: %v, the save: %v", field, v, !ok, ok)
+			}
+		}
+	}
+	same("hn_override", func(v string) bool { _, ok := hnOverrideValue(v); return ok },
+		"Node-01", "MySite", "a_b", "x9z", " node-1 ", "node-1\t", strings.Repeat("Z", 32), "ab", " ab ", "-lead", "trail_", "bad!name", "two words", "名前です", strings.Repeat("x", 33))
+	// This host's id: the same, with the words its refusal has at the save.
+	body = renderTab(t, h, "sites", user.RoleSuperadmin, "en")
+	if !strings.Contains(body, `data-invalid-msg="`+html.EscapeString(i18n.T(i18n.LangEN, "err.host_id_format"))+`"`) {
+		t.Error("the host id field does not carry the rule for its bubble")
+	}
+	same("host_id", func(v string) bool { v = strings.TrimSpace(v); return v == "" || hostIDRE.MatchString(v) },
+		"web-1", "Web_1.example", " web-1 ", "-", "two words", "a/b", "名前")
+}
+
+// Browsers compile a field's pattern with the regular expressions' v flag, and
+// drop one they cannot compile without a word: the field is never checked
+// then.  Go's regexp takes what that flag refuses, a hyphen at the end of a
+// class above all.
+func TestFieldPatternsCompileInABrowser(t *testing.T) {
+	for p, bad := range map[string]bool{
+		`[A-Za-z0-9._-]+`: true, `[-a]`: true, `[a/b]`: true, `[a&&b]`: true, `[^(]`: true, `[a-z-9]`: true,
+		`[A-Za-z0-9._\-]+`: false, `0?[0-7]{3}`: false, `[^a-z\]]*`: false, `(a|b)-c`: false, `[&a]`: false,
+	} {
+		if got := vFlagRefuses(p); (got != "") != bad {
+			t.Errorf("%s: %q, want it refused: %v", p, got, bad)
+		}
+	}
+	attr, seen := regexp.MustCompile(`\spattern="([^"]*)"`), 0
+	for dir, files := range map[string]fs.FS{"templates": assets.Templates, "static": assets.Static} {
+		err := fs.WalkDir(files, dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".html") {
+				return err
+			}
+			b, err := fs.ReadFile(files, path)
+			if err != nil {
+				return err
+			}
+			for _, m := range attr.FindAllStringSubmatch(string(b), -1) {
+				seen++
+				if why := vFlagRefuses(html.UnescapeString(m[1])); why != "" {
+					t.Errorf("%s: no browser compiles %s: %s", path, m[1], why)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seen < 4 {
+		t.Errorf("%d patterns looked at, want the settings' three and the check page's", seen)
+	}
+}
+
+// vFlagRefuses says what the v flag refuses in a pattern's classes: one of
+// ( ) [ { } / | written bare, a hyphen that is no range, punctuation doubled.
+func vFlagRefuses(p string) string {
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\\' {
+			i++
+			continue
+		}
+		if p[i] != '[' {
+			continue
+		}
+		if i++; i < len(p) && p[i] == '^' {
+			i++
+		}
+		for start := false; i < len(p) && p[i] != ']'; i++ { // start: a range may go on from here
+			switch c := p[i]; {
+			case c == '\\':
+				i, start = i+1, true
+			case strings.IndexByte("()[{}/|", c) >= 0:
+				return strconv.Quote(string(c)) + " in a class"
+			case c == '-':
+				if !start || i+1 >= len(p) || p[i+1] == ']' || p[i+1] == '-' {
+					return "a hyphen that is no range"
+				}
+				if i++; p[i] == '\\' {
+					i++
+				}
+				start = false
+			case i+1 < len(p) && p[i+1] == c && strings.IndexByte("&!#$%*+,.:;<=>?@^`~", c) >= 0:
+				return strconv.Quote(string([]byte{c, c})) + " in a class"
+			default:
+				start = true
+			}
+		}
+	}
+	return ""
 }

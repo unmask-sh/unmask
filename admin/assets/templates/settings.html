@@ -7766,7 +7766,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       <strong>{{ t .Lang "settings.sites.hostid_mode_custom" }}</strong><br>
       <span class="note">{{ t .Lang "settings.sites.hostid_mode_custom_desc" }}</span><br>
       <input type="text" id="host-id-input" name="host_id" value="{{ .ConfiguredHostID }}"
-        placeholder="{{ .SelfHostID }}" pattern="[A-Za-z0-9._-]+" autocomplete="off" spellcheck="false"
+        placeholder="{{ .SelfHostID }}" pattern="\s*([A-Za-z0-9._\-]+\s*)?" data-invalid-msg="{{ t .Lang "err.host_id_format" }}" autocomplete="off" spellcheck="false"
         style="margin-top:.35rem;font-family:ui-monospace,Menlo,monospace;font-size:.85rem;padding:.3rem .5rem;border:1px solid #cbd5e1;border-radius:.3rem;min-width:16rem">
     </span>
   </label>
@@ -8198,7 +8198,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       </div>
       <div style="flex:1;min-width:14rem">
         <label for="f-hn_override" style="display:block;font-size:.85rem;color:#475569">{{ t .Lang "settings.community_bans.hn_override_label" }}</label>
-        <input id="f-hn_override" type="text" name="hn_override" value="{{ .CommunityBans.HNOverride }}" placeholder="example-name-x1" pattern="[a-z0-9][a-z0-9_-]{1,30}[a-z0-9]" data-invalid-msg="{{ t .Lang "err.hn_override_format" }}" style="width:100%;padding:.35rem .55rem;border:1px solid #cbd5e1;border-radius:.25rem;font-family:ui-monospace,Menlo,monospace;font-size:.9rem">
+        <input id="f-hn_override" type="text" name="hn_override" value="{{ .CommunityBans.HNOverride }}" placeholder="example-name-x1" pattern="\s*([A-Za-z0-9][A-Za-z0-9_\-]{1,30}[A-Za-z0-9]\s*)?" data-invalid-msg="{{ t .Lang "err.hn_override_format" }}" style="width:100%;padding:.35rem .55rem;border:1px solid #cbd5e1;border-radius:.25rem;font-family:ui-monospace,Menlo,monospace;font-size:.9rem">
         <div class="note" style="margin-top:.25rem;font-size:.72rem">{{ safeHTML (t .Lang "settings.community_bans.hn_override_rules") }}</div>
       </div>
     </div>

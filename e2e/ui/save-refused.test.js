@@ -2,8 +2,9 @@
 // its fields, whichever tab it is (they came back drawn from the saved
 // settings), and the row at fault is open with the reason under it.  On the
 // network tab the boxes that are no list stay ticked as well; a pattern's
-// field does not show the marker the save folds into it; a session that has
-// ended does not take the form away.
+// field does not show the marker the save folds into it; a host id with a
+// character it cannot have is said so at the field; a session that has ended
+// does not take the form away.
 //
 // Driven by run.sh (throwaway admin). Env: UI_E2E_BASE, UI_E2E_USER,
 // UI_E2E_PASS, CHROME_BIN.
@@ -146,7 +147,33 @@ const ok = (c, m) => { if (!c) fails.push(m); };
   const pats = await page.evaluate(() => Array.from(document.querySelectorAll('.rule-list[data-rule-name="white_extra"] > .rule-row')).slice(-2).map(r => [r.querySelector('input[name="white_extra"]').value, r.querySelector('.rule-pat-mode').dataset.mode, r.classList.contains('rule-row-error')]));
   ok(JSON.stringify(pats) === JSON.stringify([['keep-this-one', chip, false], ['broken(', 'regex', true]]), 'the patterns are not as they were typed: ' + JSON.stringify(pats));
 
-  // 4) The session ends while a form is open: the form is still there.
+  // 4) The host id's rule holds at the field, before the save: the browser
+  // had dropped the pattern as one it could not read.
+  await open('sites');
+  const hostID = async v => {
+    await page.click('input[name="host_id_mode"][value="custom"]');
+    await page.$eval('#host-id-input', i => { i.value = ''; });
+    await page.type('#host-id-input', v);
+    return page.$eval('#host-id-input', i => ({ valid: i.checkValidity(), msg: i.dataset.invalidMsg, note: (i.nextElementSibling || {}).textContent || '' }));
+  };
+  const saveSites = () => page.evaluate(sel => document.querySelector(sel).click(), saveBtn('sites'));
+  const wrong = await hostID('web 1');
+  ok(!wrong.valid && wrong.msg && wrong.note === wrong.msg, 'a host id with a space in it: ' + JSON.stringify(wrong));
+  await saveSites();
+  await new Promise(r => setTimeout(r, 400));
+  ok(loads === 0 && await page.evaluate(() => (document.activeElement || {}).id === 'host-id-input'), 'the save went out with a host id that cannot be one');
+  // A space at the end, as a paste brings one, is no reason to refuse it.
+  const right = await hostID('ui-e2e.host_1 ');
+  ok(right.valid && right.note !== right.msg, 'a host id with a space behind it: ' + JSON.stringify(right));
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2' }), saveSites()]);
+  const host = await page.evaluate(() => ({ url: location.search, value: document.getElementById('host-id-input').value }));
+  ok(/saved=1/.test(host.url) && host.value === 'ui-e2e.host_1', 'the host id was not saved without its space: ' + JSON.stringify(host));
+  // Back to the hostname, which the tests after this one go by.
+  await page.click('input[name="host_id_mode"][value="hostname"]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2' }), saveSites()]);
+  ok(await page.evaluate(() => !document.getElementById('host-id-input').value), 'the host id is still set');
+
+  // 5) The session ends while a form is open: the form is still there.
   await open('retention');
   await page.evaluate(() => { const i = document.querySelector('form[action*="section=retention"] input[type="number"]:not([disabled])'); i.value = '123'; i.id = i.id || 'typed-here'; window.__typed = i; });
   for (const c of await page.cookies()) if (/session/.test(c.name)) await page.deleteCookie(c);
