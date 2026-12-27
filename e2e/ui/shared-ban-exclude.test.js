@@ -1,7 +1,8 @@
 // A shared ban the operator excludes, or resumes, is in effect from nginx's
 // next reload.  The page says so when the click went through -- the "saved"
 // banner with the reload command -- and not when the server refused it, which
-// puts the button back.
+// puts the button back.  The row's colour goes with the button: green is a ban
+// in force here.
 //
 // The harness's daemon reaches no hub, so its list is empty: the row's button
 // goes onto the page here, as the template writes it.  What the server does
@@ -58,6 +59,8 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
         text: b ? b.textContent : '',
         colour: b ? getComputedStyle(b).backgroundColor : '',
         action: btn ? btn.dataset.muteAction : '', off: btn ? btn.disabled : true,
+        badge: btn ? btn.textContent : '',
+        row: btn ? btn.closest('tr').className.replace('feed-row ', '') : '',
       };
     });
     await page.evaluate(() => {
@@ -72,7 +75,11 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
       b.setAttribute('aria-label', 'exclude');
       b.dataset.ariaAfter = 'resume';
       b.textContent = '✓';
-      document.querySelector('.bcd-card').appendChild(b);
+      const table = document.createElement('table');
+      table.className = 'feed';
+      table.innerHTML = '<tbody><tr class="feed-row row-enforced" data-enforceable="1"><td></td></tr></tbody>';
+      table.querySelector('td').appendChild(b);
+      document.querySelector('.bcd-card').appendChild(table);
     });
     let s = await state();
     ok(!s.shown, 'the banner shows before anything was saved');
@@ -84,12 +91,13 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
     s = await state();
     ok(!s.shown, 'a refused click shows the "saved" banner');
     ok(s.action === 'mute', `a refused click leaves the button on "${s.action}"`);
+    ok(s.row === 'row-enforced', `a refused click leaves the row drawn as "${s.row}"`);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('dialog.ux-dialog[open]'), { timeout: 10000 });
 
     // Taken: the banner, styled, with the command.
     refuse = false;
-    for (const [action, next] of [['mute', 'unmute'], ['unmute', 'mute']]) {
+    for (const [action, next, row, badge] of [['mute', 'unmute', 'row-reports', '❗'], ['unmute', 'mute', 'row-enforced', '✓']]) {
       await page.evaluate(() => { document.getElementById('saved-reload').style.display = 'none'; });
       await page.click('#ui-e2e-row');
       await page.waitForFunction(() => {
@@ -100,7 +108,24 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
       ok(/nginx -t && sudo nginx -s reload/.test(s.text), `${action}: the banner names no command: ${s.text}`);
       ok(s.colour === 'rgb(220, 252, 231)', `${action}: the banner is drawn in ${s.colour}`);
       ok(s.action === next && !s.off, `${action}: the button is on "${s.action}"${s.off ? ', disabled' : ''}`);
+      ok(s.row === row && s.badge === badge, `${action}: the row is drawn as "${s.row}" with ${s.badge}`);
     }
+
+    // The exclusion taken off a row that is not applied here anyway: the ban
+    // does not come into force, and neither the badge nor the colour says so.
+    await page.evaluate(() => {
+      const btn = document.getElementById('ui-e2e-row'), tr = btn.closest('tr');
+      tr.className = 'feed-row row-reports';
+      delete tr.dataset.enforceable;
+      btn.className = 'mute-toggle-btn-badge muted-badge';
+      btn.dataset.muteAction = 'unmute';
+      btn.textContent = '❗';
+      document.getElementById('saved-reload').style.display = 'none';
+    });
+    await page.click('#ui-e2e-row');
+    await page.waitForFunction(() => !document.getElementById('ui-e2e-row').disabled, { timeout: 10000 });
+    s = await state();
+    ok(s.row === 'row-reports' && s.badge === '—', `a row that is not applied is drawn as "${s.row}" with ${s.badge} once it is no longer excluded`);
   } finally {
     await browser.close();
   }

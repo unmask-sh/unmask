@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -117,4 +118,80 @@ func TestExcludedSharedBanWaitsForTheReloadOnly(t *testing.T) {
 	if b := page(); strings.Contains(b, `id="saved-reload"`) {
 		t.Error("the list is only fetched: nothing waits for a reload, and the page has the banner for it")
 	}
+}
+
+// The colour of a row says what its badge says: green is a ban in force here.
+// An excluded row stayed green, and the legend had it as "applied".
+func TestExcludedSharedBanIsNotDrawnAsApplied(t *testing.T) {
+	h, hub := newCommunityBansSaveHarness(t)
+	hub.body = `{"generated_at":1,"version":2,"entries":[
+		{"match":"ip_only","ip":"203.0.113.9","score":4,"promoted":true,"reason":"one"},
+		{"match":"ip_only","ip":"203.0.113.10","score":4,"promoted":true,"reason":"two"},
+		{"match":"ip_only","ip":"203.0.113.11","score":2,"reason":"three"}]}`
+	set := func(mode string) {
+		t.Helper()
+		if _, err := h.mutateSettings(func(s *settings.Settings) error {
+			s.CommunityBans.SubscribeMode = mode
+			s.CommunityBans.LocalMutes = []string{"ip_only:203.0.113.9"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(settings.SubscribeFetchApply)
+	if _, err := h.CommunityBans.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile(`(?s)<tr class="feed-row ([^"]*)" data-ip="([^"]*)".*?</tr>`)
+	badge := regexp.MustCompile(`<(button|span)[^>]*class="(?:[^" ]+ )*([\w-]+-badge)"[^>]*>([^<]*)<`)
+	rows := func(role string) map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, m := range row.FindAllStringSubmatch(renderAs(t, h.AdminCommunityBansIndex, "/unmask/admin/community-bans/", role, "en"), -1) {
+			// The badge of the status cell is the one that is no count.
+			for _, b := range badge.FindAllStringSubmatch(m[0], -1) {
+				if b[2] != "reports-badge" {
+					out[m[2]] = m[1] + " / " + b[1] + " " + b[2]
+					break
+				}
+			}
+		}
+		return out
+	}
+	same := func(what string, got, want map[string]string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Errorf("%s: %d rows, want %d", what, len(got), len(want))
+		}
+		for ip, w := range want {
+			if got[ip] != w {
+				t.Errorf("%s: %s is %q, want %q", what, ip, got[ip], w)
+			}
+		}
+	}
+	same("applied", rows(user.RoleAdmin), map[string]string{
+		"203.0.113.9":  "row-reports / button muted-badge",
+		"203.0.113.10": "row-enforced / button enforced-badge",
+		"203.0.113.11": "row-reports not-promoted / span not-applied-badge",
+	})
+	// An account that may only read sees the same, with nothing to press: the
+	// server refuses its click.
+	same("applied, for a viewer", rows(user.RoleViewer), map[string]string{
+		"203.0.113.9":  "row-reports / span muted-badge",
+		"203.0.113.10": "row-enforced / span enforced-badge",
+		"203.0.113.11": "row-reports not-promoted / span not-applied-badge",
+	})
+	for role, want := range map[string]string{user.RoleAdmin: "true", user.RoleViewer: "false"} {
+		b := renderAs(t, h.AdminCommunityBansIndex, "/unmask/admin/community-bans/", role, "en")
+		if m := regexp.MustCompile(`var CAN_WRITE =\s*(\w+)\s*;`).FindStringSubmatch(b); m == nil || m[1] != want {
+			t.Errorf("the page for %s tells its script %q, want %s", role, m, want)
+		}
+	}
+	// A list that is only fetched applies none of them.
+	set(settings.SubscribeFetch)
+	same("only fetched", rows(user.RoleAdmin), map[string]string{
+		"203.0.113.9":  "row-reports / button muted-badge",
+		"203.0.113.10": "row-reports / span not-applied-badge",
+		"203.0.113.11": "row-reports not-promoted / span not-applied-badge",
+	})
 }

@@ -128,6 +128,43 @@ const statusOf = (page, p) => page.evaluate(async u => (await fetch(u, { credent
   await vw.goto(BASE + '/admin/community-bans/', { waitUntil: 'networkidle2' });
   const tabs = await vw.evaluate(() => Array.from(document.querySelectorAll('nav.ban-tabs a')).map(a => new URL(a.href).pathname));
   ok(tabs.length === 1 && /\/admin\/community-bans\/$/.test(tabs[0]), 'viewer: ban tabs ' + JSON.stringify(tabs));
+  // The fetch mode is told, not offered: it is saved by an administrator's route.
+  const mode = await vw.evaluate(() => ({
+    says: (document.querySelector('#subscribe-mode-is') || {}).textContent || '', press: document.querySelectorAll('#subscribe-mode-sel, main form[method="POST" i]').length,
+  }));
+  ok(/^取得モード (取得|OFF)/.test(mode.says) && mode.press === 0, 'viewer: the fetch mode of the shared bans ' + JSON.stringify(mode));
+  // What was written under an entry is there to read; the votes are counts and
+  // the comments have no form: the server refuses both from this account.  (No
+  // hub is reached here: a row is put on the page and the answer is given.)
+  const opened = await vw.evaluate(async () => {
+    const send = window.fetch;
+    window.fetch = (u, o) => /\/community-bans\/detail/.test(String(u))
+      ? Promise.resolve(new Response(JSON.stringify({
+        representative_submission_id: 1, submissions: [{ id: 1, hn: 'other', submitted_at: 1750000000, reason: 'why' }],
+        comments: [{ id: 2, hn: 'other', text: 'a word', created_at: 1750000000 }], likers: [{ id: 3, hn: 'other', kind: 'like' }], bads: [],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      : send(u, o);
+    const table = document.createElement('table');
+    table.className = 'feed';
+    table.innerHTML = '<tbody><tr class="feed-row" data-ip="203.0.113.1" data-ja4=""><td>203.0.113.1</td>' +
+      '<td class="votes-td"><span class="votes-cell"><span class="reports-badge">📍 1</span> <span class="like">👍 1</span> <span class="cmt-count">💬 1</span></span></td></tr></tbody>';
+    document.querySelector('.bcd-card').append(table);
+    const out = {};
+    for (const [kind, what] of [['vote', '.votes-cell .like'], ['comment', '.cmt-count']]) {
+      const el = table.querySelector(what), r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + 4 }));
+      let b = null;
+      for (let i = 0; i < 100 && !b; i++) {
+        await new Promise(res => setTimeout(res, 50));
+        b = document.querySelector('.popover-clone[data-popover="' + kind + '"] .popover-body');
+      }
+      out[kind] = b ? { text: b.textContent, press: b.querySelectorAll('button, form, textarea').length } : null;
+    }
+    window.fetch = send;
+    return out;
+  });
+  ok(opened.vote && /\(1\)[^]*\(0\)/.test(opened.vote.text) && opened.vote.press === 0, 'viewer: the votes under a shared ban ' + JSON.stringify(opened.vote));
+  ok(opened.comment && opened.comment.text.includes('a word') && opened.comment.press === 0, 'viewer: the comments under a shared ban ' + JSON.stringify(opened.comment));
   nav = await navOf(vw);
   ok(nav.length === 3 && !nav.some(e => e.active), 'viewer on the community feed: no entry is marked: ' + JSON.stringify(nav));
   // The profile of a shared login: an administrator keeps it from changing
@@ -157,6 +194,8 @@ const statusOf = (page, p) => page.evaluate(async u => (await fetch(u, { credent
   // rankings' buttons need rows, which a fresh instance has none of).
   await su.goto(BASE + '/admin/hunt/', { waitUntil: 'networkidle2' });
   ok((await su.evaluate(() => document.querySelectorAll('th[style="width:4rem"]').length)) === 1, 'admin on hunt: the actions column');
+  await su.goto(BASE + '/admin/community-bans/', { waitUntil: 'networkidle2' });
+  ok((await su.evaluate(() => document.querySelectorAll('select#subscribe-mode-sel').length)) === 1, 'admin: the fetch mode of the shared bans');
   // The users list marks the shared login, and its edit page offers the setting, checked.
   await su.goto(BASE + '/admin/users/', { waitUntil: 'networkidle2' });
   const row = await su.evaluate(name => {
