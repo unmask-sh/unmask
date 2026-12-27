@@ -61,6 +61,7 @@ func TestAdvisorTemplateRenders(t *testing.T) {
 				FirstSeen: "2026-09-03 00:00:00", LastSeen: "2026-09-03 01:00:00",
 			},
 		},
+		"AIAsks":                map[string]bool{"203.0.113.9": true},
 		"EngineErr":             "",
 		"Saved":                 false,
 		"Dismissed":             false,

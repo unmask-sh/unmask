@@ -324,7 +324,7 @@ func hasSig(c Candidate, id string) bool {
 // maximum is that word exactly.
 func TestFingerprintRowCarriesItsVerdict(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i := 1; i <= 12; i++ {
 		insertEvents(t, d, "198.51.100."+itoa(i), "t13d_verdicted", "serve", "curl/8", "", 3)
 	}
@@ -336,7 +336,7 @@ func TestFingerprintRowCarriesItsVerdict(t *testing.T) {
 	for i := 1; i <= 12; i++ {
 		insertEvents(t, d, "203.0.113."+itoa(i), "t13d_plain", "serve", "curl/8", "", 3)
 	}
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestFingerprintRowCarriesItsVerdict(t *testing.T) {
 	}
 	// An address row has no fingerprint verdict of its own.
 	insertEvents(t, d, "203.0.113.200", "t13d_verdicted", "serve", "curl/8", "", 40)
-	cands, err = Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err = Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}

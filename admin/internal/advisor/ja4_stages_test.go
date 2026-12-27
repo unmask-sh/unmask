@@ -11,7 +11,7 @@ import (
 // fingerprint query counted only serves and passes.
 func TestJA4CandidateCarriesStagesAndPassKinds(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3, Limit: 50}
+	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3}
 	// Six addresses, four serves each: 24 serves keep one pass under the
 	// "passes constantly" cut (passes*20 <= serves).
 	// Half the addresses were escalated by an ASN rule, the rest took the
@@ -38,7 +38,7 @@ func TestJA4CandidateCarriesStagesAndPassKinds(t *testing.T) {
 	insertEvent(t, d, "198.51.100.2", "t13d_stage", "pow_pass", "Mozilla/5.0 (X11)", "")
 	insertEvent(t, d, "198.51.100.2", "t13d_stage", "captcha", "Mozilla/5.0 (X11)", "")
 
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}

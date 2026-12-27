@@ -284,9 +284,11 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
 
     {{- /* "Nothing crossed the thresholds" is for a list that is there and
            has nothing in it: not while it is computed or after it failed (the
-           banner above says which), nor when what it has is only hidden. */ -}}
+           banner above says which), nor when what it has is only hidden.  Of a
+           window that may hold more than was read (.Full, the note below) it
+           is not known. */ -}}
     {{ if not .Candidates }}
-      {{ if not (or .Hidden .Computing .EngineErr) }}<p class="kv">{{ t .Lang "advisor.empty" }}</p>{{ end }}
+      {{ if not (or .Hidden .Computing .EngineErr) }}<p class="kv">{{ if .Full }}{{ t .Lang "advisor.empty_full" }}{{ else }}{{ t .Lang "advisor.empty" }}{{ end }}</p>{{ end }}
     {{ else }}
     <div class="cands-scroll">
     <table class="cands">
@@ -305,6 +307,10 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
              on a missing key yields a zero Review, and a struct is always true
              to {{ if }} -- so test the target, or a row that appeared after the
              run gets an empty card. */}}
+        {{- /* $ask: a run puts this row to the model.  Not a dismissed one,
+             nor one below the default view's rows: "press Ask again for a
+             review" on those brought none, however often it was pressed. */ -}}
+        {{ $ask := index $.AIAsks .Target }}
         {{ $rv := "" }}{{ if $.Reviews }}{{ with index $.Reviews .Target }}{{ if .Target }}{{ $rv = . }}{{ end }}{{ end }}{{ end }}
         {{- /* A row the model proposed (ai_pick) is marked as a row, not
              only by a badge among the signals (operator, 2026-09-13: "ai で
@@ -339,7 +345,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
                  nominated row has none -- the model picked it, not a rule. */}}
             {{ if .Score }}<span class="score">{{ tf $.Lang "advisor.score" .Score }}</span>{{ end }}
             {{- /* new since the last answer: no review for it yet */ -}}
-            {{ if and .Attention (not $rv) (or $.AIHave $.AIRunning) }}<span class="badge-new">{{ t $.Lang "advisor.badge_new" }}</span>{{ end }}
+            {{ if and $ask (not $rv) (or $.AIHave $.AIRunning) }}<span class="badge-new">{{ t $.Lang "advisor.badge_new" }}</span>{{ end }}
             {{ if .Dismissed }}<span class="state dismissed">{{ t $.Lang "advisor.state.dismissed" }}</span>{{ end }}
             {{ if .Contained }}<span class="state contained">{{ if .RefusedOnly }}{{ t $.Lang "advisor.state.refused" }}{{ else if .HeldAtCaptcha }}{{ t $.Lang "advisor.state.captcha_held" }}{{ else }}{{ t $.Lang "advisor.state.contained" }}{{ end }}</span>{{ else if .NearlyContained }}<span class="state nearly">{{ t $.Lang "advisor.state.nearly_contained" }}</span>{{ else }}<span class="state passing">{{ t $.Lang "advisor.state.passing" }}</span>{{ end }}
             {{- /* One line per signal: the badge and its reading beside it
@@ -351,18 +357,17 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
             {{/* The model's take, under the engine's evidence: a small label,
                  the priority, the reasoning as one indented line -- or
                  "analysing" while a run is out.  data-ai marks the rows a run
-                 covers (score >= AttentionScore, or nominated); the script
-                 fills the same slot. */}}
+                 covers ($ask); the script fills the same slot. */}}
             {{/* While a run is out the plan is known from the first moment:
                  rows sent to the model spin, rows whose evidence has not
                  changed say "kept" and keep showing their review.  A sent row
                  that already has an answer keeps it too, dimmed under the
                  spinner -- the refresh replaces it, it does not blank it. */}}
-            <div class="ai-slot"{{ if .Attention }} data-ai="1" data-target="{{ .Target }}"{{ end }}>
-              {{- if and $.AIRunning .Attention (index $.AIKeptRows .Target) }}{{ if $rv }}<div class="ai-box"><span class="ai-tag">{{ t $.Lang "advisor.ai_tag" }}</span><span class="prio {{ $rv.Priority }}">{{ $rv.Priority }}</span>{{ if $rv.At }}<span class="ai-when">{{ ago $.Lang $rv.At }}</span>{{ end }}<span class="ai-kept">{{ t $.Lang "advisor.ai_row_kept" }}</span><div class="ai-reason">{{ $rv.Reasoning }}</div></div>{{ else }}<span class="ai-kept">{{ t $.Lang "advisor.ai_row_kept" }}</span>{{ end }}
-              {{- else if and $.AIRunning .Attention }}{{ if $rv }}<span class="ai-wait"><span class="ai-spin"></span>{{ t $.Lang "advisor.ai_row_refresh" }}</span><div class="ai-box ai-stale"><span class="ai-tag">{{ t $.Lang "advisor.ai_tag" }}</span><span class="prio {{ $rv.Priority }}">{{ $rv.Priority }}</span>{{ if $rv.At }}<span class="ai-when">{{ ago $.Lang $rv.At }}</span>{{ end }}<div class="ai-reason">{{ $rv.Reasoning }}</div></div>{{ else }}<span class="ai-wait"><span class="ai-spin"></span>{{ t $.Lang "advisor.ai_row_wait" }}</span>{{ end }}
+            <div class="ai-slot"{{ if $ask }} data-ai="1" data-target="{{ .Target }}"{{ end }}>
+              {{- if and $.AIRunning $ask (index $.AIKeptRows .Target) }}{{ if $rv }}<div class="ai-box"><span class="ai-tag">{{ t $.Lang "advisor.ai_tag" }}</span><span class="prio {{ $rv.Priority }}">{{ $rv.Priority }}</span>{{ if $rv.At }}<span class="ai-when">{{ ago $.Lang $rv.At }}</span>{{ end }}<span class="ai-kept">{{ t $.Lang "advisor.ai_row_kept" }}</span><div class="ai-reason">{{ $rv.Reasoning }}</div></div>{{ else }}<span class="ai-kept">{{ t $.Lang "advisor.ai_row_kept" }}</span>{{ end }}
+              {{- else if and $.AIRunning $ask }}{{ if $rv }}<span class="ai-wait"><span class="ai-spin"></span>{{ t $.Lang "advisor.ai_row_refresh" }}</span><div class="ai-box ai-stale"><span class="ai-tag">{{ t $.Lang "advisor.ai_tag" }}</span><span class="prio {{ $rv.Priority }}">{{ $rv.Priority }}</span>{{ if $rv.At }}<span class="ai-when">{{ ago $.Lang $rv.At }}</span>{{ end }}<div class="ai-reason">{{ $rv.Reasoning }}</div></div>{{ else }}<span class="ai-wait"><span class="ai-spin"></span>{{ t $.Lang "advisor.ai_row_wait" }}</span>{{ end }}
               {{- else if $rv }}<div class="ai-box"><span class="ai-tag">{{ t $.Lang "advisor.ai_tag" }}</span><span class="prio {{ $rv.Priority }}">{{ $rv.Priority }}</span>{{ if $rv.At }}<span class="ai-when">{{ ago $.Lang $rv.At }}</span>{{ end }}<div class="ai-reason">{{ $rv.Reasoning }}</div></div>
-              {{- else if and $.AIHave .Attention }}<div class="ai-missing"><span class="ai-tag">{{ t $.Lang "advisor.ai_tag" }}</span>{{ t $.Lang "advisor.ai_missing" }}</div>{{ end -}}
+              {{- else if and $.AIHave $ask }}<div class="ai-missing"><span class="ai-tag">{{ t $.Lang "advisor.ai_tag" }}</span>{{ t $.Lang "advisor.ai_missing" }}</div>{{ end -}}
             </div>
           </td>
           <td class="kv traffic">
@@ -429,6 +434,8 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
     </table>
     </div>
     {{ end }}
+    {{ if .Beyond }}<p class="hidden-note">{{ tf .Lang "advisor.beyond_note" .PageRows .Beyond }} <a href="{{ .BasePath }}/admin/advisor/?window={{ .WindowH }}&amp;min=all{{ if .ShowDismissed }}&amp;show_dismissed=1{{ end }}">{{ t .Lang "advisor.filter_all" }}</a></p>{{ end }}
+    {{ if .Full }}<p class="hidden-note">{{ tf .Lang "advisor.full_note" .ReadIPs .ReadJA4s }}</p>{{ end }}
     {{ if .Hidden }}<p class="hidden-note">{{ tf .Lang "advisor.hidden_note" .Hidden }} <a href="{{ .BasePath }}/admin/advisor/?window={{ .WindowH }}&amp;min=all{{ if .ShowDismissed }}&amp;show_dismissed=1{{ end }}">{{ t .Lang "advisor.filter_all" }}</a></p>{{ end }}
     <p class="note">{{ t .Lang "advisor.note" }}
       {{ if .AIActive }}{{ t .Lang "advisor.note_ai_on" }}{{ end }}</p>

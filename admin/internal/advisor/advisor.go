@@ -413,8 +413,19 @@ type Options struct {
 	MinScanner    int // default 3: distinct-ish scanner-path hits
 	MinPasses     int // default 5: passes before a hosting-network client is "getting through"
 	HerdMinIPs    int // default 10: distinct IPs behind one JA4
-	Limit         int // default 20 candidates
 }
+
+// PageRows is how many of the rows worth attention the page lists, one run
+// puts to the model, and one digest announces.
+const PageRows = 20
+
+// ReadIPs / ReadJA4s: how many addresses and fingerprints the extraction reads
+// of those past its thresholds -- the addresses served most often, the
+// fingerprints seen on most addresses.
+const (
+	ReadIPs  = 200
+	ReadJA4s = 50
+)
 
 func (o Options) resolved() Options {
 	if o.WindowMinutes <= 0 {
@@ -431,9 +442,6 @@ func (o Options) resolved() Options {
 	}
 	if o.HerdMinIPs <= 0 {
 		o.HerdMinIPs = 10
-	}
-	if o.Limit <= 0 {
-		o.Limit = 20
 	}
 	return o
 }
@@ -528,54 +536,94 @@ func scannerCond() string {
 	return "(phase IN " + requestPhases + " AND (" + strings.Join(parts, " OR ") + "))"
 }
 
-// Candidates runs the extraction.  gip may be nil (origin columns stay empty).
-func Candidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) ([]Candidate, error) {
+// Candidates runs the extraction: every candidate of the window, each with the
+// paths, the reasons and the user agents its row lists.  full says that the
+// extraction read as many addresses or fingerprints as it does (ReadIPs,
+// ReadJA4s), so the window may hold more.  gip may be nil (origin columns stay
+// empty).
+func Candidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) (cands []Candidate, full bool, err error) {
 	opt = opt.resolved()
-	var out []Candidate
+	cands, full, err = extract(ctx, conn, gip, excl, opt)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := FillPaths(ctx, conn, cands, opt); err != nil {
+		// The paths are garnish; the candidates stand without them.
+		log.Printf("advisor: paths: %v", err)
+		return cands, full, nil
+	}
+	if err := FillFacets(ctx, conn, cands, opt); err != nil {
+		// The reasons line and the user agents too: say so in the log, the
+		// row stands without them.
+		log.Printf("advisor: row facets: %v", err)
+	}
+	return cands, full, nil
+}
 
+// Top keeps n of the candidates, in the order they are in: those worth
+// attention first, then as many of the others as still fit.  The order alone
+// does not do for a cut: whatever gets through comes ahead of whatever is
+// held, so on a site whose editors log in (a few requests for wp-login.php,
+// score 3) such rows took every place, and a client held at a flood's volume
+// (score 6) was not in the list at all.
+func Top(cands []Candidate, n int) []Candidate {
+	if len(cands) <= n {
+		return cands
+	}
+	worth := 0
+	for _, c := range cands {
+		if c.Attention() {
+			worth++
+		}
+	}
+	worth = min(worth, n)
+	others := n - worth
+	out := make([]Candidate, 0, n)
+	for _, c := range cands {
+		left := &others
+		if c.Attention() {
+			left = &worth
+		}
+		if *left > 0 {
+			*left--
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// extract is the extraction itself: every candidate of the window, in the
+// page's order, without what only a listed row needs; full as in Candidates.
+func extract(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) (out []Candidate, full bool, err error) {
 	// The two passes read the same window independently; run them side by
 	// side (SQLite in WAL mode serves concurrent readers) so the page waits
 	// for the slower one, not the sum.
 	var ipCands, ja4Cands []Candidate
+	var ipFull, ja4Full bool
 	var ipErr, ja4Err error
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		ipCands, ipErr = ipCandidates(ctx, conn, gip, excl, opt)
+		ipCands, ipFull, ipErr = ipCandidates(ctx, conn, gip, excl, opt)
 	}()
 	go func() {
 		defer wg.Done()
-		ja4Cands, ja4Err = ja4Candidates(ctx, conn, excl, opt)
+		ja4Cands, ja4Full, ja4Err = ja4Candidates(ctx, conn, excl, opt)
 	}()
 	wg.Wait()
 	if ipErr != nil {
-		return nil, fmt.Errorf("ip pass: %w", ipErr)
+		return nil, false, fmt.Errorf("ip pass: %w", ipErr)
 	}
 	if ja4Err != nil {
-		return nil, fmt.Errorf("ja4 pass: %w", ja4Err)
+		return nil, false, fmt.Errorf("ja4 pass: %w", ja4Err)
 	}
-	out = append(out, ipCands...)
-	out = append(out, ja4Cands...)
-
+	out = append(ipCands, ja4Cands...)
 	SortByAttention(out)
-	if len(out) > opt.Limit {
-		out = out[:opt.Limit]
-	}
-	if err := FillPaths(ctx, conn, out, opt); err != nil {
-		// The paths are garnish; the candidates stand without them.
-		log.Printf("advisor: paths: %v", err)
-		return out, nil
-	}
-	if err := FillFacets(ctx, conn, out, opt); err != nil {
-		// The reasons line and the user agents too: say so in the log, the
-		// row stands without them.
-		log.Printf("advisor: row facets: %v", err)
-	}
-	return out, nil
+	return out, ipFull || ja4Full, nil
 }
 
-func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) ([]Candidate, error) {
+func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) (out []Candidate, full bool, err error) {
 	// ja4 / user_agent / payload_json are nullable (a forward-auth check row
 	// has no user agent, an old row no payload); MAX over an all-NULL group is NULL
 	// and Scan into a string rejects it -- seen live on 2026-09-04.  COALESCE
@@ -605,21 +653,22 @@ func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Excl
 	          OR SUM(CASE WHEN ` + scannerCond() + ` THEN 1 ELSE 0 END) >= ?
 	          OR SUM(CASE WHEN phase IN ` + cookiePhaseList + ` THEN 1 ELSE 0 END) >= ?
 	      ORDER BY serves DESC
-	      LIMIT 200`
-	rows, err := conn.QueryContext(ctx, q, opt.MinServes, opt.MinScanner, opt.MinPasses)
+	      LIMIT ?`
+	rows, err := conn.QueryContext(ctx, q, opt.MinServes, opt.MinScanner, opt.MinPasses, ReadIPs)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 
-	var out []Candidate
+	read := 0
 	for rows.Next() {
+		read++
 		var c Candidate
 		var ipBytes []byte
 		var first, last, ja4, ua string
 		if err := rows.Scan(&ipBytes, &c.Requests, &c.Serves, &c.Refused, &c.Loads, &c.PowPassed, &c.CaptchaShown, &c.Passes, &c.PassPow, &c.PassCaptcha, &c.PassBoth,
 			&c.ShownPow, &c.ShownCaptcha, &c.ShownBoth, &c.ScannerHits, &c.DistinctUAs, &c.DistinctJA4s, &first, &last, &ja4, &ua); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		ip := unpackIP(ipBytes)
 		if skipIP(ip, excl) {
@@ -647,7 +696,7 @@ func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Excl
 			out = append(out, c)
 		}
 	}
-	return out, rows.Err()
+	return out, read == ReadIPs, rows.Err()
 }
 
 // addressSignals appends the engine's signals for an address to what the row
@@ -736,7 +785,7 @@ func (c *Candidate) fingerprintSignals(opt Options) {
 	}
 }
 
-func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Options) ([]Candidate, error) {
+func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Options) (out []Candidate, full bool, err error) {
 	// The stages and the pass kinds too (poolStageSums / poolPassKindSums):
 	// a fingerprint row read "JS 0 · PoW 0 · CAPTCHA 0" under a real pass
 	// count until 2026-09-13, because only the address query carried them.
@@ -756,15 +805,16 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 	      GROUP BY ja4
 	      HAVING COUNT(DISTINCT ip_address) >= ?
 	      ORDER BY ips DESC
-	      LIMIT 50`
-	rows, err := conn.QueryContext(ctx, q, opt.HerdMinIPs)
+	      LIMIT ?`
+	rows, err := conn.QueryContext(ctx, q, opt.HerdMinIPs, ReadJA4s)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 
-	var out []Candidate
+	read := 0
 	for rows.Next() {
+		read++
 		var c Candidate
 		var ja4, first, last, ua string
 		// The verdict comes from this pass rather than a separate read of the
@@ -775,7 +825,7 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 		// approximation of it.
 		if err := rows.Scan(&ja4, &c.DistinctIPs, &c.Requests, &c.Serves, &c.Refused, &c.Loads, &c.PowPassed, &c.CaptchaShown, &c.Passes,
 			&c.PassPow, &c.PassCaptcha, &c.PassBoth, &c.ShownPow, &c.ShownCaptcha, &c.ShownBoth, &c.Verdict, &first, &last, &ua); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if excl.BannedJA4s[ja4] || excl.DismissedJA4[ja4] {
 			continue
@@ -798,7 +848,7 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 		c.settleScore()
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, read == ReadJA4s, rows.Err()
 }
 
 func skipIP(ip string, excl Exclusions) bool {

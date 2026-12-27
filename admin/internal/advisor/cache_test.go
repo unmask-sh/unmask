@@ -17,7 +17,7 @@ func TestCachedCandidates(t *testing.T) {
 	ResetCandidateCache()
 	t.Cleanup(ResetCandidateCache)
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i := 0; i < 6; i++ {
 		insertEvent(t, d, "203.0.113.10", "t13d_a", "serve", "curl/8", "")
 	}
@@ -87,7 +87,7 @@ func TestCandidatesComputedBehind(t *testing.T) {
 	t.Cleanup(ResetCandidateCache)
 	defer SetComputeWaitForTest(0)()
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i := 0; i < 6; i++ {
 		insertEvent(t, d, "203.0.113.10", "t13d_a", "serve", "curl/8", "")
 	}

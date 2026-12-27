@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,16 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 	if showDismissed {
 		excl.DismissedIP, excl.DismissedJA4 = map[string]bool{}, map[string]bool{}
 	}
+	markDismissed := func(cands []advisor.Candidate) {
+		for i := range cands {
+			switch cands[i].Type {
+			case "ip":
+				cands[i].Dismissed = dismissedIP[cands[i].Target]
+			case "ja4":
+				cands[i].Dismissed = dismissedJA4[cands[i].Target]
+			}
+		}
+	}
 	cands, candAt, err := advisor.CachedCandidates(r.Context(), h.DB, h.IPGeo, excl,
 		advisor.Options{WindowMinutes: windowH * 60})
 	engineErr := ""
@@ -67,6 +78,14 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 		// Render the page with the error rather than a bare 500: the operator
 		// still gets the frame, the window picker and the explanation.
 		engineErr = err.Error()
+	}
+	markDismissed(cands)
+	// aiAsks: the rows a run puts to the model (planAdvisorAI), and below the
+	// ones it picked.  They are the default view's rows; the other rows' AI
+	// column stays empty, since asking again would bring them no review.
+	aiAsks := map[string]bool{}
+	for _, c := range advisorAsked(cands) {
+		aiAsks[c.Target] = true
 	}
 
 	// The model layer (settings > AI advisor) runs on the operator's click,
@@ -111,19 +130,20 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 				aiReviewed, aiKept = st.Reviewed, st.Kept
 				aiIn, aiOut = st.InTokens, st.OutTokens
 				reviews = st.Reviews
-				present := map[string]bool{}
 				for i := range cands {
-					present[cands[i].Target] = true
 					if v := st.RDNS[cands[i].Target]; v != "" && cands[i].Type == "ip" {
 						cands[i].RDNS = v
 					}
 				}
 				windowStart := time.Now().Add(-time.Duration(windowH) * time.Hour).Unix()
+				var picks []advisor.Candidate
+				picked := map[string]bool{}
 				for _, n := range st.Nominated {
-					if present[n.Target] || n.HeldBelowCost() || (n.LastTs > 0 && n.LastTs < windowStart) {
-						// An engine candidate now, a row nominated before the
-						// cost rule, or one whose activity ended before this
-						// window (advisor.Merge drops both on the next run).
+					if aiAsks[n.Target] || n.HeldBelowCost() || (n.LastTs > 0 && n.LastTs < windowStart) {
+						// A row of the engine's own that a run asks about now,
+						// one nominated before the cost rule, or one whose
+						// activity ended before this window (advisor.Merge drops
+						// them on the next run).
 						continue
 					}
 					if n.Type == "ip" && excl.SkipsIP(n.Target) {
@@ -132,20 +152,26 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 					if n.Type == "ja4" && (excl.BannedJA4s[n.Target] || excl.DismissedJA4[n.Target]) {
 						continue
 					}
-					cands = append(cands, n)
+					picks = append(picks, n)
+					picked[n.Target] = true
 				}
-				// A pick carries a score now: let it sit where the score puts
-				// it, not at the end of the list.
-				advisor.SortByAttention(cands)
-				// A pick has no paths of its own (the pool carries none), and
-				// one stored before the counts has no user agents or reasons:
-				// read them the way an engine row's are.
-				pickOpt := advisor.Options{WindowMinutes: windowH * 60}
-				if err := advisor.FillPaths(r.Context(), h.DB, cands, pickOpt); err != nil {
-					log.Printf("advisor: paths: %v", err)
-				}
-				if err := advisor.FillFacets(r.Context(), h.DB, cands, pickOpt); err != nil {
-					log.Printf("advisor: row facets: %v", err)
+				markDismissed(picks)
+				if len(picks) > 0 {
+					// A pick has no paths of its own (the pool carries none),
+					// and one stored before the counts has no user agents or
+					// reasons: read them the way an engine row's are.
+					pickOpt := advisor.Options{WindowMinutes: windowH * 60}
+					if err := advisor.FillPaths(r.Context(), h.DB, picks, pickOpt); err != nil {
+						log.Printf("advisor: paths: %v", err)
+					}
+					if err := advisor.FillFacets(r.Context(), h.DB, picks, pickOpt); err != nil {
+						log.Printf("advisor: row facets: %v", err)
+					}
+					// What the engine has below the rows it lists, the model
+					// picked: one row, the pick.  It carries a score, and sits
+					// where the score puts it.
+					cands = append(slices.DeleteFunc(cands, func(c advisor.Candidate) bool { return picked[c.Target] }), picks...)
+					advisor.SortByAttention(cands)
 				}
 			}
 			if st.Err != "" {
@@ -164,27 +190,26 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 	// the "show all" filter until its volume (high_volume) or a second signal
 	// lifts it -- and a contained client, whatever its signals, until its
 	// volume alone is a cost (advisor.Candidate.settleScore).
-	for i := range cands {
-		switch cands[i].Type {
-		case "ip":
-			cands[i].Dismissed = dismissedIP[cands[i].Target]
-		case "ja4":
-			cands[i].Dismissed = dismissedJA4[cands[i].Target]
+	for _, c := range cands {
+		if c.Nominated && !c.Dismissed {
+			aiAsks[c.Target] = true
 		}
 	}
-	hidden := 0
+	hidden, beyond := 0, 0
 	if !showAll {
 		kept := cands[:0]
 		for _, c := range cands {
-			if c.Attention() || c.Dismissed {
+			switch {
+			case aiAsks[c.Target] || c.Dismissed:
 				kept = append(kept, c)
-			} else {
+			case c.Attention():
+				beyond++ // worth a look, below the advisor.PageRows shown
+			default:
 				hidden++
 			}
 		}
 		cands = kept
 	}
-
 	banAct, banEffect := h.banDialogEffect()
 	data := map[string]any{
 		"Lang":           i18n.Resolve(r),
@@ -197,6 +222,13 @@ func (h *Handler) AdminAdvisorIndex(w http.ResponseWriter, r *http.Request) {
 		"Candidates":     cands,
 		"ShowAll":        showAll,
 		"Hidden":         hidden,
+		"Beyond":         beyond,
+		"PageRows":       advisor.PageRows,
+		"ReadIPs":        advisor.ReadIPs,
+		"ReadJA4s":       advisor.ReadJA4s,
+		// Full: the window has more candidates than the extraction reads.
+		"Full":           advisor.CandidateStatus(h.DB, advisor.Options{WindowMinutes: windowH * 60}).Full,
+		"AIAsks":         aiAsks,
 		"AttentionScore": advisor.AttentionScore,
 		"Reviews":        reviews,
 		"AIActive":       aiCfg.Active(),
@@ -578,19 +610,35 @@ func (h *Handler) planAdvisorAI(ctx context.Context, aiCfg settings.AIAdvisorCon
 	}
 	// Only the rows worth attention go to the model: the low scores are
 	// hidden by default anyway, and every candidate costs tokens.
-	worth := make([]advisor.Candidate, 0, len(cands))
+	worth := advisorAsked(cands)
+	// current: the engine's own rows of this run, so a pick of the last one
+	// that has become such a row is a pick no longer.
 	current := map[string]bool{}
-	for _, c := range cands {
+	for _, c := range worth {
 		current[c.Target] = true
-		if c.Attention() {
-			worth = append(worth, c)
-		}
 	}
 	// Incremental: what the last run already reviewed and whose evidence has
 	// not changed is carried over; only the rest is sent.
 	prev, _ := advisor.LastResult(h.DB, key)
 	send, kept := advisor.Plan(prev, worth)
 	return &advisorPrep{excl: excl, opt: opt, current: current, prev: prev, send: send, kept: kept}, nil
+}
+
+// advisorAsked is the engine's candidates a run puts to the model: the first
+// advisor.PageRows of those worth attention.  A dismissed one is not among
+// them -- a run leaves the operator's dismissals out -- whether the page lists
+// it or not.
+func advisorAsked(cands []advisor.Candidate) []advisor.Candidate {
+	out := make([]advisor.Candidate, 0, advisor.PageRows)
+	for _, c := range cands {
+		if len(out) == advisor.PageRows {
+			break
+		}
+		if c.Attention() && !c.Dismissed && !c.Nominated {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // finishAdvisorAI is the background half: the wider pool with its reverse

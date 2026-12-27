@@ -2,6 +2,7 @@ package advisor
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -40,7 +41,7 @@ func insertEvent(t *testing.T, d *db.DB, ip, ja4, phase, ua, payload string) {
 
 func TestCandidatesSignals(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3, Limit: 50}
+	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3}
 
 	// A: hammers challenges, never runs the JS -> challenge_hammering.
 	for i := 0; i < 6; i++ {
@@ -66,7 +67,7 @@ func TestCandidatesSignals(t *testing.T) {
 		}
 	}
 
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestCandidatesSignals(t *testing.T) {
 // requests, the paths, and a scanner's probes whatever headers they carry.
 func TestRefusedPagePartsAreRequestsAndNoServes(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3, Limit: 50}
+	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3}
 	const tab, probe = "203.0.113.50", "203.0.113.51"
 	insertEvents(t, d, tab, "t13d_tab", "serve", "Mozilla/5.0", `{"orig_path":"/","force_reason":"none"}`, 1)
 	insertEvents(t, d, tab, "t13d_tab", "part_refused", "Mozilla/5.0", `{"orig_path":"/api/poll","force_reason":"none"}`, 20)
@@ -118,7 +119,7 @@ func TestRefusedPagePartsAreRequestsAndNoServes(t *testing.T) {
 		insertEvent(t, d, probe, "t13d_scan", "part_refused", "Mozilla/5.0", `{"orig_path":"`+p+`"}`)
 	}
 	ctx := context.Background()
-	cands, err := Candidates(ctx, d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(ctx, d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestRefusedPagePartsAreRequestsAndNoServes(t *testing.T) {
 // with (a popular browser JA4 fans out over many addresses by nature).
 func TestCandidatesHerdPassingFingerprintExempt(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, HerdMinIPs: 3, Limit: 50}
+	opt := Options{MinServes: 5, HerdMinIPs: 3}
 	for i, ip := range []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"} {
 		insertEvent(t, d, ip, "t13d_browser", "serve", "Mozilla/5.0", "")
 		insertEvent(t, d, ip, "t13d_browser", "serve", "Mozilla/5.0", "")
@@ -173,7 +174,7 @@ func TestCandidatesHerdPassingFingerprintExempt(t *testing.T) {
 			insertEvent(t, d, ip, "t13d_browser", "bv_pow_only", "Mozilla/5.0", "")
 		}
 	}
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,7 @@ func TestCandidatesHerdPassingFingerprintExempt(t *testing.T) {
 
 func TestCandidatesExclusions(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i := 0; i < 6; i++ {
 		insertEvent(t, d, "203.0.113.40", "t13d_x", "serve", "curl/8", "")
 		insertEvent(t, d, "203.0.113.50", "t13d_y", "serve", "curl/8", "")
@@ -197,7 +198,7 @@ func TestCandidatesExclusions(t *testing.T) {
 		DismissedIP: map[string]bool{"203.0.113.50": true},
 		Exempt:      func(ip string) bool { return ip == "203.0.113.60" },
 	}
-	cands, err := Candidates(context.Background(), d, nil, excl, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, excl, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func TestCandidatesExclusions(t *testing.T) {
 // the stored one (applyExclusions) alike.  One in another /64 still is.
 func TestCandidatesLeaveOutABannedPrefix(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i := 0; i < 6; i++ {
 		insertEvent(t, d, "2001:db8:1:2::5", "t13d_x", "serve", "curl/8", "")
 		insertEvent(t, d, "2001:db8:1:2:aaaa::6", "t13d_x", "serve", "curl/8", "")
@@ -227,18 +228,18 @@ func TestCandidatesLeaveOutABannedPrefix(t *testing.T) {
 		return strings.Join(ips, " ")
 	}
 	excl := Exclusions{BannedNets: []netip.Prefix{netip.MustParsePrefix("2001:db8:1:2::/64")}}
-	cands, err := Candidates(context.Background(), d, nil, excl, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, excl, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := targets(cands); got != "2001:db8:1:3::5" {
 		t.Errorf("candidates: %q, want only the address outside the banned /64", got)
 	}
-	all, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	all, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := targets(applyExclusions(all, excl, 50)); got != "2001:db8:1:3::5" || len(all) < 3 {
+	if got := targets(applyExclusions(all, excl)); got != "2001:db8:1:3::5" || len(all) < 3 {
 		t.Errorf("the stored list, with the ban placed since: %q of %q", got, targets(all))
 	}
 }
@@ -291,7 +292,7 @@ func TestCandidatesTolerateNullColumns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, Options{MinServes: 5, Limit: 50})
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, Options{MinServes: 5})
 	if err != nil {
 		t.Fatalf("NULL columns broke the extraction: %v", err)
 	}
@@ -314,7 +315,7 @@ func TestCandidatesTolerateNullColumns(t *testing.T) {
 // proof-of-work but never clears the CAPTCHA is contained, not passing.
 func TestCandidatesPassSemantics(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	// Solves PoW, stopped at the CAPTCHA -- six full attempts, three of them
 	// on scanner paths (the informational captcha_held alone does not make a
 	// candidate; the score floor is 3).
@@ -335,7 +336,7 @@ func TestCandidatesPassSemantics(t *testing.T) {
 			insertEvent(t, d, "203.0.113.71", "t13d_through", ph, "Mozilla/5.0", "")
 		}
 	}
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +395,7 @@ func TestCandidatesPassSemantics(t *testing.T) {
 // else it carries.  Thirty serves is not volume by any measure.
 func TestCandidatesHighVolume(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	insertEvents(t, d, "203.0.113.80", "t13d_heavy", "serve", "curl/8", "", VolumeServes)
 	insertEvents(t, d, "203.0.113.82", "t13d_flood", "serve", "curl/8", "", ContainedVolumeServes)
 	insertEvents(t, d, "203.0.113.81", "t13d_light", "serve", "curl/8", "", 30)
@@ -407,7 +408,7 @@ func TestCandidatesHighVolume(t *testing.T) {
 	// holds it and it scores like a contained row.
 	insertEvents(t, d, "203.0.113.84", "t13d_token", "serve", "Mozilla/5.0", `{"path":"/.env"}`, VolumeServes)
 	insertEvent(t, d, "203.0.113.84", "t13d_token", "bv_pow_then_captcha", "Mozilla/5.0", "")
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +442,7 @@ func TestCandidatesHighVolume(t *testing.T) {
 // (2026-09-09).
 func TestContainedRanksUnderPassing(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	// Hammering + scanner paths, 35 serves, never passed: two shapes, no volume.
 	insertEvents(t, d, "203.0.113.90", "t13d_shape", "serve", "curl/8", `{"path":"/.env"}`, 35)
 	// The same shapes past the cost floor.
@@ -450,7 +451,7 @@ func TestContainedRanksUnderPassing(t *testing.T) {
 	// lower score than the flood, and still first.
 	insertEvents(t, d, "203.0.113.92", "t13d_through", "serve", "Mozilla/5.0", `{"path":"/.env"}`, VolumeServes)
 	insertEvents(t, d, "203.0.113.92", "t13d_through", "bv_pow_then_captcha", "Mozilla/5.0", "", 5)
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,11 +481,11 @@ func TestContainedRanksUnderPassing(t *testing.T) {
 // and a few hundred serves across it is not the volume that lifts it.
 func TestContainedHerdNeedsTheVolume(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i := 1; i <= 12; i++ {
 		insertEvents(t, d, "198.51.100."+itoa(i), "t13d_herd", "serve", "curl/8", "", 30)
 	}
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +509,7 @@ func TestContainedHerdNeedsTheVolume(t *testing.T) {
 // both.
 func TestSamplePathsReadOrigPath(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i, path := range []string{"/wp-login.php", "/.env", "/xmlrpc.php", "/wp-login.php", "/.git/config", "/cgi-bin/luci"} {
 		payload := `{"bt":"x","ch_mode":"pow_then_captcha","force_reason":"header","orig_path":"` + path + `","rl":0}`
 		if i == 5 {
@@ -516,7 +517,7 @@ func TestSamplePathsReadOrigPath(t *testing.T) {
 		}
 		insertEvent(t, d, "203.0.113.90", "t13d_scan", "serve", "Mozilla/5.0", payload)
 	}
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +544,7 @@ func TestSamplePathsReadOrigPath(t *testing.T) {
 // solved and shows up in the pass breakdown as pass_pow.
 func TestPowOnlyChainCountsAsPowSolved(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, Limit: 50}
+	opt := Options{MinServes: 5}
 	for i := 0; i < 6; i++ {
 		payload := ""
 		if i < 3 {
@@ -553,7 +554,7 @@ func TestPowOnlyChainCountsAsPowSolved(t *testing.T) {
 		insertEvent(t, d, "203.0.113.95", "t13d_powonly", "load", "Mozilla/5.0", "")
 		insertEvent(t, d, "203.0.113.95", "t13d_powonly", "bv_pow_only", "Mozilla/5.0", "")
 	}
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,5 +569,65 @@ func TestPowOnlyChainCountsAsPowSolved(t *testing.T) {
 	}
 	if c.PowPassed != 6 || c.Passes != 6 || c.PassPow != 6 || c.PassCaptcha != 0 || c.PassBoth != 0 || c.Contained {
 		t.Errorf("pow_only chain: want PoW solved 6 = passes 6 = pass_pow 6, got %+v", c)
+	}
+}
+
+// insertProbers seeds n addresses that asked for a scanner's path a few times
+// and passed the challenge: rows of a low score (3) that come ahead of
+// whatever the challenge holds, as a site's editors signing in at
+// wp-login.php are.
+func insertProbers(t *testing.T, d *db.DB, n int) {
+	t.Helper()
+	for i := 1; i <= n; i++ {
+		ip := fmt.Sprintf("203.0.113.%d", i)
+		insertEvents(t, d, ip, "t13d_editor", "serve", "curl/8", `{"orig_path":"/wp-login.php"}`, 3)
+		insertEvent(t, d, ip, "t13d_editor", "bv_pow_only", "curl/8", "")
+	}
+}
+
+// Every candidate of the window comes back, with what its row lists: the page
+// cuts the list to its rows after the exclusions of the moment, and has to
+// reach the last one.  A window that may hold more than is read says so.
+func TestCandidatesComeBackWhole(t *testing.T) {
+	d := newTestDB(t)
+	insertProbers(t, d, ReadIPs-2)
+	for i, wantFull := range []bool{false, true} {
+		insertEvents(t, d, fmt.Sprintf("198.51.100.%d", i+1), "t13d_flood", "serve", "curl/8", "", ContainedVolumeServes)
+		cands, full, err := Candidates(context.Background(), d, nil, Exclusions{}, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := ReadIPs - 1 + i; len(cands) != want || full != wantFull {
+			t.Fatalf("%d rows, full %v; want %d, %v", len(cands), full, want, wantFull)
+		}
+		// In the page's order: what passes, then what is held.
+		if last := cands[len(cands)-1]; !strings.HasPrefix(last.Target, "198.51.100.") || !last.Attention() {
+			t.Errorf("the last row is %s, score %d; want a flood the challenge holds", last.Target, last.Score)
+		}
+		for n, c := range cands {
+			if len(c.TopUAs) == 0 || len(c.Paths) == 0 && c.Passes > 0 {
+				t.Fatalf("row %d, %s, lacks its user agents or its paths", n+1, c.Target)
+			}
+		}
+	}
+}
+
+func TestTop(t *testing.T) {
+	row := func(target string, score int) Candidate { return Candidate{Type: "ip", Target: target, Score: score} }
+	list := []Candidate{row("low1", 3), row("high1", 6), row("low2", 3), row("high2", 5), row("high3", 9)}
+	for _, c := range []struct {
+		n    int
+		want string
+	}{
+		{0, ""}, {1, "high1"}, {2, "high1 high2"}, {3, "high1 high2 high3"},
+		{4, "low1 high1 high2 high3"}, {5, "low1 high1 low2 high2 high3"}, {9, "low1 high1 low2 high2 high3"},
+	} {
+		var got []string
+		for _, r := range Top(list, c.n) {
+			got = append(got, r.Target)
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("the best %d: %q, want %q", c.n, s, c.want)
+		}
 	}
 }

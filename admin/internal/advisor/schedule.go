@@ -42,7 +42,7 @@ const notifiedTTL = 14 * 24 * time.Hour
 
 // Digest is what one scheduled pass found worth announcing.
 type Digest struct {
-	New   []Candidate // candidates above the score floor, not announced before
+	New   []Candidate // candidates above the score floor, not announced before; PageRows at most
 	Total int         // every candidate in the window, for context
 }
 
@@ -115,8 +115,11 @@ func RunDigestOnce(ctx context.Context, deps Deps) error {
 			return fmt.Errorf("exclusions: %w", err)
 		}
 	}
-	// The digest looks at the same window the page defaults to.
-	cands, err := Candidates(ctx, deps.DB, deps.Geo, excl, Options{WindowMinutes: 24 * 60})
+	// The digest looks at the same window the page defaults to, and at every
+	// candidate in it: what was announced before comes out first, and only then
+	// is the rest cut to a digest's worth.  Cut first, twenty known ones left
+	// alone kept every later one from being announced.
+	cands, _, err := extract(ctx, deps.DB, deps.Geo, excl, Options{WindowMinutes: 24 * 60}.resolved())
 	if err != nil {
 		return err
 	}
@@ -149,6 +152,8 @@ func RunDigestOnce(ctx context.Context, deps Deps) error {
 	if len(fresh) == 0 {
 		return nil
 	}
+	// More than the page lists: the others stay news for the next digest.
+	fresh = Top(fresh, PageRows)
 	if err := recordNotified(ctx, deps.DB, fresh, now.Unix()); err != nil {
 		return fmt.Errorf("record notified: %w", err)
 	}

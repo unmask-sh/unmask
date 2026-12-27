@@ -68,7 +68,7 @@ func TestRelayAddressNotACandidate(t *testing.T) {
 			insertEvent(t, d, ip, "t13d_bot", "serve", "curl/8", "")
 		}
 	}
-	cands, err := Candidates(context.Background(), d, gip, Exclusions{}, Options{MinServes: 5, Limit: 50})
+	cands, _, err := Candidates(context.Background(), d, gip, Exclusions{}, Options{MinServes: 5})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -207,3 +207,53 @@ func TestDigestSkipsContainedBelowCostFloor(t *testing.T) {
 		t.Fatalf("a contained client with 320 serves must not alert: %+v", got)
 	}
 }
+
+// What was announced before comes out before the digest is cut to its size:
+// with it cut first, twenty known candidates the operator left alone were the
+// whole digest, and nothing that turned up after them was ever announced.
+func TestDigestReachesPastWhatIsKnown(t *testing.T) {
+	d := newTestDB(t)
+	insertProbers(t, d, PageRows+5)
+	var got []Digest
+	deps := Deps{
+		DB: d,
+		Cfg: func() settings.AIAdvisorConfig {
+			return settings.AIAdvisorConfig{NotifyEnabled: true, NotifyMinScore: 3}
+		},
+		Notify: func(dg Digest) { got = append(got, dg) },
+	}
+	told := map[string]int{}
+	run := func() []Candidate {
+		t.Helper()
+		n := len(got)
+		if err := RunDigestOnce(context.Background(), deps); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) == n {
+			return nil
+		}
+		for _, c := range got[n].New {
+			told[c.Target]++
+		}
+		return got[n].New
+	}
+	if first := run(); len(first) != PageRows || got[0].Total != PageRows+5 {
+		t.Fatalf("the first digest: %d of %d, want %d of %d", len(first), got[0].Total, PageRows, PageRows+5)
+	}
+	if second := run(); len(second) != 5 {
+		t.Fatalf("the second digest has %d, want the five the first had no room for", len(second))
+	}
+	if third := run(); third != nil {
+		t.Fatalf("nothing new, and a digest of %d", len(third))
+	}
+	// A new one, last in the order: the challenge holds it.
+	insertEvents(t, d, "198.51.100.9", "t13d_flood", "serve", "curl/8", "", ContainedVolumeServes)
+	if fourth := run(); len(fourth) != 1 || fourth[0].Target != "198.51.100.9" {
+		t.Fatalf("the flood was not announced: %+v", fourth)
+	}
+	for target, n := range told {
+		if n != 1 {
+			t.Errorf("%s was announced %d times", target, n)
+		}
+	}
+}

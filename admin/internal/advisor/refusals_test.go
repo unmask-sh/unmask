@@ -17,7 +17,7 @@ import (
 // people a rule turns away as a herd that does not pass.
 func TestRefusalPagesAreNotChallenges(t *testing.T) {
 	d := newTestDB(t)
-	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3, Limit: 50}
+	opt := Options{MinServes: 5, MinScanner: 3, HerdMinIPs: 3}
 	const deny = `{"deny":1,"force_reason":"geo_deny","orig_path":"/"}`
 	const abroad, bot, probe, odd = "203.0.113.60", "203.0.113.61", "203.0.113.62", "203.0.113.63"
 	insertEvents(t, d, abroad, "t13d_abroad", "serve", "Mozilla/5.0", deny, 40)
@@ -43,7 +43,7 @@ func TestRefusalPagesAreNotChallenges(t *testing.T) {
 		}
 	}
 
-	cands, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
+	cands, _, err := Candidates(context.Background(), d, nil, Exclusions{}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,6 @@ import (
 const (
 	cacheFresh = 60 * time.Second // older than this: serve it, refresh behind
 	cacheKeep  = 24 * time.Hour   // older than this: not shown; a fresh one is computed first
-	rawFactor  = 3                // raw list = rawFactor x the page's limit, so exclusions leave enough
 	// computeBudget bounds one computation.  Generous: a slow disk under a
 	// day's window is exactly the case this exists for, and nothing waits on it.
 	computeBudget = 10 * time.Minute
@@ -49,6 +48,7 @@ var ErrComputing = errors.New("advisor: candidates are being computed")
 type cacheEntry struct {
 	at         time.Time
 	cands      []Candidate
+	full       bool // Candidates: the window may have more than cands holds
 	refreshing bool
 	started    time.Time     // when the running computation began
 	done       chan struct{} // closed when it ends, success or not
@@ -61,18 +61,14 @@ var candCache = struct {
 }{m: map[string]*cacheEntry{}}
 
 func cacheKey(conn *db.DB, opt Options) string {
-	return fmt.Sprintf("%p|w%d|%d|%d|%d|%d|%d", conn, opt.WindowMinutes, opt.MinServes, opt.MinScanner, opt.MinPasses, opt.HerdMinIPs, opt.Limit)
+	return fmt.Sprintf("%p|w%d|%d|%d|%d|%d", conn, opt.WindowMinutes, opt.MinServes, opt.MinScanner, opt.MinPasses, opt.HerdMinIPs)
 }
 
-func rawOptions(opt Options) Options {
-	raw := opt
-	raw.Limit = opt.Limit * rawFactor
-	return raw
-}
-
-// CachedCandidates returns the window's list and when it was computed.  A
-// list older than cacheFresh is returned as is and refreshed behind.  With
-// no list to show it returns ErrComputing (a computation is running; see
+// CachedCandidates returns the window's list and when it was computed.  It is
+// the whole list, less the exclusions of the moment: a row banned or dismissed
+// a second ago is out, and the caller cuts what is left to what it shows.  A
+// list older than cacheFresh is returned as is and refreshed behind.  With no
+// list to show it returns ErrComputing (a computation is running; see
 // CandidateStatus), or the computation's error when it failed.
 func CachedCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) ([]Candidate, time.Time, error) {
 	opt = opt.resolved()
@@ -89,7 +85,7 @@ func CachedCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl 
 		if now.Sub(e.at) >= cacheFresh && !e.refreshing {
 			startCompute(e, conn, gip, opt)
 		}
-		cands, at := applyExclusions(e.cands, excl, opt.Limit), e.at
+		cands, at := applyExclusions(e.cands, excl), e.at
 		candCache.Unlock()
 		return cands, at, nil
 	}
@@ -108,7 +104,7 @@ func CachedCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl 
 	candCache.Lock()
 	defer candCache.Unlock()
 	if !e.at.IsZero() {
-		return applyExclusions(e.cands, excl, opt.Limit), e.at, nil
+		return applyExclusions(e.cands, excl), e.at, nil
 	}
 	if e.lastErr != nil && !e.refreshing {
 		return nil, time.Time{}, e.lastErr
@@ -128,7 +124,7 @@ func startCompute(e *cacheEntry, conn *db.DB, gip *ipgeo.Reader, opt Options) {
 		defer func() { <-computeSlots }()
 		ctx, cancel := context.WithTimeout(context.Background(), computeBudget)
 		defer cancel()
-		raw, err := Candidates(ctx, conn, gip, Exclusions{}, rawOptions(opt))
+		cands, full, err := Candidates(ctx, conn, gip, Exclusions{}, opt)
 		candCache.Lock()
 		defer candCache.Unlock()
 		e.refreshing = false
@@ -140,7 +136,7 @@ func startCompute(e *cacheEntry, conn *db.DB, gip *ipgeo.Reader, opt Options) {
 		}
 		e.lastErr = nil
 		e.at = time.Now()
-		e.cands = raw
+		e.cands, e.full = cands, full
 	}()
 }
 
@@ -149,6 +145,7 @@ type Status struct {
 	Computing bool      // a computation is running
 	Since     time.Time // when it started
 	At        time.Time // when the list on hand was computed; zero for none
+	Full      bool      // Candidates: the window may have more than that list holds
 	Err       string    // the last computation's failure, "" when it succeeded
 }
 
@@ -161,14 +158,14 @@ func CandidateStatus(conn *db.DB, opt Options) Status {
 	if e == nil {
 		return Status{}
 	}
-	st := Status{Computing: e.refreshing, Since: e.started, At: e.at}
+	st := Status{Computing: e.refreshing, Since: e.started, At: e.at, Full: e.full}
 	if e.lastErr != nil {
 		st.Err = e.lastErr.Error()
 	}
 	return st
 }
 
-func applyExclusions(raw []Candidate, excl Exclusions, limit int) []Candidate {
+func applyExclusions(raw []Candidate, excl Exclusions) []Candidate {
 	out := make([]Candidate, 0, len(raw))
 	for _, c := range raw {
 		switch c.Type {
@@ -182,9 +179,6 @@ func applyExclusions(raw []Candidate, excl Exclusions, limit int) []Candidate {
 			}
 		}
 		out = append(out, c)
-		if len(out) == limit {
-			break
-		}
 	}
 	return out
 }
