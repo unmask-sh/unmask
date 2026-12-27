@@ -416,6 +416,8 @@ body.uc-on button:disabled{opacity:.5}
   function cannotRun(){
     if(told||window.__unmaskStarted)return;
     told=true;
+    // Challenge.js, which unveils the invisible style, is what did not run.
+    document.documentElement.setAttribute('data-unmask-reveal','1');
     var sp=document.getElementById('spinner');if(sp)sp.style.display='none';
     var pp=document.getElementById('powProgress');if(pp)pp.style.display='none';
     var m=document.getElementById('msg');
@@ -451,9 +453,13 @@ body.uc-on button:disabled{opacity:.5}
     document.addEventListener('error',function(e){if(file(e))scriptInPage();},true);
     document.addEventListener('load',function(e){if(file(e))scriptInPage();},true);
   }
-  setTimeout(function(){
+  // Not while the page itself is still arriving, on a slow line: the script is
+  // the last thing in it.
+  var late=function(){
+    if(document.readyState==='loading'){setTimeout(late,1000);return;}
     if(U.js_inline)cannotRun();else scriptInPage();
-  },U.js_inline?5000:10000);
+  };
+  setTimeout(late,U.js_inline?5000:10000);
   // _preview=1: for the settings UI's iframe preview. Don't run challenge.js;
   // just display spinner + msg as-is (= theme look check only).
   // We also paint the PoW progress bar in a representative mid-state so the
