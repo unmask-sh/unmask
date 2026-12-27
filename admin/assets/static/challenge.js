@@ -27,6 +27,16 @@
   var m = location.pathname.match(/^\/unmask\/test\/site\/([a-z0-9][a-z0-9.-]*)\/?$/);
   if (m) SITE = m[1];
   var API_BASE = '/unmask/api' + (SITE === 'default' ? '' : '/' + SITE);
+  // ask: fetch, with this site's cookies on the request and the answer's kept.
+  // That is fetch's default now.  In Safari before 12, Chrome before 72 and
+  // Firefox before 61 the default was neither: the daemon saw no pass in the
+  // call for the roaming credential, and the pass a solved CAPTCHA is answered
+  // with was thrown away.
+  function ask(url, init){
+    init = init || {};
+    init.credentials = 'same-origin';
+    return fetch(url, init);
+  }
 
   // ============================================================
   // Invisible display style: the <head> inline script stamped
@@ -135,7 +145,7 @@
         var blob = new Blob([body], {type: 'application/json'});
         navigator.sendBeacon(url, blob);
       } else if (typeof fetch === 'function') {
-        fetch(url, { method:'POST', body:body, headers:{'Content-Type':'application/json'}, keepalive:true }).catch(function(){});
+        ask(url, { method:'POST', body:body, headers:{'Content-Type':'application/json'}, keepalive:true }).catch(function(){});
       }
     } catch(e) {}
   }
@@ -798,7 +808,7 @@
   }
 
   function submitProviderToken(providerToken){
-    fetch(API_BASE + '/verify', {
+    ask(API_BASE + '/verify', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       // bt: the page's beacon token, so the daemon can write the score it
@@ -862,7 +872,7 @@
     document.getElementById('errMsg').style.display='none';
     showCaptchaBusy(t.checking || 'Verifying...');
     var clickAt = Math.round(performance.now());
-    fetch(API_BASE + '/verify', {
+    ask(API_BASE + '/verify', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
@@ -1688,7 +1698,7 @@
       return;
     }
     document.getElementById('submitBtn').disabled = true;
-    fetch(API_BASE + '/verify',{
+    ask(API_BASE + '/verify',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       // bt: the page's beacon token, as the other two verifies send it: what
@@ -1771,7 +1781,7 @@
     // question only to a client that loaded a challenge page, and hands the
     // same token back as the one the answer will consume.
     var pageCt = (window.UNMASK && window.UNMASK.ct) || '';
-    fetch(API_BASE + '/captcha/new?ct=' + encodeURIComponent(pageCt)).then(parseJSON).then(function(res){
+    ask(API_BASE + '/captcha/new?ct=' + encodeURIComponent(pageCt)).then(parseJSON).then(function(res){
       var data = res.data || {};
       if (data.error === 'stale_challenge') {
         challengeExpired('stale_challenge', { method: 'captcha_new', http_status: res.status });
@@ -2540,7 +2550,7 @@
     // lives.  The daemon may, and takes it away when asked.
     try {
       await Promise.race([
-        fetch(API_BASE + '/bv-clear', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }),
+        ask(API_BASE + '/bv-clear', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }),
         new Promise(function(r){ setTimeout(r, 5000); })
       ]);
     } catch (_) {}
@@ -2561,7 +2571,7 @@
   // takes its place then.
   var _bvjAsked = null, _bvjRefused = (window.UNMASK && window.UNMASK.bvj_refused) | 0;
   if (_bv_set_ok) {
-    try { _bvjAsked = fetch(API_BASE + '/bvj', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ seed: seed, refused: _bvjRefused }), keepalive:true }).catch(function(){}); } catch (_) {}
+    try { _bvjAsked = ask(API_BASE + '/bvj', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ seed: seed, refused: _bvjRefused }), keepalive:true }).catch(function(){}); } catch (_) {}
   }
 
   // If the cookie can't be written, reloading won't help, so show an error and give up.

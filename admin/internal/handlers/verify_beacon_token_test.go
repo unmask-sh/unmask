@@ -23,7 +23,7 @@ func TestEveryVerifyCarriesTheBeaconToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	const call = "fetch(API_BASE + '/verify'"
+	const call = "ask(API_BASE + '/verify'"
 	n := 0
 	for at := 0; ; {
 		i := strings.Index(src[at:], call)
