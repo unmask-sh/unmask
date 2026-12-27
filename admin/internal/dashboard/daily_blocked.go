@@ -36,7 +36,7 @@ type DailyBlockedDay struct {
 	Serves  int // phase=serve events (challenge pages served)
 	PoW     int // phase=bv_pow_only (a proof-of-work answered)
 	Captcha int // phase in (bv_captcha_only, bv_pow_then_captcha) (a CAPTCHA answered)
-	Abandon int // phase=abandon, no rule pointing at the visitor, chain pow_only
+	Abandon int // phase=abandon, no rule pointing at the visitor, chain pow_only, not passed yet
 	// The passes and the abandons on the disabled hosts, which are in none of
 	// the terms above.  The access log's count has every host's challenges,
 	// so what is taken off it has to have every host's answers
@@ -199,20 +199,15 @@ func blockedAggRows(ctx context.Context, d *db.DB, days int, upTo string, acc bl
 
 // blockedScanRows reads the terms from the event table for the rows `where`
 // selects, handing each to add: the five phases, with an abandon marked when
-// no rule pointed at the visitor and the chain was the transparent
-// proof-of-work -- the same filter hkUnruledPoW is written with
-// (countUnruledPoW's scan twin).
+// it is an ordinary visitor's who had not passed (UnruledPoWCond, the filter
+// hkUnruledPoW is written with).
 func blockedScanRows(ctx context.Context, d *db.DB, where string, add func(date, phase string, unruled bool, cnt int), tz *time.Location) error {
-	reason := jsonExtract(d, "payload_json", "$.force_reason")
-	mode := jsonExtract(d, "payload_json", "$.chmode")
 	rows, err := d.QueryContext(ctx, fmt.Sprintf(`
         SELECT date_created, phase,
-               CASE WHEN phase = 'abandon'
-                     AND (%[1]s IS NULL OR %[1]s IN ('', 'none'))
-                     AND %[2]s = 'pow_only' THEN 1 ELSE 0 END
+               CASE WHEN phase = 'abandon' AND %s THEN 1 ELSE 0 END
         FROM unmask_event
         WHERE phase IN ('serve', 'bv_pow_only', 'bv_captcha_only', 'bv_pow_then_captcha', 'abandon')
-          AND %[3]s`, reason, mode, where))
+          AND %s`, UnruledPoWCond(d), where))
 	if err != nil {
 		return err
 	}

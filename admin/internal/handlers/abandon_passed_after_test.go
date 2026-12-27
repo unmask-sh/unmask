@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 )
 
 // An abandon is marked as "got in afterwards" only when the address actually
@@ -74,5 +76,45 @@ func TestAbandonPassedAfterRequiresAPass(t *testing.T) {
 	}
 	if got["10.0.0.3"] != 0 {
 		t.Errorf("a rejected rebind counts as entry (%d)", got["10.0.0.3"])
+	}
+}
+
+// The hunt list marks a visitor who left after the pass as passed, and says so:
+// the page is held open for a moment after the solve, and leaving then read "no
+// pass" beside the very row of the pass.
+func TestAbandonAfterThePassIsMarkedAsPassed(t *testing.T) {
+	h := withAllTables(t, newTestHandler(t))
+	for _, r := range [][2]string{
+		{"bv_pow_only", `{"bt":"left-late","chmode":"pow_only"}`},
+		{"abandon", `{"bt":"left-late","chmode":"pow_only","abandon_phase":"bv_pow_only","abandon_via":"pagehide","left_at_ms":640}`},
+		{"abandon", `{"bt":"left-early","chmode":"pow_only","abandon_phase":"load","abandon_via":"pagehide","left_at_ms":90}`},
+	} {
+		if _, err := h.DB.Exec(`INSERT INTO unmask_event
+			(site,host,scheme,port,ip_address,user_agent,ja4,ja4_verdict,ja4_verdict_id,
+			 phase,flags,reload_count,cookie_bv,cookie_br,payload_json,date_created)
+			VALUES ('','','https',443,x'0a000009','UA','','',0,?,0,0,'','',?,datetime('now'))`, r[0], r[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := renderAs(t, h.AdminHuntIndex, "/unmask/admin/hunt/?range=1h", "admin", "en")
+	late, early := i18n.T(i18n.LangEN, "hunt.passed_before_long"), i18n.T(i18n.LangEN, "hunt.no_pass_after_long")
+	for _, row := range strings.Split(page, "<tr ") {
+		row, _, _ = strings.Cut(row, "</tr>")
+		if !strings.Contains(row, `data-phase="abandon"`) {
+			continue
+		}
+		mark, says := "\u2205", early
+		if strings.Contains(row, `data-bt="left-late"`) {
+			mark, says = "\u2713", late
+		}
+		if !strings.Contains(row, ">"+mark+"</span>") || !strings.Contains(row, says) {
+			t.Errorf("a departure without %s and %q: %.900s", mark, says, row)
+		}
+		if got := strings.Contains(row, `data-passed-after="1"`); got != (says == late) {
+			t.Errorf("the collapsed row's mark: passed = %v: %.900s", got, row)
+		}
+	}
+	if n := strings.Count(page, `data-phase="abandon"`); n != 2 {
+		t.Errorf("%d departures on the page, want 2", n)
 	}
 }

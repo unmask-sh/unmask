@@ -36,9 +36,23 @@ func PhaseCount(ctx context.Context, d *db.DB, phases []string, site string, hos
 	return sumHourly(ctx, d, hkPhase, phases, hours)
 }
 
-// UnruledPoWCount returns how many ORDINARY visitors -- no rule pointing at
-// them, on the transparent chain -- reached the given phase in the last
-// `hours`.  The population of the abandon rate.
+// UnruledPoWCond is the condition on unmask_event for the abandon rate's
+// population: an ORDINARY visitor -- no rule pointing at them, on the
+// transparent chain -- and, of an abandon, one who had not passed.
+//
+// The page is held open for a moment after the solve (the minimum display
+// time), and a visitor who goes then has the cookie: the solve is counted as a
+// pass already, and the abandon beside it took the same visitor off the blocked
+// figure a second time, and read as somebody the challenge had lost.
+func UnruledPoWCond(d *db.DB) string {
+	field := func(name string) string { return jsonExtract(d, "payload_json", "$."+name) }
+	reason, mode, left := field("force_reason"), field("chmode"), field("abandon_phase")
+	return `(` + reason + ` IS NULL OR ` + reason + ` IN ('', 'none')) AND ` + mode + ` = 'pow_only'
+          AND (` + left + ` IS NULL OR substr(` + left + `, 1, 3) <> 'bv_')`
+}
+
+// UnruledPoWCount returns how many visitors of UnruledPoWCond reached the given
+// phase in the last `hours`.
 func UnruledPoWCount(ctx context.Context, d *db.DB, phase, site string, hosts []string, hours int) (int, bool) {
 	if d == nil || phase == "" {
 		return 0, false
@@ -98,9 +112,8 @@ func DisabledHostAnswers(ctx context.Context, d *db.DB, site string, hours int) 
 
 // answersChallengeCond is answersChallenge as a condition on unmask_event.
 func answersChallengeCond(d *db.DB) string {
-	reason, mode := jsonExtract(d, "payload_json", "$.force_reason"), jsonExtract(d, "payload_json", "$.chmode")
 	return `(phase IN ('bv_pow_only', 'bv_captcha_only', 'bv_pow_then_captcha')
-          OR (phase = 'abandon' AND (` + reason + ` IS NULL OR ` + reason + ` IN ('', 'none')) AND ` + mode + ` = 'pow_only'))`
+          OR (phase = 'abandon' AND ` + UnruledPoWCond(d) + `))`
 }
 
 // sumHourly totals one bucket kind over a set of keys within the window.

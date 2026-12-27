@@ -16,6 +16,7 @@
 package live
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -262,13 +263,16 @@ func flag(p map[string]any, key string) bool {
 	return false
 }
 
-// unruledPoW: the challenge was the transparent proof-of-work and no rule had
-// sent the visitor to it -- the same narrowing the dashboard's abandon figure
-// makes, so a CAPTCHA a targeted client never solves stays counted as stopped.
+// unruledPoW: the challenge was the transparent proof-of-work, no rule had
+// sent the visitor to it, and it was not solved when they left -- the same
+// narrowing the dashboard's abandon figure makes (dashboard.UnruledPoWCond), so
+// a CAPTCHA a targeted client never solves stays counted as stopped, and a
+// visitor who goes while the solved page is still held open is a solve alone.
 func unruledPoW(p map[string]any) bool {
 	reason, _ := p["force_reason"].(string)
 	mode, _ := p["chmode"].(string)
-	return (reason == "" || reason == "none") && mode == "pow_only"
+	left, _ := p["abandon_phase"].(string)
+	return (reason == "" || reason == "none") && mode == "pow_only" && !strings.HasPrefix(left, "bv_")
 }
 
 // Refuse records one request unmask refused outright -- a deny page, not a

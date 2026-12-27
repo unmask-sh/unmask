@@ -12,7 +12,8 @@ import (
 // seedBlockedRows writes three days of challenge sessions: serves, the two
 // kinds of pass, and abandons -- some by ordinary visitors on the transparent
 // chain (the ones the figure subtracts), some by visitors a rule pointed at
-// or on another chain (the ones it keeps).  Returns the terms per UTC day
+// or on another chain (the ones it keeps), some by visitors who had just passed
+// (subtracted as the pass they are).  Returns the terms per UTC day
 // the way DailyBlockedByDay should read them.
 func seedBlockedRows(t *testing.T, d *db.DB) map[string]DailyBlockedDay {
 	t.Helper()
@@ -36,6 +37,7 @@ func seedBlockedRows(t *testing.T, d *db.DB) map[string]DailyBlockedDay {
 		switch i % 6 {
 		case 0:
 			insert(ts, "bv_pow_only", "{}")
+			insert(ts, "abandon", `{"chmode":"pow_only","abandon_phase":"bv_pow_only"}`)
 			w.PoW++
 		case 1:
 			insert(ts, "bv_captcha_only", "{}")

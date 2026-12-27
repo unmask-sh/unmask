@@ -824,7 +824,7 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 		// upw: the abandon rate's population -- an ORDINARY visitor at the
 		// transparent challenge.  Both halves (arrived / left) key off phase.
 		if phase == "load" || phase == "abandon" {
-			if isUnruled(frRaw) && payloadChMode(payload.String) == "pow_only" {
+			if isUnruled(frRaw) && unruledPoW(payload.String) {
 				batch.counts[hourlyKey{hour, hkUnruledPoW, phase}]++
 			}
 		}
@@ -1074,31 +1074,29 @@ func isUnruled(forceReason string) bool {
 	return forceReason == "" || forceReason == "none"
 }
 
+// unruledPoW is UnruledPoWCond on a payload.
+func unruledPoW(payload string) bool {
+	var m map[string]any
+	if payload == "" || json.Unmarshal([]byte(payload), &m) != nil {
+		return false
+	}
+	reason, _ := m["force_reason"].(string)
+	mode, _ := m["chmode"].(string)
+	left, _ := m["abandon_phase"].(string)
+	return isUnruled(reason) && mode == "pow_only" && !strings.HasPrefix(left, "bv_")
+}
+
 // answersChallenge reports whether an event is one "blocked" takes off the
 // challenges fired: a pass, or an ordinary visitor leaving the transparent
-// proof-of-work.
+// proof-of-work unsolved.
 func answersChallenge(phase, payload string) bool {
 	switch phase {
 	case "bv_pow_only", "bv_captcha_only", "bv_pow_then_captcha":
 		return true
 	case "abandon":
-		return isUnruled(payloadForceReason(payload)) && payloadChMode(payload) == "pow_only"
+		return unruledPoW(payload)
 	}
 	return false
-}
-
-// payloadChMode reads the chain the challenge page was served with, mirroring
-// json_extract(payload_json, '$.chmode').
-func payloadChMode(payload string) string {
-	if payload == "" {
-		return ""
-	}
-	var m map[string]any
-	if json.Unmarshal([]byte(payload), &m) != nil {
-		return ""
-	}
-	s, _ := m["chmode"].(string)
-	return s
 }
 
 func payloadForceReason(payload string) string {

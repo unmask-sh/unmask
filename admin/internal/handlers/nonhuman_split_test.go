@@ -725,6 +725,9 @@ func TestAbandonRateCountsOnlyUnruledPoW(t *testing.T) {
 	ev("load", "", "pow_only", 100)
 	ev("abandon", "", "pow_only", 5)
 	ev("bv_pow_only", "", "pow_only", 95)
+	// Three of those who passed left while the page was still held open for
+	// them (the minimum display time).  They are passes, not visitors lost.
+	ev("abandon", `none","abandon_phase":"bv_pow_only`, "pow_only", 3)
 
 	req := httptest.NewRequest(http.MethodGet, "/unmask/admin/?site="+site, nil)
 	req.AddCookie(&http.Cookie{Name: i18n.CookieName, Value: "en"})

@@ -45,10 +45,12 @@ func TestLandingCountsMatchTheRawDefinition(t *testing.T) {
 	add("a.example", "load", `{"chmode":"pow_only"}`)                            // unruled, transparent
 	add("b.example", "load", `{"force_reason":"ua_target","chmode":"pow_only"}`) // a rule named it
 	add("a.example", "bv_pow_only", `{}`)
-	// One abandon that counts, one that a rule caused, one on the wrong chain.
-	add("a.example", "abandon", `{"chmode":"pow_only"}`)
+	// One abandon that counts, one that a rule caused, one on the wrong chain,
+	// and the visitor of the pass above, who left while the page was held open.
+	add("a.example", "abandon", `{"chmode":"pow_only","abandon_phase":"load"}`)
 	add("a.example", "abandon", `{"force_reason":"ja4_bot","chmode":"pow_only"}`)
 	add("a.example", "abandon", `{"chmode":"captcha_only"}`)
+	add("a.example", "abandon", `{"chmode":"pow_only","abandon_phase":"bv_pow_only"}`)
 
 	// AggregateHourly sets the package-level hourlyReady on success; reset it
 	// on exit so a later test that means to exercise the raw-scan path is not
@@ -70,7 +72,7 @@ func TestLandingCountsMatchTheRawDefinition(t *testing.T) {
 			{[]string{"serve"}, 3},
 			{[]string{"load"}, 2},
 			{[]string{"bv_pow_only"}, 1},
-			{[]string{"load", "abandon"}, 5},
+			{[]string{"load", "abandon"}, 6},
 			{[]string{"nothing_like_this"}, 0},
 		} {
 			got, ok := PhaseCount(ctx, d, c.phases, "", nil, 24)
@@ -83,9 +85,10 @@ func TestLandingCountsMatchTheRawDefinition(t *testing.T) {
 		}
 	})
 
-	t.Run("the abandon population excludes rule-targeted and other chains", func(t *testing.T) {
-		// Of three loads/abandons on the transparent chain, only the ones no
-		// rule named count -- one load, one abandon.  This is the filter that
+	t.Run("the abandon population excludes rule-targeted and other chains, and who had passed", func(t *testing.T) {
+		// Of the loads and abandons on the transparent chain, only the ones no
+		// rule named count, and of those who left only the ones who had not
+		// passed yet -- one load, one abandon.  This is the filter that
 		// took a node's abandon rate from 99.2% to 4.8%; reading it from the
 		// rollup must not quietly widen it again.
 		if got, ok := UnruledPoWCount(ctx, d, "load", "", nil, 24); !ok || got != 1 {

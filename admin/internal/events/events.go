@@ -1080,8 +1080,8 @@ type Row struct {
 	// the abandon beacon.  AbandonPhase is the step the visitor was on when
 	// they left; LeftAtMs is when they actually left (the browser's own event
 	// timestamp) and NoticeDelayMs how much later the page was able to run the
-	// handler -- the PoW holds the main thread, so those two differ and only
-	// the first answers "how long did they wait".  Empty / zero off abandon rows.
+	// handler, so only the first answers "how long did they wait".  Empty /
+	// zero off abandon rows.
 	AbandonPhase string `json:"abandon_phase,omitempty"`
 	// AbandonVia: "pagehide" (left the page -- navigated away or closed) or
 	// "hidden" (only backgrounded the tab, so they may still come back).  The
@@ -1850,6 +1850,13 @@ func FetchPaged(ctx context.Context, d *db.DB, ipSubstr, ja4Substr, uaSubstr, re
 	return out, nil
 }
 
+// PassedBefore reports whether an abandon row's visitor had passed when they
+// left: the page is held open for a moment after the solve, and the cookie is
+// written before that.
+func (r Row) PassedBefore() bool {
+	return r.Phase == "abandon" && strings.HasPrefix(r.AbandonPhase, "bv_")
+}
+
 // fillAbandonPassedAfter answers, for each abandon row on the page, whether
 // that address got in during the next 30 seconds.
 //
@@ -1861,9 +1868,10 @@ func FetchPaged(ctx context.Context, d *db.DB, ipSubstr, ja4Substr, uaSubstr, re
 // log holds a handful at most, so this costs nothing on the common path and
 // nothing at all on pages with none.  A failing lookup leaves the field at 0
 // rather than failing the page: this is a hint beside the row, not the row.
+// Not asked of a visitor who had passed already (PassedBefore).
 func fillAbandonPassedAfter(ctx context.Context, d *db.DB, rows []Row) {
 	for i := range rows {
-		if rows[i].Phase != "abandon" || rows[i].IP == "" {
+		if rows[i].Phase != "abandon" || rows[i].IP == "" || rows[i].PassedBefore() {
 			continue
 		}
 		ipb := PackIP(rows[i].IP)

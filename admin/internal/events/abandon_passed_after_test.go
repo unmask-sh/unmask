@@ -82,3 +82,23 @@ func TestAbandonPassedAfterWindow(t *testing.T) {
 		t.Errorf("a refused rebind counted as entry: PassedAfter=%d, want 0", got["10.0.0.5"])
 	}
 }
+
+// A visitor who leaves while the solved page is still held open has the pass
+// already.  Nothing more comes of that page, so the look at what followed found
+// no pass, and the row said the visitor had not got in.
+func TestAbandonAfterThePassIsAPass(t *testing.T) {
+	for _, c := range []struct {
+		row  Row
+		want bool
+	}{
+		{Row{Phase: "abandon", AbandonPhase: "bv_pow_only"}, true},
+		{Row{Phase: "abandon", AbandonPhase: "bv_pow_then_captcha"}, true},
+		{Row{Phase: "abandon", AbandonPhase: "load"}, false},
+		{Row{Phase: "abandon"}, false},
+		{Row{Phase: "bv_pow_only"}, false},
+	} {
+		if got := c.row.PassedBefore(); got != c.want {
+			t.Errorf("%s left from %q: passed before = %v, want %v", c.row.Phase, c.row.AbandonPhase, got, c.want)
+		}
+	}
+}

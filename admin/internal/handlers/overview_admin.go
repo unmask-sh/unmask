@@ -267,7 +267,8 @@ func (h *Handler) AdminTopOverview(w http.ResponseWriter, r *http.Request) {
 		disabledPassed, disabledLeft = 0, 0 // the serves are the enabled hosts' as well
 	}
 	// The abandon figure: ordinary visitors who ran the transparent
-	// proof-of-work and left without finishing it.
+	// proof-of-work and left without finishing it.  Whoever finished it and
+	// then left is one of kpiPoWPass.
 	//
 	// Both halves are narrowed the same way, because the question is whether
 	// the challenge costs real visitors -- not how much targeted traffic the
@@ -1033,7 +1034,8 @@ func sqlPlaceholders(n int) string {
 // force_reason is absent or "none" for a challenge no rule forced, and the
 // chain has to be pow_only -- a CAPTCHA is only ever shown to a client
 // something already found suspicious, so an abandon there is not evidence
-// about ordinary visitors either.
+// about ordinary visitors either.  Nor is an abandon that came after the solve,
+// while the page was held open (dashboard.UnruledPoWCond).
 func countUnruledPoW(ctx context.Context, h *Handler, minutes int, phase, site string, hosts []string) (int, error) {
 	// The hourly rollup answers this in ~24 rows.  It declines when a site or
 	// host filter is on (the rollup is install-wide) or when the aggregator
@@ -1042,16 +1044,8 @@ func countUnruledPoW(ctx context.Context, h *Handler, minutes int, phase, site s
 	if n, ok := dashboard.UnruledPoWCount(ctx, h.DB, phase, site, hosts, minutes/60); ok {
 		return n, nil
 	}
-	reasonExpr := `json_extract(payload_json, '$.force_reason')`
-	modeExpr := `json_extract(payload_json, '$.chmode')`
-	if h.DB.Driver != "sqlite" {
-		reasonExpr = `JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.force_reason'))`
-		modeExpr = `JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.chmode'))`
-	}
 	stmt := `SELECT COUNT(*) FROM unmask_event WHERE date_created > ` + h.DB.NowMinusMinutes(minutes) +
-		` AND phase = ?` +
-		` AND (` + reasonExpr + ` IS NULL OR ` + reasonExpr + ` IN ('', 'none'))` +
-		` AND ` + modeExpr + ` = 'pow_only'`
+		` AND phase = ? AND ` + dashboard.UnruledPoWCond(h.DB)
 	args := []any{phase}
 	if site != "" {
 		stmt += " AND site = ?"
