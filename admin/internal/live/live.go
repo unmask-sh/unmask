@@ -264,7 +264,8 @@ func flag(p map[string]any, key string) bool {
 }
 
 // unruledPoW: the challenge was the transparent proof-of-work, no rule had
-// sent the visitor to it, and it was not solved when they left -- the same
+// sent the visitor to it (force_default: the default action of a tab, for
+// whoever none names), and it was not solved when they left -- the same
 // narrowing the dashboard's abandon figure makes (dashboard.UnruledPoWCond), so
 // a CAPTCHA a targeted client never solves stays counted as stopped, and a
 // visitor who goes while the solved page is still held open is a solve alone.
@@ -272,7 +273,7 @@ func unruledPoW(p map[string]any) bool {
 	reason, _ := p["force_reason"].(string)
 	mode, _ := p["chmode"].(string)
 	left, _ := p["abandon_phase"].(string)
-	return (reason == "" || reason == "none") && mode == "pow_only" && !strings.HasPrefix(left, "bv_")
+	return (reason == "" || reason == "none" || flag(p, "force_default")) && mode == "pow_only" && !strings.HasPrefix(left, "bv_")
 }
 
 // Refuse records one request unmask refused outright -- a deny page, not a

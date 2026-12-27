@@ -70,4 +70,6 @@ func TestMariaDB_StuckVisitors(t *testing.T) {
 	checkRefusedThenPassed(t, d)
 	clear()
 	checkHerdLeftOut(t, d)
+	clear()
+	checkTabsDefault(t, d)
 }

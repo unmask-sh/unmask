@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -542,23 +543,34 @@ func TestAProofOfWorkIsNotCarriedInAHerd(t *testing.T) {
 
 // A page part refused is told what the page would be.
 func TestTheJSONAnswerForAHerd(t *testing.T) {
-	h := herdHandler(t, nil)
-	counted(h.CloudHerds, herdUA, 1, 60)
-	w := herdVisit{ip: herdIP(61), header: map[string]string{"Sec-Fetch-Dest": "empty", "Accept": "*/*"}}.ask(h)
-	var out struct {
-		Reason string `json:"reason"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-		t.Fatalf("%d %.200s", w.Code, w.Body.String())
-	}
-	if out.Reason != "cloud_herd" {
-		t.Errorf("reason %q, want cloud_herd", out.Reason)
+	const captcha = settings.RateChallengeCaptchaOnly
+	for want, sets := range map[string][]func(*settings.Settings){
+		"cloud_herd": {nil, func(s *settings.Settings) { s.Nginx.Asn.DefaultAction = captcha }},
+		"asn": {func(s *settings.Settings) {
+			s.Nginx.Asn.Rules = []settings.AsnRule{{ASN: 45102, Action: captcha, Enabled: true}}
+		}},
+	} {
+		for i, set := range sets {
+			h := herdHandler(t, set)
+			counted(h.CloudHerds, herdUA, 1, 60)
+			w := herdVisit{ip: herdIP(61), header: map[string]string{"Sec-Fetch-Dest": "empty", "Accept": "*/*"}}.ask(h)
+			var out struct {
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatalf("%d %.200s", w.Code, w.Body.String())
+			}
+			if out.Reason != want {
+				t.Errorf("reason %q, want %s (%d)", out.Reason, want, i)
+			}
+		}
 	}
 }
 
 // Whatever sent for the page, one of a herd gets a chain that ends in a
 // CAPTCHA.  It is recorded under the herd when the CAPTCHA is there for that,
-// and under the other rule when that one asks for a CAPTCHA by itself.
+// and under the rule that sent for the page where it had ended in one anyway.
+// A filter's default action is no such rule, whatever it asks for.
 func TestTheChainAndTheReasonOfAHerdsPage(t *testing.T) {
 	const (
 		pow     = settings.RateChallengePoWOnly
@@ -592,8 +604,20 @@ func TestTheChainAndTheReasonOfAHerdsPage(t *testing.T) {
 			s.Nginx.ChallengeTargets.Extra = []string{"Chrome/158"}
 			s.Nginx.ChallengeTargets.ExtraAction = []string{pow}
 		}},
+		{name: "the UA filter, where the country filter's default asks for a CAPTCHA", reason: "ua_target", chain: both,
+			visit: herdVisit{header: map[string]string{"X-Unmask-Needs-Captcha": "1"}}, set: func(s *settings.Settings) {
+				s.Nginx.ChallengeTargets.Extra = []string{"Chrome/158"}
+				s.Nginx.ChallengeTargets.ExtraAction = []string{pow}
+				s.Nginx.Geo.DefaultAction = captcha
+			}},
 		{name: "the country filter, for the proof of work", reason: "cloud_herd", chain: both, set: country(pow)},
 		{name: "the country filter, for a CAPTCHA", reason: "geo", chain: captcha, set: country(captcha)},
+		{name: "the country filter's default, for the proof of work", reason: "cloud_herd", chain: both,
+			set: func(s *settings.Settings) { s.Nginx.Geo.DefaultAction = pow }},
+		{name: "the country filter's default, for a CAPTCHA", reason: "cloud_herd", chain: captcha,
+			set: func(s *settings.Settings) { s.Nginx.Geo.DefaultAction = captcha }},
+		{name: "the ASN filter's default, for a CAPTCHA", reason: "cloud_herd", chain: captcha,
+			set: func(s *settings.Settings) { s.Nginx.Asn.DefaultAction = captcha }},
 		{name: "a protected path, for the proof of work", visit: herdVisit{header: map[string]string{"X-Protected-Mode": nginxconf.ProtectedModePoW}}, reason: "cloud_herd", chain: both},
 		{name: "a protected path, for a CAPTCHA", visit: herdVisit{header: map[string]string{"X-Protected-Mode": nginxconf.ProtectedModeCaptcha}}, reason: "protected", chain: captcha},
 		{name: "a trap, for the proof of work", visit: herdVisit{header: map[string]string{"X-Honeypot-Hit": "1"}}, reason: "cloud_herd", chain: both,
@@ -672,8 +696,8 @@ func TestTheBeaconKeepsTheCloud(t *testing.T) {
 	h := herdHandler(t, nil)
 	r := httptest.NewRequest(http.MethodPost, "/unmask/api/debug", nil)
 	for echoed, want := range map[string]string{"alibaba": "alibaba", "no-such-cloud": "", "": ""} {
-		if got := h.beaconForceEntry(r, map[string]any{"force_reason": "cloud_herd", "force_rule": echoed}, "", "default"); got != want {
-			t.Errorf("echoed %q: kept %q, want %q", echoed, got, want)
+		if got, byDefault := h.beaconForceEntry(r, map[string]any{"force_reason": "cloud_herd", "force_rule": echoed}, "", "default"); got != want || byDefault {
+			t.Errorf("echoed %q: kept %q (a tab's default: %v), want %q", echoed, got, byDefault, want)
 		}
 	}
 }
@@ -950,6 +974,56 @@ func TestTheTextsOfTheRuleNameItsNumbers(t *testing.T) {
 		for _, w := range words.help {
 			if !strings.Contains(i18n.T(lang, "settings.asn.herd.help"), w) {
 				t.Errorf("%s: the help does not say %q", lang, w)
+			}
+		}
+	}
+}
+
+// A script that answers the CAPTCHA's arithmetic without typing gets the pass
+// of a proof of work, and where a CAPTCHA is asked for, nginx sends it back to
+// the page: a pass not honoured, which is what the breaker looks for.  A herd's
+// is none, whether the operating mode asks or a filter's default does.
+func TestTheBreakerLeavesOutAHerdsLesserPass(t *testing.T) {
+	const captcha = settings.RateChallengeCaptchaOnly
+	for _, c := range []struct {
+		asks string
+		set  func(*settings.Settings)
+	}{
+		{"the operating mode", func(s *settings.Settings) { s.Global.KnownBrowserAction = captcha }},
+		{"the ASN filter's default", func(s *settings.Settings) { s.Nginx.Asn.DefaultAction = captcha }},
+		{"the country filter's default", func(s *settings.Settings) { s.Nginx.Geo.DefaultAction = captcha }},
+	} {
+		for ips, want := range map[string]int{"203.0.113.%d": 0, "198.51.100.%d": 6} {
+			h := herdHandler(t, c.set)
+			counted(h.CloudHerds, herdUA, 101, 60)
+			for i := 1; i <= 6; i++ {
+				ip := fmt.Sprintf(ips, i)
+				v := herdVisit{ip: ip}
+				reason, entry, _ := v.page(t, h)
+				for _, phase := range []string{"load", "bv_captcha_only"} {
+					body, _ := json.Marshal(map[string]any{"phase": phase, "orig_path": "/item/1", "force_reason": reason, "force_rule": entry,
+						"bt": issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)})
+					r := httptest.NewRequest(http.MethodPost, "http://"+herdHost+"/unmask/api/debug", bytes.NewReader(body))
+					r.Header.Set("Content-Type", "application/json")
+					r.Header.Set("User-Agent", herdUA)
+					r.Header.Set("X-Real-IP", ip)
+					r.Header.Set("X-Original-Host", herdHost)
+					if phase != "load" {
+						r.AddCookie(&http.Cookie{Name: "_bv", Value: cookies.IssueValueH(h.sigHash(), h.cfg().Secret.BVSecret, ip, herdHost, "pow")})
+					}
+					w := httptest.NewRecorder()
+					if h.DebugBeacon(w, r); w.Code != http.StatusOK {
+						t.Fatalf("%s from %s: %d %s", phase, ip, w.Code, w.Body.String())
+					}
+				}
+				v.page(t, h)
+			}
+			waitFor(t, "the events", 10*time.Second, func() bool { return herdEvents(t, h, "phase = 'serve'") == 12 })
+			if n := herdEvents(t, h, `phase = 'bv_captcha_only' AND json_extract(payload_json, '$.pass_verified') = 1`); n != 6 {
+				t.Fatalf("%d passes the daemon vouches for, want 6", n)
+			}
+			if r := obStuck(t, h); r.Rechallenged != want {
+				t.Errorf("%s asks, %s: %d sent back with their pass, want %d", c.asks, ips, r.Rechallenged, want)
 			}
 		}
 	}

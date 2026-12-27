@@ -16,7 +16,8 @@ import (
 // geo / rate_limit / honeypot / banned / protected / ja4_bot /
 // community_bans; a *_deny value is a refusal, not a challenge, and
 // rate_limit and banned are either, by their setting).  Reason ""
-// is the ordinary path: no rule, the default challenge.  The traffic cell
+// is the ordinary path: no rule, the default challenge -- the site's, or that
+// of the country or the ASN tab for whoever no rule names.  The traffic cell
 // splits what it was served and refused by it (operator, 2026-09-13:
 // "昇格理由とその数も").
 type ReasonCount struct {
@@ -163,8 +164,9 @@ type facets struct {
 // keyFacets reads the events of the given keys -- packed addresses for
 // ip_address, fingerprints for ja4 -- grouped by user agent and, on the
 // serve rows, by force_reason, in one query per key column; the JSON path
-// is read on the serve rows only.  "none" and a missing reason are the
-// ordinary path (""); a missing user agent is not a user agent.
+// is read on the serve rows only.  "none", a missing reason and one that is a
+// tab's default action (force_default) are the ordinary path (""); a missing
+// user agent is not a user agent.
 //
 // A key's user agents are never all held: a client that sends a different
 // one on every request has as many as it made requests, and the page that
@@ -178,7 +180,8 @@ func keyFacets(ctx context.Context, conn *db.DB, col string, keys []any, windowM
 		return nil, nil
 	}
 	ph := strings.TrimRight(strings.Repeat("?,", len(keys)), ",")
-	reason := "CASE WHEN phase='serve' THEN COALESCE(" + conn.JSONExtract("payload_json", "$.force_reason") + ", '') ELSE '-' END"
+	reason := "CASE WHEN phase='serve' THEN CASE WHEN COALESCE(" + conn.JSONExtract("payload_json", "$.force_default") + ", 0) = 1 THEN '' ELSE COALESCE(" +
+		conn.JSONExtract("payload_json", "$.force_reason") + ", '') END ELSE '-' END"
 	q := `SELECT ` + col + `, ` + asBytes(conn, "COALESCE(user_agent, '')") + `, ` + reason + `, COUNT(*) FROM unmask_event` + keyIndexHint(conn, col) + `
 	      WHERE date_created > ` + conn.NowMinusMinutes(windowMinutes) + `
 	        AND ` + col + ` IN (` + ph + `)

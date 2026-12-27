@@ -12,7 +12,7 @@ import (
 // session and the reason to no rule.
 func TestTruncatedPayloadKeepsTheGroupingKeys(t *testing.T) {
 	p := map[string]any{
-		"bt": "tok.en.abc", "force_reason": "asn", "force_rule": "AS64496", "seq": 3,
+		"bt": "tok.en.abc", "force_reason": "asn", "force_rule": "(default)", "force_default": 1, "seq": 3,
 		"elapsed_ms": 1200, "orig_path": "/search", "kind": "js_exception",
 		"ua": strings.Repeat("u", 3000), "error_msg": strings.Repeat("e", 3000),
 	}
@@ -28,7 +28,7 @@ func TestTruncatedPayloadKeepsTheGroupingKeys(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &back); err != nil {
 		t.Fatalf("not JSON: %v", err)
 	}
-	for _, k := range []string{"bt", "force_reason", "force_rule", "seq", "elapsed_ms", "orig_path", "kind", "_truncated"} {
+	for _, k := range []string{"bt", "force_reason", "force_rule", "force_default", "seq", "elapsed_ms", "orig_path", "kind", "_truncated"} {
 		if _, ok := back[k]; !ok {
 			t.Errorf("%s is missing from %s", k, got)
 		}

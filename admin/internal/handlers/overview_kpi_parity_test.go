@@ -34,6 +34,7 @@ func TestLandingKPIAggregateMatchesScan(t *testing.T) {
 		{"load", `{"chmode":"pow_only"}`},
 		{"load", `{"chmode":"pow_only","force_reason":"none"}`},
 		{"load", `{"chmode":"pow_only","force_reason":"ua_target"}`},
+		{"load", `{"chmode":"pow_only","force_reason":"asn","force_default":1}`},
 		{"load", `{"chmode":"captcha_only"}`},
 		{"abandon", `{"chmode":"pow_only"}`},
 		{"abandon", `{"chmode":"pow_only","force_reason":"ja4_bot"}`},
@@ -73,8 +74,8 @@ func TestLandingKPIAggregateMatchesScan(t *testing.T) {
 	for _, phase := range []string{"load", "abandon"} {
 		agg := n(countUnruledPoW(ctx, h, 1440, phase, "", nil))
 		scan := n(countUnruledPoW(ctx, h, 1440, phase, "s", nil))
-		if agg != scan {
-			t.Errorf("unruled %q: rollup=%d scan=%d", phase, agg, scan)
+		if want := map[string]int{"load": 3, "abandon": 1}[phase]; agg != scan || agg != want {
+			t.Errorf("unruled %q: rollup=%d scan=%d, want %d", phase, agg, scan, want)
 		}
 	}
 	// And the multi-phase form the CAPTCHA-pass KPI uses.

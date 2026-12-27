@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -222,6 +223,9 @@ type Handler struct {
 	Live          *live.Counter           // optional, may be nil: the dashboard's "right now" strip then stays off
 	RuleHits      *rulehits.Counter       // optional, may be nil: the custom-rules tab then shows no counts
 	RenderWatch   *renderwatch.Watch      // optional, may be nil: no "nginx has not reloaded" notice then
+	// axesLeftOut: the network filters nginx's configuration was last written
+	// without, as axisRestTick finds it once a minute (netFiltersOn).
+	axesLeftOut atomic.Pointer[nginxconf.Resting]
 	// sigWideHeld: the wide signature form is set and held back, because
 	// nginx's lines say the module in front does not verify it (sigHash);
 	// kept to say so in the log when it changes, not on every pass.
@@ -995,7 +999,7 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 	// Of a herd from a cloud, as its page would say.  Only looked up: there is
 	// no proof of work to be had here.
 	if h.cloudHerd(r, site, false) {
-		_, reason = forHerd(chMode, reason)
+		_, reason = h.forHerd(r, chMode, reason, site)
 	}
 
 	// challenge_url the client can redirect the user to.  Default-site form;
@@ -1030,8 +1034,12 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 			"non_html_client": 1,
 			"method":          r.Method,
 		}
-		if rule := h.forceEntry(r, reason, verdict, ja4, h.entryURI(r), site); rule != "" {
+		rule, byDefault := h.forceEntry(r, reason, verdict, ja4, h.entryURI(r), site)
+		if rule != "" {
 			payload["force_rule"] = rule
+		}
+		if byDefault {
+			payload["force_default"] = 1
 		}
 		if namedRescueClaim(r) {
 			payload["named_rescue"] = 1
@@ -1219,27 +1227,41 @@ func (h *Handler) ServeBanDeny(w http.ResponseWriter, r *http.Request) {
 // The daemon asks the same resolvers in the same order server.inc composes
 // them ($unmask_axis_deny: country, then ASN, then UA, then JA4 verdict, then
 // the community feed, then the operator's custom rules), so the label matches
-// the decision that was actually made.  This is a label, never a decision:
-// the block already happened, and an answer this cannot derive falls back to
-// the generic name rather than guessing.
+// the decision that was actually made.  The default action of the country tab
+// and of the ASN tab comes last here: it is for whoever no rule names, and a
+// rule that refuses the same client says more.  This is a label, never a
+// decision: the block already happened, and an answer this cannot derive falls
+// back to the generic name rather than guessing.
 func (h *Handler) axisDenyReason(r *http.Request, ja4, verdict string) (reason, rule string) {
 	cfg := *h.cfg()
+	var byDefault netHit
 	if h.IPGeo != nil {
 		// The address nginx's maps decided on (clientIP), which behind a
 		// remote nginx is not the connection's peer; and neither rule where
 		// the operator exempted the path from it.
 		if ip := clientIP(r); ip != "" {
 			info := h.IPGeo.LookupInfo(ip)
-			uri, exempt := h.entryURI(r), h.exemptPathsFor(h.cfg(), siteFromRequest(r))
-			if h.IPGeo.Loaded() && !matchPath(uri, exempt.geo) {
-				cc := strings.ToUpper(strings.TrimSpace(info.Country))
-				if d, _, ok := geoDecideForCountry(cc, cfg.Nginx.Geo); ok && d.sev == sevDeny {
-					return "geo_deny", cc
+			path, exempt := arrivedPath(h.entryURI(r)), h.exemptPathsFor(h.cfg(), siteFromRequest(r))
+			byASN, byCountry := h.netFiltersOn()
+			// A rule with a rate denies on the rate path, and nobody here.
+			if byCountry && !matchPath(path, exempt.geo) {
+				cc := ruleCountry(info)
+				if d, rate, ok := geoDecideForCountry(cc, cfg.Nginx.Geo); ok && d.sev == sevDeny && rate == 0 {
+					if cfg.Nginx.Geo.LookupRule(cc) != nil {
+						return "geo_deny", cc
+					}
+					byDefault = netHit{axis: "geo_deny", entry: firstNonEmpty(cc, netDefaultEntry)}
 				}
 			}
-			if h.IPGeo.ASNLoaded() && !matchPath(uri, exempt.asn) {
-				if d, netKey, _, ok := asnResolve(info.ASN, info.ASNOrg, cfg.Nginx.Asn); ok && d.sev == sevDeny {
-					return "asn_deny", strings.TrimPrefix(netKey, "asn:")
+			if byASN && !matchPath(path, exempt.asn) {
+				if d, netKey, rate, ok := asnResolve(info.ASN, info.ASNOrg, cfg.Nginx.Asn); ok && d.sev == sevDeny && rate == 0 {
+					entry := strings.TrimPrefix(netKey, "asn:")
+					if entry != netDefaultEntry {
+						return "asn_deny", entry
+					}
+					if byDefault.axis == "" {
+						byDefault = netHit{axis: "asn_deny", entry: entry}
+					}
 				}
 			}
 		}
@@ -1266,6 +1288,9 @@ func (h *Handler) axisDenyReason(r *http.Request, ja4, verdict string) (reason, 
 	// custom_rule.  The rule id is what the custom-rules tab counts hits by.
 	if strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")) == settings.RateChallengeDeny {
 		return "custom_rule", strings.TrimSpace(r.Header.Get("X-Unmask-Rule"))
+	}
+	if byDefault.axis != "" {
+		return byDefault.axis, byDefault.entry
 	}
 	// None of the rules that deny for the whole server: the gate's own then,
 	// which nginx names.
@@ -1389,16 +1414,6 @@ func (h *Handler) writeAxisDeny(w http.ResponseWriter, r *http.Request, site, ja
 		br.ResolvedDenyBanTheme(), r.Header.Get("Accept-Language"), h.basePath(), ref, denyColorsBan(br)))
 }
 
-// banProbedOrigPath recovers the URL a banned client was probing when the
-// native ban-challenge rewrite dropped the _orig arg.  server.inc rewrites a
-// banned IP from its probed URI straight to /unmask/challenge/ (no _orig) so a
-// daemon-down replay can't use a saved original to slip past the ban; but nginx
-// still forwards the untouched request line as X-Original-URI (= $request_uri,
-// which it sets + anti-spoofs), so the probed URL survives there.  Honor it only
-// when it is a real off-basePath path: a DIRECT challenge request carries
-// /unmask/challenge/... in this header (the reason a blanket fallback was once
-// dropped), which the guard rejects.  Display-only; the ban keeps enforcing
-// per-request while the daemon is up.  Empty when there is nothing safe to use.
 // protectedOrigURI recovers the URI a challenge is being served FOR, so the
 // serve can resolve the same protected-path rule nginx just enforced.
 //
@@ -1420,7 +1435,7 @@ func protectedOrigURI(r *http.Request, basePath string) string {
 	if !strings.HasPrefix(oru, "/") || unmaskEndpoint(oru, basePath) {
 		return ""
 	}
-	return truncateAt(oru, 200)
+	return oru
 }
 
 // unmaskEndpoint says whether uri is one of unmask's own endpoints, which can
@@ -1451,7 +1466,7 @@ func unmaskEndpoint(uri, basePath string) bool {
 // request's own args after it, so a '&' in the query ended the value
 // ("/s?a=1" for "/s?a=1&b=2"); the module escaped '&' ';' '+' but not '%',
 // so a "%26" the visitor sent read back as '&'.  The URI comes as sent:
-// visitorOrigPath is the form for display, protectedMatchPath the path the
+// visitorOrigPath is the form for display, arrivedPath the path the
 // protected-path rules match.
 func visitorOrigURI(r *http.Request, basePath string) string {
 	uri, _ := visitorOrig(r, basePath)
@@ -1506,20 +1521,40 @@ func visitorOrigPath(r *http.Request, basePath string) string {
 	return uri
 }
 
-// protectedMatchPath is the path of uri as nginx's $uri holds it for the
-// protected-path map: the query cut off and the escapes decoded.  The URI
-// comes as the client sent it (visitorOrigURI, X-Original-URI), and the map
-// never sees "%61dmin".
-func protectedMatchPath(uri string) string {
-	if i := strings.IndexByte(uri, '?'); i >= 0 {
+// arrivedPath is the path of uri as nginx's path maps hold it ($unmask_path:
+// the protected paths, those exempt from a network filter): the query cut
+// off, the escapes decoded, dots resolved and "//" too, which nginx does
+// unless merge_slashes is off.  The URI comes as the client sent it
+// (visitorOrigURI, X-Original-URI), and the maps never see "%61dmin".  "" for
+// one that is no path.
+func arrivedPath(uri string) string {
+	if i := strings.IndexAny(uri, "?#"); i >= 0 {
 		uri = uri[:i]
 	}
-	if p, err := url.PathUnescape(uri); err == nil {
-		return p
+	p, err := url.PathUnescape(uri)
+	if err != nil {
+		p = uri
 	}
-	return uri
+	if !strings.HasPrefix(p, "/") {
+		return ""
+	}
+	dir := strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.") || strings.HasSuffix(p, "/..")
+	if p = path.Clean(p); dir && p != "/" {
+		p += "/"
+	}
+	return p
 }
 
+// banProbedOrigPath recovers the URL a banned client was probing when the
+// native ban-challenge rewrite dropped the _orig arg.  server.inc rewrites a
+// banned IP from its probed URI straight to /unmask/challenge/ (no _orig) so a
+// daemon-down replay can't use a saved original to slip past the ban; but nginx
+// still forwards the untouched request line as X-Original-URI (= $request_uri,
+// which it sets + anti-spoofs), so the probed URL survives there.  Honor it only
+// when it is a real off-basePath path: a DIRECT challenge request carries
+// /unmask/challenge/... in this header (the reason a blanket fallback was once
+// dropped), which the guard rejects.  Display-only; the ban keeps enforcing
+// per-request while the daemon is up.  Empty when there is nothing safe to use.
 func banProbedOrigPath(r *http.Request, basePath string) string {
 	oru := strings.TrimSpace(r.Header.Get("X-Original-URI"))
 	if strings.HasPrefix(oru, "/") && !strings.HasPrefix(oru, basePath+"/") {
@@ -1538,7 +1573,7 @@ func protectedModeForOrig(n settings.Nginx, site, orig string) string {
 	if orig == "" {
 		return ""
 	}
-	r, _ := nginxconf.ProtectedRuleFor(n.ProtectedPaths, site, protectedMatchPath(orig), protectedPatternMatches)
+	r, _ := nginxconf.ProtectedRuleFor(n.ProtectedPaths, site, arrivedPath(orig), protectedPatternMatches)
 	return r.Mode
 }
 
@@ -1719,13 +1754,13 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// Counted with every page that goes out, which one to a HEAD does not.
 	herd := h.cloudHerd(r, site, r.Method != http.MethodHead)
 	if herd && forceQuery == "" {
-		chMode, recordReason = forHerd(chMode, recordReason)
+		chMode, recordReason = h.forHerd(r, chMode, recordReason, site)
 	}
 	// recordRule: the entry behind the reason -- the rule, preset, country,
 	// verdict that fired (forceEntry).  The page echoes it on every beacon
 	// the way it echoes force_reason, so the stats page can say which one
 	// raised the challenge, not only which axis.
-	recordRule := h.forceEntry(r, recordReason, verdict, ja4, h.entryURI(r), site)
+	recordRule, byDefault := h.forceEntry(r, recordReason, verdict, ja4, h.entryURI(r), site)
 	// One nonce per serve, for the page's own scripts (see challengeCSP).
 	nonce := cspNonce()
 
@@ -2140,8 +2175,12 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 			"ref": ref,
 		}
 		// force_rule: the entry behind the reason, when it has one.
+		// force_default: no rule, but the default action of a tab.
 		if recordRule != "" {
 			payload["force_rule"] = recordRule
+		}
+		if byDefault {
+			payload["force_default"] = 1
 		}
 		// The request claimed a crawler's name and nothing verified it; what
 		// it met here is one of the axes the name does not clear.
@@ -3604,12 +3643,16 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 	// force_reason is.  The page is the client's to rewrite, and the hourly
 	// aggregate keys a bucket by the value, so it is kept only as
 	// beaconForceEntry can vouch for it; anything else goes, as if the page
-	// had named none.
+	// had named none.  force_default is the daemon's own mark (forceEntry).
 	if raw != nil {
-		if e := h.beaconForceEntry(r, raw, ja4, site); e == "" {
-			delete(raw, "force_rule")
-		} else {
+		e, byDefault := h.beaconForceEntry(r, raw, ja4, site)
+		delete(raw, "force_rule")
+		delete(raw, "force_default")
+		if e != "" {
 			raw["force_rule"] = e
+		}
+		if byDefault {
+			raw["force_default"] = 1
 		}
 		// trace and pass_verified are the daemon's own marks (passEvent, the
 		// vouched pass); the page's word for them goes.

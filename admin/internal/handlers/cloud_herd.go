@@ -81,12 +81,20 @@ func (h *Handler) cloudHerd(r *http.Request, site string, page bool) bool {
 
 // forHerd is what the rule makes of the page a visitor of a herd is shown: the
 // chain, which ends in a CAPTCHA, and the reason the page is recorded under.
-// That is the herd, unless another rule asks for a CAPTCHA by itself.
-func forHerd(chain, reason string) (string, string) {
+// That is the herd, unless a rule sent the visitor here and the page ended in a
+// CAPTCHA already, asked for by the rule or by what stands behind it.  Neither
+// the operating mode is such a rule nor the default action of the ASN tab or of
+// the country tab: the page counts with those of ordinary visitors otherwise,
+// whom the breaker looks for (forceEntry).
+func (h *Handler) forHerd(r *http.Request, chain, reason, site string) (string, string) {
 	if !chainEndsInCaptcha(chain) {
 		return settings.RateChallengePoWThenCaptcha, cloudHerdReason
 	}
-	if reason == "none" {
+	byDefault := reason == "none"
+	if reason == "asn" || reason == "geo" {
+		_, byDefault = h.forceEntry(r, reason, "", "", "", site)
+	}
+	if byDefault {
 		reason = cloudHerdReason
 	}
 	return chain, reason

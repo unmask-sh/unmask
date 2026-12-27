@@ -68,9 +68,9 @@ const (
 	hkPhase = "ph" // key '<phase>'  every event, by phase (landing-page KPI counts)
 	// hkUnruledPoW: the abandon rate's two halves -- visitors who reached the
 	// transparent proof-of-work without a rule pointing at them.  Same filter
-	// as countUnruledPoW: no force_reason, chain pow_only.  Keyed by phase so
-	// 'load' and 'abandon' share one kind.
-	hkUnruledPoW = "upw" // key '<phase>'  phase in (load, abandon), no force_reason, chmode=pow_only
+	// as countUnruledPoW: no rule behind the challenge (unruledPoW), chain
+	// pow_only.  Keyed by phase so 'load' and 'abandon' share one kind.
+	hkUnruledPoW = "upw" // key '<phase>'  phase in (load, abandon), no rule behind it, chmode=pow_only
 	// hkDisabledAnswer: the passes, and the abandons hkUnruledPoW counts, on
 	// the hosts that are disabled (Settings > Sites).  No other kind here
 	// counts those hosts, but the access log's counters do, having no host to
@@ -824,7 +824,7 @@ func aggregateHourlyChunk(ctx context.Context, d *db.DB, gip *ipgeo.Reader, afte
 		// upw: the abandon rate's population -- an ORDINARY visitor at the
 		// transparent challenge.  Both halves (arrived / left) key off phase.
 		if phase == "load" || phase == "abandon" {
-			if isUnruled(frRaw) && unruledPoW(payload.String) {
+			if unruledPoW(payload.String) {
 				batch.counts[hourlyKey{hour, hkUnruledPoW, phase}]++
 			}
 		}
@@ -1063,17 +1063,6 @@ func splitVVKey(key string) (vid int, verdict string, ok bool) {
 	return vid, key[i+1:], true
 }
 
-// payloadRL mirrors the SQL test json_extract(payload,'$.rl') IN ('1', 1).
-// payloadForceReason extracts payload_json.force_reason.  Returns "" when
-// payload is empty, malformed, or missing the key.  normalizeForceReason
-// folds the value into the seven known buckets (or "unknown").
-// isUnruled mirrors countUnruledPoW's SQL test
-// `force_reason IS NULL OR force_reason IN (”, 'none')`: the visitor reached
-// the challenge because of the site's posture, not because a rule named them.
-func isUnruled(forceReason string) bool {
-	return forceReason == "" || forceReason == "none"
-}
-
 // unruledPoW is UnruledPoWCond on a payload.
 func unruledPoW(payload string) bool {
 	var m map[string]any
@@ -1083,7 +1072,8 @@ func unruledPoW(payload string) bool {
 	reason, _ := m["force_reason"].(string)
 	mode, _ := m["chmode"].(string)
 	left, _ := m["abandon_phase"].(string)
-	return isUnruled(reason) && mode == "pow_only" && !strings.HasPrefix(left, "bv_")
+	unruled := reason == "" || reason == "none" || m["force_default"] == float64(1)
+	return unruled && mode == "pow_only" && !strings.HasPrefix(left, "bv_")
 }
 
 // answersChallenge reports whether an event is one "blocked" takes off the
@@ -1099,6 +1089,9 @@ func answersChallenge(phase, payload string) bool {
 	return false
 }
 
+// payloadForceReason extracts payload_json.force_reason.  Returns "" when
+// payload is empty, malformed, or missing the key.  normalizeForceReason
+// folds the value into the known buckets (or "unknown").
 func payloadForceReason(payload string) string {
 	if payload == "" {
 		return ""

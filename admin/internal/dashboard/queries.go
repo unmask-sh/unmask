@@ -1750,7 +1750,7 @@ func orderFlagsRows(by map[int]FlagsRow) []FlagsRow {
 //
 // Reason values are decided at serve time:
 //
-//	"none"       normal PoW (= not forced)
+//	"none"       the Operating mode's own screen (= not forced)
 //	"ja4_bot"    JA4 verdict action=bot
 //	"honeypot"   hit a honeypot path
 //	"banned"     hit the persistent BAN list

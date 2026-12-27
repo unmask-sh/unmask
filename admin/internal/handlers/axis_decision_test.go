@@ -73,7 +73,8 @@ func TestGeoDecideForCountry(t *testing.T) {
 		wantSev axisSeverity
 		wantR   string
 	}{
-		{"empty country -> silent", "", geoSkipDefault, false, sevPass, ""},
+		{"no known country, default skip -> silent", "", geoSkipDefault, false, sevPass, ""},
+		{"no known country, default deny -> deny, as nginx's map has it", "", geoDenyDefault, true, sevDeny, "geo:(default):deny"},
 		{"JP rule pow_only", "JP", geoSkipDefault, true, sevPoWOnly, "geo:JP:pow_only"},
 		{"CN rule deny", "CN", geoSkipDefault, true, sevDeny, "geo:CN:deny"},
 		{"DE rule explicit skip -> silent", "DE", geoSkipDefault, false, sevPass, ""},

@@ -128,11 +128,12 @@ func compileExemptRows(rows []settings.BypassPath) (out []*regexp.Regexp) {
 	return out
 }
 
-// matchPath reports whether the URI hits any of the compiled patterns.
+// matchPath reports whether the path (arrivedPath: nginx's maps know no
+// query) hits any of the compiled patterns.
 // site filtering happened once in exemptPathsFor, so this is a flat scan.
-func matchPath(uri string, list []*regexp.Regexp) bool {
+func matchPath(path string, list []*regexp.Regexp) bool {
 	for _, re := range list {
-		if re.MatchString(uri) {
+		if re.MatchString(path) {
 			return true
 		}
 	}

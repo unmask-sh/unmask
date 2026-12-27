@@ -1031,11 +1031,11 @@ func sqlPlaceholders(n int) string {
 // The split that works is the reason the challenge fired, which both the load
 // and abandon payloads already carry.
 //
-// force_reason is absent or "none" for a challenge no rule forced, and the
-// chain has to be pow_only -- a CAPTCHA is only ever shown to a client
-// something already found suspicious, so an abandon there is not evidence
-// about ordinary visitors either.  Nor is an abandon that came after the solve,
-// while the page was held open (dashboard.UnruledPoWCond).
+// Counted are the challenges no rule forced -- the operating mode did, or a
+// filter's default action -- and the chain has to be pow_only: a CAPTCHA is
+// only ever shown to a client something already found suspicious, so an abandon
+// there is not evidence about ordinary visitors either.  Nor is an abandon that
+// came after the solve, while the page was held open (dashboard.UnruledPoWCond).
 func countUnruledPoW(ctx context.Context, h *Handler, minutes int, phase, site string, hosts []string) (int, error) {
 	// The hourly rollup answers this in ~24 rows.  It declines when a site or
 	// host filter is on (the rollup is install-wide) or when the aggregator

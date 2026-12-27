@@ -3,10 +3,29 @@ package advisor
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/events"
 )
+
+// The default action of the ASN tab or of the country tab is no rule about the
+// client: its row, and the model that reads it, are told of a rule only where
+// one of the tab's rows challenged it.
+func TestFacetsReadATabsDefaultAsNoRule(t *testing.T) {
+	d := newTestDB(t)
+	insertEvents(t, d, "198.51.100.82", "t13d_def", "serve", "Heavy/1", `{"force_reason":"asn","force_rule":"(default)","force_default":1}`, 4)
+	insertEvents(t, d, "198.51.100.82", "t13d_def", "serve", "Heavy/1", `{"force_reason":"geo","force_rule":"US","force_default":1}`, 3)
+	insertEvents(t, d, "198.51.100.82", "t13d_def", "serve", "Heavy/1", `{"force_reason":"none"}`, 2)
+	insertEvents(t, d, "198.51.100.82", "t13d_def", "serve", "Heavy/1", `{"force_reason":"geo","force_rule":"US"}`, 1)
+	f, err := keyFacets(context.Background(), d, "ip_address", packedIPs([]string{"198.51.100.82"}), 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f["198.51.100.82"].Reasons, []ReasonCount{{Reason: "geo", Serves: 1}, {Serves: 9}}; !slices.Equal(got, want) {
+		t.Errorf("reasons %+v, want %+v", got, want)
+	}
+}
 
 // A client that sends a new path and a new user agent on every request has
 // as many of each as requests.  What its row keeps is the first few --

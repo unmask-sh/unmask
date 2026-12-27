@@ -121,11 +121,13 @@ func TestObserveEventAbandon(t *testing.T) {
 	c.ObserveEvent(now, "abandon", "JP", map[string]any{"chmode": "pow_only", "force_reason": "none"})
 	c.ObserveEvent(now, "abandon", "JP", map[string]any{"chmode": "captcha_only"})
 	c.ObserveEvent(now, "abandon", "JP", map[string]any{"chmode": "pow_only", "force_reason": "asn"})
+	// The ASN tab's default action, for whoever no rule names.
+	c.ObserveEvent(now, "abandon", "JP", map[string]any{"chmode": "pow_only", "force_reason": "asn", "force_default": 1})
 	// Left while the page was still held open: solved, and counted as that.
 	c.ObserveEvent(now, "abandon", "JP", map[string]any{"chmode": "pow_only", "abandon_phase": "bv_pow_only"})
 	c.ObserveEvent(now, "abandon", "JP", map[string]any{"chmode": "captcha_only", "abandon_phase": "captcha"})
-	if got := c.Snapshot(now).Last[Abandon]; got != 2 {
-		t.Errorf("abandons = %d, want 2 (the unruled proof-of-work only)", got)
+	if got := c.Snapshot(now).Last[Abandon]; got != 3 {
+		t.Errorf("abandons = %d, want 3 (the unruled proof-of-work only)", got)
 	}
 }
 

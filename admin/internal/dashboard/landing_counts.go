@@ -38,7 +38,9 @@ func PhaseCount(ctx context.Context, d *db.DB, phases []string, site string, hos
 
 // UnruledPoWCond is the condition on unmask_event for the abandon rate's
 // population: an ORDINARY visitor -- no rule pointing at them, on the
-// transparent chain -- and, of an abandon, one who had not passed.
+// transparent chain -- and, of an abandon, one who had not passed.  The default
+// action of the country tab and of the ASN tab is no rule: force_default says
+// that it raised the challenge, under the reason "geo" or "asn".
 //
 // The page is held open for a moment after the solve (the minimum display
 // time), and a visitor who goes then has the cookie: the solve is counted as a
@@ -47,7 +49,7 @@ func PhaseCount(ctx context.Context, d *db.DB, phases []string, site string, hos
 func UnruledPoWCond(d *db.DB) string {
 	field := func(name string) string { return jsonExtract(d, "payload_json", "$."+name) }
 	reason, mode, left := field("force_reason"), field("chmode"), field("abandon_phase")
-	return `(` + reason + ` IS NULL OR ` + reason + ` IN ('', 'none')) AND ` + mode + ` = 'pow_only'
+	return `(` + reason + ` IS NULL OR ` + reason + ` IN ('', 'none') OR COALESCE(` + field("force_default") + `, 0) = 1) AND ` + mode + ` = 'pow_only'
           AND (` + left + ` IS NULL OR substr(` + left + `, 1, 3) <> 'bv_')`
 }
 

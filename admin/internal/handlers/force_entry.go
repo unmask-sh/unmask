@@ -25,8 +25,10 @@ import (
 //
 //	custom_rule     the rule's id
 //	ua_target       preset:<group id> / own:<pattern> / crawler:<pattern>
-//	asn             AS<number>, or the org substring of an org rule
-//	geo             the country code
+//	asn             AS<number>, or the org substring of an org rule;
+//	                netDefaultEntry under the tab's default
+//	geo             the country code, under a rule and under the tab's
+//	                default; netDefaultEntry for no known country
 //	honeypot        the rule's name (a preset group's, or the row's title / path)
 //	protected       the path's pattern
 //	stale           chrome <major> / firefox <major>
@@ -42,19 +44,36 @@ import (
 // forceEntry names the entry behind reason for the request r: the serve, or
 // a beacon (whose UA, address and JA4 are the same visitor's, and whose
 // orig_path is what the page says it was).
-func (h *Handler) forceEntry(r *http.Request, reason, verdict, ja4, origPath, site string) string {
+//
+// byDefault: no rule of the operator's is behind it, but the default action of
+// the ASN tab or of the country tab, which everyone gets whom no rule names.
+// The event says so (payload force_default), and the visitor counts with those
+// the site's default posture challenges, not with those a rule singled out:
+// for the breaker (events.StuckVisitors), the abandon rate
+// (dashboard.UnruledPoWCond) and the advisor (keyFacets).
+func (h *Handler) forceEntry(r *http.Request, reason, verdict, ja4, origPath, site string) (entry string, byDefault bool) {
+	if reason == "asn" || reason == "geo" {
+		// The address and the path axisReason went by, so the entry is the
+		// one that reason came from.  Not origPath: a challenge opened at its
+		// own address is for no path there, whatever page it leads back to.
+		hit := h.netChallengeReasonFor(clientIP(r), protectedOrigURI(r, h.basePath()), site, h.cfg())
+		if hit.axis != reason {
+			return "", false
+		}
+		return hit.entry, hit.byDefault
+	}
+	return h.ruleEntry(r, reason, verdict, ja4, origPath, site), false
+}
+
+// ruleEntry is forceEntry for every other reason, each of which has a rule or
+// a check behind it.
+func (h *Handler) ruleEntry(r *http.Request, reason, verdict, ja4, origPath, site string) string {
 	cfg := h.cfg()
 	switch reason {
 	case "custom_rule":
 		return customRuleIDOrEmpty(r.Header.Get("X-Unmask-Rule"))
 	case "ua_target":
 		return uaListedEntry(firstNonEmpty(r.Header.Get("X-Original-UA"), r.Header.Get("User-Agent")), cfg.Nginx)
-	case "asn", "geo":
-		// The same address the serve named the axis from (clientIP), so the
-		// entry is the rule that reason came from.
-		if got, _, entry := h.netChallengeReasonFor(clientIP(r), origPath, site, cfg); got == reason {
-			return entry
-		}
 	case "honeypot":
 		if m, ok := nginxconf.ResolveHoneypotRule(origPath, site, *cfg); ok {
 			return m.Rule
@@ -120,11 +139,26 @@ func uaTLSFiresForServe(r *http.Request, s settings.Settings) bool {
 // (its UA, its address, its JA4), or when it is one of a set the settings
 // bound (a rule id, a verdict, a check, a trap's name, a protected path, a
 // provider).
-func (h *Handler) beaconForceEntry(r *http.Request, raw map[string]any, ja4, site string) string {
+//
+// byDefault, as forceEntry has it, is the daemon's own look at the address:
+// a page that names no entry (an operator's copy from an older version) has it
+// too, and one that names another than the daemon finds does not.
+func (h *Handler) beaconForceEntry(r *http.Request, raw map[string]any, ja4, site string) (entry string, byDefault bool) {
 	reason, _ := raw["force_reason"].(string)
 	echoed, _ := raw["force_rule"].(string)
+	if reason == "asn" || reason == "geo" {
+		// What that one filter makes of the address, on whatever path: a page
+		// on one that is exempt from it names another reason.  The path the
+		// page brings back cannot be held against the exempt ones, being cut
+		// and read once already, for the eye (recordedOrigPath).
+		hit := h.netChallengeReason(clientIP(r), *h.cfg(), reason == "geo", reason == "asn")
+		if echoed != "" && echoed != hit.entry {
+			return "", false
+		}
+		return echoed, hit.byDefault
+	}
 	if echoed == "" || len(echoed) > 200 {
-		return ""
+		return "", false
 	}
 	ok := false
 	switch reason {
@@ -144,13 +178,13 @@ func (h *Handler) beaconForceEntry(r *http.Request, raw map[string]any, ja4, sit
 		ok = echoed == communitybans.HitKindIP || echoed == communitybans.HitKindJA4 || echoed == communitybans.HitKindIPJA4
 	case cloudHerdReason:
 		ok = settings.HostingProviderByID(echoed) != nil
-	case "ua_target", "asn", "geo", "stale", "banned":
-		ok = h.forceEntry(r, reason, "", ja4, "", site) == echoed
+	case "ua_target", "stale", "banned":
+		ok = h.ruleEntry(r, reason, "", ja4, "", site) == echoed
 	}
 	if ok {
-		return echoed
+		return echoed, false
 	}
-	return ""
+	return "", false
 }
 
 // knownHoneypotRule: name is one of the honeypot rules' (a preset group's,
@@ -230,7 +264,7 @@ func uaListedEntry(ua string, n settings.Nginx) string {
 // protectedPathEntry: the protected path the URI falls under, the one whose
 // mode applies to it (nginxconf.ProtectedRuleFor): its pattern.
 func protectedPathEntry(uri, site string, s settings.Settings) string {
-	path := protectedMatchPath(uri)
+	path := arrivedPath(uri)
 	if path == "" {
 		return ""
 	}
@@ -256,6 +290,14 @@ func staleBrowserEntry(ua string) string {
 func (h *Handler) forceEntryName(lang i18n.Lang, reason, entry string) string {
 	if entry == "" {
 		return ""
+	}
+	if entry == netDefaultEntry {
+		switch reason {
+		case "asn", "asn_deny":
+			return i18n.T(lang, "force_entry.default.asn")
+		case "geo", "geo_deny":
+			return i18n.T(lang, "force_entry.default.geo")
+		}
 	}
 	cfg := h.cfg()
 	switch reason {
@@ -348,6 +390,9 @@ func (h *Handler) forceEntryNote(lang i18n.Lang, reason, entry string) template.
 		return ""
 	}
 	key := "captcha_force.entry." + reason
+	if entry == netDefaultEntry {
+		key += ".default"
+	}
 	sentence := i18n.T(lang, key)
 	if sentence == key || !strings.Contains(sentence, "%s") {
 		return ""

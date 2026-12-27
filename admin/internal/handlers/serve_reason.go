@@ -27,7 +27,7 @@ import (
 //	                   contradiction, family or version)
 //	"header"         : the header-integrity axis
 //	"stale"          : the stale-browser axis
-//	"asn", "geo"     : a network or country rule
+//	"asn", "geo"     : a network or country rule, or the tab's default action
 //	"ua_target"      : the UA matched the black list (ua-filter tab)
 //
 // The page adds "test" for the operator's test routes, and what is recorded
@@ -109,7 +109,7 @@ func (h *Handler) namedReason(r *http.Request, action, ja4, site string) serveRe
 // stale-browser, ASN / country), so it lands in the CAPTCHA-force breakdown
 // instead of folding into "none".  Among these, ua_tls wins over header wins
 // over stale wins over the network axis (most-specific first: a contradiction
-// over an absence over an age).
+// over an absence over an age), and a rule wins over a tab's default action.
 func (h *Handler) axisReason(r *http.Request, site string, uaListed bool) (axis, netMode string) {
 	cfg := h.cfg()
 	switch {
@@ -126,18 +126,35 @@ func (h *Handler) axisReason(r *http.Request, site string, uaListed bool) (axis,
 	// the chain while the gate asked the visitor's for a CAPTCHA-grade pass,
 	// and a visitor who solved the proof of work was refused and served it
 	// again, for good.
-	if reason, act, _ := h.netChallengeReasonFor(clientIP(r), protectedOrigURI(r, h.basePath()), site, cfg); reason != "" {
-		return reason, act
+	net := h.netChallengeReasonFor(clientIP(r), protectedOrigURI(r, h.basePath()), site, cfg)
+	if net.axis != "" && !net.byDefault {
+		return net.axis, net.chMode
 	}
-	// The operator's own UA rule, last: nginx fires this challenge off
+	// The operator's own UA rule: nginx fires this challenge off
 	// $is_challenge_target and forwards no header, so without it the rule
-	// shows up as "none".  A request no pattern matched stays "none": the
-	// Global axis challenging by default is the site's posture, not a rule
-	// hit.
+	// shows up as "none".
 	if uaListed {
 		return "ua_target", ""
 	}
+	// The default action of the ASN tab or the country tab, last, and not over
+	// a custom rule, which "none" leaves to recordedReason: it is for whoever
+	// no rule names.  A request none of it matched stays "none": the Global
+	// axis challenging by default is the site's posture, not a rule hit.
+	if net.axis != "" && customRuleChain(r) == "" {
+		return net.axis, net.chMode
+	}
 	return "none", ""
+}
+
+// customRuleChain is the chain of the custom rule nginx decided the request
+// by, as it names it on the internal rewrite to the challenge, or "".  A deny
+// never arrives here: the conf answers 403 before.
+func customRuleChain(r *http.Request) string {
+	a := strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action"))
+	if a == settings.RateChallengeDeny || !settings.IsValidRateChallengeMode(a) {
+		return ""
+	}
+	return a
 }
 
 // recordedReason is the reason a refused request is RECORDED under: the
@@ -151,10 +168,8 @@ func (h *Handler) axisReason(r *http.Request, site string, uaListed bool) (axis,
 // rule.  A reason an axis already gave wins, as a stronger one does
 // everywhere above.
 func recordedReason(r *http.Request, axis string) string {
-	if axis == "none" {
-		if a := strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")); a != "" && a != settings.RateChallengeDeny && settings.IsValidRateChallengeMode(a) {
-			return "custom_rule"
-		}
+	if axis == "none" && customRuleChain(r) != "" {
+		return "custom_rule"
 	}
 	return axis
 }

@@ -98,6 +98,7 @@ func (h *Handler) axisRestTick(ctx context.Context, seen map[string]*axisRestSee
 		render()
 		left, _ = nginxconf.LeftOut(nginxconf.LiveOutputDir(*s))
 	}
+	h.axesLeftOut.Store(&left)
 	back := false
 	for _, a := range []struct {
 		axis          string

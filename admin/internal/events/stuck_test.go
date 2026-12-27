@@ -355,6 +355,38 @@ func TestStuckVisitorsLeavesOutAHerdFromACloud(t *testing.T) {
 	checkHerdLeftOut(t, stuckLog(t))
 }
 
+// With the default action of the ASN tab or the country tab in force every
+// visitor no rule names is challenged under "asn" or "geo", and a pass nobody
+// honours shows in those challenges alone.  What a rule asks of a visitor who
+// has passed is still the product deciding.
+func TestStuckVisitorsReadsTheLoopUnderATabsDefault(t *testing.T) {
+	checkTabsDefault(t, stuckLog(t))
+}
+
+func checkTabsDefault(t *testing.T, d *db.DB) {
+	t.Helper()
+	ins := stuckWriter(t, d)
+	for i, c := range []map[string]any{
+		{"force_reason": "asn", "force_rule": "(default)", "force_default": 1},
+		{"force_reason": "geo", "force_rule": "US", "force_default": 1},
+		{"force_reason": "asn", "force_rule": "AS64500"},
+		{"force_reason": "geo", "force_rule": "US"},
+		{"force_reason": "reuse_limit"},
+	} {
+		ip := fmt.Sprintf("192.0.2.%d", i+1)
+		ins(ip, "load", c, 0)
+		ins(ip, "bv_pow_only", map[string]any{"pass_verified": 1}, 1)
+		ins(ip, "serve", c, 3)
+	}
+	r, err := StuckVisitors(context.Background(), d, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Stuck != 2 || r.Rechallenged != 2 || r.Loaders != 5 || r.Examples[0].IP != "192.0.2.1" || r.Examples[1].IP != "192.0.2.2" {
+		t.Errorf("%d stuck of %d, want the two under a default of 5: %+v", r.Stuck, r.Loaders, r.Examples)
+	}
+}
+
 func checkHerdLeftOut(t *testing.T, d *db.DB) {
 	t.Helper()
 	ins := stuckWriter(t, d)

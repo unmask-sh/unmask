@@ -126,8 +126,7 @@ func (h *Handler) ruleNames(r *http.Request, in serveChainInputs) bool {
 	}
 	// Asked again: a request that another tier named (axisReason) was never
 	// looked up in the network rules.
-	reason, _, _ := h.netChallengeReasonFor(clientIP(r), protectedOrigURI(r, h.basePath()), siteFromRequest(r), h.cfg())
-	return reason != ""
+	return h.netChallengeReasonFor(clientIP(r), protectedOrigURI(r, h.basePath()), siteFromRequest(r), h.cfg()).axis != ""
 }
 
 // refusalReason is a refusal as the deny event and the page name it: the

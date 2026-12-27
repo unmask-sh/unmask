@@ -3,6 +3,7 @@ package advisor
 import (
 	"context"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -77,6 +78,7 @@ func TestMariaDB_FacetsReadUserAgentsAsBytes(t *testing.T) {
 	put("curl/8", `{"orig_path":"/A","force_reason":"geo"}`, 2)
 	put("Curl/8", `{"orig_path":"/a"}`, 4)
 	put("Curl/8", `{"orig_path":"/b","force_reason":"geo"}`, 1)
+	put("Curl/8", `{"orig_path":"/b","force_reason":"geo","force_default":1}`, 2) // the country tab's default: no rule
 
 	f, err := keyFacets(context.Background(), d, "ip_address", packedIPs([]string{"198.51.100.81"}), 60)
 	if err != nil {
@@ -84,11 +86,11 @@ func TestMariaDB_FacetsReadUserAgentsAsBytes(t *testing.T) {
 	}
 	row := f["198.51.100.81"]
 	if row.DistinctUAs != 2 || len(row.TopUAs) != 2 ||
-		row.TopUAs[0] != (UACount{UA: "Curl/8", Requests: 8}) || row.TopUAs[1] != (UACount{UA: "curl/8", Requests: 2}) {
-		t.Errorf("user agents: %+v distinct=%d, want Curl/8 x8 then curl/8 x2", row.TopUAs, row.DistinctUAs)
+		row.TopUAs[0] != (UACount{UA: "Curl/8", Requests: 10}) || row.TopUAs[1] != (UACount{UA: "curl/8", Requests: 2}) {
+		t.Errorf("user agents: %+v distinct=%d, want Curl/8 x10 then curl/8 x2", row.TopUAs, row.DistinctUAs)
 	}
-	if len(row.Reasons) != 3 {
-		t.Errorf("reasons: %+v, want asn, geo and the ordinary path", row.Reasons)
+	if want := []ReasonCount{{Reason: "asn", Serves: 3}, {Reason: "geo", Serves: 3}, {Serves: 6}}; !slices.Equal(row.Reasons, want) {
+		t.Errorf("reasons: %+v, want asn, geo and the ordinary path: %+v", row.Reasons, want)
 	}
 	p, err := keyPaths(context.Background(), d, "ip_address", packedIPs([]string{"198.51.100.81"}), 60)
 	if err != nil {

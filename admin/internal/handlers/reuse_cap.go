@@ -3,8 +3,6 @@ package handlers
 import (
 	"context"
 	"net/http"
-	"net/url"
-	"path"
 	"strings"
 
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
@@ -122,13 +120,14 @@ func (h *Handler) netRateRule(r *http.Request) (string, bool) {
 	}
 	exempt, uri := h.exemptPathsFor(cfg, siteFromRequest(r)), arrivalPath(r)
 	info := h.IPGeo.LookupInfo(ip)
-	if h.IPGeo.ASNLoaded() && !matchPath(uri, exempt.asn) {
+	byASN, byCountry := h.netFiltersOn()
+	if byASN && !matchPath(uri, exempt.asn) {
 		if action, rate, _ := cfg.Nginx.Asn.ResolveRule(info.ASN, info.ASNOrg); rate > 0 {
 			return action, true
 		}
 	}
-	if h.IPGeo.Loaded() && !matchPath(uri, exempt.geo) {
-		cc := strings.ToUpper(strings.TrimSpace(info.Country))
+	if byCountry && !matchPath(uri, exempt.geo) {
+		cc := ruleCountry(info)
 		for _, rr := range cfg.Nginx.Geo.RateRules() {
 			if rr.Country == cc {
 				return rr.Action, true
@@ -144,15 +143,7 @@ func (h *Handler) netRateRule(r *http.Request) (string, bool) {
 // request line that says, the path nginx routes the request by, which is the
 // same unless a rewrite of the site's changed it.
 func arrivalPath(r *http.Request) string {
-	sent := strings.TrimSpace(r.Header.Get("X-Original-URI"))
-	if i := strings.IndexAny(sent, "?#"); i >= 0 {
-		sent = sent[:i]
-	}
-	if p, err := url.PathUnescape(sent); err == nil && strings.HasPrefix(p, "/") {
-		dir := strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.") || strings.HasSuffix(p, "/..")
-		if p = path.Clean(p); dir && p != "/" {
-			p += "/"
-		}
+	if p := arrivedPath(strings.TrimSpace(r.Header.Get("X-Original-URI"))); p != "" {
 		return p
 	}
 	_, routed, _ := strings.Cut(r.URL.Path, "/_rl")

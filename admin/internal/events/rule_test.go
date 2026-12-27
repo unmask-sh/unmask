@@ -17,3 +17,17 @@ func TestExtractRule(t *testing.T) {
 		}
 	}
 }
+
+// What a filter's default action decided is under no rule, though the row
+// names the visitor's country.
+func TestDecorateRowByDefault(t *testing.T) {
+	for payload, want := range map[string]bool{
+		`{"force_reason":"geo","force_rule":"US","force_default":1}`: true,
+		`{"force_reason":"geo","force_rule":"US"}`:                   false,
+	} {
+		var row Row
+		if decorateRowFromPayload(&row, payload); row.Rule != "US" || row.ByDefault != want {
+			t.Errorf("%s: rule %q, by default %v; want US, %v", payload, row.Rule, row.ByDefault, want)
+		}
+	}
+}

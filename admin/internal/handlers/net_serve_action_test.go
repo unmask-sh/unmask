@@ -49,12 +49,12 @@ func TestNetChallengeReasonCarriesTheRulesChain(t *testing.T) {
 		{"a client no rule matches escalates nothing", "192.0.2.5", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reason, chain, _ := h.netChallengeReason(tc.ip, cfg, false, false)
-			if reason != tc.wantReason {
-				t.Errorf("reason = %q, want %q", reason, tc.wantReason)
+			hit := h.netChallengeReason(tc.ip, cfg, false, false)
+			if hit.axis != tc.wantReason {
+				t.Errorf("reason = %q, want %q", hit.axis, tc.wantReason)
 			}
-			if chain != tc.wantChain {
-				t.Errorf("chain = %q, want %q -- the rule's action did not reach the serve", chain, tc.wantChain)
+			if hit.chMode != tc.wantChain {
+				t.Errorf("chain = %q, want %q -- the rule's action did not reach the serve", hit.chMode, tc.wantChain)
 			}
 		})
 	}
@@ -73,8 +73,8 @@ func TestNetChallengeReasonLeavesRateRulesAlone(t *testing.T) {
 			{ASN: 132203, Action: settings.RateChallengeCaptchaOnly, RatePerMin: &r60, Enabled: true},
 		},
 	}
-	if reason, chain, _ := h.netChallengeReason("203.0.113.10", cfg, false, false); reason != "" || chain != "" {
-		t.Errorf("a rate-mode rule was attributed to the direct path: reason=%q chain=%q", reason, chain)
+	if hit := h.netChallengeReason("203.0.113.10", cfg, false, false); hit != (netHit{}) {
+		t.Errorf("a rate-mode rule was attributed to the direct path: %+v", hit)
 	}
 }
 

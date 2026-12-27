@@ -783,7 +783,7 @@ const payloadMax = 4000
 // force_rule, orig_path, ref) and orders it by (seq, elapsed_ms), and the
 // short words a phase carries.  Everything else, the device attributes and
 // the user agent among them, is what made the record big.
-var truncatedPayloadKeys = []string{"bt", "force_reason", "force_rule", "orig_path", "ref", "seq", "elapsed_ms", "ch_mode", "chmode", "kind", "method", "http_status", "cap_reason", "abandon_phase", "pass_verified", "pass_kind", "pass_refused", "verify_refused", "herd", "req_origin", "rl", "test"}
+var truncatedPayloadKeys = []string{"bt", "force_reason", "force_rule", "force_default", "orig_path", "ref", "seq", "elapsed_ms", "ch_mode", "chmode", "kind", "method", "http_status", "cap_reason", "abandon_phase", "pass_verified", "pass_kind", "pass_refused", "verify_refused", "herd", "req_origin", "rl", "test"}
 
 // truncatedPayload is the payload_json stored for a payload past
 // payloadMax.  The whole payload used to be replaced by the mark alone,
@@ -1042,6 +1042,11 @@ type Row struct {
 	// raised; every beacon echoes it like force_reason) or "deny_rule" (the
 	// entry a deny axis matched: an AS number, a country code, a rule id).
 	Rule string `json:"rule,omitempty"`
+	// ByDefault: no rule did, but the default action of the ASN or the country
+	// filter (payload "force_default").  Rule is what it goes by there: the
+	// visitor's country, or "(default)" for a network or an address of no known
+	// country.  Of a challenge; a refusal does not say.
+	ByDefault bool `json:"by_default,omitempty"`
 	// RuleNote: the popover behind the reason badge -- Rule by the name the
 	// page gives it, linking to where it is set; filled by the handler that
 	// knows the rules; not part of the record.
@@ -1173,6 +1178,7 @@ func decorateRowFromPayload(row *Row, payload string) {
 	row.Reason = extractReason(payload)
 	row.ForceReason = extractForceReason(payload)
 	row.Rule = extractRule(payload)
+	row.ByDefault = extractIntField(payload, "force_default") == 1
 	row.ServeJA4 = extractStringField(payload, "serve_ja4", 40)
 	row.ChMode = extractStringField(payload, "ch_mode", 24)
 	// What the browser said about its own timing, kept beside what the server

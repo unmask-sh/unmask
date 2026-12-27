@@ -54,23 +54,30 @@ func TestVisitorOrigURI(t *testing.T) {
 	}
 }
 
-// TestProtectedMatchPathDecodes: the protected-path rules match the path as
-// nginx's $uri holds it -- the query cut, the escapes decoded -- so a page
-// asked for as "/unm%61sk/admin/" resolves the rule "/unmask/admin/" does,
-// now that the URI arrives as the client sent it.
-func TestProtectedMatchPathDecodes(t *testing.T) {
+// TestArrivedPathReadsAsNginxDoes: the path rules match the path as nginx's
+// $uri holds it -- the query cut, the escapes decoded, "//" and dots resolved
+// -- so a page asked for as "//unm%61sk/admin/" resolves the rule
+// "/unmask/admin/" does, now that the URI arrives as the client sent it.
+func TestArrivedPathReadsAsNginxDoes(t *testing.T) {
 	for in, want := range map[string]string{
 		"/unmask/admin/?x=1": "/unmask/admin/",
 		"/unm%61sk/admin/":   "/unmask/admin/",
 		"/a%2Fb?c=%2F":       "/a/b",
+		"//a//b/./c/../d/":   "/a/b/d/",
+		"/a/b/..":            "/a/",
+		"/a#b":               "/a",
+		"/":                  "/",
 		"/bad%zz":            "/bad%zz", // not an escape: kept as it is
+		"":                   "",
+		"?a=1":               "",
+		"https://a.example/": "",
 	} {
-		if got := protectedMatchPath(in); got != want {
-			t.Errorf("protectedMatchPath(%q) = %q, want %q", in, got, want)
+		if got := arrivedPath(in); got != want {
+			t.Errorf("arrivedPath(%q) = %q, want %q", in, got, want)
 		}
 	}
 	n := stockAdminCfg().Nginx
-	plain, escaped := protectedModeForOrig(n, "", "/unmask/admin/"), protectedModeForOrig(n, "", "/unm%61sk/admin/?x=1")
+	plain, escaped := protectedModeForOrig(n, "", "/unmask/admin/"), protectedModeForOrig(n, "", "//unm%61sk/admin/?x=1")
 	if !nginxconf.ModeEndsInCaptcha(plain) || escaped != plain {
 		t.Errorf("protected mode: %q for the path, %q for it escaped; want the same captcha-ending mode", plain, escaped)
 	}

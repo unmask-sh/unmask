@@ -12,6 +12,8 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/classify"
 	"github.com/unmask-sh/unmask/admin/internal/communitybans"
+	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -71,8 +73,14 @@ func chModeFromSeverity(s axisSeverity) string {
 	return ""
 }
 
-// geoDecideForCountry: pure decision given a resolved country string.
-//   - empty country -> silent (= mmdb miss / private IP, fail-open)
+// netDefaultEntry is the entry behind "geo" and "asn" where the tab's default
+// action decided: no rule names the network, or no database places the
+// address.  One word for all of them -- the statistics keep a bucket per
+// entry, and networks without a rule there are by the ten thousand.
+const netDefaultEntry = "(default)"
+
+// geoDecideForCountry: pure decision given a resolved country string, "" for
+// an address the database does not place.
 //   - resolved action "skip" or empty -> silent (= geo intentionally
 //     declines to act for this country; lets other axes decide)
 //   - "deny" -> sevDeny
@@ -80,14 +88,15 @@ func chModeFromSeverity(s axisSeverity) string {
 //
 // A REGISTERED country with a blank action inherits DefaultRuleAction (a
 // registered row exists to act); only an unmatched country falls to
-// DefaultAction.  rate is the matched rule's effective RatePerMin (0 for an
-// unmatched country -- the default action is never throttled).
+// DefaultAction, and so does no country at all: nginx's map lists the ranges
+// of the countries a rule names and gives every other address the default.
+// rate is the matched rule's effective RatePerMin (0 for an unmatched country
+// -- the default action is never throttled).
 func geoDecideForCountry(country string, geo settings.GeoConfig) (d axisDecision, rate int, ok bool) {
-	if country == "" {
-		return axisDecision{}, 0, false
-	}
 	act := geo.ResolvedDefaultAction()
-	if rule := geo.LookupRule(country); rule != nil {
+	if country == "" {
+		country = netDefaultEntry
+	} else if rule := geo.LookupRule(country); rule != nil {
 		act = geo.RuleAction(rule.Action)
 		rate = geo.EffectiveRatePerMin(rule.Action, rule.RatePerMin)
 	}
@@ -181,24 +190,23 @@ func strongerAction(a, b string) string {
 	return b
 }
 
-// asnResolve is the pure ASN resolution: the matched rule/provider -> an action
-// decision, plus the network key (per-AS-number counter) and the rule's
-// RatePerMin.  netKey is "asn:AS<n>" (or "asn:<org>" when the AS number is
-// unknown).
-//   - no match / action skip|empty -> silent
+// asnResolve is the pure ASN resolution: the matched rule/provider, or for a
+// network none names the tab's default action -> an action decision, plus the
+// network key and the rule's RatePerMin.  netKey is "asn:AS<n>" (or
+// "asn:<org>" when the AS number is unknown), and "asn:(default)" for the
+// default: nginx's map lists the networks the rules name and gives every other
+// address the default, one no database places among them.
+//   - action skip|empty -> silent
 //   - deny -> sevDeny ; challenge-mode action -> matching severity + chMode
 func asnResolve(asn uint, org string, cfg settings.AsnConfig) (d axisDecision, netKey string, rate int, ok bool) {
-	if asn == 0 && org == "" {
-		return axisDecision{}, "", 0, false
-	}
 	act, r, matched := cfg.ResolveRule(asn, org)
-	if !matched {
-		return axisDecision{}, "", 0, false
-	}
 	netKey = "asn:"
-	if asn != 0 {
+	switch {
+	case !matched:
+		act, netKey = cfg.ResolvedDefaultAction(), netKey+netDefaultEntry
+	case asn != 0:
 		netKey += "AS" + strconv.FormatUint(uint64(asn), 10)
-	} else {
+	default:
 		netKey += org
 	}
 	switch act {
@@ -304,12 +312,26 @@ func staleBrowserUA(ua string, g settings.GlobalConfig) bool {
 		g.FirefoxESRMajors(), g.StaleBrowserLagN(), g.FirefoxStaleLagN())
 }
 
+// netHit is what the ASN filter or the country filter has for an address: the
+// axis ("asn" / "geo"), the chain, and the entry behind it.  byDefault: the
+// tab's default action, for an address no rule of the tab's names.
+type netHit struct {
+	axis, chMode, entry string
+	byDefault           bool
+}
+
 // netChallengeReason attributes a network-axis challenge serve to "asn" or
-// "geo" when the client's ASN / country matches a *direct* (non-rate) challenge
-// rule -- ASN wins over country, mirroring the decision order.  A rate-gated
-// rule (rate>0) serves through the rate-limit path (force_reason="rate_limit"),
-// so those matches are left for that bucket.  Side-effect-free: it uses the
-// pure resolvers.
+// "geo": to a *direct* (non-rate) challenge rule for the client's network or
+// country, the ASN rule before the country's, or where there is none to a
+// tab's default action, of two the stronger.  Without the defaults a network
+// under one was served the posture's page and counted as "none", as if no
+// setting had challenged it.
+//
+// A rate-gated rule (rate>0) serves through the rate-limit path
+// (force_reason="rate_limit"), so those matches are left for that bucket.  A
+// deny is not named either: nginx refuses those ahead of the challenge, so one
+// in the settings is not in its configuration yet, and something else sent the
+// client here.  Side-effect-free: it uses the pure resolvers.
 //
 // It returns the matched rule's chain as well as the label, from the same
 // lookup.  Attribution and chain used to be answered separately -- this named
@@ -322,24 +344,57 @@ func staleBrowserUA(ua string, g settings.GlobalConfig) bool {
 // the axis did not decide it (the conf leaves it out there, $asn_challenge_eff
 // / $geo_challenge_eff) and a rule it would match is not named -- see
 // netChallengeReasonFor.
-func (h *Handler) netChallengeReason(ip string, cfg settings.Settings, asnExempt, geoExempt bool) (reason, chMode, entry string) {
+func (h *Handler) netChallengeReason(ip string, cfg settings.Settings, asnExempt, geoExempt bool) netHit {
 	if h.IPGeo == nil || ip == "" {
-		return "", "", ""
+		return netHit{}
 	}
+	var hit netHit
 	info := h.IPGeo.LookupInfo(ip)
-	if h.IPGeo.ASNLoaded() && !asnExempt {
-		if d, netKey, rate, ok := asnResolve(info.ASN, info.ASNOrg, cfg.Nginx.Asn); ok && d.sev != sevPass && rate == 0 {
+	byASN, byCountry := h.netFiltersOn()
+	if byASN && !asnExempt {
+		if d, netKey, rate, ok := asnResolve(info.ASN, info.ASNOrg, cfg.Nginx.Asn); ok && d.chMode != "" && rate == 0 {
 			// The entry: the rule's AS number, or an org rule's substring.
-			return "asn", d.chMode, strings.TrimPrefix(netKey, "asn:")
+			entry := strings.TrimPrefix(netKey, "asn:")
+			hit = netHit{axis: "asn", chMode: d.chMode, entry: entry, byDefault: entry == netDefaultEntry}
 		}
 	}
-	if h.IPGeo.Loaded() && !geoExempt {
-		cc := strings.ToUpper(strings.TrimSpace(info.Country))
-		if d, rate, ok := geoDecideForCountry(cc, cfg.Nginx.Geo); ok && d.sev != sevPass && rate == 0 {
-			return "geo", d.chMode, cc
+	if (hit.axis == "" || hit.byDefault) && byCountry && !geoExempt {
+		cc := ruleCountry(info)
+		if d, rate, ok := geoDecideForCountry(cc, cfg.Nginx.Geo); ok && d.chMode != "" && rate == 0 {
+			byDefault := cfg.Nginx.Geo.LookupRule(cc) == nil
+			if !byDefault || strongerAction(hit.chMode, d.chMode) == d.chMode {
+				return netHit{axis: "geo", chMode: d.chMode, entry: firstNonEmpty(cc, netDefaultEntry), byDefault: byDefault}
+			}
 		}
 	}
-	return "", "", ""
+	return hit
+}
+
+// netFiltersOn: which of the ASN filter and the country filter can have
+// decided a request -- the daemon has the database open, and nginx's
+// configuration was not written without the filter.  It is without one whose
+// database is gone, which the daemon may still have open, or holds something
+// else, which opens like any other: there the filter acts on nobody, and the
+// default action would be named for everyone.
+func (h *Handler) netFiltersOn() (byASN, byCountry bool) {
+	if h.IPGeo == nil {
+		return false, false
+	}
+	var left nginxconf.Resting
+	if p := h.axesLeftOut.Load(); p != nil {
+		left = *p
+	}
+	return h.IPGeo.ASNLoaded() && left.ASN == nil, h.IPGeo.Loaded() && left.Country == nil
+}
+
+// ruleCountry is the country a country rule finds an address in, "" for none:
+// one no database places, and a local one, whose code (ipgeo.Local) is the
+// daemon's own.
+func ruleCountry(info ipgeo.Info) string {
+	if cc := strings.ToUpper(strings.TrimSpace(info.Country)); cc != ipgeo.Local {
+		return cc
+	}
+	return ""
 }
 
 // netChallengeReasonFor is netChallengeReason for the URI a challenge is
@@ -350,9 +405,13 @@ func (h *Handler) netChallengeReason(ip string, cfg settings.Settings, asnExempt
 // the posture, a loop once the rule's chain (pow_only, say) mints a pass the
 // posture refuses and the visitor is handed that rule's screen again.  An
 // empty URI (a direct hit on the challenge route) is exempt from nothing.
-func (h *Handler) netChallengeReasonFor(ip, uri, site string, snap *settings.Settings) (reason, chMode, entry string) {
-	exempt := h.exemptPathsFor(snap, site)
-	return h.netChallengeReason(ip, *snap, matchPath(uri, exempt.asn), matchPath(uri, exempt.geo))
+//
+// uri is as the client sent it, the exempt paths are held against the path in
+// it (arrivedPath): on the URI itself, a row for /rss.xml did not know
+// /rss.xml?page=2, which nginx had kept out of the filter.
+func (h *Handler) netChallengeReasonFor(ip, uri, site string, snap *settings.Settings) netHit {
+	path, exempt := arrivedPath(uri), h.exemptPathsFor(snap, site)
+	return h.netChallengeReason(ip, *snap, matchPath(path, exempt.asn), matchPath(path, exempt.geo))
 }
 
 // communityBansMatcher returns the enforceable shared feed, or nil when this

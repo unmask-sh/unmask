@@ -86,13 +86,13 @@ func TestUATLSServeAttributionAndScreen(t *testing.T) {
 	// The entry behind the reason, for the serve and for a beacon echoing it.
 	req := httptest.NewRequest(http.MethodGet, "/unmask/challenge/?u=%2F", nil)
 	req.Header.Set("X-UA-TLS-Mismatch", "version")
-	if e := h.forceEntry(req, "ua_tls", "", "", "", ""); e != "version" {
-		t.Errorf("forceEntry = %q, want version", e)
+	if e, byDefault := h.forceEntry(req, "ua_tls", "", "", "", ""); e != "version" || byDefault {
+		t.Errorf("forceEntry = %q (a tab's default: %v), want version", e, byDefault)
 	}
-	if e := h.beaconForceEntry(req, map[string]any{"force_reason": "ua_tls", "force_rule": "family"}, "", ""); e != "family" {
+	if e, _ := h.beaconForceEntry(req, map[string]any{"force_reason": "ua_tls", "force_rule": "family"}, "", ""); e != "family" {
 		t.Errorf("beaconForceEntry = %q, want family", e)
 	}
-	if e := h.beaconForceEntry(req, map[string]any{"force_reason": "ua_tls", "force_rule": "made-up"}, "", ""); e != "" {
+	if e, _ := h.beaconForceEntry(req, map[string]any{"force_reason": "ua_tls", "force_rule": "made-up"}, "", ""); e != "" {
 		t.Errorf("beaconForceEntry kept a name the tier does not use: %q", e)
 	}
 	if n := h.forceEntryName("ja", "ua_tls", "family"); n == "family" || n == "" {

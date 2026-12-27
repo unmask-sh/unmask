@@ -108,12 +108,15 @@ func TestMariaDB_CardsReadAsOnSQLite(t *testing.T) {
 	events.SetDisabledHosts([]string{"off"})
 	t.Cleanup(func() { events.SetDisabledHosts(nil); hourlyReady.Store(false) })
 	for _, d := range []*db.DB{lite, maria} {
-		for _, e := range []struct{ phase, reason string }{
-			{"serve", "none"}, {"bv_pow_only", "none"}, {"bv_captcha_only", "geo"}, {"abandon", "none"}, {"abandon", "geo"},
+		for _, e := range []struct {
+			phase, reason string
+			byDefault     int // a tab's default action, no rule: an ordinary visitor
+		}{
+			{"serve", "none", 0}, {"bv_pow_only", "none", 0}, {"bv_captcha_only", "geo", 0}, {"abandon", "none", 0}, {"abandon", "geo", 0}, {"abandon", "geo", 1},
 		} {
 			if err := events.Insert(ctx, d, &events.Event{
 				Site: "a.example", Host: "off", Phase: e.phase, IPPacked: events.PackIP("192.0.2.20"),
-				Payload: map[string]any{"force_reason": e.reason, "chmode": "pow_only"}, OccurredAt: at,
+				Payload: map[string]any{"force_reason": e.reason, "force_default": e.byDefault, "chmode": "pow_only"}, OccurredAt: at,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -130,16 +133,16 @@ func TestMariaDB_CardsReadAsOnSQLite(t *testing.T) {
 			if HourlyAggReady() != folded {
 				t.Fatalf("%s: the hourly table is ready: %v, want %v", d.Driver, HourlyAggReady(), folded)
 			}
-			if passed, left, err := DisabledHostAnswers(ctx, d, "", 24); err != nil || passed != 2 || left != 1 {
-				t.Errorf("%s, folded %v: %d passed and %d left on the disabled host (%v), want 2 and 1", d.Driver, folded, passed, left, err)
+			if passed, left, err := DisabledHostAnswers(ctx, d, "", 24); err != nil || passed != 2 || left != 2 {
+				t.Errorf("%s, folded %v: %d passed and %d left on the disabled host (%v), want 2 and 2", d.Driver, folded, passed, left, err)
 			}
 			days, err := DailyBlockedByDay(ctx, d, "", nil, 30, time.UTC)
 			passed, left := 0, 0
 			for _, day := range days {
 				passed, left = passed+day.DisabledPassed, left+day.DisabledLeft
 			}
-			if err != nil || passed != 2 || left != 1 {
-				t.Errorf("%s, folded %v: the days hold %d passed and %d left there (%v), want 2 and 1", d.Driver, folded, passed, left, err)
+			if err != nil || passed != 2 || left != 2 {
+				t.Errorf("%s, folded %v: the days hold %d passed and %d left there (%v), want 2 and 2", d.Driver, folded, passed, left, err)
 			}
 			// The hour the events were counted in, which only the table has.
 			hour := int64(0)

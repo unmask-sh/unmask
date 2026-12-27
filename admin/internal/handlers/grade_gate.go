@@ -76,16 +76,13 @@ func requestNeedsCaptchaGrade(ua, uri, site string, cfg settings.Settings) bool 
 // forwards http.inc's $unmask_needs_captcha_grade as X-Unmask-Needs-Captcha
 // on every request it proxies here, the challenge's included.
 //
-// The daemon's own answer (requestNeedsCaptchaGrade, postureNeedsCaptchaGrade)
-// is worked out again from the settings, and it cannot see everything the
-// conf decides on.
-// nginx's country and network maps list only the ranges a rule names and
-// give every other address the default action, so a public address the
-// country database does not place, or a network no ASN rule names, falls to
-// a default that ends in a CAPTCHA -- where the daemon resolved no country
-// or no rule and asked nothing.  The page served the posture's proof of
-// work, the gate refused the pass it minted, and the visitor was sent back
-// to the same page with no way out.
+// The daemon's own answer (requestNeedsCaptchaGrade, postureNeedsCaptchaGrade,
+// netChallengeReason) is worked out again from the settings and the databases
+// as they are now, and it cannot see everything the conf decided on: nginx's
+// country and network maps hold the ranges of the last render, and a database
+// downloaded since can place an address elsewhere.  Where the gate asks for a
+// CAPTCHA and the page serves a proof of work, the gate refuses the pass it
+// mints and the visitor is sent back to the same page with no way out.
 //
 // Callers only ever raise a requirement on it: a client that sends its own on
 // a direct hit can only make its own screen harder (server.inc overwrites it

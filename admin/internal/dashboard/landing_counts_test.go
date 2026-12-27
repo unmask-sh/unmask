@@ -38,16 +38,19 @@ func TestLandingCountsMatchTheRawDefinition(t *testing.T) {
 		}
 	}
 
-	// Three serves, two loads, one bv_pow_only.
+	// Three serves, four loads, one bv_pow_only.
 	add("a.example", "serve", `{}`)
 	add("a.example", "serve", `{}`)
 	add("b.example", "serve", `{}`)
-	add("a.example", "load", `{"chmode":"pow_only"}`)                            // unruled, transparent
-	add("b.example", "load", `{"force_reason":"ua_target","chmode":"pow_only"}`) // a rule named it
+	add("a.example", "load", `{"chmode":"pow_only"}`)                                            // unruled, transparent
+	add("b.example", "load", `{"force_reason":"ua_target","chmode":"pow_only"}`)                 // a rule named it
+	add("a.example", "load", `{"force_reason":"asn","force_default":1,"chmode":"pow_only"}`)     // a tab's default action: no rule
+	add("a.example", "load", `{"force_reason":"asn","force_default":1,"chmode":"captcha_only"}`) // the same on another chain
 	add("a.example", "bv_pow_only", `{}`)
-	// One abandon that counts, one that a rule caused, one on the wrong chain,
+	// Two abandons that count, one that a rule caused, one on the wrong chain,
 	// and the visitor of the pass above, who left while the page was held open.
 	add("a.example", "abandon", `{"chmode":"pow_only","abandon_phase":"load"}`)
+	add("a.example", "abandon", `{"force_reason":"geo","force_rule":"US","force_default":1,"chmode":"pow_only"}`)
 	add("a.example", "abandon", `{"force_reason":"ja4_bot","chmode":"pow_only"}`)
 	add("a.example", "abandon", `{"chmode":"captcha_only"}`)
 	add("a.example", "abandon", `{"chmode":"pow_only","abandon_phase":"bv_pow_only"}`)
@@ -70,9 +73,9 @@ func TestLandingCountsMatchTheRawDefinition(t *testing.T) {
 			want   int
 		}{
 			{[]string{"serve"}, 3},
-			{[]string{"load"}, 2},
+			{[]string{"load"}, 4},
 			{[]string{"bv_pow_only"}, 1},
-			{[]string{"load", "abandon"}, 6},
+			{[]string{"load", "abandon"}, 9},
 			{[]string{"nothing_like_this"}, 0},
 		} {
 			got, ok := PhaseCount(ctx, d, c.phases, "", nil, 24)
@@ -88,14 +91,14 @@ func TestLandingCountsMatchTheRawDefinition(t *testing.T) {
 	t.Run("the abandon population excludes rule-targeted and other chains, and who had passed", func(t *testing.T) {
 		// Of the loads and abandons on the transparent chain, only the ones no
 		// rule named count, and of those who left only the ones who had not
-		// passed yet -- one load, one abandon.  This is the filter that
+		// passed yet -- two loads, two abandons.  This is the filter that
 		// took a node's abandon rate from 99.2% to 4.8%; reading it from the
 		// rollup must not quietly widen it again.
-		if got, ok := UnruledPoWCount(ctx, d, "load", "", nil, 24); !ok || got != 1 {
-			t.Errorf("load = %d (ok=%v), want 1", got, ok)
+		if got, ok := UnruledPoWCount(ctx, d, "load", "", nil, 24); !ok || got != 2 {
+			t.Errorf("load = %d (ok=%v), want 2", got, ok)
 		}
-		if got, ok := UnruledPoWCount(ctx, d, "abandon", "", nil, 24); !ok || got != 1 {
-			t.Errorf("abandon = %d (ok=%v), want 1", got, ok)
+		if got, ok := UnruledPoWCount(ctx, d, "abandon", "", nil, 24); !ok || got != 2 {
+			t.Errorf("abandon = %d (ok=%v), want 2", got, ok)
 		}
 	})
 

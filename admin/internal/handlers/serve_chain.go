@@ -16,7 +16,7 @@ type serveChainInputs struct {
 	forceReason string // the axis the serve is attributed to: "none", "protected", "asn", "geo", "honeypot", "reuse_limit", "rate_limit", "ja4_bot", ...
 	forceQuery  string // ?_force= on a test route: "pow", "captcha", "pow_then_captcha"; "" elsewhere
 	ppMode      string // the protected path's mode, for forceReason "protected"
-	netChMode   string // the matched network rule's chain, for "asn" / "geo"
+	netChMode   string // the chain of the network rule or default, for "asn" / "geo"
 	verdict     string // the JA4 verdict's name, for "ja4_bot"
 	uaListed    bool   // the User-Agent matched a challenge target
 	uaRowAction string // that row's own chain, when it pinned one
@@ -238,7 +238,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// for exactly this request, so it replaces the chain the tiers above
 	// chose; a hard deny is never softened (the conf answers 403 before a
 	// deny ever reaches here anyway).
-	if a := strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")); a != "" && chMode != settings.RateChallengeDeny && settings.IsValidRateChallengeMode(a) && a != settings.RateChallengeDeny {
+	if a := customRuleChain(r); a != "" && chMode != settings.RateChallengeDeny {
 		chMode = a
 	}
 	// A ban.  nginx judges it before any other rule and sends the client here
@@ -266,8 +266,8 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// to end in a CAPTCHA.  Escalating keeps the PoW leg, so it is never weaker
 	// than what was picked, and it costs a request nothing when they agree.
 	// Behind the module, the gate's own word counts as well
-	// (gateNeedsCaptchaGrade): its country and network maps hand a default
-	// to addresses the daemon's lookups place under no rule.
+	// (gateNeedsCaptchaGrade): its country and network maps are of the last
+	// render, and can place an address otherwise than the daemon does today.
 	//
 	// So does the CAPTCHA of a tier that judges the browser (tierNeedsCaptcha),
 	// which that word does not cover.  A custom rule's proof of work took the

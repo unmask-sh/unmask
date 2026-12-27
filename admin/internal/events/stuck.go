@@ -283,20 +283,20 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 				rows.Close()
 				return r, err
 			}
-			path, reason := payloadPathReason(payload)
 			// A challenge served on purpose to a visitor who has passed --
 			// the reuse cap, a rate rule -- is the product deciding, not a
 			// pass that was lost.
-			if reason != "" && reason != "none" {
+			m := readPayloadMarks(payload)
+			if !m.unruled() {
 				continue
 			}
 			t, ok := eventTime(at)
 			if !ok {
 				continue
 			}
-			for _, p := range passedAt[key{string(ipb), deref(site), path}] {
+			for _, p := range passedAt[key{string(ipb), deref(site), m.Path}] {
 				if gap := t.Sub(p); gap >= 0 && gap <= loopGap {
-					mark(ipb, deref(site), path).Rechallenged++
+					mark(ipb, deref(site), m.Path).Rechallenged++
 					break
 				}
 			}
@@ -332,18 +332,12 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	return r, nil
 }
 
-// payloadPathReason reads the page a challenge was for and why it was served
-// from an event's payload.
-func payloadPathReason(payload *string) (path, reason string) {
-	m := readPayloadMarks(payload)
-	return m.Path, m.Reason
-}
-
 // payloadMarks is what the breaker reads of an event's payload: the page and
 // the reason, and the daemon's own marks on a beacon (the beacon handler
 // drops a page's claim to any before it writes the row).
 type payloadMarks struct {
 	Path, Reason  string
+	ByDefault     bool // force_default: the reason is a tab's default action, no rule
 	PassVerified  bool // pass_verified: the daemon vouched for the pass
 	PassRefused   bool // pass_refused: the pass's own cookie verified for nothing
 	VerifyRefused bool // verify_refused: the daemon's verify refused this client
@@ -357,15 +351,24 @@ func readPayloadMarks(payload *string) payloadMarks {
 	var p struct {
 		OrigPath      string `json:"orig_path"`
 		ForceReason   string `json:"force_reason"`
+		ForceDefault  any    `json:"force_default"`
 		PassVerified  any    `json:"pass_verified"`
 		PassRefused   any    `json:"pass_refused"`
 		VerifyRefused any    `json:"verify_refused"`
 		Herd          any    `json:"herd"`
 	}
 	_ = json.Unmarshal([]byte(*payload), &p)
-	return payloadMarks{Path: p.OrigPath, Reason: p.ForceReason,
+	return payloadMarks{Path: p.OrigPath, Reason: p.ForceReason, ByDefault: p.ForceDefault == float64(1),
 		PassVerified: p.PassVerified == float64(1), PassRefused: p.PassRefused == float64(1),
 		VerifyRefused: p.VerifyRefused == float64(1), Herd: p.Herd == float64(1)}
+}
+
+// unruled: the challenge is for everyone whom no rule names -- the site's
+// default posture, or the default action of the country tab or the ASN tab.
+// With one of those two in force a pass that is not honoured shows in nothing
+// but its challenges.
+func (m payloadMarks) unruled() bool {
+	return m.Reason == "" || m.Reason == "none" || m.ByDefault
 }
 
 // visitorSQL is visitorKey in SQL, for a COUNT(DISTINCT ...): the packed
