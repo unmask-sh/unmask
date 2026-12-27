@@ -43,6 +43,22 @@ func TestPassIPSectionsRender(t *testing.T) {
 		t.Error("the columns lack their help keys")
 	}
 
+	// No verdict is "(none)" here as in every other table, whether no rule
+	// matched the fingerprint or the requests came without one.
+	for _, ja4 := range []string{"t13d_q", ""} {
+		rows := []dashboard.CookieReuseRow{{IP: "10.0.0.9", JA4: ja4, UAFull: "Mozilla/5.0", JA4Count: 1, Requests: 40, Cookies: 2, Peak: 30, LastSeenTS: 1750000000}}
+		body := renderReuseCard(t, map[string]any{"Lang": i18n.LangEN, "BasePath": "/x", "CaptchaReuse": rows, "PowReuse": rows, "PassCookies": rows, "PassPeaks": rows})
+		if tables := sectionTables(body); len(tables) != 4 {
+			t.Errorf("JA4 %q: %d tables, want 4", ja4, len(tables))
+		} else {
+			for i, table := range tables {
+				if !strings.Contains(table, `<span class="muted">(none)</span>`) || strings.Contains(table, `<span class="muted">-</span>`) {
+					t.Errorf("JA4 %q, table %d: a missing verdict is not (none)", ja4, i)
+				}
+			}
+		}
+	}
+
 	// Nothing to rank: the empty text once, and no peak section.
 	body = renderReuseCard(t, map[string]any{"Lang": i18n.LangEN, "BasePath": "/x"})
 	if len(sectionTables(body)) != 0 {
