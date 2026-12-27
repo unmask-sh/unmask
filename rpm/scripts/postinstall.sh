@@ -597,6 +597,19 @@ if [ -n "$SYSTEMD_HOST" ]; then
     fi
     rm -f "$REMOVED_MARK"
     if [ "$SYSTEMD_HOST" = running ]; then
+        # Regular files that earlier versions kept beside the log socket: the
+        # lock of the running daemon (.serve.lock from 0.1.57 to 0.1.63 on
+        # MariaDB; <the socket>.lock in 0.1.64's release candidates) and the
+        # time of the reload timer's last reload (from 0.1.53).  systemd gives
+        # what is in the directory to the unit's user again before each start,
+        # and with SELinux enforcing it may not do so with a file there (RHEL 9
+        # and 10): the restart below would leave no daemon, and nothing would
+        # bring one back but the files' removal.  This version keeps no file
+        # there (admin/cmd/unmask/serve_lock.go); its lock is a directory,
+        # which rm leaves alone.  The timer's script is unmask-web-nginx's,
+        # which this transaction may replace later: its postinstall takes the
+        # timer's file away again.
+        rm -f /run/unmask/.serve.lock /run/unmask/*.lock /run/unmask/.last-nginx-reload 2>/dev/null || true
         systemctl restart unmask.service 2>/dev/null || systemctl start unmask.service 2>/dev/null || true
         INIT_KIND=systemd
     else

@@ -92,8 +92,11 @@ check "nginx -t passes: no restart" 0 "$(called 'restart')"
 check "nginx -t passes: one reload" 1 "$(reloads)"
 check "nginx -t passes: one journal line" 1 "$(called '^logger')"
 check "nginx -t passes: the flag is left for the daemon to clear" 1 "$([ -f "$T/nginx/.reload-needed" ] && echo 1 || echo 0)"
-stamp="$T/nginx/.last-reload"; [ -d /run/unmask ] && [ -w /run/unmask ] && stamp=/run/unmask/.last-nginx-reload
-check "nginx -t passes: the time of the reload is kept" 1 "$([ -f "$stamp" ] && echo 1 || echo 0)"
+stamp="$T/nginx/.last-reload"
+check "nginx -t passes: the time of the reload is kept beside the rendered files" 1 "$([ -f "$stamp" ] && echo 1 || echo 0)"
+# A regular file in the daemon's runtime directory keeps systemd from starting
+# the daemon again on a host with SELinux enforcing.
+check "the script names no file in /run/unmask" 0 "$(grep -v '^[[:space:]]*#' "$SCRIPT" | grep -c '/run/unmask')"
 
 # --- 4. a second run within ten minutes waits ------------------------------
 check "within ten minutes: exit 0" 0 "$(run)"
@@ -106,7 +109,12 @@ check "within ten minutes: says so once" 2 "$(called '^logger')"
 touch -d "@$(( $(date +%s) - 660 ))" "$stamp"
 check "ten minutes later: exit 0" 0 "$(run)"
 check "ten minutes later: a second reload" 2 "$(reloads)"
-[ "$stamp" = /run/unmask/.last-nginx-reload ] && rm -f "$stamp"
+# The stamp outlasts a boot.  One from a clock that ran ahead must not hold the
+# reloads up until that time comes.
+touch -d "@$(( $(date +%s) + 86400 ))" "$stamp"
+check "a stamp a day ahead: exit 0" 0 "$(run)"
+check "a stamp a day ahead: reloaded all the same" 3 "$(reloads)"
+check "... and the stamp is of today again" 1 "$([ "$(stat -c %Y "$stamp")" -le "$(date +%s)" ] && echo 1 || echo 0)"
 rm -rf "$T"
 
 # --- 6. the master maps a replaced library: no reload, a restart is asked for
@@ -196,29 +204,25 @@ done
 # --- the stamp is not written through a link --------------------------------
 # The stamp's directory is the unmask user's.  A symbolic link left at its
 # name had this script -- root, on its timer -- empty the file the link
-# named.  (Without /run/unmask the stamp is beside the rendered files.)
+# named.
 new_root 0 1
 printf '0123456789ab\n' > "$T/nginx/.reload-needed"
 printf 'a file of root\n' > "$T/victim"
 ln -s "$T/victim" "$T/nginx/.last-reload"
 touch -h -d '2020-01-01' "$T/nginx/.last-reload" 2>/dev/null; touch -d '2020-01-01' "$T/victim"
-if [ -d /run/unmask ] && [ -w /run/unmask ]; then
-    echo "SKIP  the stamp of this host is in /run/unmask: not a test's to plant a link in"
-else
-    check "a link at the stamp: exit 0" 0 "$(run)"
-    check "a link at the stamp: nginx was reloaded" 1 "$(reloads)"
-    check "a link at the stamp: the file it named is as it was" "a file of root" "$(cat "$T/victim")"
-    check "a link at the stamp: the stamp is a file in the link's place" file \
-          "$([ -f "$T/nginx/.last-reload" ] && [ ! -L "$T/nginx/.last-reload" ] && echo file || echo other)"
-    left=""
-    for f in "$T/nginx"/.last-reload.*; do [ -e "$f" ] && left="$left $f"; done
-    check "a link at the stamp: nothing temporary is left" "" "$left"
-    # ... and it is the stamp: a second render inside the interval waits.
-    printf 'ba9876543210\n' > "$T/nginx/.reload-needed"
-    : > "$T/calls.log"
-    check "the stamp holds the next reload back: exit 0" 0 "$(run)"
-    check "the stamp holds the next reload back: no reload" 0 "$(reloads)"
-fi
+check "a link at the stamp: exit 0" 0 "$(run)"
+check "a link at the stamp: nginx was reloaded" 1 "$(reloads)"
+check "a link at the stamp: the file it named is as it was" "a file of root" "$(cat "$T/victim")"
+check "a link at the stamp: the stamp is a file in the link's place" file \
+      "$([ -f "$T/nginx/.last-reload" ] && [ ! -L "$T/nginx/.last-reload" ] && echo file || echo other)"
+left=""
+for f in "$T/nginx"/.last-reload.*; do [ -e "$f" ] && left="$left $f"; done
+check "a link at the stamp: nothing temporary is left" "" "$left"
+# ... and it is the stamp: a second render inside the interval waits.
+printf 'ba9876543210\n' > "$T/nginx/.reload-needed"
+: > "$T/calls.log"
+check "the stamp holds the next reload back: exit 0" 0 "$(run)"
+check "the stamp holds the next reload back: no reload" 0 "$(reloads)"
 rm -rf "$T"
 
 echo "nginx-reload-if-stale: $fails failure(s)"

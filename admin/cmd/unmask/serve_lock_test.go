@@ -51,7 +51,8 @@ func TestLockServeKeepsTheLogSocketWithTheFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lockServe(trial); err == nil || !strings.Contains(err.Error(), "receives nginx's access log at "+trial.NginxLog.SocketPath) || !strings.Contains(err.Error(), "nginx_log.socket_path") {
+	if _, err := lockServe(trial); err == nil || !strings.Contains(err.Error(), "receives nginx's access log at "+trial.NginxLog.SocketPath) ||
+		!strings.Contains(err.Error(), "(pid "+strconv.Itoa(os.Getpid())+",") || !strings.Contains(err.Error(), "nginx_log.socket_path") {
 		t.Errorf("the log socket is taken: %v", err)
 	}
 	// Refused over the socket, it holds nothing of its own database either.
@@ -74,6 +75,85 @@ func TestLockServeKeepsTheLogSocketWithTheFirst(t *testing.T) {
 		t.Errorf("after the first one ended: %v", err)
 	} else {
 		r()
+	}
+}
+
+// What the lock leaves beside the socket, held and released, is directories
+// alone.  A regular file there kept systemd from starting the daemon again on
+// a host with SELinux enforcing: it gives the runtime directory's content to
+// the unit's user before a start, and may not do so with a file.
+func TestLockServeLeavesNoFileBesideTheSocket(t *testing.T) {
+	for _, driver := range []string{"sqlite", "mysql"} {
+		run := filepath.Join(t.TempDir(), "unmask")
+		var s settings.Settings
+		s.DB.Driver, s.DB.SQLitePath = driver, filepath.Join(t.TempDir(), "unmask.sqlite")
+		s.NginxLog.Enabled, s.NginxLog.SocketPath = true, filepath.Join(run, "log.sock")
+		look := func(when string, want ...string) {
+			t.Helper()
+			var got []string
+			_ = filepath.WalkDir(run, func(p string, d os.DirEntry, err error) error {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !d.IsDir() {
+					t.Errorf("%s, %s: %s is not a directory", driver, when, p)
+				}
+				if p != run {
+					rel, _ := filepath.Rel(run, p)
+					got = append(got, rel)
+				}
+				return nil
+			})
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, %s: %v, want %v", driver, when, got, want)
+			}
+		}
+		pid := filepath.Join("log.sock.lock", strconv.Itoa(os.Getpid()))
+		release, err := lockServe(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		look("held", "log.sock.lock", pid)
+		release()
+		// The next one's pid takes the place of the one before it, which may
+		// have ended without a word.
+		if err := os.Rename(filepath.Join(run, pid), filepath.Join(run, "log.sock.lock", "1")); err != nil {
+			t.Fatal(err)
+		}
+		if release, err = lockServe(s); err != nil {
+			t.Fatal(err)
+		}
+		look("held by the next", "log.sock.lock", pid)
+		release()
+	}
+}
+
+// A directory that is somebody else's, at the lock's name or behind a link
+// there, is locked and signed like any other, and keeps what it holds.
+func TestLockServeRemovesNothingButPids(t *testing.T) {
+	theirs := t.TempDir()
+	for _, n := range []string{"notes.txt", "12.bak"} {
+		if err := os.WriteFile(filepath.Join(theirs, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var s settings.Settings
+	s.DB.Driver, s.NginxLog.SocketPath = "mysql", filepath.Join(t.TempDir(), "log.sock")
+	if err := os.Symlink(theirs, s.NginxLog.SocketPath+".lock"); err != nil {
+		t.Fatal(err)
+	}
+	release, err := lockServe(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, n := range []string{"notes.txt", "12.bak", strconv.Itoa(os.Getpid())} {
+		if _, err := os.Stat(filepath.Join(theirs, n)); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := lockServe(s); err == nil || !strings.Contains(err.Error(), "(pid "+strconv.Itoa(os.Getpid())+",") {
+		t.Errorf("a second serve: %v", err)
 	}
 }
 
@@ -144,7 +224,7 @@ func TestServeLocks(t *testing.T) {
 			t.Errorf("%s: %v, want %v", c.what, got, c.want)
 		}
 	}
-	// A directory that cannot hold the file: serve starts unguarded.
+	// A directory that cannot hold the lock: serve starts unguarded.
 	s.DB.Driver, s.DB.SQLitePath, s.NginxLog.SocketPath = "sqlite", "/nonexistent-dir/x/unmask.sqlite", ""
 	if release, err := lockServe(s); err != nil {
 		t.Errorf("an unwritable place refused the start: %v", err)

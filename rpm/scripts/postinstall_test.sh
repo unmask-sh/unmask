@@ -60,6 +60,7 @@ if [ "\$1" = "--version" ] && [ -n "\${STUB_SYSTEMD_VER:-}" ]; then
     printf 'systemd %s (%s-1.el9)\n+PAM +AUDIT +SELINUX\n' "\$STUB_SYSTEMD_VER" "\$STUB_SYSTEMD_VER"
 fi
 # What systemd would find when it re-reads the unit, and when it restarts it.
+case "\$1" in restart) $(command -v ls) -A "$T/run/unmask" > "$T/run.log" 2>/dev/null ;; esac
 case "\$1" in daemon-reload|restart)
     if [ -f "$T/etc/systemd/system/unmask.service.d/20-log-handover.conf" ]; then echo "\$1 handover=yes" >> "$T/order.log"
     else echo "\$1 handover=no" >> "$T/order.log"; fi ;;
@@ -93,6 +94,7 @@ STUB
         -e "s|/etc/unmask|$T/etc/unmask|g" \
         -e "s|/var/lib/unmask|$T/var/lib/unmask|g" \
         -e "s|/run/systemd/system|$T/run/systemd/system|g" \
+        -e "s|/run/unmask|$T/run/unmask|g" \
         -e "s|/lib/apk|$T/lib/apk|g" \
         -e "s|/sbin/openrc-run|$T/sbin/openrc-run|g" \
         "$DIR/postinstall.sh" > "$T/postinstall.sh"
@@ -340,6 +342,21 @@ check "systemd 252: it keeps the directory the socket is bound in" 1 "$(grep -cx
 check "systemd 252: it tells the daemon so" 1 "$(grep -cx 'Environment=UNMASK_LOG_HANDOVER=1' "$T/$HO" 2>/dev/null)"
 check "systemd 252: in place when the unit is re-read, and when the daemon is restarted" "daemon-reload handover=yes restart handover=yes" "$(order)"
 check "systemd 252: still started once" 1 "$(starts)"
+rm -rf "$T"
+
+# Regular files that earlier versions left beside the log socket.  With SELinux
+# enforcing, systemd cannot start the daemon again while one is there (it gives
+# the directory's content to the unit's user first), so they go before the
+# restart.  A lock bears its socket's name, and that is the operator's to choose.
+# The socket stays, and so do this version's lock, a directory, and a file that
+# is not unmask's.
+left() { tr '\n' ' ' < "$T/run.log" 2>/dev/null | sed 's/ $//'; }
+STUB_SYSTEMD_VER=252 PRE_HOOK='mkdir -p "$T/run/unmask"; for f in log.sock .serve.lock log.sock.lock mine.sock.lock .last-nginx-reload note.txt; do : > "$T/run/unmask/$f"; done' run_case systemd 0 "" 2
+check "files of earlier versions beside the log socket: gone when the daemon is restarted" "log.sock note.txt" "$(left)"
+rm -rf "$T"
+STUB_SYSTEMD_VER=252 PRE_HOOK='mkdir -p "$T/run/unmask/log.sock.lock/123"; : > "$T/run/unmask/log.sock"' run_case systemd 0 "" 2
+check "the lock of the running daemon, a directory: left to it" "log.sock log.sock.lock" "$(left)"
+check "... without a word" 0 "$(grep -c 'log.sock.lock' "$T/out")"
 rm -rf "$T"
 
 STUB_SYSTEMD_VER=236 run_case systemd 0 "" configure 0.1.48-1

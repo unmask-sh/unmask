@@ -110,9 +110,9 @@ func TestOwnershipProblemsFindsUnwritableFiles(t *testing.T) {
 
 // The placer's directory is root's by design: its notes say which files root
 // removes, so doctor must not list them as residue (and advise a chown that
-// hands them to the daemon's user).  So is the marker its fail-safe leaves in
-// the render's directory, whose other files are the daemon's.  Everything
-// else stays listed.
+// hands them to the daemon's user).  So are the marker its fail-safe leaves in
+// the render's directory and the reload timer's stamp there; the other files of
+// that directory are the daemon's.  Everything else stays listed.
 func TestOwnershipCheckLeavesThePlacersDirectoryToRoot(t *testing.T) {
 	data := "/var/lib/unmask"
 	in := []string{
@@ -123,6 +123,7 @@ func TestOwnershipCheckLeavesThePlacersDirectoryToRoot(t *testing.T) {
 		data + "/plugins-of-mine/x",
 		data + "/ipgeo/dbip-country.mmdb",
 		data + "/nginx/.native-failsafe",
+		data + "/nginx/.last-reload",
 		data + "/nginx/http.inc",
 	}
 	got := withoutRootsOwn(in, data)

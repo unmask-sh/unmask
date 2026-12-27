@@ -108,8 +108,12 @@ check "install: the daemon is not restarted (the label is already on)" 0 "$(rest
 cp "$DROPIN" "$T/dropin.written"
 
 # The upgrade, in rpm's order: the new package's postinstall, then the old
-# package's postremove with $1 = 1.
+# package's postremove with $1 = 1.  Since the unmask package's postinstall the
+# timer has run the old script once more, which left its file in the daemon's
+# runtime directory.
+: > "$T/run/unmask/.last-nginx-reload"; : > "$T/run/unmask/log.sock"
 post 2
+check "upgrade: the old timer's file is out of the daemon's runtime directory, the socket is not" "log.sock" "$(ls -A "$T/run/unmask")"
 check "upgrade: the daemon is not restarted" 0 "$(restarts)"
 check "upgrade: a drop-in already as it should be is not rewritten (no daemon-reload)" 0 "$(reloads)"
 if [ "$(cat "$DROPIN")" = "$(cat "$T/dropin.written")" ]; then pass "upgrade: the drop-in is unchanged"; else fail "upgrade: the drop-in is unchanged"; fi

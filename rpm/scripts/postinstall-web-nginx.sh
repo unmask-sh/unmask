@@ -681,6 +681,14 @@ DROPIN
     fi
 fi
 
+# The reload timer's script kept the time of its last reload in /run/unmask from
+# 0.1.53 to 0.1.63: a regular file, which keeps systemd from starting the daemon
+# again on a host with SELinux enforcing (rpm/scripts/postinstall.sh).  The
+# script this package brings writes nothing there.  The unmask package has
+# removed the file already, before it restarted the daemon; the timer may have
+# run the old script once more since.
+rm -f /run/unmask/.last-nginx-reload 2>/dev/null || true
+
 if command -v nginx >/dev/null 2>&1; then
     # Native mode: after (re)wiring http.inc above, let the picker re-test and
     # fail-safe-disable the unmask wiring if *unmask* (not a pre-existing host

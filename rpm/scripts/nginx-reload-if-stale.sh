@@ -45,14 +45,11 @@
 NGINX_DIR=${UNMASK_NGINX_DIR:-/var/lib/unmask/nginx}
 MIN_MINUTES=${UNMASK_RELOAD_MIN:-10}
 FLAG="$NGINX_DIR/.reload-needed"
-# The time of the last reload: in the daemon's runtime directory while it
-# exists (tmpfs, gone with a boot, when nothing is waiting either), else
-# beside the rendered files.
-if [ -d /run/unmask ] && [ -w /run/unmask ]; then
-    STAMP=/run/unmask/.last-nginx-reload
-else
-    STAMP="$NGINX_DIR/.last-reload"
-fi
+# The time of the last reload, beside the rendered files.  It was kept in
+# /run/unmask, the daemon's runtime directory: with SELinux enforcing, a file
+# in there keeps systemd from starting the daemon again
+# (admin/cmd/unmask/serve_lock.go).
+STAMP="$NGINX_DIR/.last-reload"
 
 say() {
     if command -v logger >/dev/null 2>&1; then
@@ -147,11 +144,13 @@ if only_nginx_has_it; then
 fi
 
 # Recently reloaded from here: wait for the next run.  The flag stays for
-# it -- the daemon removes it when nginx logs the new render id.
+# it -- the daemon removes it when nginx logs the new render id.  A time that
+# is still to come was written under a clock that has been set back since, and
+# holds nothing up.
 if [ -f "$STAMP" ]; then
     last=$(stat -c %Y "$STAMP" 2>/dev/null || echo 0)
     now=$(date +%s)
-    if [ "$now" -lt $((last + MIN_MINUTES * 60)) ]; then
+    if [ "$now" -ge "$last" ] && [ "$now" -lt $((last + MIN_MINUTES * 60)) ]; then
         say "render $render_id is waiting; the last reload was $(( (now - last) / 60 )) min ago, next run"
         exit 0
     fi
@@ -188,9 +187,8 @@ if [ "$rc" -ne 0 ]; then
     exit "$rc"
 fi
 # The stamp is a new file renamed over the name, not the name written
-# through: both of its directories are the unmask user's, and a symbolic
-# link left at the name had this script -- root, on its timer -- empty the
-# file the link named.
+# through: its directory is the unmask user's, and a symbolic link left at the
+# name had this script -- root, on its timer -- empty the file the link named.
 if _st_tmp=$(mktemp "$STAMP.XXXXXX" 2>/dev/null); then
     [ -L "$STAMP" ] && rm -f "$STAMP" 2>/dev/null
     mv -f "$_st_tmp" "$STAMP" 2>/dev/null || rm -f "$_st_tmp" 2>/dev/null

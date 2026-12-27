@@ -1213,8 +1213,10 @@ func checkPassLifetime(key string, sec int, addOK, addWarn func(t, m string)) {
 // able to write them -- and the `chown -R` this check advises for real
 // residue would hand it exactly that.  The marker of the placer's fail-safe
 // is written by it too, and the check of its own (checkNativeFailsafe) says
-// what it means; a chown would not take it away.
-var rootsOwn = []string{"plugin", filepath.Join("nginx", nginxconf.FailsafeMarker)}
+// what it means; a chown would not take it away.  Nor would one last on the
+// time of the reload timer's last reload (rpm/scripts/nginx-reload-if-stale.sh,
+// root's): the next reload writes that file anew.
+var rootsOwn = []string{"plugin", filepath.Join("nginx", nginxconf.FailsafeMarker), filepath.Join("nginx", ".last-reload")}
 
 // withoutRootsOwn drops from paths what is, or lies in, one of rootsOwn under
 // dataDir.
