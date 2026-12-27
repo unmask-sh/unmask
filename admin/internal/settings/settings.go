@@ -3888,6 +3888,11 @@ type SMTP struct {
 	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty"` // for SMTP relays using self-signed certs
 }
 
+// StartTLSShown is the STARTTLS box of the settings page: ticked until a relay
+// is named, since a relay is set up with it unless somebody says otherwise.
+// One that is set up keeps what was saved.
+func (s SMTP) StartTLSShown() bool { return s.StartTLS || s.Host == "" }
+
 // CommunityBans: shared BAN feed (= submit / subscribe mechanism for the
 // unmask.sh central hub).
 //

@@ -2131,7 +2131,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 
 		// The password-reset and invitation links are built on
 		// admin_public_url, or failing that on a host admin_allowed_hosts
-		// admits (buildResetURL, resetLinkHost).  An admin who wrote a host of
+		// names (buildResetURL, resetLinkHost).  An admin who wrote a host of
 		// their own there had every account's link point at it, a
 		// superadmin's among them: asking for that account's reset was then
 		// enough, the token arriving with the reader's first click.  Only a
@@ -6417,7 +6417,11 @@ func applySMTPForm(c *settings.SMTP, r *http.Request) (passwordCleared bool) {
 	}
 	c.FromAddress = strings.TrimSpace(r.FormValue("from_address"))
 	c.FromName = strings.TrimSpace(r.FormValue("from_name"))
-	c.StartTLS = r.FormValue("starttls") == "1"
+	// Until a relay is named the box stands ticked for the one to come
+	// (StartTLSShown); a save of the tab without one settles nothing about it.
+	if c.Host != "" {
+		c.StartTLS = r.FormValue("starttls") == "1"
+	}
 	c.InsecureSkipVerify = r.FormValue("insecure_skip_verify") == "1"
 	return passwordCleared
 }
@@ -6440,9 +6444,9 @@ func smtpRelayChange(saved settings.SMTP, r *http.Request) bool {
 
 // adminLinkBase: what the links in mail are built on -- admin_public_url,
 // then the enabled rows of admin_allowed_hosts in their order (resetLinkHost
-// takes the first that names a host, else the request's host when the rows
-// admit it) -- as one string, to compare a save's outcome with what was
-// saved.  A row's note and its dates are left out: they move no link.
+// takes the first that names a host) -- as one string, to compare a save's
+// outcome with what was saved.  A row's note and its dates are left out: they
+// move no link.
 func adminLinkBase(n settings.Nginx) string {
 	return strings.TrimSpace(n.AdminPublicURL) + "\x00" +
 		strings.Join(settings.EnabledValues(n.AdminAllowedHosts, n.AdminAllowedHostsDisabled), "\x00")

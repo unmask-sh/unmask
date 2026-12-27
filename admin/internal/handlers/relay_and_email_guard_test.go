@@ -67,6 +67,48 @@ func TestOnlyASuperadminChangesTheMailRelay(t *testing.T) {
 	}
 }
 
+// The STARTTLS box is ticked until a relay is named, as the text beside it
+// says, and one that is set up shows what was saved.  Without a relay the box
+// decides nothing: an admin's save of the tab with it is no change of relay.
+func TestSTARTTLSIsTickedForANewRelay(t *testing.T) {
+	h := ruleTestHandler(t)
+	ticked := func() bool {
+		t.Helper()
+		body := renderSettingsTab(t, h, "notifications")
+		i := strings.Index(body, `name="starttls"`)
+		if i < 0 {
+			t.Fatal("the tab has no STARTTLS box")
+		}
+		return strings.Contains(body[i:i+strings.Index(body[i:], ">")], "checked")
+	}
+	save := func(role string, form url.Values) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/unmask/admin/settings/save?section=notifications", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr := httptest.NewRecorder()
+		h.AdminSettingsSave(rr, asRole(req, role))
+		return rr.Header().Get("Location")
+	}
+	if !ticked() {
+		t.Error("no relay yet: the box is not ticked")
+	}
+	if loc := save("admin", url.Values{"host": {""}, "port": {"587"}, "starttls": {"1"}, "format": {"slack"}}); !strings.Contains(loc, "saved=1") {
+		t.Errorf("an admin's save of a tab without a relay was refused: %q", loc)
+	}
+	if h.snapshotSettings().SMTP.StartTLS {
+		t.Error("a save of the tab without a relay kept the ticked box as the operator's word")
+	}
+	if loc := save("superadmin", url.Values{"host": {"127.0.0.1"}, "port": {"25"}, "format": {"slack"}}); !strings.Contains(loc, "saved=1") {
+		t.Fatalf("a superadmin's save: %q", loc)
+	}
+	if ticked() {
+		t.Error("a relay saved without STARTTLS shows the box ticked")
+	}
+	if loc := save("admin", url.Values{"host": {"127.0.0.1"}, "port": {"25"}, "starttls": {"1"}, "format": {"slack"}}); strings.Contains(loc, "saved=1") {
+		t.Error("an admin changed the relay's TLS")
+	}
+}
+
 // The profile's address is where a password reset goes: changing it takes
 // the current password, so a session alone cannot move the reset to an
 // address of the holder's choosing.  The alert switch does not.

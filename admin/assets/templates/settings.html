@@ -7036,7 +7036,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
 
     <div class="field">
       <div class="field-label field-label-row">
-        <label><input type="checkbox" name="starttls" value="1" {{ if .SMTP.StartTLS }}checked{{ end }}> {{ t .Lang "settings.smtp.starttls" }}</label>
+        <label><input type="checkbox" name="starttls" value="1" {{ if .SMTP.StartTLSShown }}checked{{ end }}> {{ t .Lang "settings.smtp.starttls" }}</label>
         <button type="button" class="ua-help-trigger" data-help-target="smtp-starttls-help" aria-label="?">?</button>
       </div>
       <script{{ nonceAttr . }} type="text/html" id="smtp-starttls-help">{{ t .Lang "settings.smtp.starttls_desc" }}</script>
