@@ -59,10 +59,10 @@ func TestForgotPasswordMailsPathWithoutAHost(t *testing.T) {
 	if again, _ := h.UserRepo.GetByID(ctx, u.ID); !again.ResetToken.Valid || again.ResetToken.String != hex.EncodeToString(sum[:]) {
 		t.Errorf("the column holds %q, want the token's hash", again.ResetToken.String)
 	}
-	if got, err := h.UserRepo.ConsumeResetToken(ctx, m[1]); err != nil || got.ID != u.ID {
+	if got, err := h.UserRepo.UserByResetLink(ctx, m[1]); err != nil || got.ID != u.ID {
 		t.Errorf("the mailed token does not redeem: %v", err)
 	}
-	if _, err := h.UserRepo.ConsumeResetToken(ctx, hex.EncodeToString(sum[:])); err == nil {
+	if _, err := h.UserRepo.UserByResetLink(ctx, hex.EncodeToString(sum[:])); err == nil {
 		t.Error("the stored hash redeems as a token")
 	}
 }

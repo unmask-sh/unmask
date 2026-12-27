@@ -251,19 +251,23 @@ func (h *Handler) AdminResetPasswordPost(w http.ResponseWriter, r *http.Request)
 	}
 
 	ctx := r.Context()
-	u, err := h.UserRepo.ConsumeResetToken(ctx, tok)
+	u, err := h.UserRepo.UserByResetLink(ctx, tok)
 	if err != nil && !errors.Is(err, user.ErrNotFound) {
 		// The link is as good as it was: not spent, and not called invalid.
 		respondAccountUnread(w, "a reset link", err)
 		return
 	}
-	if err != nil {
+	if err == nil {
+		err = h.UserRepo.SetPasswordByResetLink(ctx, u.ID, tok, pw)
+	}
+	if errors.Is(err, user.ErrNotFound) {
 		http.Redirect(w, r, base+"/admin/reset-password?token=&err=invalid", http.StatusFound)
 		return
 	}
-	if err := h.UserRepo.SetPassword(ctx, u.ID, pw); err != nil {
+	if err != nil {
+		// Nothing was written, the link included: the form comes back with it.
 		log.Printf("reset password set: %v", err)
-		http.Redirect(w, r, base+"/admin/reset-password?token=&err=set", http.StatusFound)
+		http.Redirect(w, r, base+"/admin/reset-password?token="+tok+"&err=set", http.StatusFound)
 		return
 	}
 

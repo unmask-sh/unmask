@@ -159,7 +159,7 @@ func TestCreateWithInviteMailsSetupLink(t *testing.T) {
 		t.Fatalf("invite mail has no setup link:\n%s", body)
 	}
 	// The link works: consuming the token yields the invited account.
-	u, err := h.UserRepo.ConsumeResetToken(context.Background(), m[1])
+	u, err := h.UserRepo.UserByResetLink(context.Background(), m[1])
 	if err != nil || u.Username != "alice" {
 		t.Fatalf("mailed token does not resolve to the invitee: u=%v err=%v", u, err)
 	}

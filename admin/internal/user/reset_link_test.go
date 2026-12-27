@@ -75,7 +75,7 @@ func resetLinkEnds(t *testing.T, d *db.DB) {
 		if has := cur.HasResetLink(time.Now()); has == c.ends {
 			t.Errorf("after %s the account holds a link: %v", c.name, has)
 		}
-		got, err := r.ConsumeResetToken(ctx, "the link of "+name)
+		got, err := r.UserByResetLink(ctx, "the link of "+name)
 		switch {
 		case c.ends && !errors.Is(err, ErrNotFound):
 			t.Errorf("after %s the link still redeems (%v)", c.name, err)
@@ -102,7 +102,7 @@ func resetLinkEnds(t *testing.T, d *db.DB) {
 	if err := edit(func(e *AccountEdit) { e.Role = RoleViewer })(u); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.ConsumeResetToken(ctx, "the link of a locked account"); err != nil {
+	if _, err := r.UserByResetLink(ctx, "the link of a locked account"); err != nil {
 		t.Errorf("a link sent to a locked account is dead after an edit that kept the lock: %v", err)
 	}
 }
@@ -111,6 +111,109 @@ func TestResetLinkEndsWithWhatItWasSentFor(t *testing.T) { resetLinkEnds(t, open
 
 func TestMariaDB_ResetLinkEndsWithWhatItWasSentFor(t *testing.T) {
 	resetLinkEnds(t, openStampMariaDB(t))
+}
+
+// resetLinkSetsOnePassword: a link sets one password and is spent by it, in
+// one statement.  A write the database refuses changes nothing, the link
+// included; of two people redeeming one link at the same moment one gets in.
+func resetLinkSetsOnePassword(t *testing.T, d *db.DB, refuse, allow []string) {
+	r := New(d)
+	ctx := context.Background()
+	tag := stampTag(t, d, "redeem")
+	u, err := r.Create(ctx, tag+"erin", "first-password-1", RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "the link of " + tag
+	if err := r.IssueResetToken(ctx, u.ID, link, 3600); err != nil {
+		t.Fatal(err)
+	}
+	password := func() string {
+		t.Helper()
+		cur, err := r.GetByID(ctx, u.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pw := range []string{"first-password-1", "second-password-2", "third-password-3", "fourth-password-4"} {
+			if CheckPassword(cur.PasswordHash, pw) == nil {
+				return pw
+			}
+		}
+		return "none of them"
+	}
+	run := func(stmts []string) {
+		t.Helper()
+		for _, s := range stmts {
+			if _, err := d.Exec(s); err != nil {
+				t.Fatalf("%s: %v", s, err)
+			}
+		}
+	}
+
+	run(refuse)
+	if err := r.SetPasswordByResetLink(ctx, u.ID, link, "second-password-2"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("a write the database refuses: %v, want its error", err)
+	}
+	if got, err := r.UserByResetLink(ctx, link); err != nil || got.ID != u.ID {
+		t.Errorf("a refused write spent the link: %v", err)
+	}
+	if pw := password(); pw != "first-password-1" {
+		t.Errorf("a refused write: the password is %s", pw)
+	}
+	run(allow)
+
+	if err := r.SetPasswordByResetLink(ctx, u.ID, "another link", "third-password-3"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another link: %v, want ErrNotFound", err)
+	}
+	if err := r.SetPasswordByResetLink(ctx, u.ID, "", "third-password-3"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no link: %v, want ErrNotFound", err)
+	}
+	before, err := r.GetByID(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetPasswordByResetLink(ctx, u.ID, link, "second-password-2"); err != nil {
+		t.Fatalf("the link once the database takes writes: %v", err)
+	}
+	if pw := password(); pw != "second-password-2" {
+		t.Errorf("the link set %s", pw)
+	}
+	if after, err := r.GetByID(ctx, u.ID); err != nil || after.SessionStamp == before.SessionStamp || after.HasResetLink(time.Now()) {
+		t.Errorf("the sessions of the old password did not end, or the link is still there: %v", err)
+	}
+	if err := r.SetPasswordByResetLink(ctx, u.ID, link, "third-password-3"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the link a second time: %v, want ErrNotFound", err)
+	}
+
+	// Two at once, each having found the account by the link.
+	if err := r.IssueResetToken(ctx, u.ID, link, 3600); err != nil {
+		t.Fatal(err)
+	}
+	won := make(chan string, 2)
+	for _, pw := range []string{"third-password-3", "fourth-password-4"} {
+		go func() {
+			if err := r.SetPasswordByResetLink(ctx, u.ID, link, pw); err == nil {
+				won <- pw
+			} else {
+				won <- ""
+			}
+		}()
+	}
+	if a, b := <-won, <-won; (a == "") == (b == "") || password() != a+b {
+		t.Errorf("two at once: %q and %q got in, the password is %s", a, b, password())
+	}
+}
+
+func TestResetLinkSetsOnePassword(t *testing.T) {
+	resetLinkSetsOnePassword(t, openStampDB(t),
+		[]string{`CREATE TRIGGER refuse_pw BEFORE UPDATE OF password_hash ON unmask_user BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`},
+		[]string{`DROP TRIGGER refuse_pw`})
+}
+
+func TestMariaDB_ResetLinkSetsOnePassword(t *testing.T) {
+	resetLinkSetsOnePassword(t, openStampMariaDB(t),
+		[]string{`CREATE TRIGGER refuse_pw BEFORE UPDATE ON unmask_user FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused by the test'`},
+		[]string{`DROP TRIGGER refuse_pw`})
 }
 
 // A link is good until its time is up, and an account without one, or with

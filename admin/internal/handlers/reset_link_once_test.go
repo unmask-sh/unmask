@@ -107,7 +107,7 @@ func TestForgotPasswordLeavesARecentLinkAlone(t *testing.T) {
 	if stored() != hashOf(second) {
 		t.Fatal("after the window the account does not hold the new link")
 	}
-	if _, err := h.UserRepo.ConsumeResetToken(ctx, first); err == nil {
+	if _, err := h.UserRepo.UserByResetLink(ctx, first); err == nil {
 		t.Error("the replaced link still redeems")
 	}
 
@@ -182,7 +182,7 @@ func TestForgotPasswordReplacesAnEndedLink(t *testing.T) {
 	if second == first {
 		t.Fatal("the same link again")
 	}
-	if _, err := h.UserRepo.ConsumeResetToken(ctx, second); err != nil {
+	if err := h.UserRepo.SetPasswordByResetLink(ctx, u.ID, second, "test-password-by-the-link"); err != nil {
 		t.Fatalf("the second link: %v", err)
 	}
 	mailed("198.51.100.3:1000") // the second was used
@@ -253,6 +253,51 @@ func TestAMailedLinkEndsWithWhatItWasSentFor(t *testing.T) {
 		if loc := rr.Header().Get("Location"); loc != want {
 			t.Errorf("%s: the link mailed before answers %q, want %q", c.name, loc, want)
 		}
+	}
+}
+
+// The page says "try again in a moment" when the new password could not be
+// saved, and the link it was opened with still works then.  It had been spent
+// before the save: every further try was told to enter a password.
+func TestResetLinkIsGoodAfterASaveThatFailed(t *testing.T) {
+	h, _ := newInviteTestHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
+	ctx := context.Background()
+	u, err := h.UserRepo.CreateWithProfile(ctx, "erin", "test-password-erin", "admin", "erin@example.com", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := strings.Repeat("ab", 32)
+	if err := h.UserRepo.IssueResetToken(ctx, u.ID, link, 3600); err != nil {
+		t.Fatal(err)
+	}
+	post := func() string {
+		form := url.Values{"token": {link}, "password": {"chosen-by-erin-1"}, "password2": {"chosen-by-erin-1"}}
+		req := httptest.NewRequest(http.MethodPost, "/unmask/admin/reset-password", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr := httptest.NewRecorder()
+		h.AdminResetPasswordPost(rr, req)
+		return rr.Header().Get("Location")
+	}
+	if _, err := h.DB.Exec(`CREATE TRIGGER refuse_pw BEFORE UPDATE OF password_hash ON unmask_user BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if loc, want := post(), "/unmask/admin/reset-password?token="+link+"&err=set"; loc != want {
+			t.Errorf("a save that failed: to %q, want the form with the link (%q)", loc, want)
+		}
+	}
+	if _, err := h.DB.Exec(`DROP TRIGGER refuse_pw`); err != nil {
+		t.Fatal(err)
+	}
+	if loc := post(); loc != "/unmask/admin/login?reset=1" {
+		t.Errorf("the next try: to %q, want the password set", loc)
+	}
+	if cur, err := h.UserRepo.GetByID(ctx, u.ID); err != nil || user.CheckPassword(cur.PasswordHash, "chosen-by-erin-1") != nil {
+		t.Errorf("the password is not the one chosen (%v)", err)
+	}
+	if loc := post(); loc != "/unmask/admin/reset-password?token=&err=invalid" {
+		t.Errorf("the link once it is used: to %q", loc)
 	}
 }
 

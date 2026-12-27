@@ -106,7 +106,7 @@ type User struct {
 }
 
 // HasResetLink reports whether the account holds a link that sets its
-// password and is still good at now (ConsumeResetToken takes it).
+// password and is still good at now (UserByResetLink finds it by one).
 func (u *User) HasResetLink(now time.Time) bool {
 	return u.ResetToken.Valid && u.ResetToken.String != "" &&
 		u.ResetTokenExpiresAt.Valid && u.ResetTokenExpiresAt.Int64 >= now.Unix()
@@ -524,6 +524,12 @@ func (r *Repository) List(ctx context.Context) ([]*User, error) {
 // path that sets a password (profile page, users page, reset link, CLI) can
 // forget to.
 func (r *Repository) SetPassword(ctx context.Context, userID int64, plainPassword string) error {
+	return r.setPassword(r.DB.Gorm.WithContext(ctx).Where("id = ?", userID), plainPassword)
+}
+
+// setPassword writes plainPassword to the one account row finds; ErrNotFound
+// when it finds none.
+func (r *Repository) setPassword(row *gorm.DB, plainPassword string) error {
 	hash, err := HashPassword(plainPassword)
 	if err != nil {
 		return err
@@ -532,7 +538,7 @@ func (r *Repository) SetPassword(ctx context.Context, userID int64, plainPasswor
 	if err != nil {
 		return err
 	}
-	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).Where("id = ?", userID).Updates(values)
+	res := row.Model(&db.User{}).Updates(values)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -916,18 +922,17 @@ func (r *Repository) IssueResetToken(ctx context.Context, userID int64, token st
 	return nil
 }
 
-// ConsumeResetToken: if the token is valid (its hash is an account's,
-// unexpired), return the user and consume the token (= NULL out the
-// column).  Expired / mismatched token / user not found all return
-// ErrNotFound.
-func (r *Repository) ConsumeResetToken(ctx context.Context, token string) (*User, error) {
+// UserByResetLink: the account whose link carries token, as long as the link
+// is good (the token's hash is an account's, unexpired).  Expired /
+// mismatched token / user not found all return ErrNotFound.  It leaves the
+// link as it is: SetPasswordByResetLink spends it.
+func (r *Repository) UserByResetLink(ctx context.Context, token string) (*User, error) {
 	if token == "" {
 		return nil, ErrNotFound
 	}
-	hash := resetTokenHash(token)
 	row := r.DB.QueryRowContext(ctx,
 		`SELECT id, username, password_hash, role, email, alert_opt_out, disabled, password_locked, reset_token, reset_token_expires_at, created_at, last_login, ui_lang, session_gen, session_stamp
-		 FROM unmask_user WHERE reset_token = ?`, hash)
+		 FROM unmask_user WHERE reset_token = ?`, resetTokenHash(token))
 	u, err := scanUser(row)
 	if err != nil {
 		return nil, err
@@ -937,19 +942,21 @@ func (r *Repository) ConsumeResetToken(ctx context.Context, token string) (*User
 		_ = clearResetToken(ctx, r, u.ID)
 		return nil, ErrNotFound
 	}
-	// Consume atomically by (id, token): once the winner nulls the token, a
-	// concurrent redeem of the same token updates 0 rows, so the token is truly
-	// one-shot even under the SELECT-then-UPDATE race (DB-7).
-	res := r.DB.Gorm.WithContext(ctx).Model(&db.User{}).
-		Where("id = ? AND reset_token = ?", u.ID, hash).
-		Updates(map[string]any{"reset_token": nil, "reset_token_expires_at": nil})
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil, ErrNotFound // lost the race; the token was already consumed
-	}
 	return u, nil
+}
+
+// SetPasswordByResetLink sets the password of the account userID, which holds
+// the link carrying token (UserByResetLink), and spends the link: what
+// SetPassword writes, in one statement that finds the row by the token too.
+// So a link sets one password -- of two redeemed at the same moment the
+// second finds no row, ErrNotFound -- and a write the database did not take
+// leaves it good for the next try.  It used to be spent first, and the page
+// that said "try again in a moment" had nothing left to try with.
+func (r *Repository) SetPasswordByResetLink(ctx context.Context, userID int64, token, plainPassword string) error {
+	if token == "" {
+		return ErrNotFound
+	}
+	return r.setPassword(r.DB.Gorm.WithContext(ctx).Where("id = ? AND reset_token = ?", userID, resetTokenHash(token)), plainPassword)
 }
 
 // clearResetToken nulls out reset_token + reset_token_expires_at in one update.
