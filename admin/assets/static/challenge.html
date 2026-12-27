@@ -29,10 +29,13 @@ document.documentElement.setAttribute('data-unmask-style', /*__CHALLENGE_STYLE__
    data-unmask-reveal on the <html> element and sets --unmask-fade from the
    operator's reveal_fade_ms (0 = pop in with no fade). */
 html[data-unmask-style="invisible"] .box,
-html[data-unmask-style="invisible"] #brand-head{opacity:0;transition:opacity var(--unmask-fade,200ms) ease}
+html[data-unmask-style="invisible"] #brand-head,
+html[data-unmask-style="invisible"] .unmask-credit{opacity:0;transition:opacity var(--unmask-fade,200ms) ease}
 html[data-unmask-style="invisible"][data-unmask-reveal] .box,
-html[data-unmask-style="invisible"][data-unmask-reveal] #brand-head{opacity:1}
-@media (prefers-reduced-motion: reduce){html[data-unmask-style="invisible"] .box,html[data-unmask-style="invisible"] #brand-head{transition:none}}
+html[data-unmask-style="invisible"][data-unmask-reveal] #brand-head,
+html[data-unmask-style="invisible"][data-unmask-reveal] .unmask-credit{opacity:1}
+html[data-unmask-style="invisible"]:not([data-unmask-reveal]) .unmask-credit{visibility:hidden}
+@media (prefers-reduced-motion: reduce){html[data-unmask-style="invisible"] .box,html[data-unmask-style="invisible"] #brand-head,html[data-unmask-style="invisible"] .unmask-credit{transition:none}}
 /* padding-block guarantees a minimum top/bottom margin: with justify-content:center
    the content is centred while it fits, but once a tall CAPTCHA makes it exceed the
    viewport the free space hits zero and the top would otherwise jam against the edge.

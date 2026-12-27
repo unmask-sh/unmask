@@ -15,6 +15,9 @@
 //
 // The same page in the "invisible" display style: the note was written into a
 // box nobody could see, since what unveils it is the script that did not run.
+// What is hidden there is everything on the page: the credit in the corner
+// ("protected by unmask", where the operator shows it) stood by itself on the
+// bare background.
 //
 // Nor is a slow line an old browser: while the page itself is still arriving,
 // the script inside it may be what is on its way.
@@ -41,7 +44,11 @@ const state = () => ({
   started: !!window.__unmaskStarted,
   ja: !!document.querySelector('p[lang="ja"]'),
   opacity: (() => { const b = document.querySelector('.box'); return b ? getComputedStyle(b).opacity : null; })(),
+  credit: (() => { const c = document.querySelector('.unmask-credit'); return c ? getComputedStyle(c).opacity : null; })(),
+  creditThere: (() => { const c = document.querySelector('.unmask-credit a'); return c ? getComputedStyle(c).visibility : null; })(),
 });
+// The credit is off on the throwaway instance, and the page comes without it.
+const withCredit = (html) => html.replace('<div class="box"', '<aside class="unmask-credit"><a href="#">protected by unmask</a></aside><div class="box"');
 
 (async () => {
   const browser = await puppeteer.launch({
@@ -64,7 +71,7 @@ const state = () => ({
           html = html.replace('(async function(){', '(async function(){ ]');
           const set = /(\/\*__CHALLENGE_STYLE__\*\/)"\w+"/;
           ok(set.test(html), at + ': the served page says its display style');
-          html = html.replace(set, `$1"${style}"`);
+          html = withCredit(html.replace(set, `$1"${style}"`));
           return req.respond({ status: res.status, contentType: 'text/html; charset=utf-8', body: html });
         } catch (e) {
           return req.abort('failed');
@@ -80,12 +87,14 @@ const state = () => ({
     ok(!st.started, at + ': the challenge script did not run, got ' + JSON.stringify(st));
     ok(st.msg && st.msg.indexOf('Verifying') >= 0, at + ': before the guard fires the page shows the HTML\'s own line, got ' + JSON.stringify(st.msg));
     ok(st.opacity === (style === 'invisible' ? '0' : '1'), at + ': the box before the guard fires, got opacity=' + st.opacity);
+    ok(st.credit === st.opacity, at + ': the credit goes with the box, got opacity=' + st.credit);
+    ok(st.creditThere === (style === 'invisible' ? 'hidden' : 'visible'), at + ': the credit nobody sees can be clicked or tabbed to, got visibility=' + st.creditThere);
     await sleep(5800);
     st = await page.evaluate(state);
     ok(st.msg && st.msg.indexOf('cannot display this page') >= 0, at + ': the guard replaces the line, got ' + JSON.stringify(st.msg));
     ok(st.ja, at + ': the note is there in Japanese too');
     ok(st.spinner === 'none', at + ': the spinner is stopped, got display=' + JSON.stringify(st.spinner));
-    ok(st.opacity === '1', at + ': the note can be read, got opacity=' + st.opacity);
+    ok(st.opacity === '1' && st.credit === '1' && st.creditThere === 'visible', at + ': the note can be read, got opacity=' + st.opacity + ', the credit ' + st.credit);
     await page.close();
   };
   await Promise.all([broken('visible'), broken('invisible')]);
