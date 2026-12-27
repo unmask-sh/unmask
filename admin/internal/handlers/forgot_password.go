@@ -20,6 +20,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -289,7 +290,7 @@ func buildResetURL(r *http.Request, cfg settings.Settings, token string) string 
 	if u := strings.TrimSpace(cfg.Nginx.AdminPublicURL); u != "" {
 		return u + "/admin/reset-password?token=" + token
 	}
-	host := resetLinkHost(r, cfg)
+	host := resetLinkHost(cfg)
 	if host == "" {
 		return ""
 	}
@@ -304,35 +305,22 @@ func resetLinkPath(cfg settings.Settings, token string) string {
 }
 
 // resetLinkHost is the host the reset link is built on when no public
-// address is configured, "" when none can be trusted.
+// address is configured: the first entry of admin_allowed_hosts that names a
+// host (literalHost), which the operator wrote.  "" when none does, and the
+// mail then carries the path alone (resetLinkPath).
 //
-// The mail goes to the account's own address, so a link built on a host the
-// client named is a one-click leak of the token to that host: a visitor who
-// sends "Host: attacker.example" (or X-Forwarded-Host) for the victim's
-// username would have the victim deliver their own token.  So:
-//   - The first entry of admin_allowed_hosts that names a host (literalHost)
-//     is the host: the operator wrote it.
-//   - Else the request's host, when admin_allowed_hosts admits it the way
-//     the admin gate matches (hostMatchesPattern: exact:, subdomain:,
-//     anchored regex) -- a list of patterns alone names no host, and a
-//     pattern admits what the operator spelled out.  X-Forwarded-Host is
-//     read off a trusted proxy only (adminClientHost, the same reading the
-//     gate uses); from anyone else the host is what the connection's own
-//     Host header says.
-//   - An empty list (the default) admits nothing here.  Until 0.1.53 it
-//     kept trusting the request host, and so every default install built
-//     the link on whatever Host the requester sent.  With no host the mail
-//     carries the path alone (resetLinkPath).
-func resetLinkHost(r *http.Request, cfg settings.Settings) string {
-	allowed := settings.EnabledValues(cfg.Nginx.AdminAllowedHosts, cfg.Nginx.AdminAllowedHostsDisabled)
-	for _, entry := range allowed {
+// Never the request's.  The mail goes to the account's own address, so a link
+// built on a host the client named is a one-click leak of the token to that
+// host: a visitor who sends "Host: attacker.example" (or X-Forwarded-Host) for
+// the victim's username would have the victim deliver their own token.  An
+// empty list trusted it until 0.1.53, and a list of patterns until 0.1.65: a
+// pattern written wide admits every name under the domain, a customer's page
+// among them, and the settings said all the while that the header is not used.
+func resetLinkHost(cfg settings.Settings) string {
+	for _, entry := range settings.EnabledValues(cfg.Nginx.AdminAllowedHosts, cfg.Nginx.AdminAllowedHostsDisabled) {
 		if lit := literalHost(strings.TrimSpace(entry)); lit != "" {
 			return lit
 		}
-	}
-	host := strings.TrimSpace(adminClientHost(r, cfg))
-	if host != "" && len(allowed) > 0 && hostAllowed(host, allowed) {
-		return host
 	}
 	return ""
 }
@@ -387,18 +375,27 @@ func literalHost(entry string) string {
 	return ""
 }
 
-// resetLinkScheme: the scheme the link is built with.  X-Forwarded-Proto is
-// read off a trusted proxy only, as the host is: a link downgraded to http
-// would carry the token over the wire in the clear when the mail is opened.
-// Direct to the daemon, the connection itself says.
+// resetLinkScheme: the scheme the link is built with, https wherever anything
+// says so: a link downgraded to http would carry the token over the wire in
+// the clear when the mail is opened.  Direct to the daemon, the connection
+// itself says.  Behind a trusted proxy X-Forwarded-Proto does, but only for
+// https: nginx hands on the one it was sent (http.inc, for a load balancer in
+// front of it that ends the TLS), so where nginx ends the TLS an "http" there
+// is what the client wrote.  The fingerprint is not: there is one of a TLS
+// handshake alone.
 func resetLinkScheme(r *http.Request, cfg settings.Settings) string {
-	if peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg)) || peerIsUnixSocket(r.RemoteAddr) {
-		if v := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); v == "http" || v == "https" {
-			return v
-		}
-	}
 	if r.TLS != nil {
 		return "https"
 	}
+	if peerIsTrustedProxy(r.RemoteAddr, trustedProxyPeers(cfg)) || peerIsUnixSocket(r.RemoteAddr) {
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") ||
+			handshakeJA4RE.MatchString(strings.TrimSpace(r.Header.Get("X-Client-JA4"))) {
+			return "https"
+		}
+	}
 	return "http"
 }
+
+// handshakeJA4RE: a fingerprint of a handshake, over TCP (t) or QUIC (q), and
+// not a word that stands in its place where there is none (NOT_TRUSTED).
+var handshakeJA4RE = regexp.MustCompile(`^[tq][0-9a-z]{9}_[0-9a-f]{12}_[0-9a-f]{12}$`)

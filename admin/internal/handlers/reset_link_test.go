@@ -11,15 +11,14 @@ import (
 // The password-reset / account-setup link is mailed to the account's own
 // address, so the host it is built on decides who the token reaches.  The
 // host is nginx.admin_public_url, else the first entry of
-// admin_allowed_hosts that names a host, else the request's host when the
-// list admits it -- read with the gate's own exact: / subdomain: / regex
-// reading.  An empty list admits nothing: until 0.1.53 it trusted the
-// request's Host header, which is the requester's to set.  X-Forwarded-Host
-// and -Proto count only off a trusted proxy.
+// admin_allowed_hosts that names a host, and never the request's, which is
+// the requester's to set: until 0.1.53 an empty list trusted it, and until
+// 0.1.65 a list of patterns did, for every name a pattern admits.
+// X-Forwarded-Proto counts only off a trusted proxy.
 func TestBuildResetURL(t *testing.T) {
 	const tok = "0123456789abcdef"
 	type req struct {
-		peer, host, fwdHost, fwdProto string
+		peer, host, fwdHost, fwdProto, ja4 string
 	}
 	direct := func(host string) req { return req{peer: "203.0.113.9:5555", host: host} }
 	viaProxy := func(host, fwdHost string) req {
@@ -55,11 +54,12 @@ func TestBuildResetURL(t *testing.T) {
 			direct("ops.example.com"), cfg([]string{"subdomain:example.com"}, nil), link("http", "example.com")},
 		{"subdomain: entry stands in with the domain itself",
 			direct("example.com.attacker.example"), cfg([]string{"subdomain:example.com"}, nil), link("http", "example.com")},
-		{"regex entry admits what it spells out",
-			direct("web1-jp.example.com"), cfg([]string{`web\d+-[a-z]+\.example\.com`}, nil), link("http", "web1-jp.example.com")},
-		{"regex entry, X-Forwarded-Host off an untrusted peer is ignored",
-			req{peer: "203.0.113.9:5555", host: "web1-jp.example.com", fwdHost: "attacker.example"}, cfg([]string{`web\d+-[a-z]+\.example\.com`}, nil),
-			link("http", "web1-jp.example.com")},
+		{"a pattern that admits the request's host does not name it",
+			direct("web1-jp.example.com"), cfg([]string{`web\d+-[a-z]+\.example\.com`}, nil), ""},
+		{"nor a customer's name under the domain, that a wide pattern admits",
+			direct("customer-page.example.com"), cfg([]string{`.*\.example\.com`}, nil), ""},
+		{"nor a host that X-Forwarded-Host names off a trusted proxy",
+			viaProxy("127.0.0.1:9477", "customer-page.example.com"), cfg([]string{`.*\.example\.com`}, nil), ""},
 		{"a list of patterns alone names no host to stand in",
 			direct("attacker.example"), cfg([]string{`web\d+-[a-z]+\.example\.com`}, nil), ""},
 		{"the first entry that names a host stands in, patterns skipped",
@@ -69,12 +69,24 @@ func TestBuildResetURL(t *testing.T) {
 		{"a disabled entry neither admits nor stands in",
 			direct("old.example.com"), cfg([]string{"exact:old.example.com", "exact:admin.example.com"}, []bool{true, false}),
 			link("http", "admin.example.com")},
-		{"X-Forwarded-Host off a trusted proxy is matched against the list",
+		{"X-Forwarded-Host off a trusted proxy changes nothing where an entry names the host",
 			viaProxy("127.0.0.1:9477", "admin.example.com"), cfg([]string{"exact:admin.example.com"}, nil), link("http", "admin.example.com")},
 		{"X-Forwarded-Proto off a trusted proxy sets the scheme",
 			req{peer: "127.0.0.1:41234", host: "admin.example.com", fwdProto: "https"}, cfg([]string{"exact:admin.example.com"}, nil), link("https", "admin.example.com")},
 		{"X-Forwarded-Proto off an untrusted peer is ignored",
 			req{peer: "203.0.113.9:5555", host: "admin.example.com", fwdProto: "https"}, cfg([]string{"exact:admin.example.com"}, nil), link("http", "admin.example.com")},
+		// Where nginx ends the TLS itself the header it hands on is the
+		// client's own, and says http for whoever sends that.
+		{"X-Forwarded-Proto: http on a connection with a TLS fingerprint is not believed",
+			req{peer: "127.0.0.1:41234", host: "admin.example.com", fwdProto: "http", ja4: "t13d1516h2_8daaf6152771_b0da82dd1658"}, cfg([]string{"exact:admin.example.com"}, nil), link("https", "admin.example.com")},
+		{"nor on one over QUIC",
+			req{peer: "127.0.0.1:41234", host: "admin.example.com", fwdProto: "http", ja4: "q13d0312h3_55b375c5d22e_06cda9e17597"}, cfg([]string{"exact:admin.example.com"}, nil), link("https", "admin.example.com")},
+		{"plain http all the way has none",
+			req{peer: "127.0.0.1:41234", host: "admin.example.com", fwdProto: "http"}, cfg([]string{"exact:admin.example.com"}, nil), link("http", "admin.example.com")},
+		{"and what stands there for a header nobody trusts is none",
+			req{peer: "127.0.0.1:41234", host: "admin.example.com", fwdProto: "http", ja4: "NOT_TRUSTED"}, cfg([]string{"exact:admin.example.com"}, nil), link("http", "admin.example.com")},
+		{"a fingerprint off an untrusted peer is ignored",
+			req{peer: "203.0.113.9:5555", host: "admin.example.com", ja4: "t13d1516h2_8daaf6152771_b0da82dd1658"}, cfg([]string{"exact:admin.example.com"}, nil), link("http", "admin.example.com")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -86,6 +98,9 @@ func TestBuildResetURL(t *testing.T) {
 			}
 			if c.r.fwdProto != "" {
 				r.Header.Set("X-Forwarded-Proto", c.r.fwdProto)
+			}
+			if c.r.ja4 != "" {
+				r.Header.Set("X-Client-JA4", c.r.ja4)
 			}
 			if got := buildResetURL(r, c.cfg, tok); got != c.want {
 				t.Errorf("buildResetURL = %q, want %q", got, c.want)
@@ -123,5 +138,36 @@ func TestBuildResetURLPublicAddress(t *testing.T) {
 	}
 	if got, want := resetLinkPath(s, "t"), "/unmask/admin/reset-password?token=t"; got != want {
 		t.Errorf("resetLinkPath = %q, want %q", got, want)
+	}
+}
+
+// The links of the advisor's digest are built like an alert's (adminURL): on
+// the public address, or on the first entry of the allowed hosts that names
+// a host.  The digest took the first entry as it is written, and a link came
+// out as https://exact:admin.example.com/..., or on a pattern.
+func TestAdvisorPageURL(t *testing.T) {
+	const page = "/unmask/admin/advisor/"
+	for _, c := range []struct {
+		what   string
+		public string
+		hosts  []string
+		want   string
+	}{
+		{"nothing to build it on", "", nil, ""},
+		{"an exact: entry", "", []string{"exact:admin.example.com"}, "https://admin.example.com" + page},
+		{"a subdomain: entry", "", []string{"subdomain:example.com"}, "https://example.com" + page},
+		{"an entry from before the markers", "", []string{"admin.example.com"}, "https://admin.example.com" + page},
+		{"a pattern before a name", "", []string{`web\d+\.example\.com`, "exact:admin.example.com"}, "https://admin.example.com" + page},
+		{"patterns alone", "", []string{`web\d+\.example\.com`}, ""},
+		{"the public address", "https://ops.example.net/unmask", []string{"exact:admin.example.com"}, "https://ops.example.net" + page},
+	} {
+		h := &Handler{}
+		var s settings.Settings
+		s.Server.BasePath = "/unmask"
+		s.Nginx.AdminPublicURL, s.Nginx.AdminAllowedHosts = c.public, c.hosts
+		h.SetSettings(s)
+		if got := h.advisorPageURL(); got != c.want {
+			t.Errorf("%s: %q, want %q", c.what, got, c.want)
+		}
 	}
 }
