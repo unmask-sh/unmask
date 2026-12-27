@@ -221,6 +221,10 @@ func TestGatewayUpstreamAndSelfSigned(t *testing.T) {
 	if got := names(GatewayConfig{Hostnames: GatewayHostnames{Mode: GatewayHostsCustom, Names: "a.example"}}, GatewayCertificate{Mode: GatewayTLSSelfSigned, Domains: "x.example"}); got != "x.example" {
 		t.Errorf("the entry's own domains win, got %q", got)
 	}
+	// Switched to "any hostname", the list is kept for the way back only.
+	if got := names(GatewayConfig{Hostnames: GatewayHostnames{Mode: GatewayHostsAll, Names: "a.example b.example"}}, c); got != "localhost" {
+		t.Errorf("a gateway that answers for any hostname, with a list kept from before: %q, want localhost as the page says", got)
+	}
 }
 
 // Listen: both by default (and the file stays short), http only = TLS in

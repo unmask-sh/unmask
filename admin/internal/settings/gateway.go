@@ -228,12 +228,14 @@ func (g GatewayConfig) ListenHTTPS() bool {
 }
 
 // SelfSignedNames: what a generated certificate carries -- the entry's
-// domains, else the custom hostname list, else localhost.
+// domains, else the custom hostname list, else localhost.  A gateway that
+// answers for any hostname has no list, whatever the file keeps of one for
+// the day it is switched back.
 func (g GatewayConfig) SelfSignedNames(c GatewayCertificate) []string {
 	if n := c.DomainList(); len(n) > 0 {
 		return n
 	}
-	if n := g.HostnameList(); len(n) > 0 {
+	if n := g.HostnameList(); len(n) > 0 && !g.HostnamesAll() {
 		return n
 	}
 	return []string{"localhost"}
