@@ -147,6 +147,47 @@ func TestNginxCountsWhatARuleOfAPathNames(t *testing.T) {
 	}
 }
 
+// TestNginxCountsABypassedPathForARuleThatNamesIt: on a bypassed path the
+// answer a rule gives on a match does nothing, and a rule without a condition
+// on the path counts nothing.  Neither takes the request from a rule below that
+// counts the path: it was the first that held, and an API lost the one limit it
+// had to a CAPTCHA for everybody abroad, which the API never showed.
+func TestNginxCountsABypassedPathForARuleThatNamesIt(t *testing.T) {
+	const client = "\x7f\x00\x00\x01"
+	for _, c := range []struct {
+		what, above string
+		api         string // the bypassed path: the upper rule's key, the lower's, the answer over the limit
+		shop        string // one that is not, on the lower rule as well: the upper rule decides
+	}{
+		{"a CAPTCHA", "action: captcha_only, conditions: [{kind: ip, values: ['127.0.0.0/8']}]", ":" + client + ":deny", "::"},
+		{"a refusal", "action: deny, conditions: [{kind: ip, values: ['127.0.0.0/8']}]", ":" + client + ":deny", "DAEMON"},
+		{"a rate for all it visits", "action: monitor, rate_per_min: 600, conditions: [{kind: ip, values: ['127.0.0.0/8']}]", ":" + client + ":deny", client + "::"},
+		{"a CAPTCHA for the path", "action: captcha_only, conditions: [{kind: path, values: ['^/']}]", ":" + client + ":deny", "::"},
+		{"a rate for the path", "action: monitor, rate_per_min: 600, conditions: [{kind: path, values: ['^/']}]", client + "::", client + "::"},
+		{"a CAPTCHA and a rate for the path", "action: captcha_only, rate_per_min: 600, conditions: [{kind: path, values: ['^/']}]", client + "::", client + "::"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			for _, observe := range []string{"", "challenge: {sites: {other.local: {observe_only: true}}}\n"} {
+				upper := `""`
+				if strings.Contains(c.above, "rate_per_min") {
+					upper = "$crrate_1_key"
+				}
+				ask := startSite(t, observe+`nginx:
+  bypass_paths: {paths: [{path: '^/api/'}]}
+  custom_rules:
+    - {id: above, enabled: true, `+c.above+`}
+    - {id: api, enabled: true, action: monitor, rate_per_min: 60, rate_action: deny, conditions: [{kind: path, values: ['^/(api|shop)/']}]}
+`, "", "        set $upper "+upper+";\n        location / { return 200 \"$upper:$crrate_2_key:$unmask_cr_rate_action\"; }\n")
+				for target, want := range map[string]string{"/api/v1": c.api, "/shop/": c.shop} {
+					if _, got := ask(siteVisitor, target); got != want {
+						t.Errorf("%s under %s: counted by %q, want %q", target, c.what, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestNginxLimitsNoPathTheAxisLetsPass goes over the limits: the exempt paths
 // neither use the allowance up nor meet the limit, and the rest does.
 func TestNginxLimitsNoPathTheAxisLetsPass(t *testing.T) {
@@ -290,5 +331,43 @@ func TestNginxReloadsIntoTheExemptPaths(t *testing.T) {
 			r.render(rows("", ""))
 			expect("without the exempt path", "JP:64500:"+client)
 		})
+	}
+}
+
+// TestNginxCustomRuleRateIsTheDecidingRules: the rules are tried top down and
+// the first that holds decides, its rate limit included.  A partner's rule of
+// 600 a minute above one of 60 for everybody abroad: the partner used up both,
+// and was stopped at 60.
+//
+// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set.
+func TestNginxCustomRuleRateIsTheDecidingRules(t *testing.T) {
+	bin, mod := os.Getenv("UNMASK_TEST_NGINX"), os.Getenv("UNMASK_TEST_NGINX_MODULE")
+	if bin == "" || mod == "" {
+		t.Skip("UNMASK_TEST_NGINX / UNMASK_TEST_NGINX_MODULE are not set")
+	}
+	const client = "\x7f\x00\x00\x01"
+	for _, observe := range []string{"", "challenge: {sites: {other.local: {observe_only: true}}}\n"} {
+		rules := func(partner string) string {
+			return observe + `nginx:
+  custom_rules:
+    - {id: partner, enabled: true, action: monitor, rate_per_min: 600, conditions: [{kind: ip, values: ["` + partner + `"]}]}
+    - {id: api, enabled: true, action: captcha_only, conditions: [{kind: host, values: ["api.local"]}]}
+    - {id: abroad, enabled: true, action: monitor, rate_per_min: 60, rate_action: deny, conditions: [{kind: ip, values: ["127.0.0.0/8"]}, {kind: path, values: ["^/"]}]}
+`
+		}
+		const answer = "$crrate_1_key:$crrate_3_key:$unmask_cr_rate_action"
+		ask := startNginx(t, bin, mod, rules("127.0.0.1"), answer)
+		if got, want := ask(false, nil), client+"::"; got != want {
+			t.Errorf("a request the first rule decides is counted by %q, want its own rate alone (%q)", got, want)
+		}
+		ask = startNginx(t, bin, mod, rules("203.0.113.9"), answer)
+		if got, want := ask(false, nil), ":"+client+":deny"; got != want {
+			t.Errorf("a request the last rule decides is counted by %q, want %q", got, want)
+		}
+		// A rule in between that only challenges takes the request from the
+		// ones below it, their rates included.
+		if got, want := ask(false, map[string]string{"Host": "api.local"}), "::"; got != want {
+			t.Errorf("a request the rule for the host decides is counted by %q, want %q", got, want)
+		}
 	}
 }

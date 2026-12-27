@@ -1532,8 +1532,9 @@ type renderData struct {
 	// CustomRuleFirstPick: what $unmask_cr_id reads -- the first rule's pick
 	// variable, or "" when there are no rules (a literal here, so the
 	// undefined-variable scan does not see a name that only exists when a
-	// rule does).
-	CustomRuleFirstPick string
+	// rule does).  CustomRuleFirstBypassed: the same for a bypassed path.
+	CustomRuleFirstPick     string
+	CustomRuleFirstBypassed string
 
 	// CommunityBans: the unmask.sh community feed (= submit + pull from the
 	// distribution-side install).  Include the 3 map snippets only when
@@ -2005,6 +2006,14 @@ type CustomRuleRender struct {
 	RateAction string // over the rule's rate limit: "" = the rate limit's own mode
 	Keys       string
 	Match      string
+	// Bypassed: the rule is one of a bypassed path too: it has a condition on
+	// the path, and something to say there.  Written for an API whose clients
+	// cannot solve a challenge, its rate limit is the one such a path can have.
+	// Its answer on a match does nothing there, and a rule with nothing else
+	// takes no request from the ones below it.  These are chained first-match
+	// as well, through {{Var}}_bp and BypassedNext.
+	Bypassed     bool
+	BypassedNext string
 }
 
 // CustomCondRender: one condition line as a 0/1 map (or geo block, for
@@ -2018,20 +2027,18 @@ type CustomCondRender struct {
 }
 
 // CustomRuleRateZoneRender: a throttling rule's limit_req zone.  The key is
-// the client address while the rule matches (and the client is neither a
-// verified crawler nor a bypass address), "" otherwise, so only matching
-// traffic is counted.
+// the client address while the rule is the one whose limit the request is under
+// ($unmask_cr_rate_id: the one that decides, or on a bypassed path the first of
+// those that are Bypassed), "" otherwise, and for a verified crawler and a
+// bypass address.  Until 0.1.65 it went by the rule's own conditions, whatever
+// rule stood above it: a partner's 600 a minute on top of 60 for everybody
+// abroad was 60 for the partner as well.
 type CustomRuleRateZoneRender struct {
-	Var            string
+	ID             string
 	KeyVar         string
 	ZoneName       string
 	RequestsPerMin int
 	Burst          int
-	// NamesPaths: the rule has a condition on the path.  It counts on a
-	// bypassed path too: written for an API whose clients cannot solve a
-	// challenge, it is the one limit such a path can have.  Without a path of
-	// its own the rule leaves bypassed paths alone, as the other limits do.
-	NamesPaths bool
 }
 
 // nginxQuote makes a value safe inside a double-quoted nginx map key.
@@ -2197,13 +2204,30 @@ func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []C
 		}
 		if r.RatePerMin > 0 {
 			name := fmt.Sprintf("crrate_%d", i+1)
-			zones = append(zones, CustomRuleRateZoneRender{Var: v, KeyVar: "$" + name + "_key", ZoneName: name, RequestsPerMin: r.RatePerMin, Burst: r.RatePerMin,
-				NamesPaths: slices.ContainsFunc(cr.Conds, func(c CustomCondRender) bool { return c.Source == "$request_uri" })})
+			zones = append(zones, CustomRuleRateZoneRender{ID: r.ID, KeyVar: "$" + name + "_key", ZoneName: name, RequestsPerMin: r.RatePerMin, Burst: r.RatePerMin})
 			cr.RateAction = r.RateAction
 		}
+		cr.Bypassed = (r.RatePerMin > 0 || cr.Action == "") && slices.ContainsFunc(cr.Conds, func(c CustomCondRender) bool { return c.Source == "$request_uri" })
 		rules = append(rules, cr)
 	}
+	next := ""
+	for i := len(rules) - 1; i >= 0; i-- {
+		if rules[i].Bypassed {
+			rules[i].BypassedNext, next = next, rules[i].Var+"_bp"
+		}
+	}
 	return rules, zones, countries, asns
+}
+
+// firstBypassedRule is where the chain of the rules of a bypassed path begins:
+// the variable of the first, or an empty string where there is none.
+func firstBypassedRule(rules []CustomRuleRender) string {
+	for _, r := range rules {
+		if r.Bypassed {
+			return r.Var + "_bp"
+		}
+	}
+	return `""`
 }
 
 // customRulesReadASN: whether a condition reads $unmask_cr_asn, which nginx
@@ -2994,7 +3018,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// address walks below so their conditions can resolve.
 	crRules, crZones, crCountries, crASNs := customRulesRender(s)
 	d.CustomRules, d.CustomRuleRateZones = crRules, crZones
-	d.CustomRuleFirstPick = `""`
+	d.CustomRuleFirstPick, d.CustomRuleFirstBypassed = `""`, firstBypassedRule(crRules)
 	if len(crRules) > 0 {
 		d.CustomRuleFirstPick = "$unmask_cr_1_pick"
 	}

@@ -80,14 +80,15 @@ func TestCustomRulesRender(t *testing.T) {
 		"geo $remote_addr $unmask_cr_2_c1 {\n    default 0;\n    203.0.113.0/24 1;\n    198.51.100.7 1;\n}",
 		"map $unmask_country $unmask_cr_2_c2 {\n    default 0;\n    \"CN\" 1;\n}",
 		"map $unmask_cr_asn $unmask_cr_2_c3 {\n    default 0;\n    \"AS4134\" 1;\n}",
-		"map \"$is_bypass_ip:$is_bypass_path:$unmask_cr_2\" $crrate_2_key {\n    default \"\";\n    \"0:0:1\" $unmask_client_net;\n}",
+		"map $is_bypass_path $unmask_cr_rate_id {\n    default $unmask_cr_id;\n    \"1\"     \"\";\n}",
+		"map \"$is_bypass_ip:$unmask_cr_rate_id\" $crrate_2_key {\n    default \"\";\n    \"0:cr2\" $unmask_client_net;\n}",
 		"limit_req_zone $crrate_2_key zone=crrate_2:10m rate=30r/m;",
 		"map \"$unmask_cr_3_c1:$unmask_cr_3_c2\" $unmask_cr_3 {",
 		"map $unmask_cr_3 $unmask_cr_3_pick {\n    default $unmask_cr_4_pick;",
 		"map $unmask_cr_4 $unmask_cr_4_pick {\n    default \"\";\n    \"1\"     \"cr5\";\n}",
 		"map \"\" $unmask_cr_id {\n    default $unmask_cr_1_pick;\n}",
 		"map $unmask_cr_id $unmask_cr_action {\n    default \"\";\n    \"cr1\" \"captcha_only\";\n    \"cr3\" \"deny\";\n}",
-		"map $unmask_cr_id $unmask_cr_rate_action {\n    default \"\";\n    \"cr2\" \"deny\";\n}",
+		"map $unmask_cr_rate_id $unmask_cr_rate_action {\n    default \"\";\n    \"cr2\" \"deny\";\n}",
 		"\"~*\\\"quoted\\\"\" 1;",
 		`"~^0:0:0:0:0:1$" 1;  # custom rule set to deny`,
 	} {
@@ -105,18 +106,42 @@ func TestCustomRulesRender(t *testing.T) {
 
 // The server.inc hands the deciding rule, its action and its over-limit
 // answer to the daemon.
+//
+// Which rule is the one that decides, and where a rule has a rate limit the one
+// whose limit the request is under: on a bypassed path that is another
+// ($unmask_cr_rate_id).  Without a rate limit there is no such variable: an
+// install that has none is not asked to reload for it.
 func TestCustomRulesServerHeaders(t *testing.T) {
-	dir := t.TempDir()
-	if err := Render(settings.Settings{}, dir, "test"); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(dir + "/server.inc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"proxy_set_header   X-Unmask-Rule        $unmask_cr_id;", "proxy_set_header   X-Unmask-Rule-Action $unmask_cr_action;", "proxy_set_header   X-Unmask-Rule-Rate-Action $unmask_cr_rate_action;"} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("server.inc lacks %q", want)
+	rule := settings.CustomRule{ID: "cr1", Enabled: true, Action: settings.RateChallengeDeny, Conditions: []settings.CustomCondition{{Kind: "ip", Values: []string{"203.0.113.0/24"}}}}
+	rated := rule
+	rated.RatePerMin = 30
+	for _, c := range []struct {
+		what  string
+		rules []settings.CustomRule
+		id    string
+	}{
+		{"no rule", nil, "$unmask_cr_id"},
+		{"a rule without a rate limit", []settings.CustomRule{rule}, "$unmask_cr_id"},
+		{"a rule with one", []settings.CustomRule{rated}, "$unmask_cr_rate_id"},
+	} {
+		dir := t.TempDir()
+		if err := Render(settings.Settings{Nginx: settings.Nginx{CustomRules: c.rules}}, dir, "test"); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(dir + "/server.inc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"proxy_set_header   X-Unmask-Rule        " + c.id + ";", "proxy_set_header   X-Unmask-Rule-Action $unmask_cr_action;", "proxy_set_header   X-Unmask-Rule-Rate-Action $unmask_cr_rate_action;"} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("%s: server.inc lacks %q", c.what, want)
+			}
+		}
+		if b, err = os.ReadFile(dir + "/http.inc"); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := strings.Contains(string(b), "$unmask_cr_rate_id"), len(c.rules) > 0 && c.rules[0].RatePerMin > 0; got != want {
+			t.Errorf("%s: http.inc has $unmask_cr_rate_id: %v, want %v", c.what, got, want)
 		}
 	}
 }

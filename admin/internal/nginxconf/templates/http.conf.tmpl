@@ -1339,9 +1339,27 @@ map $unmask_cr_id $unmask_cr_action {
 {{- end }}
 {{- end }}
 }
+{{- if .CustomRuleRateZones }}
+# Whose rate limit a request is under: the deciding rule's, and on a bypassed
+# path ($is_bypass_path) that of the first that holds among the rules with a
+# condition on the path.  What a rule answers on a match does nothing there, and
+# one that has only that takes no request from the ones below it.
+{{- range .CustomRules }}
+{{- if .Bypassed }}
+map {{ .Var }} {{ .Var }}_bp {
+    default {{ if .BypassedNext }}{{ .BypassedNext }}{{ else }}""{{ end }};
+    "1"     "{{ .ID }}";
+}
+{{- end }}
+{{- end }}
+map $is_bypass_path $unmask_cr_rate_id {
+    default $unmask_cr_id;
+    "1"     {{ .CustomRuleFirstBypassed }};
+}
+{{- end }}
 # Over a rule's rate limit: the rule's own answer, "" for the rate limit's
 # mode (the daemon reads it on the rate path).
-map $unmask_cr_id $unmask_cr_rate_action {
+map {{ if .CustomRuleRateZones }}$unmask_cr_rate_id{{ else }}$unmask_cr_id{{ end }} $unmask_cr_rate_action {
     default "";
 {{- range .CustomRules }}
 {{- if .RateAction }}
@@ -2775,29 +2793,19 @@ limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}
 # over with each of the many a line has.  Bypass addresses (a vendor-verified
 # crawler among them) are never counted.
 {{- if .CustomRuleRateZones }}
-# Nor are requests on a bypassed path, except by a rule that names paths
-# itself: its limit is one for them, whatever else is let pass there.
+# A request that several rules match counts for one of them ($unmask_cr_rate_id
+# above): the rule that decides, as for its action.
 {{- end }}
 {{- range .CustomRuleRateZones }}
-{{- if and $.MonitorMode .NamesPaths }}
-map "$unmask_observe:$is_bypass_ip:{{ .Var }}" {{ .KeyVar }} {
+{{- if $.MonitorMode }}
+map "$unmask_observe:$is_bypass_ip:$unmask_cr_rate_id" {{ .KeyVar }} {
     default "";
-    "0:0:1" $unmask_client_net;
-}
-{{- else if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:$is_bypass_path:{{ .Var }}" {{ .KeyVar }} {
-    default "";
-    "0:0:0:1" $unmask_client_net;
-}
-{{- else if .NamesPaths }}
-map "$is_bypass_ip:{{ .Var }}" {{ .KeyVar }} {
-    default "";
-    "0:1" $unmask_client_net;
+    "0:0:{{ nq .ID }}" $unmask_client_net;
 }
 {{- else }}
-map "$is_bypass_ip:$is_bypass_path:{{ .Var }}" {{ .KeyVar }} {
+map "$is_bypass_ip:$unmask_cr_rate_id" {{ .KeyVar }} {
     default "";
-    "0:0:1" $unmask_client_net;
+    "0:{{ nq .ID }}" $unmask_client_net;
 }
 {{- end }}
 limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}r/m;

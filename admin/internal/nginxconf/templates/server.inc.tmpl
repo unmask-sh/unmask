@@ -613,7 +613,7 @@ location @unmask_rate_challenge {
     proxy_set_header   X-Unmask-Rate-Site {{ if .RateSites }}$unmask_rate_site{{ else }}""{{ end }};
     # The custom rule that decided this request and its action (http.inc):
     # on the internal rewrite to the challenge, the serve picks that chain.
-    proxy_set_header   X-Unmask-Rule        $unmask_cr_id;
+    proxy_set_header   X-Unmask-Rule        {{ if .CustomRuleRateZones }}$unmask_cr_rate_id{{ else }}$unmask_cr_id{{ end }};
     proxy_set_header   X-Unmask-Rule-Action $unmask_cr_action;
     proxy_set_header   X-Unmask-Rule-Rate-Action $unmask_cr_rate_action;
 {{- if .GateDenyActive }}
