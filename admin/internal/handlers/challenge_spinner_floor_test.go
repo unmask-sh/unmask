@@ -109,7 +109,7 @@ func TestPassRedirectHoldIsHonest(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(b)
-	if !strings.Contains(js, "setTimeout(function(){passAndRedirect();},0)") {
+	if !strings.Contains(js, "setTimeout(function(){ noteSolved(); passAndRedirect(); },0)") {
 		t.Error("the pass path no longer redirects on the next tick")
 	}
 	// The WAIT must run after the pass cookie is written, never before.  It

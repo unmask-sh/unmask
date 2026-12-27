@@ -131,6 +131,11 @@ const (
 	// does not see (HttpOnly, added by a proxy) from one the https side holds,
 	// which no request here carries (challenge.js passIsOnHttps).
 	bvSentPlaceholder = `/*__BV_SENT__*/0`
+	// bvjRefusedPlaceholder: 1 when the browser has a credential for passes at
+	// new addresses, and the gates did not carry the pass over on it.  The page
+	// passes it on with its call for one, and what the visitor solves here
+	// takes the place of the one that did not help (IssueBVJ).
+	bvjRefusedPlaceholder = `/*__BVJ_REFUSED__*/0`
 	// refPlaceholder marks where challenge.html's footer prints the support
 	// correlation id.  Unlike the JS-literal placeholders above this sits in the
 	// HTML body as a comment, so an un-substituted build (or a stripped footer)
@@ -826,11 +831,12 @@ func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
 		site := siteFromRequest(r)
 		if h.rebindInPlaceEligible(r, site) {
 			bt := issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
-			if h.rebindInPlace(w, r, site, bt) {
+			sent, refused := h.rebindInPlace(w, r, site, bt)
+			if sent {
 				return
 			}
 			if page, ok := sentFromThisHost(r, h.basePath()); ok && body && navigation {
-				r = withFormBack(r, formBack{token: bt, page: page})
+				r = withFormBack(r, formBack{token: bt, page: page, refused: refused})
 			}
 		}
 	}
@@ -1660,10 +1666,16 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	if !isForm {
 		beaconToken = issueBeaconToken(h.cfg().Secret.CaptchaSecretBase)
 	}
+	bvjRefused := form.refused
 	if !isForm && forceReason == "none" && rl == "0" && test == "0" && forceQuery == "" && !isPreview {
 		if h.tryRebind(w, r, site, beaconToken) {
 			return
 		}
+		bvjRefused = true
+	}
+	if bvjRefused {
+		_, held := h.validBVJ(r, requestHost(r), site)
+		bvjRefused = held && h.cfg().Rebind.RebindEnabled()
 	}
 
 	// Attribute a serve that no coarser signal claimed to the UA / network axes
@@ -1992,6 +2004,9 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 
 	if _, err := r.Cookie("_bv"); err == nil {
 		body = bytes.ReplaceAll(body, []byte(bvSentPlaceholder), []byte(`/*__BV_SENT__*/1`))
+	}
+	if bvjRefused {
+		body = bytes.ReplaceAll(body, []byte(bvjRefusedPlaceholder), []byte(`/*__BVJ_REFUSED__*/1`))
 	}
 
 	if isForm {
@@ -3555,7 +3570,9 @@ func (h *Handler) DebugBeacon(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": 0, "error": "rate_limit"})
 		return
 	}
-	if passKey != "" && !kept {
+	// One the request cannot vouch for is written every time, but not after the
+	// /bvj issue has written the pass.
+	if passKey != "" && !kept || passKey == "" && isPassPhase(p.Phase) && !h.passTrace.unvouchedBeacon(reportedPass(r), now) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": 1, "dup": 1})
 		return
 	}

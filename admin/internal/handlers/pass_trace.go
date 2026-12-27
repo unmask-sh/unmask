@@ -40,7 +40,8 @@ type passTrace struct {
 	dropped map[string]*droppedBeacons
 
 	// seen is the passes recorded, by bind key and entry, for as long as a
-	// pass can still be reported.
+	// pass can still be reported.  One whose beacon could not vouch for it is
+	// there by the network of the beacon (unvouchedKey).
 	seen    map[string]*passSeen
 	sweptAt time.Time
 }
@@ -278,21 +279,70 @@ func (p *passTrace) bvjPass(key string, now time.Time) bool {
 	return true
 }
 
-// bvjFire runs when the /bvj issue's grace is over: true when the page's
-// beacon never came and the issue's record is to be written now.
-func (p *passTrace) bvjFire(key string) bool {
+// reportedPass is the key of the pass a page's beacon reports when the request
+// cannot vouch for it: the first entry of the _bv, where the page puts the one
+// it has just earned.  Behind a proxy with a pool of exits the beacon comes
+// from another address than the page went to, and does not say which; the /bvj
+// issue knows, and finds the beacon by the entry (bvjFire).  "" when there is
+// no entry a pass could be.
+func reportedPass(r *http.Request) string {
+	c, err := r.Cookie("_bv")
+	if err != nil {
+		return ""
+	}
+	entry, _, _ := strings.Cut(c.Value, "~")
+	if entry == "" || len(entry) > cookies.MaxEntryLen {
+		return ""
+	}
+	return unvouchedKey(bindKeyFor(r), entry)
+}
+
+// unvouchedKey is a pass and the network its beacon comes from: the /24 of an
+// address, which is as far as a pool of exits goes (cookies.SeedAddress).  From
+// farther off it says nothing of the pass, and must not stand for the row of
+// the address the pass was earned at.
+func unvouchedKey(bind, entry string) string {
+	if a, err := netip.ParseAddr(bind); err == nil && a.Is4() {
+		bind = netip.PrefixFrom(a, 24).Masked().String()
+	}
+	return "~" + bind + "|" + entry // no bind key begins so
+}
+
+// unvouchedBeacon records that the beacon of a pass it could not vouch for
+// (reportedPass) is about to be written, and says whether it is to be: false
+// when the /bvj issue's record of the pass is there already.
+func (p *passTrace) unvouchedBeacon(key string, now time.Time) bool {
+	if key == "" {
+		return true
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := p.seen[key]
-	if s == nil {
-		return true // forgotten meanwhile (the table was full); written rather than lost
+	s := p.seenEntry(key, now)
+	s.beacon = true
+	return !s.bvj
+}
+
+// bvjFire runs when the /bvj issue's grace is over.  count: the page's beacon
+// did not vouch for the pass, and this is its one trace for the budget.  row:
+// nor is there a beacon that could not, so nothing is written of the pass yet
+// and the issue's record is to be.
+func (p *passTrace) bvjFire(key string, now time.Time) (row, count bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.seen[key]; s != nil { // else forgotten meanwhile (the table was full); written rather than lost
+		s.bvjPending = false
+		if s.beacon {
+			return false, false
+		}
+		s.bvj = true
 	}
-	s.bvjPending = false
-	if s.beacon {
-		return false
+	earnedAt, entry, _ := strings.Cut(key, "|")
+	unvouched := p.seenEntry(unvouchedKey(earnedAt, entry), now)
+	if unvouched.beacon {
+		return false, true
 	}
-	s.bvj = true
-	return true
+	unvouched.bvj = true
+	return true, true
 }
 
 // seenEntry returns the record for key, made if new, sweeping the passes
@@ -390,19 +440,25 @@ func (h *Handler) vouchedPass(r *http.Request, site string, now time.Time) (key,
 // traces of the solve, and the beacon's budget used to drop nearly all of
 // them.  The CAPTCHA path's passes are issued by the daemon, in the verify
 // response, and their beacons are vouched for the same way.
-func (h *Handler) recordBVJPass(r *http.Request, site, key, kind, id string) {
+//
+// ip is the address the pass was earned at, which behind a proxy with a pool of
+// exits is not where the beacon and the call come from (pageWentTo).  The
+// beacon has its row then, and this is the trace the budget counts the pass by.
+func (h *Handler) recordBVJPass(r *http.Request, site, ip, key, kind, id string) {
 	if kind != "pow2" {
 		return
 	}
-	ev := h.passEvent(r, site, events.PhaseBVPowOnly, "bvj")
+	ev := h.passEvent(r, ip, site, events.PhaseBVPowOnly, "bvj")
 	if ev == nil || !h.passTrace.bvjPass(key, time.Now()) {
 		return
 	}
-	ip := clientIP(r)
 	passTraceAfter(passTraceGrace, func() {
-		if h.passTrace.bvjFire(key) {
+		row, count := h.passTrace.bvjFire(key, time.Now())
+		if row {
 			events.InsertAsync(h.DB, ev)
-			h.countPass(ip, ev.JA4, site, kind, id) // the beacon never came: this is the pass's one count
+		}
+		if count {
+			h.countPass(ip, ev.JA4, site, kind, id)
 		}
 	})
 }
@@ -412,9 +468,10 @@ func (h *Handler) recordBVJPass(r *http.Request, site, key, kind, id string) {
 // "trace" names the path that wrote it; the page's beacons carry none.  The
 // row says what the request that proved the pass carried of a page's script
 // (requestMarks): it is the one place an operator can read that of a pass
-// whose page reported nothing.  nil when the request names no address.
-func (h *Handler) passEvent(r *http.Request, site string, phase events.Phase, trace string) *events.Event {
-	pkt := events.PackIP(clientIP(r))
+// whose page reported nothing.  ip is the address the pass was earned at; nil
+// when it is none.
+func (h *Handler) passEvent(r *http.Request, ip, site string, phase events.Phase, trace string) *events.Event {
+	pkt := events.PackIP(ip)
 	if pkt == nil {
 		return nil
 	}

@@ -809,6 +809,7 @@
     .then(function(res){
       if(res.data.ok===1){
         _bcDebug(bvPhaseForCaptchaPass(), { method:'provider' });
+        noteSolved();
         passAndRedirect();
       } else {
         _bcDebug('verify_ng', { method:'provider', http_status: res.status, error: res.data.error, detail: res.data.detail });
@@ -886,6 +887,7 @@
     .then(function(res){
       if(res.data.ok===1){
         _bcDebug(bvPhaseForCaptchaPass(), {});
+        noteSolved();
         passAndRedirect();
       } else if (res.data && staleAnswer(res.data.error)) {
         // The page's token has run out, the daemon wants the proof-of-work
@@ -1409,6 +1411,23 @@
     } catch(_) { return false; }
   }
 
+  // solvedBefore: how many challenges this tab has solved for this address, one
+  // after the other, the next one there in place of the page each time.  One is
+  // one too many: the pass it earned did not get the visitor in.  Such a load
+  // began the moment the last solve sent the visitor on; one that began later
+  // came after the page was shown (it refreshes itself every half a minute, or
+  // the visitor was back), and starts a new row.  Kept in the tab, where
+  // nothing on the way can take it off.  Not for the pages that are a challenge
+  // each time they are opened (ownPage).
+  var SOLVED='unmask_solved', HERE=location.href.split('#')[0], solvedBefore=0;
+  try {
+    var _last=JSON.parse(sessionStorage.getItem(SOLVED));
+    if(_last&&_last.to===HERE&&Math.abs(Date.now()-performance.now()-_last.t)<2000&&!ownPage(location.pathname)) solvedBefore=_last.n|0;
+  } catch(_) {}
+  function noteSolved(){
+    try { sessionStorage.setItem(SOLVED,JSON.stringify({ to:HERE, n:solvedBefore+1, t:Date.now() })); } catch(_) {}
+  }
+
   function returnToArrival(to){
     try {
       if (!window.UNMASK || window.UNMASK.step_back !== 1) return false;
@@ -1683,6 +1702,7 @@
       if(res.data.ok===1){
         _bcDebug(bvPhaseForCaptchaPass(), { method:'math', iv:mathInputEvents,
                                            downgraded: res.data.downgraded ? 1 : 0 });
+        noteSolved();
         passAndRedirect();
       } else if (res.data && staleAnswer(res.data.error)) {
         challengeExpired('stale_challenge', { method: 'math', http_status: res.status, error: res.data.error });
@@ -2533,9 +2553,15 @@
   // race; failures are non-fatal (the next network change re-challenges as
   // before, same as without the feature).  The body is named JSON like every
   // other post of this page: the daemon refuses any other type, the kind of
-  // POST another site's page can make a browser send.
+  // POST another site's page can make a browser send.  It says two things.
+  // Which seed was solved for: behind a proxy that gives each connection an
+  // exit of its own, this call comes from another address than the page went
+  // to, and the seed is what the daemon knows that address by.  And whether
+  // the credential the browser has did not help (bvj_refused): this solve's
+  // takes its place then.
+  var _bvjAsked = null, _bvjRefused = (window.UNMASK && window.UNMASK.bvj_refused) | 0;
   if (_bv_set_ok) {
-    try { fetch(API_BASE + '/bvj', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', keepalive:true }).catch(function(){}); } catch (_) {}
+    try { _bvjAsked = fetch(API_BASE + '/bvj', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ seed: seed, refused: _bvjRefused }), keepalive:true }).catch(function(){}); } catch (_) {}
   }
 
   // If the cookie can't be written, reloading won't help, so show an error and give up.
@@ -2595,5 +2621,16 @@
     if (_left > 0) { await new Promise(function(r){ setTimeout(r, _left); }); }
   }
 
-  setTimeout(function(){passAndRedirect();},0);
+  // The challenge had come back for an address just solved for, or the
+  // credential did not help, as it goes where each request leaves from an
+  // address of its own: this pass will not be taken at the next one either, and
+  // what gets the visitor through is the new credential.  So the page is not
+  // asked for again before that is here.  A browser that does not know
+  // keepalive (Firefox before 133) drops the call when it leaves, and never had
+  // one.
+  if ((solvedBefore || _bvjRefused) && _bvjAsked) {
+    await Promise.race([_bvjAsked, new Promise(function(r){ setTimeout(r, 5000); })]);
+  }
+
+  setTimeout(function(){ noteSolved(); passAndRedirect(); },0);
 })().catch(function(e){ if (window.__unmaskStopped) window.__unmaskStopped(e); });

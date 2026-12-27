@@ -40,6 +40,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -238,10 +239,10 @@ func MatchingEntryID(value, bvSecret, remoteIP, host string, powValidSeconds, ca
 	return "", "", "", 0, false
 }
 
-// maxEntryLen is the longest a single _bv entry can be and still verify: the
+// MaxEntryLen is the longest a single _bv entry can be and still verify: the
 // module holds an entry to 80 bytes before it looks at it (bv_parse_entry),
 // and the longest either form reaches is 76.
-const maxEntryLen = 80
+const MaxEntryLen = 80
 
 // AppendEntry prepends entry to the "~"-delimited _bv list, keeping at most
 // `max` entries (newest first, oldest dropped); blank entries and an exact dup of
@@ -251,7 +252,7 @@ const maxEntryLen = 80
 // client accumulates one signature per IP instead of overwriting the previous
 // network's.
 //
-// An entry of `existing` longer than maxEntryLen is dropped as well.
+// An entry of `existing` longer than MaxEntryLen is dropped as well.
 // `existing` is the cookie the client sent, and what is kept of it goes back
 // in a Set-Cookie: copied whole, a cookie of a few KB with no "~" in it came
 // back as one entry of that size, in a response header nginx's 4096-byte
@@ -273,7 +274,7 @@ func AppendEntry(existing, entry string, max int) string {
 		if len(out) >= max {
 			break
 		}
-		if e = strings.TrimSpace(e); e == "" || e == entry || len(e) > maxEntryLen {
+		if e = strings.TrimSpace(e); e == "" || e == entry || len(e) > MaxEntryLen {
 			continue
 		}
 		out = append(out, e)
@@ -431,8 +432,45 @@ func PowSeed(bvSecret, remoteIP, host string, issued int64) string {
 // against either seed verifies.
 func PowSeedH(h SigHash, bvSecret, remoteIP, host string, issued int64) string {
 	remoteIP = bindIP(remoteIP) // IPv6 -> /64 (see bindIP); same token as the C verifier
-	msg := strconv.FormatInt(issued, 10) + ":" + remoteIP + ":" + host + ":pow_seed"
-	return h.mac(bvSecret, msg)[:40]
+	return h.mac(bvSecret, powSeedMessage(remoteIP, host, issued))[:powSeedHexLen]
+}
+
+const powSeedHexLen = 40
+
+func powSeedMessage(remoteIP, host string, issued int64) string {
+	return strconv.FormatInt(issued, 10) + ":" + remoteIP + ":" + host + ":pow_seed"
+}
+
+// SeedAddress is the address seed was handed out to (PowSeedH, with h's MAC,
+// for host at issued): ip, or another one of its /24.  "" when it is neither.
+// An ip that is no IPv4 address -- an IPv6 one, a relay's key -- has no
+// neighbours.
+//
+// The seed is a MAC over the address, so the one found is the one the page
+// went to and no other.  A proof of work alone, tried on each of them, would
+// fit one in a thousand made up.
+func SeedAddress(h SigHash, bvSecret, seed, ip, host string, issued int64) string {
+	if hmac.Equal([]byte(PowSeedH(h, bvSecret, ip, host, issued)), []byte(seed)) {
+		return ip
+	}
+	addr, err := netip.ParseAddr(ip)
+	want, bad := hex.DecodeString(seed)
+	if err != nil || !addr.Is4() || bad != nil || len(seed) != powSeedHexLen {
+		return ""
+	}
+	m := h.newMAC(bvSecret) // one for all: setting up the key is most of the work
+	var sum [sha256.Size]byte
+	near := addr.As4()
+	for i := 0; i < 256; i++ {
+		near[3] = byte(i)
+		a := netip.AddrFrom4(near).String()
+		m.Reset()
+		m.Write([]byte(powSeedMessage(a, host, issued)))
+		if hmac.Equal(m.Sum(sum[:0])[:len(want)], want) {
+			return a
+		}
+	}
+	return ""
 }
 
 // CaptchaLegHost is the host the seed of a page is derived for whose proof of

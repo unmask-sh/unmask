@@ -42,6 +42,11 @@ func TestMain(m *testing.M) {
 	// own.  The test of that render gives its config a directory and puts the
 	// real function back.
 	renderAfterSetupFn = func(string, string) (bool, error) { return false, nil }
+	// Nor does a solve's record outlive its test.  It is written three seconds
+	// after the call for the credential, for a page that did not report the pass
+	// itself: into the database of whichever test runs then.  The tests of that
+	// record keep a trigger of their own (graceTrigger).
+	passTraceAfter = func(time.Duration, func()) {}
 	// The ban candidates are computed behind the page, which waits two
 	// seconds for them before it answers without a list.  A CI runner can
 	// take longer than that over a test database, and every test that reads

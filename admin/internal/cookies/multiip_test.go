@@ -86,11 +86,11 @@ func TestAppendEntryDropsWhatNoVerifierTakes(t *testing.T) {
 		"1764374400.fedcba9876543210fedcba9876543210.passthrough", // the longest kind
 		"1764288000.fedcba9876543210.rebind",
 		"1764201600.pow2.1z141z3.0",
-		strings.Repeat("x", maxEntryLen), // at the limit: kept, the verifier's to refuse
+		strings.Repeat("x", MaxEntryLen), // at the limit: kept, the verifier's to refuse
 	}
 	for _, existing := range []string{
 		strings.Repeat("A", 6000),
-		strings.Repeat("A", maxEntryLen+1),
+		strings.Repeat("A", MaxEntryLen+1),
 		strings.Repeat("A", 3000) + "~" + strings.Repeat("B", 3000),
 		strings.Join(valid, "~") + "~" + strings.Repeat("A", 6000),
 		strings.Repeat("A", 6000) + "~" + strings.Join(valid, "~"),
@@ -102,7 +102,7 @@ func TestAppendEntryDropsWhatNoVerifierTakes(t *testing.T) {
 			t.Fatalf("the new entry is not first: %q", got)
 		}
 		for _, p := range parts {
-			if len(p) > maxEntryLen {
+			if len(p) > MaxEntryLen {
 				t.Errorf("an entry of %d bytes was carried along (cookie of %d bytes)", len(p), len(existing))
 			}
 		}
@@ -113,8 +113,8 @@ func TestAppendEntryDropsWhatNoVerifierTakes(t *testing.T) {
 		}
 	}
 	// The most the list comes to: the cap's worth of entries at the limit.
-	full := strings.Repeat(strings.Repeat("x", maxEntryLen)+"~", 64)
-	if got := AppendEntry(full, fresh, 99); len(got) > maxVerifyEntries*(maxEntryLen+1) {
-		t.Errorf("the list is %d bytes, more than %d entries of %d", len(got), maxVerifyEntries, maxEntryLen)
+	full := strings.Repeat(strings.Repeat("x", MaxEntryLen)+"~", 64)
+	if got := AppendEntry(full, fresh, 99); len(got) > maxVerifyEntries*(MaxEntryLen+1) {
+		t.Errorf("the list is %d bytes, more than %d entries of %d", len(got), maxVerifyEntries, MaxEntryLen)
 	}
 }

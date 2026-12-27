@@ -39,8 +39,10 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -169,13 +171,15 @@ func (h *Handler) mintBVJAt(w http.ResponseWriter, r *http.Request, ip, host, gr
 		cookies.FingerprintHash(r.Header.Get("User-Agent")), lineage, asn, grade, issued)
 }
 
-// remintBVJAppend re-issues the _bvj for the SAME lineage as prior, adding this
-// connection's JA4 to the stored set (capped) and refreshing the UA hash.  Used
-// on the IssueBVJ re-solve path so a device that re-solves under a new transport
-// (h2 vs h3 produce different JA4s) keeps every fingerprint it has proven AND
-// its existing rebind budget, instead of spawning a fresh lineage each time its
-// JA4 changes.  issued is the time of the solve behind this re-issue; the
-// credential keeps the later of it and its own, the newest solve it records.
+// remintBVJAppend re-issues the _bvj of prior's lineage, adding this
+// connection's JA4 to the stored set (capped) and refreshing the UA hash and the
+// network.  Used on the IssueBVJ re-solve path so a device that re-solves under a
+// new transport (h2 vs h3 produce different JA4s) keeps every fingerprint it has
+// proven AND its existing rebind budget, instead of spawning a fresh lineage
+// each time its JA4 changes.  issued is the time of the solve behind this
+// re-issue; the credential keeps the later of it and its own, the newest solve
+// it records.  (Where the new solve takes the credential over, prior has been
+// given that solve's lineage first.)
 func (h *Handler) remintBVJAppend(w http.ResponseWriter, r *http.Request, ip, host string, prior cookies.JClaims, grade string, issued int64) {
 	var asn uint
 	if h.IPGeo != nil {
@@ -207,12 +211,12 @@ func strongerGrade(a, b string) string {
 // Companion endpoint for the JS PoW path, which mints its _bv client-side and
 // never passes through VerifyJSON: after setting _bv, challenge.js calls here
 // once so the solve also yields a _bvj.  Gated on a _bv that verifies for the
-// CURRENT bind key + host (only a client that is passed right now can obtain
-// one) and on that entry being a real solve: a kind="rebind" entry must not
-// seed a lineage, or every rebound hop would have a budget of its own and
-// the cap would never accumulate.  The lineage it hands out is the presented
-// pass's (mintBVJ), so asking again -- with the _bvj or without -- does not
-// add to what one solve can be carried to.
+// host and the CURRENT bind key, or for the neighbour of it the page went to
+// (pageWentTo), and on that entry being a real solve: a kind="rebind" entry
+// must not seed a lineage, or every rebound hop would have a budget of its own
+// and the cap would never accumulate.  The lineage it hands out is the
+// presented pass's (mintBVJ), so asking again -- with the _bvj or without --
+// does not add to what one solve can be carried to.
 //
 // The bind key is the one the plugin verifies with (bindKeyFor: a relay's
 // range, or the relay as a whole, for a client inside one; the address for
@@ -237,12 +241,26 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 	host := requestHost(r)
 	site := siteFromRequest(r)
 	ch := cfg.Challenge.Resolve(site)
+	asked := bvjAskOf(r)
+	solvedAt, earned := h.pageWentTo(r, key, host, asked.Seed)
+	// home: the address the solve is put down to, for the automatic bans, the
+	// pass budget and the row in the log.  Put down to the caller's, a client
+	// with two of them would solve at the one and ask from the other, and be
+	// over no limit at either.
+	home := ip
+	if earned != "" {
+		home = solvedAt
+	}
 	entry, kind, passID, issued, ok := "", "", "", int64(0), false
 	for _, c := range r.Cookies() {
 		if c.Name != "_bv" || c.Value == "" || len(c.Value) > 1024 {
 			continue
 		}
-		if e, k, pid, at, m := cookies.MatchingEntryID(c.Value, cfg.Secret.BVSecret, key, host,
+		passes := c.Value
+		if earned != "" {
+			passes = earned
+		}
+		if e, k, pid, at, m := cookies.MatchingEntryID(passes, cfg.Secret.BVSecret, solvedAt, host,
 			ch.PowCookieValidSecondsResolved(),
 			ch.CaptchaCookieValidSecondsResolved(),
 			ch.ResolvedPowDifficulty()); m {
@@ -260,7 +278,7 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 	if fresh {
 		// What a browser puts on a page's script's POST and a program leaves
 		// off (passSigns, pageMark).
-		h.notePass(passByBVJ, autoban.Client{IP: ip, JA4: safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4"))),
+		h.notePass(passByBVJ, autoban.Client{IP: home, JA4: safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4"))),
 			Site: site, UA: r.Header.Get("User-Agent")}, passID, kind, pageMark(r))
 	}
 	if !rebind {
@@ -278,21 +296,34 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 	// The solve's record, should the page's own beacon not arrive
 	// (pass_trace.go).
 	if fresh {
-		h.recordBVJPass(r, site, key+"|"+entry, kind, passID)
+		h.recordBVJPass(r, site, home, solvedAt+"|"+entry, kind, passID)
 	}
 	if claims, has := h.validBVJ(r, host, site); has {
-		// Re-POSTing with a still-valid _bvj is normally a no-op, so the endpoint
-		// can't be looped to farm fresh lineages off one solve.  But "valid"
-		// (signature + host + window) does NOT mean "usable for rebind": tryRebind
-		// also matches JA4 + UA, so a credential whose stored set lacks THIS
-		// connection's fingerprint (a new transport, or an older match rule)
-		// verifies here yet is rejected on every roam.  Skip only when the
-		// fingerprint is already in the set AND the UA still matches; otherwise
-		// extend the SAME lineage with the new JA4 (keeping the rebind budget)
-		// so the device rebinds silently on this transport too.
 		ja4 := safeJA4(strings.TrimSpace(r.Header.Get("X-Client-JA4")))
-		if claims.JA4Matches(cookies.FingerprintHash(ja4)) &&
+		if own := cookies.LineageOf(cfg.Secret.BVSecret, host, passID); asked.Refused == 1 && fresh && own != "" {
+			// The credential in the browser got this visitor nowhere: its
+			// budget is used up, or it was earned on another network or with
+			// another browser.  It stayed all the same, for as long as its own
+			// solve was good, and every change of address was a challenge.
+			// What they have solved for it takes its place, with a budget of
+			// its own; the fingerprints stay.  A CAPTCHA the old one stood for
+			// does not: a proof of work is not to buy that another budget, and
+			// what asks for a CAPTCHA next asks once more.
+			//
+			// The page says so, and its word is enough: a client that leaves
+			// the _bvj out is given the same (below).
+			claims.Lineage, claims.Kind, claims.Issued = own, normalizeBVKind(kind), issued
+		} else if claims.JA4Matches(cookies.FingerprintHash(ja4)) &&
 			cookies.FingerprintHash(r.Header.Get("User-Agent")) == claims.UAHash {
+			// Re-POSTing with a still-valid _bvj is normally a no-op, so the endpoint
+			// can't be looped to farm fresh lineages off one solve.  But "valid"
+			// (signature + host + window) does NOT mean "usable for rebind": tryRebind
+			// also matches JA4 + UA, so a credential whose stored set lacks THIS
+			// connection's fingerprint (a new transport, or an older match rule)
+			// verifies here yet is rejected on every roam.  Skip only when the
+			// fingerprint is already in the set AND the UA still matches; otherwise
+			// extend the SAME lineage with the new JA4 (keeping the rebind budget)
+			// so the device rebinds silently on this transport too.
 			writeJSON(w, http.StatusOK, map[string]any{"ok": 0, "skip": "present"})
 			return
 		}
@@ -307,6 +338,66 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 	// handed the same budget, not another.
 	h.mintBVJAt(w, r, ip, host, normalizeBVKind(kind), issued, passID)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": 1})
+}
+
+// bvjAsk is what challenge.js says in its call for the credential.
+type bvjAsk struct {
+	Seed string `json:"seed"` // the seed the page has solved for
+	// Refused: 1 when the page was served although the browser had a
+	// credential (bvjRefusedPlaceholder).
+	Refused int `json:"refused"`
+}
+
+func bvjAskOf(r *http.Request) (a bvjAsk) {
+	if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&a) != nil {
+		return bvjAsk{}
+	}
+	return a
+}
+
+// pageWentTo is the address the page that calls was served to, by the seed it
+// has solved for: key, the caller's own, or a neighbour of it.  key as well when
+// the page names no seed, or one that says nothing here.
+//
+// A web filter with a pool of addresses, as schools and companies have, gives
+// each connection one of its own.  The page goes to one address, its call here
+// comes from a second, and the page is asked for again from a third.  The pass
+// is good at the first alone, so without the credential the challenge came back
+// every time: solved once a second, for as long as the visitor looked on, until
+// two connections happened to leave by the same exit.  With it, the page asked
+// for from the third is handed over (rebind).  And the call may come by an exit
+// used before, where an old pass is good, or a re-bound one: what the page has
+// solved is another.
+//
+// Neighbours are the /24 (cookies.SeedAddress).  What comes from more networks
+// than that is mostly a crawler's proxy; the visitors this is for stay in one.
+//
+// earned, for a neighbour, is the pass the page has solved for that seed, and
+// the only one of the cookie that is looked at there: the seed says where this
+// one was earned, and nothing about an older one behind it.
+//
+// The credential is tied to the caller's fingerprint, browser and network as
+// any other, and its budget is the solve's: who calls from the first address,
+// and carries the credential to the second, has the same.
+func (h *Handler) pageWentTo(r *http.Request, key, host, seed string) (at, earned string) {
+	now := time.Now().Unix()
+	for _, c := range r.Cookies() {
+		if seed == "" || c.Name != "_bv" {
+			continue
+		}
+		// The page puts the pass it has just earned first, dated as its seed.
+		first, _, _ := strings.Cut(c.Value, "~")
+		issued, err := strconv.ParseInt(first[:max(strings.IndexByte(first, '.'), 0)], 10, 64)
+		if err != nil || now-issued > int64(passTraceFresh/time.Second) || now-issued < -60 {
+			continue
+		}
+		at = cookies.SeedAddress(h.sigHash(), h.cfg().Secret.BVSecret, seed, key, host, issued)
+		if at != "" && at != key {
+			return at, first
+		}
+		break // one search a call
+	}
+	return key, ""
 }
 
 // rebind runs the silent rebind's gates for the request; when they pass it
@@ -710,18 +801,19 @@ func (h *Handler) rebindInPlaceEligible(r *http.Request, site string) bool {
 // the body gone with it, and nothing but a page runs its script).  Tested
 // before the gates run: a rebind that cannot be answered spends nothing of the
 // lineage's budget and sets no cookie.  bt is the session token of the rows
-// this request writes, a refusal's among them.
-func (h *Handler) rebindInPlace(w http.ResponseWriter, r *http.Request, site, bt string) bool {
+// this request writes, a refusal's among them.  refused: the gates were asked,
+// and said no.
+func (h *Handler) rebindInPlace(w http.ResponseWriter, r *http.Request, site, bt string) (sent, refused bool) {
 	orig := visitorOrigURI(r, h.basePath())
 	if len(orig) > locationMax || !isLocalURL(orig) {
-		return false
+		return false, false
 	}
 	part := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if !h.rebind(w, r, site, bt, part) {
-		return false
+		return false, true
 	}
 	sendAgain(w, orig)
-	return true
+	return true, false
 }
 
 // sentFromThisHost reports whether the Referer names a page of the requested
@@ -765,8 +857,12 @@ type formBackKey struct{}
 
 // formBack: what the challenge page of such a form needs.  token is the
 // session token the refusal was recorded under, so that the serve joins it in
-// the hunt log; page is the form's own page (sentFromThisHost).
-type formBack struct{ token, page string }
+// the hunt log; page is the form's own page (sentFromThisHost); refused, whether
+// the gates were asked (rebindInPlace).
+type formBack struct {
+	token, page string
+	refused     bool
+}
 
 func withFormBack(r *http.Request, fb formBack) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), formBackKey{}, fb))

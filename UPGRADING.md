@@ -324,6 +324,17 @@ render.
     half of each: as shipped, one solve can reach 24 addresses, 15 of them in
     an hour.  If you set the two lower as a hard limit, set them to two thirds
     of it.
+  - A visitor whose every connection leaves from another address of one IPv4
+    /24, as behind the web filter of some schools, gets through now: one solve
+    is carried this far, and the next one takes over from it.  With a
+    challenge page of your own (`challenge_html_path`) copied from an earlier
+    release the next one does not, until you copy the new `challenge.html`
+    again.  The pass budget and the automatic bans count such a solve at the
+    address its page went to.  As before, nothing carries a pass on a
+    protected path whose action is `pow`, where no JA4 reaches unmask, or with
+    `rebind` switched off: there such a visitor solves until a connection
+    leaves by an address they solved at.  And the built-in CAPTCHA has to be
+    answered from the address its page went to.
   - On a site with a `proxy_redirect` of its own, reload nginx right after
     the upgrade: until then that line can rewrite where the redirect goes.
   - In the bot hunt, `bv_rebind` is one row per change of address, and

@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"hash"
 )
 
 // PassIDLen is the length of a pass's identity: the first 16 hex digits of a
@@ -124,11 +125,14 @@ func (h SigHash) sigHexLen() int {
 // mac: the hex of HMAC_h(key, msg), 40 digits for SHA-1 and 64 for SHA-256;
 // the callers cut it to the width their format carries.
 func (h SigHash) mac(key, msg string) string {
-	f := sha256.New
-	if h == SigSHA1 {
-		f = sha1.New
-	}
-	m := hmac.New(f, []byte(key))
+	m := h.newMAC(key)
 	m.Write([]byte(msg))
 	return hex.EncodeToString(m.Sum(nil))
+}
+
+func (h SigHash) newMAC(key string) hash.Hash {
+	if h == SigSHA1 {
+		return hmac.New(sha1.New, []byte(key))
+	}
+	return hmac.New(sha256.New, []byte(key))
 }
