@@ -43,7 +43,8 @@ type Client struct {
 	MapKeyMax func(settings.Settings) int
 
 	// StatePath: the guard's state file (guard.go: what was seen when, what
-	// is applied).  Empty → community-bans-state.json beside the map files.
+	// is applied, what name the hub has).  Empty → community-bans-state.json
+	// beside the map files.
 	StatePath string
 
 	// Logger: optional.  nil → log package default.

@@ -995,12 +995,16 @@ func (h *Handler) AdminBansSave(w http.ResponseWriter, r *http.Request) {
 		// To keep the first pull right after turning this ON from hitting "no
 		// token", trigger register asynchronously if no token is set yet
 		// (= communitybans.Submit has a sync retry too, but get it ahead of time here).
-		if modeVal != settings.SubscribeOff && h.CommunityBans != nil && strings.TrimSpace(cur.CommunityBans.Token) == "" {
+		// With a token, the hub hears of a handle name saved while it was OFF.
+		if modeVal != settings.SubscribeOff && h.CommunityBans != nil {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
 				if err := h.CommunityBans.Register(ctx); err != nil {
 					log.Printf("communitybans: subscribe-toggle register: %v", err)
+				}
+				if err := h.CommunityBans.TellHN(ctx); err != nil {
+					log.Printf("communitybans: handle name: %v", err)
 				}
 			}()
 		}

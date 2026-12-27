@@ -2224,7 +2224,7 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 	// This is redundant with the synchronous register at submit time, but
 	// ensures the "save → BAN" flow from the settings page does not drop a row.
 	if section == "community-bans" && h.CommunityBans != nil &&
-		(cur.CommunityBans.SubmitActive() || cur.CommunityBans.SubscribeActive()) &&
+		cur.CommunityBans.SpeaksToHub() &&
 		strings.TrimSpace(cur.CommunityBans.Token) == "" {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

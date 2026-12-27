@@ -51,10 +51,9 @@ func (c *Client) Submit(ctx context.Context, req SubmitRequest) error {
 	// Carry the install-wide country opt-in flag.  Default off so a fresh
 	// install never leaks country to the hub until the operator opts in.
 	req.PublishCountry = cur.CommunityBans.PublishCountry
-	// Carry HN override so a settings change is picked up on the next BAN
-	// even before a re-register cycle.  Hub also accepts an explicit clear
-	// via /api/feed/me, but for the per-submit path we only push non-empty
-	// values (= empty here means "no opinion on this submit").
+	// Carry the HN override as well: a report sent before TellHN has got
+	// through goes under the new name already.  An empty one means "no
+	// opinion on this submit" to the hub; TellHN is what clears a name.
 	req.OverrideHN = strings.TrimSpace(cur.CommunityBans.HNOverride)
 
 	body, err := json.Marshal(req)
@@ -71,6 +70,10 @@ func (c *Client) Submit(ctx context.Context, req SubmitRequest) error {
 	httpReq.Header.Set("Authorization", "Bearer "+tok)
 
 	resp, err := c.httpClient().Do(httpReq)
+	if req.OverrideHN != "" {
+		// Whatever came back: the hub takes the name before it looks at the rest.
+		c.carriedHN(ctx, cur, newToldName(tok, req.OverrideHN))
+	}
 	if err != nil {
 		return fmt.Errorf("post submit: %w", err)
 	}

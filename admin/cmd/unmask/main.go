@@ -801,6 +801,19 @@ func cmdServe(args []string) error {
 			renderAfterGeoUpdate(func() error { return renderNow(nginxconf.RenderCause{Kind: nginxconf.RenderByGeoIP}) }, renderOutDir())
 		})
 	})
+	// Community Bans client: pass SettingsGetter / SettingsUpdate through Handler.
+	// The Run() goroutine handles register + periodic pull only when submit or
+	// subscribe is ON.  Without ConfigPath we can't persist, so don't build the
+	// client at all (h.CommunityBans=nil also ignores the BAN button's share).
+	// Before the config watch below, which has it tell the hub a changed name.
+	if h.ConfigPath != "" {
+		h.CommunityBans = &communitybans.Client{
+			UserAgent:      "unmask/" + Version,
+			SettingsGetter: h.SnapshotSettings,
+			SettingsUpdate: h.UpdateSettings,
+			MapKeyMax:      nginxconf.CommunityBansMapKeyMax,
+		}
+	}
 	// config.yml has other writers than the admin (the CLI's upgrade-review,
 	// an edit, a configuration manager): re-read a few seconds after it
 	// changes, and adopted like a save (handlers/config_watch.go).
@@ -973,21 +986,10 @@ func cmdServe(args []string) error {
 	// the classifier, the country lookup and the honeypot ban like the rest.
 	nlog.Receive()
 
-	// Community Bans client: pass SettingsGetter / SettingsUpdate through Handler.
-	// The Run() goroutine handles register + periodic pull only when submit or
-	// subscribe is ON.  Without ConfigPath we can't persist, so don't build the
-	// client at all (h.CommunityBans=nil also ignores the BAN button's share).
-	if h.ConfigPath != "" {
-		h.CommunityBans = &communitybans.Client{
-			UserAgent:      "unmask/" + Version,
-			SettingsGetter: h.SnapshotSettings,
-			SettingsUpdate: h.UpdateSettings,
-			MapKeyMax:      nginxconf.CommunityBansMapKeyMax,
-		}
-		// Build the client unconditionally (the BAN button's share path needs
-		// it), but only start the register + periodic-pull loop once setup is
-		// complete, so a fresh box doesn't register with the hub before the
-		// operator has finished the wizard.
+	// The Community Bans client is built above; its register + periodic-pull
+	// loop starts once setup is complete, so a fresh box doesn't register with
+	// the hub before the operator has finished the wizard.
+	if h.CommunityBans != nil {
 		workers.GoAfterSetup("community-bans", h, func(ctx context.Context) {
 			h.CommunityBans.Run(ctx, communitybans.PullInterval)
 		})

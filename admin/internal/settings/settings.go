@@ -4168,6 +4168,10 @@ func (s CommunityBans) SubmitActive() bool {
 	return s.SubmitEnabled && s.TermsAcceptedAt > 0 && s.TermsAcceptedVersion >= CurrentCommunityBansTermsVersion
 }
 
+// SpeaksToHub: this install reports or fetches.  With both off the daemon
+// says nothing to the hub by itself.
+func (s CommunityBans) SpeaksToHub() bool { return s.SubmitActive() || s.SubscribeActive() }
+
 // TermsStale: TermsAccepted is non-zero but predates the current version
 // (= the operator accepted an older wording and has not yet seen the new
 // one).  Used by the settings UI to surface a "please re-accept" banner

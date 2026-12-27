@@ -233,4 +233,16 @@ func (h *Handler) applyLiveSettings(cur settings.Settings) {
 	// nginx's ban file: the default actions, the CDN ranges whose bans are
 	// left out of it
 	h.BanMgr.SettingsChanged()
+	// the hub, where it has another handle name than the one in use now: it
+	// puts the name on this install's reports, votes and comments.  One that is
+	// down is told by the hourly run.
+	if h.CommunityBans != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := h.CommunityBans.TellHN(ctx); err != nil {
+				log.Printf("communitybans: handle name: %v", err)
+			}
+		}()
+	}
 }

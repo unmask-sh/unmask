@@ -23,10 +23,13 @@
 //
 // An address entry has no grace: an address is one client, and the bypass
 // guard covers the ranges that matter.  What the install has seen and
-// applied is kept in a small state file, so the clocks survive a restart.
+// applied is kept in a small state file, so the clocks survive a restart; the
+// handle name the hub has is in it too.
 package communitybans
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -73,6 +76,22 @@ type guardState struct {
 	// what lets an entry leave them at its own expiry while the hub cannot
 	// be reached (Client.dropExpired).
 	Enforced []enforcedEntry `json:"enforced,omitempty"`
+	// Told: the handle name the hub was last given (TellHN).  Not a line of
+	// config.yml: one that is restored, copied to another host or replaced by
+	// hand says nothing of what the hub has.
+	Told *toldName `json:"told,omitempty"`
+}
+
+// toldName: a handle name as the hub was given it, "" being the derived one,
+// and a mark of the token it was given with.
+type toldName struct {
+	Token string `json:"token"`
+	Name  string `json:"name"`
+}
+
+func newToldName(token, name string) toldName {
+	sum := sha256.Sum256([]byte(token))
+	return toldName{Token: hex.EncodeToString(sum[:8]), Name: name}
 }
 
 // enforcedEntry: one entry in the map files and when it stops applying.

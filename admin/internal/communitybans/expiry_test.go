@@ -63,6 +63,7 @@ func TestSharedBansExpireWhileTheHubIsDown(t *testing.T) {
 		}
 	}
 	c := newClient()
+	c.noteTold(cur, newToldName(cur.CommunityBans.Token, ""))
 	ctx := t.Context()
 	keys := func(file string) string {
 		t.Helper()

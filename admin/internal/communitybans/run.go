@@ -29,11 +29,15 @@ func (c *Client) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// Late register if settings flipped to ON
+			// Late register if settings flipped to ON, and a handle name
+			// the hub could not be told when it was saved.
 			cur := c.SettingsGetter()
-			if (cur.CommunityBans.SubmitEnabled || cur.CommunityBans.SubscribeActive()) && cur.CommunityBans.Token == "" {
+			if cur.CommunityBans.SpeaksToHub() {
 				if err := c.Register(ctx); err != nil {
 					c.logf("communitybans: register (later): %v", err)
+				}
+				if err := c.TellHN(ctx); err != nil {
+					c.logf("communitybans: handle name: %v", err)
 				}
 			}
 			if _, err := c.Pull(ctx); err != nil {
@@ -44,7 +48,7 @@ func (c *Client) Run(ctx context.Context, interval time.Duration) {
 }
 
 // start is what Run does once, before its first tick: the map files and the
-// matcher from what is on disk, then the hub -- register, the handle name,
+// matcher from what is on disk, then the hub -- register, the handle names,
 // the first pull -- where the settings ask for it.
 func (c *Client) start(ctx context.Context) {
 	cur := c.SettingsGetter()
@@ -65,7 +69,7 @@ func (c *Client) start(ctx context.Context) {
 	// down.  The pull below overwrites this the moment it succeeds.
 	c.reloadMatcher(mapDir)
 	// The hub is spoken to only when either submit or subscribe is ON.
-	if cur.CommunityBans.SubmitEnabled || cur.CommunityBans.SubscribeActive() {
+	if cur.CommunityBans.SpeaksToHub() {
 		if err := c.Register(ctx); err != nil {
 			c.logf("communitybans: register: %v", err)
 		}
@@ -76,6 +80,9 @@ func (c *Client) start(ctx context.Context) {
 		// switched-off Community Bans still made.
 		if err := c.BackfillHN(ctx); err != nil {
 			c.logf("communitybans: hn backfill: %v", err)
+		}
+		if err := c.TellHN(ctx); err != nil {
+			c.logf("communitybans: handle name: %v", err)
 		}
 	}
 	// Initial pull (= only runs in earnest when subscribe is ON)

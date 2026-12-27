@@ -27,10 +27,11 @@ func (c *Client) Register(ctx context.Context) error {
 	}
 
 	url := cur.CommunityBans.ResolvedRegisterURL()
+	name := strings.TrimSpace(cur.CommunityBans.HNOverride)
 	body, err := json.Marshal(RegisterRequest{
 		UnmaskVersion:  cur.Nginx.SeenVersion,
 		PublishCountry: cur.CommunityBans.PublishCountry,
-		OverrideHN:     strings.TrimSpace(cur.CommunityBans.HNOverride),
+		OverrideHN:     name,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal register: %w", err)
@@ -69,8 +70,85 @@ func (c *Client) Register(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("save token: %w", err)
 	}
+	c.noteTold(cur, newToldName(tok, name))
 	c.logf("communitybans: registered new token (len=%d, hn=%q)", len(tok), hn)
 	return nil
+}
+
+// TellHN gives the hub the name this install goes by: HNOverride, where an
+// empty one stands for the derived name.  The hub keeps the name it was last
+// told and puts it on reports, votes and comments.  A report carries a name
+// only when one is set (Submit), and a vote or a comment carries none, so
+// without this a name that was blanked stayed in use, and a new one waited
+// for the next report.  No-op without a token, while this install neither
+// reports nor fetches, and once the hub has the name.
+func (c *Client) TellHN(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur := c.SettingsGetter()
+	tok, name := strings.TrimSpace(cur.CommunityBans.Token), strings.TrimSpace(cur.CommunityBans.HNOverride)
+	if tok == "" || !cur.CommunityBans.SpeaksToHub() {
+		return nil
+	}
+	told := newToldName(tok, name)
+	if last := c.guardStateFor(cur).Told; last != nil && *last == told {
+		return nil
+	}
+	meURL := strings.TrimRight(strings.TrimSuffix(cur.CommunityBans.ResolvedRegisterURL(), "/register"), "/") + "/me"
+	body, _ := json.Marshal(map[string]string{"override_hn": name})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, meURL, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("hn req: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", c.UserAgent)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("hn call: %w", err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
+		// The hub does not take this name, or takes none here: asking again
+		// every hour gets the same answer.
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		c.logf("communitybans: the hub refused the handle name %q: status %d: %s", name, resp.StatusCode, strings.TrimSpace(string(raw)))
+	default:
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("hn: status %d: %s", resp.StatusCode, string(raw))
+	}
+	// What was sent, not what the settings say by now: a name saved while this
+	// ran differs from it, and is told next.
+	c.noteTold(cur, told)
+	return nil
+}
+
+// noteTold keeps what name the hub has.  Under mu.
+func (c *Client) noteTold(cur settings.Settings, told toldName) {
+	c.guardStateFor(cur).Told = &told
+	c.saveGuardState(cur)
+}
+
+// carriedHN: a report has taken a name to the hub, which keeps it.  Where the
+// hub had been told another one -- the name was changed while the report was
+// under way -- it is told again.
+func (c *Client) carriedHN(ctx context.Context, cur settings.Settings, carried toldName) {
+	c.mu.Lock()
+	st := c.guardStateFor(cur)
+	again := st.Told != nil && *st.Told != carried
+	if again {
+		st.Told = nil
+		c.saveGuardState(cur)
+	}
+	c.mu.Unlock()
+	if !again {
+		return
+	}
+	if err := c.TellHN(ctx); err != nil {
+		c.logf("communitybans: handle name after a report: %v", err)
+	}
 }
 
 // BackfillHN: when the install has a token from a pre-v2 register (= HN
