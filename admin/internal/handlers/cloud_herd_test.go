@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -438,13 +439,16 @@ func solvePage(t *testing.T, h *Handler, body, ip string) (proof string, issued 
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := cookies.PowSeedH(h.sigHash(), h.cfg().Secret.BVSecret, ip, herdHost, issued)
+	var plain []string
+	for _, sig := range cookies.SigHashes { // the verifier tries each
+		plain = append(plain, cookies.PowSeedH(sig, h.cfg().Secret.BVSecret, ip, herdHost, issued))
+	}
 	for n := int64(0); ; n++ {
 		if powZeroBits(ms[1], n) < diff {
 			continue
 		}
-		// One nonce in a few hundred solves the plain seed too.
-		if ms[1] != plain && powZeroBits(plain, n) >= diff {
+		// One nonce in a few hundred solves a plain seed too.
+		if !slices.Contains(plain, ms[1]) && slices.ContainsFunc(plain, func(seed string) bool { return powZeroBits(seed, n) >= diff }) {
 			continue
 		}
 		proof = fmt.Sprintf("%d.pow2.%s.0", issued, strconv.FormatInt(n, 36))
@@ -634,8 +638,14 @@ func TestTheProofOfAHerdsPageIsNoPass(t *testing.T) {
 	if !h.powProofFor(req, proof, issued, herdIP(100), herdHost, "default") {
 		t.Error("the verify does not take the proof the page asked for")
 	}
-	if h.powProofFor(req, proof, issued, herdIP(101), herdHost, "default") {
-		t.Error("it takes another visitor's")
+	others := 0
+	for n := range 8 { // one nonce in 64 does for another visitor as well
+		if h.powProofFor(req, proof, issued, herdIP(101+n), herdHost, "default") {
+			others++
+		}
+	}
+	if others > 4 {
+		t.Errorf("it takes the proof for %d of eight other visitors", others)
 	}
 }
 
