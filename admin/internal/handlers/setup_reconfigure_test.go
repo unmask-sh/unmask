@@ -4,10 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 	"github.com/unmask-sh/unmask/admin/internal/user"
 )
@@ -143,6 +146,83 @@ func TestReconfigureNoOp(t *testing.T) {
 	if h.reconfigureNoOp(nil) {
 		t.Error("a nil wizard state must not be treated as a no-op")
 	}
+}
+
+// The wizard offers "skip" on a database that somebody can administer
+// afterwards.  It counted every account: with viewers only, or a superadmin
+// who is suspended, the skip was offered and led to an install nobody could
+// administer.
+func TestSetupTargetCountsWhoCanAdminister(t *testing.T) {
+	h, uid := reconfHandler(t, true)
+	other := settings.DB{Driver: "sqlite", SQLitePath: filepath.Join(t.TempDir(), "other.sqlite")}
+	conn, err := db.Open(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.Migrate(conn); err != nil {
+		t.Fatal(err)
+	}
+	ctx, repo := context.Background(), user.New(conn)
+	add := func(name, role string) *user.User {
+		t.Helper()
+		u, err := repo.Create(ctx, name, "test-password-1", role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	count := func(what string, want int) {
+		t.Helper()
+		if n := h.targetDBUsers(other); n != want {
+			t.Errorf("%s: %d who can administer, want %d", what, n, want)
+		}
+		// "Empty" is a database without an account, not one that nobody can
+		// administer.
+		if n, _, used := h.targetDBStats(other); n != want || used != (what != "no account") {
+			t.Errorf("%s: the review says %d, in use %v, want %d", what, n, used, want)
+		}
+	}
+	// A name that is taken: "use Skip" is said where the step has the button.
+	taken := func(name, key string) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/admin/setup/", nil)
+		req.AddCookie(superadminCookie(t, h, uid))
+		s := h.getWizardState(req)
+		s.DB, s.DBSet = other, true
+		form := url.Values{"username": {name}, "password": {"correct-horse-battery"}, "password_confirm": {"correct-horse-battery"},
+			"_csrf": {csrfTokenOf(reconfAdminSecret, req)}}
+		req = httptest.NewRequest("POST", "/admin/setup/user", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(superadminCookie(t, h, uid))
+		rr := httptest.NewRecorder()
+		h.AdminSetupSaveUser(rr, req)
+		to, err := url.Parse(rr.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := to.Query().Get("err"), i18n.T(i18n.LangEN, key); got != want {
+			t.Errorf("%s is taken: %q, want %q", name, got, want)
+		}
+	}
+	count("no account", 0)
+	add("vera", user.RoleViewer)
+	taken("vera", "setup.err.username_taken")
+	add("ann", user.RoleAdmin)
+	count("a viewer and an admin", 0)
+	add("root", user.RoleSuperadmin)
+	count("a superadmin", 1)
+	taken("root", "setup.err.username_taken_skip")
+	gone := add("gone", user.RoleSuperadmin)
+	if err := repo.SetDisabled(ctx, gone.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	count("and a suspended one", 1)
+	// A database from before an account could be suspended.
+	if _, err := conn.Exec(`ALTER TABLE unmask_user DROP COLUMN disabled`); err != nil {
+		t.Fatal(err)
+	}
+	count("without the column", 2)
 }
 
 // --- SetupGate ---

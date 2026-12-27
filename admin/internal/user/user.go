@@ -406,6 +406,14 @@ func (r *Repository) Count(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// Superadmins: how many accounts can administer the install -- a suspended
+// one cannot, nor can an admin or a viewer.
+func (r *Repository) Superadmins(ctx context.Context) (int, error) {
+	var n int
+	err := r.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user WHERE role = ? AND disabled = 0`, RoleSuperadmin).Scan(&n)
+	return n, err
+}
+
 // Create: a new user.  Pass plaintext for password.  Hashing happens here.
 // Clash with an existing username -> ErrUsernameTaken.
 func (r *Repository) Create(ctx context.Context, username, plainPassword, role string) (*User, error) {

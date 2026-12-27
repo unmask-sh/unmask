@@ -435,9 +435,22 @@ func (h *Handler) targetDB(dbcfg settings.DB) (*db.DB, func()) {
 	return c, func() { c.Close() }
 }
 
-// targetDBUsers returns the admin-user count of the DB the wizard is about to
-// install against.  A table that doesn't exist yet (= a fresh DB), or a
-// database that does not answer within the budget, counts as 0.
+// superadminsIn counts the accounts of conn that can administer the install
+// once it is adopted: enabled superadmins.  Every account used to be counted,
+// and "skip" was offered on a database whose accounts are all viewers, or
+// suspended.  A database from before an account could be suspended has no
+// column for it, and nobody suspended.
+func superadminsIn(ctx context.Context, conn *db.DB) (n int) {
+	if n, err := user.New(conn).Superadmins(ctx); err == nil {
+		return n
+	}
+	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user WHERE role = ?`, user.RoleSuperadmin).Scan(&n)
+	return n
+}
+
+// targetDBUsers returns the superadmin count (superadminsIn) of the DB the
+// wizard is about to install against.  A table that doesn't exist yet (= a
+// fresh DB), or a database that does not answer within the budget, counts as 0.
 func (h *Handler) targetDBUsers(dbcfg settings.DB) (users int) {
 	conn, done := h.targetDB(dbcfg)
 	defer done()
@@ -446,24 +459,26 @@ func (h *Handler) targetDBUsers(dbcfg settings.DB) (users int) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), setupQueryBudget)
 	defer cancel()
-	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user`).Scan(&users)
-	return users
+	return superadminsIn(ctx, conn)
 }
 
-// targetDBStats returns the admin-user count and the event-record figure
+// targetDBStats returns the superadmin count and the event-record figure
 // (eventSpanSQL) of the DB the wizard is about to install against, for the
-// reconfigure review summary.  Same rules as targetDBUsers.
-func (h *Handler) targetDBStats(dbcfg settings.DB) (users, events int) {
+// reconfigure review summary, and whether it is in use: events, or an account
+// of any kind.  Same rules as targetDBUsers.
+func (h *Handler) targetDBStats(dbcfg settings.DB) (users, events int, used bool) {
 	conn, done := h.targetDB(dbcfg)
 	defer done()
 	if conn == nil {
-		return 0, 0
+		return 0, 0, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), setupQueryBudget)
 	defer cancel()
-	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user`).Scan(&users)
+	users = superadminsIn(ctx, conn)
+	accounts := 0
+	_ = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM unmask_user`).Scan(&accounts)
 	_ = conn.QueryRowContext(ctx, eventSpanSQL).Scan(&events)
-	return users, events
+	return users, events, accounts > 0 || events > 0
 }
 
 // targetDBHasUsername reports whether username already exists in the target DB,
@@ -760,10 +775,7 @@ func (h *Handler) AdminSetupIndex(w http.ResponseWriter, r *http.Request) {
 		if reconfigure {
 			// Show what's already in the target DB so the operator knows whether
 			// install will adopt existing data or create a fresh schema.
-			u, e := h.targetDBStats(wstate.DB)
-			data["TargetUsers"] = u
-			data["TargetEvents"] = e
-			data["TargetHasData"] = u > 0 || e > 0
+			data["TargetUsers"], data["TargetEvents"], data["TargetHasData"] = h.targetDBStats(wstate.DB)
 			// No-op guard: the wizard ended up pointed at the DB the daemon already
 			// runs, adopting its existing admin (no new user).  Installing would
 			// rewrite config + hot-swap the live handle for zero net change, so the
@@ -1023,9 +1035,14 @@ func (h *Handler) AdminSetupSaveUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// Reconfigure: reject a username that already exists in the target DB now
 	// (the unique constraint would otherwise only surface at install).  The
-	// operator can pick a different name or use Skip to keep the existing admin.
+	// operator can pick a different name or, where the step offers it, use Skip
+	// to keep the existing admin.
 	if h.setupSuperadmin(r) != nil && h.targetDBHasUsername(s.DB, username) {
-		redirErr(i18n.T(lang, "setup.err.username_taken"))
+		key := "setup.err.username_taken"
+		if h.targetDBUsers(s.DB) > 0 {
+			key = "setup.err.username_taken_skip"
+		}
+		redirErr(i18n.T(lang, key))
 		return
 	}
 	s.Username = username
@@ -1200,8 +1217,8 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		// User step skipped (reconfigure only): the selected DB must already
-		// hold an admin, or there'd be no way to log in afterward.
-		n, cerr := repo.Count(r.Context())
+		// hold an account that can administer it, or nobody could afterward.
+		n, cerr := repo.Superadmins(r.Context())
 		if cerr != nil {
 			if conn != h.DB {
 				_ = conn.Close()
@@ -1215,7 +1232,7 @@ func (h *Handler) AdminSetupInstall(w http.ResponseWriter, r *http.Request) {
 			}
 			// The target DB has no admin to keep, so "skip" is invalid.  Rather
 			// than a dead-end error, send the operator back to the user step --
-			// where the "new/empty DB: create an admin" hint shows in their
+			// where the "no superadmin yet: create one" hint shows in their
 			// language -- and clear the skip flag so that step is the natural one.
 			s.UserSkipped = false
 			touchWizardState(s)
