@@ -526,6 +526,88 @@ func TestVacuumRunKilled(t *testing.T) {
 	if v == nil || v.State != "failed" || !strings.Contains(v.Err, "interrupted") {
 		t.Errorf("view = %+v, want failed (interrupted)", v)
 	}
+
+	// Killed once the compaction was committed -- while it was written into
+	// the file, or while the statistics were built -- it is done, and the
+	// page says what is left instead of "failed" and "as it was".
+	for stage, left := range map[string]string{
+		db.VacuumStageCheckpoint: "the daemon writes the rest",
+		db.VacuumStageStats:      "unmask db-analyze",
+	} {
+		rec.Stage = stage
+		if err := h.DB.SaveMaintState(context.Background(), db.MaintVacuum, rec); err != nil {
+			t.Fatal(err)
+		}
+		h.VacuumRefresh(context.Background())
+		body := renderTab(t, h, "retention", user.RoleSuperadmin, "en")
+		_, line, _ := strings.Cut(body, `<div id="vacuum-last"`)
+		line, _, _ = strings.Cut(line, "</div>")
+		if !strings.Contains(line, left) || strings.Contains(line, "as it was") || strings.Contains(line, i18n.T(i18n.LangEN, "vacuum.last_failed")) {
+			t.Errorf("killed at the stage %s, the card says %q", stage, line)
+		}
+		for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangJA} {
+			pill := renderAs(t, h.AdminHuntIndex, "/unmask/admin/hunt/", user.RoleSuperadmin, string(lang))
+			if !strings.Contains(pill, `data-state="interrupted"`) || !strings.Contains(pill, `<span id="vacpill-text">`+i18n.T(lang, "vacuum.pill_interrupted")+"<") {
+				t.Errorf("killed at the stage %s, the top bar's sign (%s) does not say so", stage, lang)
+			}
+		}
+	}
+}
+
+// "Run it at a quieter time" is said of a run the last hour's events decide
+// on, which a quieter hour changes.  One that may take longer goes by the
+// day's average: the card says that, and what else there is to do.
+func TestVacuumCardHeldOver(t *testing.T) {
+	h := vacuumHandler(t, 10)
+	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangJA} {
+		hour, day := i18n.T(lang, "vacuum.blocked_held"), i18n.T(lang, "vacuum.blocked_held_day")
+		quieter := map[i18n.Lang]string{i18n.LangEN: "at a quieter time", i18n.LangJA: "アクセスの少ない時間帯"}[lang]
+		if !strings.Contains(hour, quieter) || strings.Contains(day, quieter) {
+			t.Errorf("%s: a quieter time is for the run the last hour decides on:\n%s\n%s", lang, hour, day)
+		}
+		for _, s := range []string{hour, day} {
+			if !strings.Contains(s, "sudo unmask db-vacuum -force") {
+				t.Errorf("%s: the way past the limit is not named: %s", lang, s)
+			}
+		}
+	}
+	if body := renderTab(t, h, "retention", user.RoleSuperadmin, "en"); !strings.Contains(body, " in the last hour × ") {
+		t.Error("the card does not say that the last hour's events are counted")
+	}
+
+	// A file worth compacting on a host where that takes months, with events
+	// six hours ago alone.
+	for _, stmt := range []string{
+		`CREATE TABLE filler (x BLOB)`,
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 70) INSERT INTO filler SELECT zeroblob(1048576) FROM n`,
+		`DROP TABLE filler`,
+		`UPDATE unmask_event SET date_created = '` + time.Now().UTC().Add(-6*time.Hour).Format("2006-01-02 15:04:05.000") + `'`,
+		`INSERT INTO unmask_event (site, host, ip_address, user_agent, ja4, phase, payload_json, date_created)
+			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 48) SELECT site, host, ip_address, user_agent, ja4, phase, payload_json, date_created FROM unmask_event, n`,
+	} {
+		if _, err := h.DB.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := h.DB.SaveMaintState(context.Background(), db.MaintVacuumRate, db.VacuumRateRecord{SecondsPerGB: 2e12, LiveBytes: 1 << 30, MeasuredAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	c := h.vacuumCard(context.Background(), user.RoleSuperadmin, i18n.LangEN)
+	if !c.Plan.Worth() || !c.Plan.HeldOver() || c.CanRun || !strings.Contains(c.Blocked, "the last day's average") {
+		t.Errorf("a run held over by the day's average: worth %v, over %v, can run %v, blocked %q", c.Plan.Worth(), c.Plan.HeldOver(), c.CanRun, c.Blocked)
+	}
+	if body := renderTab(t, h, "retention", user.RoleSuperadmin, "en"); !strings.Contains(body, "an hour on the last day's average × ") {
+		t.Error("the card does not say that the day's average is what counts")
+	}
+	// In a busy hour that hour's events are what counts, and the average is
+	// over the limit all the same: a quieter time would not help.
+	if _, err := h.DB.Exec(`INSERT INTO unmask_event (site, host, ip_address, user_agent, ja4, phase, payload_json, date_created)
+		SELECT site, host, ip_address, user_agent, ja4, phase, payload_json, ? FROM unmask_event LIMIT 100`, time.Now().UTC().Format("2006-01-02 15:04:05.000")); err != nil {
+		t.Fatal(err)
+	}
+	if c = h.vacuumCard(context.Background(), user.RoleSuperadmin, i18n.LangEN); c.Plan.EventsFromDay || !strings.Contains(c.Blocked, "another time of day does not change that") {
+		t.Errorf("a busy hour, the day's average over the limit as well: from the day %v, blocked %q", c.Plan.EventsFromDay, c.Blocked)
+	}
 }
 
 // renderTab renders one tab of the settings page, the way the router hands

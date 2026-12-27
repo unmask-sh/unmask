@@ -333,11 +333,16 @@ type VacuumPlan struct {
 	// held.  EstLow / EstHigh count them in.
 	BuildsStats bool
 	// EventsPerHour: the recent rate of events -- what the daemon holds for
-	// every hour the run takes.  HeldEvents is that over EstHigh, HeldBytes
-	// its memory, and HeldLimit how many events the daemon keeps before it
-	// drops the oldest.  CountersBytes bounds the access-log counters the
-	// daemon keeps besides.
+	// every hour the run takes; EventsFromDay: it is the last day's average
+	// and not the last hour's count (recentEventRates).  HeldEvents is
+	// that over EstHigh, HeldBytes its memory, and HeldLimit how many events
+	// the daemon keeps before it drops the oldest.  HeldAnyHour: a quieter
+	// hour does not change that, since the run may take longer than one and
+	// the day's average is over the limit by itself.  CountersBytes bounds
+	// the access-log counters the daemon keeps besides.
 	EventsPerHour int64
+	EventsFromDay bool
+	HeldAnyHour   bool
 	HeldEvents    int64
 	HeldBytes     int64
 	HeldLimit     int64
@@ -416,19 +421,26 @@ func (d *DB) PlanVacuum(ctx context.Context) (VacuumPlan, error) {
 		p.EstHigh += time.Duration(float64(p.EstHigh) * vacuumStatsShareHigh)
 	}
 
-	p.EventsPerHour = d.recentEventsPerHour(ctx)
-	p.HeldEvents = int64(math.Ceil(float64(p.EventsPerHour) * p.EstHigh.Hours()))
+	hour, day := d.recentEventRates(ctx, p.EstHigh)
+	held := func(perHour int64) int64 { return int64(math.Ceil(float64(perHour) * p.EstHigh.Hours())) }
+	p.EventsPerHour, p.EventsFromDay = max(hour, day), day > hour
+	p.HeldEvents = held(p.EventsPerHour)
 	p.HeldBytes = p.HeldEvents * HeldEventBytes
 	p.HeldLimit = int64(HeldEventsLimit())
+	p.HeldAnyHour = held(day) > p.HeldLimit
 	p.CountersBytes = heldCountersBytes
 	return p, nil
 }
 
-// recentEventsPerHour is the event rate the daemon will hold during a run: the
-// busier of the last hour and the last day's average.  Both ride the date
-// index; the day's count is given up (the hour stands) past a short deadline
-// on a database too large to count it quickly.
-func (d *DB) recentEventsPerHour(ctx context.Context) int64 {
+// recentEventRates is what the events the daemon will hold during a run that
+// may take as long as run are estimated from: the last hour's count, and the
+// last day's average an hour.  The hour alone stands for a run that is over
+// within one, and day is 0: the day's average in its place refused such a run
+// on a busy site at three in the morning too, with "run it at a quieter time".
+// A longer run goes on into other hours, and the busier of the two counts.
+// Both ride the date index; the day's count is given up (0, the hour stands)
+// past a short deadline on a database too large to count it quickly.
+func (d *DB) recentEventRates(ctx context.Context, run time.Duration) (hour, day int64) {
 	now := time.Now().UTC()
 	count := func(since time.Duration, within time.Duration) (int64, bool) {
 		c, cancel := context.WithTimeout(ctx, within)
@@ -438,11 +450,14 @@ func (d *DB) recentEventsPerHour(ctx context.Context) int64 {
 			` WHERE date_created >= ?`, now.Add(-since).Format("2006-01-02 15:04:05.000")).Scan(&n)
 		return n, err == nil
 	}
-	hour, _ := count(time.Hour, 3*time.Second)
-	if day, ok := count(24*time.Hour, 3*time.Second); ok && day/24 > hour {
-		return day / 24
+	hour, counted := count(time.Hour, 3*time.Second)
+	if counted && run <= time.Hour {
+		return hour, 0
 	}
-	return hour
+	if n, ok := count(24*time.Hour, 3*time.Second); ok {
+		day = n / 24
+	}
+	return hour, day
 }
 
 // VacuumStep is how far a running compaction has got (VacuumProgress): the

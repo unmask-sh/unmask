@@ -76,8 +76,12 @@ func cmdDBVacuum(args []string) error {
 				humanBytesCLI(plan.Reclaim), humanBytesCLI(plan.FileBytes))
 		}
 		if plan.HeldOver() {
-			return fmt.Errorf("db-vacuum: the daemon would hold about %d events over the run, more than the %d it keeps; run it at a quieter time, or pass -force (the oldest over the limit are dropped)",
-				plan.HeldEvents, plan.HeldLimit)
+			quieter := "run it at a quieter time, or pass -force"
+			if plan.HeldAnyHour {
+				quieter = "another time of day does not change that, the last day's average being over it as well; pass -force to run it all the same"
+			}
+			return fmt.Errorf("db-vacuum: the daemon would hold about %d events over the run, more than the %d it keeps; %s (the oldest over the limit are dropped)",
+				plan.HeldEvents, plan.HeldLimit, quieter)
 		}
 	}
 
@@ -157,6 +161,10 @@ func printVacuumPlan(say func(string, ...any), p db.VacuumPlan) {
 	if p.EventsPerHour > 0 {
 		lasts = fmt.Sprintf(", about %.1f h at this rate", float64(p.HeldLimit)/float64(p.EventsPerHour))
 	}
-	say("the daemon keeps serving meanwhile, and holds its writes: about %d events an hour here, about %d over the run if it takes the high end of the estimate -- about %s of memory, and at most %s of access-log counters besides (it keeps up to %d events%s)",
-		p.EventsPerHour, p.HeldEvents, humanBytesCLI(p.HeldBytes), humanBytesCLI(p.CountersBytes), p.HeldLimit, lasts)
+	rate := "in the last hour"
+	if p.EventsFromDay {
+		rate = "an hour on the last day's average"
+	}
+	say("the daemon keeps serving meanwhile, and holds its writes: about %d events %s, about %d over the run if it takes the high end of the estimate -- about %s of memory, and at most %s of access-log counters besides (it keeps up to %d events%s)",
+		p.EventsPerHour, rate, p.HeldEvents, humanBytesCLI(p.HeldBytes), humanBytesCLI(p.CountersBytes), p.HeldLimit, lasts)
 }

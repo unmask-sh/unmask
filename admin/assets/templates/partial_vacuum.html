@@ -27,7 +27,7 @@
 .vacpill-running{background:#1e3a8a;border-color:#3b82f6;color:#dbeafe}
 .vacpill-running .vacpill-dot{animation:vacpill-pulse 1.4s ease-in-out infinite}
 .vacpill-done{background:#14532d;border-color:#22c55e;color:#dcfce7}
-.vacpill-cancelled{background:#78350f;border-color:#f59e0b;color:#fef3c7}
+.vacpill-cancelled,.vacpill-interrupted{background:#78350f;border-color:#f59e0b;color:#fef3c7}
 .vacpill-failed{background:#7f1d1d;border-color:#ef4444;color:#fee2e2}
 @keyframes vacpill-pulse{50%{opacity:.25}}
 @media (prefers-reduced-motion:reduce){.vacpill-running .vacpill-dot{animation:none}}
@@ -37,6 +37,7 @@
       data-api="{{ $.BasePath }}/admin/api/vacuum"
       data-l-done="{{ t $.Lang "vacuum.pill_done" }}"
       data-l-cancelled="{{ t $.Lang "vacuum.pill_cancelled" }}"
+      data-l-interrupted="{{ t $.Lang "vacuum.pill_interrupted" }}"
       data-l-failed="{{ t $.Lang "vacuum.pill_failed" }}">
   <a href="{{ $.BasePath }}/admin/settings/retention/#vacuum-card"><span class="vacpill-dot" aria-hidden="true"></span><span id="vacpill-text">{{ if eq .State "running" }}{{ .PillText }}{{ else }}{{ t $.Lang (printf "vacuum.pill_%s" .State) }}{{ end }}</span></a>
   <button type="button" id="vacpill-x" aria-label="{{ t $.Lang "vacuum.dismiss" }}"{{ if eq .State "running" }} hidden{{ end }}>×</button>

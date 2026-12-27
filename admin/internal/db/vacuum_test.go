@@ -293,6 +293,65 @@ func TestPlanVacuumEstimate(t *testing.T) {
 	}
 }
 
+// TestPlanVacuumEventRate: a run that is over within the hour goes by the last
+// hour's events -- come back at a quieter time, and it may run; a longer one by
+// the last day's average when that is the higher.
+func TestPlanVacuumEventRate(t *testing.T) {
+	d := migratedDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	add := func(n int, ago time.Duration) {
+		t.Helper()
+		for i := range n {
+			if _, err := d.Exec(`INSERT INTO unmask_event (site, host, ip_address, user_agent, ja4, phase, payload_json, date_created)
+				VALUES ('s', 'h', ?, 'ua', 'ja4', 'serve', '{}', ?)`, []byte{192, 0, 2, 1},
+				now.Add(-ago-time.Duration(i)*time.Second).Format("2006-01-02 15:04:05.000")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add(5, 10*time.Minute)
+	add(475, 6*time.Hour) // 480 in the day: 20 an hour
+	p, err := d.PlanVacuum(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EstHigh > time.Hour || p.EventsPerHour != 5 || p.EventsFromDay {
+		t.Errorf("a short run (%v): %d events an hour, from the day %v; want the last hour's 5", p.EstHigh, p.EventsPerHour, p.EventsFromDay)
+	}
+	slow := VacuumRateRecord{SecondsPerGB: 3 * 3600 / (float64(p.LiveBytes) / (1 << 30)), LiveBytes: p.LiveBytes, MeasuredAt: 1}
+	if err := d.SaveMaintState(ctx, MaintVacuumRate, slow); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ = d.PlanVacuum(ctx); p.EstHigh < 3*time.Hour || p.EventsPerHour != 20 || !p.EventsFromDay {
+		t.Errorf("a long run (%v): %d events an hour, from the day %v; want the day's average, 20", p.EstHigh, p.EventsPerHour, p.EventsFromDay)
+	}
+	// A busier hour stands for a long run too.
+	add(100, time.Minute)
+	if p, _ = d.PlanVacuum(ctx); p.EventsPerHour != 105 || p.EventsFromDay {
+		t.Errorf("a long run in a busy hour: %d events an hour, from the day %v; want 105 of the hour", p.EventsPerHour, p.EventsFromDay)
+	}
+	// Whether a quieter hour helps is the day's average alone: 24 events an
+	// hour now, whatever the last hour brought.  A short run asks no day.
+	for _, c := range []struct {
+		hours         float64
+		over, anyHour bool
+	}{
+		{0.9 * float64(p.HeldLimit) / 105, false, false},
+		{1.5 * float64(p.HeldLimit) / 105, true, false},
+		{1.1 * float64(p.HeldLimit) / 24, true, true},
+	} {
+		slow.SecondsPerGB = c.hours * 3600 / (vacuumMeasuredHigh * (1 + vacuumStatsShareHigh)) / (float64(p.LiveBytes) / (1 << 30))
+		if err := d.SaveMaintState(ctx, MaintVacuumRate, slow); err != nil {
+			t.Fatal(err)
+		}
+		if p, _ = d.PlanVacuum(ctx); p.HeldOver() != c.over || p.HeldAnyHour != c.anyHour || p.EventsFromDay {
+			t.Errorf("a run of %v: over the limit %v, at any hour %v (%d events of %d); want %v, %v",
+				p.EstHigh, p.HeldOver(), p.HeldAnyHour, p.HeldEvents, p.HeldLimit, c.over, c.anyHour)
+		}
+	}
+}
+
 func near(a, b float64) bool { return a >= b*0.99-0.01 && a <= b*1.01+0.01 }
 
 func TestVacuumPlanVerdicts(t *testing.T) {

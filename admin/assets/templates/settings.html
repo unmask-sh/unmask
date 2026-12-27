@@ -7392,7 +7392,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
   .vacuum-progress{margin:.8rem 0 0;padding:.75rem 1rem;border:1px solid #93c5fd;border-radius:.3rem;background:#eff6ff;color:#1e3a8a;font-size:.85rem;line-height:1.6}
   .vacuum-progress[hidden]{display:none}
   .vacuum-progress-done{border-color:#86efac;background:#f0fdf4;color:#166534}
-  .vacuum-progress-cancelled{border-color:#fcd34d;background:#fffbeb;color:#78350f}
+  .vacuum-progress-cancelled,.vacuum-progress-interrupted{border-color:#fcd34d;background:#fffbeb;color:#78350f}
   .vacuum-progress-failed{border-color:#fca5a5;background:#fef2f2;color:#991b1b}
   .vacuum-steps{display:flex;gap:.3rem;margin:.45rem 0 .5rem}
   .vacuum-step{flex:1;min-width:0}
@@ -7432,7 +7432,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       <div data-vacuum="size">{{ t $.Lang "vacuum.size_label" }}: <strong>{{ tf $.Lang "vacuum.size_value" .File .Live .Reclaim .ReclaimPct }}</strong></div>
       <div data-vacuum="disk">{{ t $.Lang "vacuum.disk_label" }}: <strong>{{ .DiskNeed }}</strong>{{ if .DiskFree }} <span style="color:#64748b">({{ tf $.Lang "vacuum.disk_free" .DiskFree }})</span>{{ end }}</div>
       <div data-vacuum="time">{{ t $.Lang "vacuum.time_label" }}: <strong>{{ .Est }}</strong> <span style="color:#94a3b8;font-size:.75rem">{{ t $.Lang (printf "vacuum.est_from_%s" .Plan.EstFrom) }}</span></div>
-      <div data-vacuum="held">{{ t $.Lang "vacuum.held_label" }}: <strong>{{ tf $.Lang "vacuum.held_value" .HeldEvents }}</strong> <span style="color:#94a3b8;font-size:.75rem">{{ if .HeldLasts }}{{ tf $.Lang "vacuum.held_basis" .EventsPerHour .HeldUpTo .HeldLimit .HeldLasts }}{{ else }}{{ tf $.Lang "vacuum.held_basis_idle" .HeldLimit }}{{ end }}</span></div>
+      <div data-vacuum="held">{{ t $.Lang "vacuum.held_label" }}: <strong>{{ tf $.Lang "vacuum.held_value" .HeldEvents }}</strong> <span style="color:#94a3b8;font-size:.75rem">{{ if .HeldLasts }}{{ tf $.Lang (or (and .Plan.EventsFromDay "vacuum.held_basis_day") "vacuum.held_basis") .EventsPerHour .HeldUpTo .HeldLimit .HeldLasts }}{{ else }}{{ tf $.Lang "vacuum.held_basis_idle" .HeldLimit }}{{ end }}</span></div>
       <div data-vacuum="mem">{{ t $.Lang "vacuum.mem_label" }}: <strong>{{ tf $.Lang "vacuum.mem_value" .HoldMem }}</strong>{{ if .CountersOn }} <span style="color:#94a3b8;font-size:.75rem">{{ tf $.Lang "vacuum.mem_basis" .HeldBytes .CountersBytes }}</span>{{ end }}</div>
       {{ if .Plan.BuildsStats }}<div data-vacuum="stats">{{ t $.Lang "vacuum.stats_label" }}: <strong>{{ t $.Lang "vacuum.stats_value" }}</strong> <span style="color:#94a3b8;font-size:.75rem">{{ t $.Lang "vacuum.stats_basis" }}</span></div>{{ end }}
     </div>
@@ -7499,7 +7499,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     {{ with .Last }}
     <div id="vacuum-last" data-ended="{{ .EndedAt }}" style="margin-top:.6rem;font-size:.78rem;color:#64748b">
       {{ t $.Lang "vacuum.last_label" }}: <time class="js-datetime" data-ts="{{ .EndedAt }}">{{ .EndedAt }}</time> ·
-      {{ if eq .State "done" }}{{ tf $.Lang "vacuum.last_done" .FileBefore .FileAfter .Took }}{{ else if eq .State "cancelled" }}{{ t $.Lang "vacuum.last_cancelled" }}{{ else }}{{ t $.Lang "vacuum.last_failed" }} <code>{{ .Err }}</code>{{ end }}
+      {{ if eq .State "done" }}{{ tf $.Lang "vacuum.last_done" .FileBefore .FileAfter .Took }}{{ else if eq .State "cancelled" }}{{ t $.Lang "vacuum.last_cancelled" }}{{ else if eq .State "interrupted" }}{{ .Err }}{{ else }}{{ t $.Lang "vacuum.last_failed" }} <code>{{ .Err }}</code>{{ end }}
     </div>
     {{ end }}{{ end }}
   </div>
@@ -7631,6 +7631,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
         if (!unmaskDialog.editsBeside(null)) { location.reload(); return; }
         var msg = v.state === 'done' ? L('done').replace('%s', v.file_before || '').replace('%s', v.file_after || '').replace('%s', v.took || '')
                 : v.state === 'cancelled' ? L('cancelled')
+                : v.state === 'interrupted' ? v.err
                 : v.state === 'failed' ? L('failed') + ' ' + (v.err || '') : '';
         if (!msg) { el.hidden = true; return; }
         el.className = 'vacuum-progress vacuum-progress-' + v.state;

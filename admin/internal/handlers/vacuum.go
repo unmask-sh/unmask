@@ -277,8 +277,10 @@ func (h *Handler) RunVacuumWatch(ctx context.Context) {
 // and for a day after: the retention tab's card in full, the top bar's small
 // sign of it on every other page, and GET /admin/api/vacuum.
 type VacuumView struct {
-	// State: "running", "done", "failed" or "cancelled".  There is no view
-	// (nil) when there is nothing to say.
+	// State: "running", "done", "failed", "cancelled", or "interrupted" --
+	// the process was killed once the compaction was committed, and Err says
+	// what is left to do.  There is no view (nil) when there is nothing to
+	// say.
 	State string `json:"state"`
 	// StartedAt / EndedAt: unix seconds; Now the server's clock, so the page
 	// counts elapsed time without trusting the browser's.
@@ -467,9 +469,17 @@ func (h *Handler) vacuumView(role string, lang i18n.Lang) *VacuumView {
 			out.State, out.Err = "failed", rec.Err
 		}
 	case hasRec && rec.State == db.VacuumRunning:
-		// Marked running and its lock is free: it was killed.
+		// Marked running and its lock is free: it was killed.  From the
+		// checkpoint on the compaction was committed already; what is
+		// missing then the daemon's own checkpoints do, or db-analyze.
 		fromRecord()
-		out.State, out.Err, out.EndedAt = "failed", i18n.T(lang, "vacuum.err_interrupted"), rec.StartedAt
+		out.EndedAt = rec.StartedAt
+		switch rec.Stage {
+		case db.VacuumStageCheckpoint, db.VacuumStageStats:
+			out.State, out.Err = "interrupted", i18n.T(lang, "vacuum.cut_"+rec.Stage)
+		default:
+			out.State, out.Err = "failed", i18n.T(lang, "vacuum.err_interrupted")
+		}
 	default:
 		return nil
 	}
@@ -560,6 +570,8 @@ func (h *Handler) vacuumCard(ctx context.Context, role string, lang i18n.Lang) V
 		c.Blocked = i18n.Tf(lang, "vacuum.blocked_disk", c.DiskNeed, c.DiskFree)
 	case !c.Plan.Worth():
 		c.Blocked = i18n.T(lang, "vacuum.blocked_little")
+	case c.Plan.HeldOver() && c.Plan.HeldAnyHour:
+		c.Blocked = i18n.Tf(lang, "vacuum.blocked_held_day", c.HeldEvents, c.HeldLimit)
 	case c.Plan.HeldOver():
 		c.Blocked = i18n.Tf(lang, "vacuum.blocked_held", c.HeldEvents, c.HeldLimit)
 	default:
