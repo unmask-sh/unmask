@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestRateLimitModeIsASelectWithTheProseInThePopover(t *testing.T) {
 	}
 	// The warning renders resolved (not as a raw key), and only the deny
 	// selection reveals it -- the element ships hidden.
-	if strings.Contains(body, "settings.rate_limit.mode_deny_protected_warn") {
+	if strings.Contains(body, "settings.rate_limit.mode_deny_late_warn") {
 		t.Error("raw i18n key leaked into the render")
 	}
 	warn := body[strings.Index(body, `id="rl-deny-warn"`):]
@@ -63,15 +64,16 @@ func TestRateLimitModeIsASelectWithTheProseInThePopover(t *testing.T) {
 		t.Error("the deny warning should start hidden; it appears when deny is selected")
 	}
 	if !strings.Contains(warn, "1.17.6") {
-		t.Error("the deny warning lost its nginx-version constraint")
+		t.Error("the deny warning does not say from which nginx on the deny comes first")
 	}
 }
 
-// Zone rows render view-first with per-row edit / reorder controls, and the
-// deny-overlap warning machinery is wired: the enforced protected prefixes
-// reach the page as data, each row carries its (hidden) warning, and the
-// reference prose lives in the zones-heading popover rather than as an
-// always-on paragraph under the default-mode control.
+// Zone rows render view-first with per-row edit / reorder controls, each with
+// its (hidden) warning, and the reference prose lives in the zones-heading
+// popover rather than as an always-on paragraph under the default-mode
+// control.  Whether a warning is due is the flow that is rendered: the page
+// warned by comparing the paths of a zone and the protected ones as text, and
+// missed a zone written as its own help says (^/api/) and one without paths.
 func TestZoneRowsRenderViewFirstWithReorderAndWarning(t *testing.T) {
 	var base settings.Settings
 	base.Server.BasePath = "/unmask"
@@ -111,9 +113,15 @@ func TestZoneRowsRenderViewFirstWithReorderAndWarning(t *testing.T) {
 	if !strings.Contains(after[:400], `class="zone-warn-row"`) || !strings.Contains(after[:400], `colspan="9"`) {
 		t.Error("the zone's warning row (full-width, colspan=9) is not paired after the zone row")
 	}
-	// The warning machinery's data: the unmask preset's literal prefix.
-	if !strings.Contains(body, `"/unmask/admin/"`) {
-		t.Error("the enforced protected prefixes did not reach the page")
+	for mode, first := range map[string]string{"never": "true", "always": "false"} {
+		s := base
+		s.Nginx.RateComposeMode = mode
+		h.SetSettings(s)
+		rr := httptest.NewRecorder()
+		h.AdminSettingsIndex(rr, req)
+		if !regexp.MustCompile(`RL_CHALLENGE_FIRST = *` + first + ` *;`).MatchString(rr.Body.String()) {
+			t.Errorf("rate_compose_mode %s: the page does not say that the challenge comes first: %s", mode, first)
+		}
 	}
 	if !strings.Contains(body, `id="rl-zones-help"`) {
 		t.Error("the zones-heading popover is missing")

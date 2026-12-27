@@ -6,6 +6,8 @@
 //     table's column count,
 //   - a zone added from the template and confirmed renders its values in view
 //     mode (the row JS runs without a page error),
+//   - a zone whose mode is deny says that the challenge comes first here (run.sh
+//     renders the flow in which it does), whatever its paths; no other does,
 //   - saving keeps the zone, and the saved banner speaks of the nginx reload
 //     and the gateway container -- not of forward-auth,
 //   - the zone can be removed again (the test leaves the config as it found it).
@@ -93,6 +95,29 @@ async function save(page) {
   ok(!view.editing, 'the confirmed zone row is still in edit mode');
   ok(view.name === ZONE && view.rpm === '7' && view.burst === '2',
     `the confirmed row shows name=${view.name} rpm=${view.rpm} burst=${view.burst}`);
+
+  // ---- a deny that comes after the challenge ----
+  const warned = await page.evaluate((name) => {
+    const tr = Array.from(document.querySelectorAll('#zones-tbody tr.zone-row'))
+      .find((r) => r.querySelector('[name$="_name"]').value === name);
+    const mode = tr.querySelector('[name$="_chmode"]'), paths = tr.querySelector('[name$="_paths"]'), on = tr.querySelector('.z-on');
+    const shown = () => getComputedStyle(tr.nextElementSibling).display !== 'none';
+    const change = (el) => el.dispatchEvent(new Event('change', { bubbles: true }));
+    const out = {};
+    const at = (key, m, p, enabled) => {
+      mode.value = m; paths.value = p; on.checked = enabled;
+      change(mode); out[key] = shown();
+    };
+    at('inherit', '', '^/ui-zone/', true);
+    at('deny', 'deny', '^/ui-zone/', true);
+    at('denyEverywhere', 'deny', '', true);
+    at('denyOff', 'deny', '^/ui-zone/', false);
+    at('pow', 'pow_only', '^/ui-zone/', true);
+    at('back', '', '^/ui-zone/', true);
+    return out;
+  }, ZONE);
+  ok(warned.deny && warned.denyEverywhere, `a deny zone does not say that the challenge comes first: ${JSON.stringify(warned)}`);
+  ok(!warned.inherit && !warned.denyOff && !warned.pow && !warned.back, `the warning shows without a deny in force: ${JSON.stringify(warned)}`);
 
   // ---- save: the zone stays, the banner is the module's ----
   await save(page);

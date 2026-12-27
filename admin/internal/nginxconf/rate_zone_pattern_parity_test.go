@@ -64,3 +64,28 @@ func TestZonePathBadPatternMatchesNothing(t *testing.T) {
 		t.Error("an unparsable pattern must not match")
 	}
 }
+
+// What the other path lists take, a zone takes: a backslash, a counted
+// repetition, a quote -- and a row that says how it is read.
+func TestZonePathMatchReadsAPatternAsTheRenderDoes(t *testing.T) {
+	for _, c := range []struct {
+		pattern, key, hit, miss string
+	}{
+		{`\.(php|cgi)(\?|$)`, `"~*\\.(php|cgi)(\\?|$)" 1;`, "/a.php?x=1", "/a.phpx"},
+		{`^/[a-z]{2}/`, `"~*^/[a-z]{2}/" 1;`, "/en/", "/eng/"},
+		{`^/say"it`, `"~*^/say\"it" 1;`, `/say"it`, "/sayit"},
+		{"contains:/a(b)", `"~*/a\\(b\\)" 1;`, "/x/a(b)", "/ab"},
+		{"exact:/a.b", `"~*^/a\\.b$" 1;`, "/a.b", "/axb"},
+	} {
+		zones := []settings.RateZone{{Name: "z", PathPatterns: []string{c.pattern}, RequestsPerMin: 5}}
+		if conf := renderHTTPInc(t, func(s *settings.Settings) { s.RateLimit.Zones = zones }); !strings.Contains(conf, c.key) {
+			t.Errorf("%s: the map has no line %s", c.pattern, c.key)
+		}
+		if !zones[0].MatchPath(c.hit) {
+			t.Errorf("%s: the daemon does not match %s", c.pattern, c.hit)
+		}
+		if zones[0].MatchPath(c.miss) {
+			t.Errorf("%s: the daemon matches %s", c.pattern, c.miss)
+		}
+	}
+}

@@ -5115,7 +5115,7 @@ func cachedPathRe(pat string) *regexp.Regexp {
 	if re, ok := pathReCache[pat]; ok {
 		return re
 	}
-	re, err := regexp.Compile("(?i)" + pat)
+	re, err := regexp.Compile("(?i)" + PatternRegex(pat))
 	if err != nil {
 		re = nil
 	}

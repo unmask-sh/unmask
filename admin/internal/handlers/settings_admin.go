@@ -126,14 +126,16 @@ func (h *Handler) mutateSettings(fn func(*settings.Settings) error) (settings.Se
 	return cur, nil
 }
 
-// patternBreaksLine: does this path pattern carry a line break or a NUL?
-// The renderer drops control characters from a map key (nginxQuote), so
+// patternHasControl: does this path pattern carry a line break or another
+// control character?  The renderer drops them from a map key (nginxQuote), so
 // such a pattern would not break the config; it would be saved as typed
 // and render as a different expression, matching paths the operator did
 // not name.  Refused here, by name, as the UA and JA4 lists refuse theirs.
 // (The quote and the backslash those lists also refuse in a regex are not
 // refused for a path: the renderer escapes both since 0.1.53.)
-func patternBreaksLine(p string) bool { return strings.ContainsAny(p, "\x00\r\n") }
+func patternHasControl(p string) bool {
+	return strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
 
 // AdminSettingsIndex: GET {base}/admin/settings/{tab}/ — renders the tabbed UI.
 //
@@ -945,19 +947,19 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		// the chain it will run.
 		"JA4DefaultActionLabel":      h.snapshotSettings().JA4DefaultChain(),
 		"HoneypotDefaultActionLabel": h.snapshotSettings().HoneypotDefaultChain(),
-		// Literal prefixes of the protected paths that are actually enforced,
-		// for the rate-limit tab's live warning: a zone whose effective mode
-		// is deny and whose paths overlap one of these needs nginx 1.17.6+
-		// (the dry_run composition).  Same composition as the render, reduced
-		// to comparable heads.
-		"RLProtectedPrefixes": protectedLiteralPrefixes(h.snapshotSettings()),
-		"GeoExemptRows":       bypassPathRows(cur.Geo.ExemptPaths), // country-axis exempt paths (RSS etc.)
-		"AsnExemptRows":       bypassPathRows(cur.Asn.ExemptPaths), // ASN-axis exempt paths (RSS etc.)
-		"IPGeoASNLoaded":      h.IPGeo != nil && h.IPGeo.ASNLoaded(),
-		"IPGeoAutoUpdate":     ipgeoCur.AutoUpdate,
-		"IPGeoAutoUpdateASN":  ipgeoCur.AutoUpdateASN,
-		"IPGeoRelayOff":       ipgeoCur.RelayListOff,
-		"IPGeoRelay":          relayStatus(),
+		// Whether a challenge comes before a rate limit's deny here: the
+		// classic flow is rendered (nginx older than 1.17.6, or as
+		// rate_compose_mode says), where the challenge is a rewrite and
+		// limit_req is not asked.  The rate-limit tab says so at every limit
+		// whose mode is deny; doctor's own warning goes by the same.
+		"RLChallengeFirst":   !nginxconf.ComposeCapable(h.snapshotSettings()),
+		"GeoExemptRows":      bypassPathRows(cur.Geo.ExemptPaths), // country-axis exempt paths (RSS etc.)
+		"AsnExemptRows":      bypassPathRows(cur.Asn.ExemptPaths), // ASN-axis exempt paths (RSS etc.)
+		"IPGeoASNLoaded":     h.IPGeo != nil && h.IPGeo.ASNLoaded(),
+		"IPGeoAutoUpdate":    ipgeoCur.AutoUpdate,
+		"IPGeoAutoUpdateASN": ipgeoCur.AutoUpdateASN,
+		"IPGeoRelayOff":      ipgeoCur.RelayListOff,
+		"IPGeoRelay":         relayStatus(),
 		// Custom-path candidates exclude files under /var/lib/unmask/ipgeo/
 		// (= that directory belongs to the dbip radio; surfacing the same
 		// file under "custom" would confuse the operator).
@@ -4271,7 +4273,7 @@ func applyHoneypotForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) error
 		if p == "" {
 			continue
 		}
-		if patternBreaksLine(p) {
+		if patternHasControl(p) {
 			return &listFieldError{Field: "honeypot_url_path", Value: p, Msg: i18n.Tf(lang, "err.pattern_line_break", p)}
 		}
 		if err := settings.CheckRegex(settings.PatternRegex(p)); err != nil {
@@ -4718,7 +4720,7 @@ func applyProtectedForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) erro
 		if p == "" {
 			continue
 		}
-		if patternBreaksLine(p) {
+		if patternHasControl(p) {
 			return &listFieldError{Field: "protected_path", Value: p, Msg: i18n.Tf(lang, "err.pattern_line_break", p)}
 		}
 		if err := settings.CheckRegex(settings.PatternRegex(p)); err != nil {
@@ -4960,7 +4962,7 @@ func applyBypassPathsForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) er
 		if p == "" {
 			continue
 		}
-		if patternBreaksLine(p) {
+		if patternHasControl(p) {
 			return &listFieldError{Field: "bp_path", Value: p, Msg: i18n.Tf(lang, "err.pattern_line_break", p)}
 		}
 		if err := settings.CheckRegex(settings.PatternRegex(p)); err != nil {
@@ -5041,7 +5043,7 @@ func applyExemptPathsForm(dst *[]settings.BypassPath, prefix string, r *http.Req
 		if p == "" {
 			continue
 		}
-		if patternBreaksLine(p) {
+		if patternHasControl(p) {
 			return &listFieldError{Field: prefix + "_path", Value: p, Msg: i18n.Tf(lang, "err.pattern_line_break", p)}
 		}
 		if err := settings.CheckRegex(settings.PatternRegex(p)); err != nil {
@@ -5126,7 +5128,7 @@ func applyRedirectExemptForm(n *settings.Nginx, r *http.Request, lang i18n.Lang)
 		if p == "" {
 			continue
 		}
-		if patternBreaksLine(p) {
+		if patternHasControl(p) {
 			return fmt.Errorf("%s", i18n.Tf(lang, "err.pattern_line_break", p))
 		}
 		if err := settings.CheckRegex(settings.PatternRegex(p)); err != nil {
@@ -5394,23 +5396,6 @@ func applyChallengeForm(c *settings.ChallengeValues, r *http.Request) error {
 // applyRateLimitForm: receive the rate-limit tab form. Only the default zone
 // is editable here (= named zones are edited directly in yaml; UI for them
 // is planned for v0.2).
-// protectedLiteralPrefixes: the enforced protected-path set reduced to
-// comparable literal path heads (deduped, empty heads dropped).  Feeds the
-// rate-limit tab's deny-overlap warning.
-func protectedLiteralPrefixes(s settings.Settings) []string {
-	seen := map[string]bool{}
-	out := []string{}
-	for _, r := range nginxconf.EffectiveProtectedPathRules(s) {
-		p := nginxconf.ProtectedPatternLiteralPrefix(r.Pattern)
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		out = append(out, p)
-	}
-	return out
-}
-
 func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 	// The default card is an axis TABLE now: three always-visible rows (IP /
 	// JA4 / IP+JA4), each an independent parallel limit with its own enable
@@ -5594,16 +5579,20 @@ func applyRateLimitForm(c *settings.RateLimitConfig, r *http.Request) error {
 			if line == "" || seen[line] {
 				continue
 			}
-			// The pattern lands inside an nginx map key, so a quote / brace /
-			// semicolon would break out of it into an arbitrary directive.
-			if strings.ContainsAny(line, " \t{}#;\"\\\r\x00") {
-				return refuse("zone %s: path %q contains invalid characters", name, line)
+			// As on the other path lists: the renderer quotes what is special
+			// to nginx, and a backslash is part of the patterns the help shows.
+			if patternHasControl(line) {
+				return refuse("zone %s: path %q holds a line break or another control character", name, line)
+			}
+			// Two on one line would be saved as one, which matches neither.
+			if strings.Contains(line, " ") {
+				return refuse(`zone %s: path %q has a space in it: write one path per line, and \x20 for a space in the address`, name, line)
 			}
 			// Same contract as the other path lists: a pattern that does not
 			// compile is refused HERE, so nothing unparsable can reach the
 			// render (where it would fail `nginx -t` and disable the module)
 			// or MatchPath (where it would silently never match).
-			if err := settings.CheckRegex(line); err != nil {
+			if err := settings.CheckRegex(settings.PatternRegex(line)); err != nil {
 				return refuse("zone %s: path %q is not a valid regular expression: %v", name, line, err)
 			}
 			seen[line] = true

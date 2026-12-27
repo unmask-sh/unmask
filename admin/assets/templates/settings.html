@@ -4100,7 +4100,7 @@ function secToHuman(s){
         {{ end }}
       </tbody>
     </table>
-    <div id="rl-deny-warn" class="note" style="display:none;margin-top:.55rem;padding:.55rem .7rem;background:#fffbeb;border-left:.1875rem solid #f59e0b;border-radius:.25rem;line-height:1.6">{{ safeHTML (t .Lang "settings.rate_limit.mode_deny_protected_warn") }}</div>
+    <div id="rl-deny-warn" class="note" style="display:none;margin-top:.55rem;padding:.55rem .7rem;background:#fffbeb;border-left:.1875rem solid #f59e0b;border-radius:.25rem;line-height:1.6">{{ safeHTML (t .Lang "settings.rate_limit.mode_deny_late_warn") }}</div>
     <script{{ nonceAttr . }} type="text/html" id="rl-rpm-help">{{ safeHTML (t .Lang "settings.rate_limit.requests_per_min_help") }}</script>
     <script{{ nonceAttr . }} type="text/html" id="rl-burst-help">{{ safeHTML (t .Lang "settings.rate_limit.burst_help") }}</script>
     <script{{ nonceAttr . }} type="text/html" id="rl-mode-help">
@@ -4108,7 +4108,7 @@ function secToHuman(s){
         <li><strong>pow_only</strong> — {{ t .Lang "settings.rate_limit.mode_pow_only_desc" }}</li>
         <li><strong>pow_then_captcha</strong> — {{ safeHTML (t .Lang "settings.rate_limit.mode_pow_then_captcha_desc") }}</li>
         <li><strong>captcha_only</strong> — {{ t .Lang "settings.rate_limit.mode_captcha_only_desc" }}</li>
-        <li><strong>deny</strong> — {{ safeHTML (t .Lang "settings.rate_limit.mode_deny_desc") }}<br>{{ safeHTML (t .Lang "settings.rate_limit.mode_deny_protected_warn") }}</li>
+        <li><strong>deny</strong> — {{ safeHTML (t .Lang "settings.rate_limit.mode_deny_desc") }}<br>{{ safeHTML (t .Lang "settings.rate_limit.deny_late_note") }}</li>
       </ul>
     </script>
     <script{{ nonceAttr . }}>
@@ -4257,15 +4257,12 @@ function secToHuman(s){
       <button type="button" class="ua-help-trigger" data-help-target="rl-zones-help" aria-label="?">?</button>
     </h3>
     {{/* All reference prose for the table lives in this popover: how zones
-         add up (every one that matches counts) and the deny x protected-paths
-         constraint.  The constraint additionally states that affected rows
-         warn automatically -- so a table with no warning reads as "this
-         does not apply here", which is the actual answer an operator scans
-         for.  The moment it applies, rlWarnSync lights the row's own
-         full-width warning. */}}
+         add up (every one that matches counts) and when a deny comes after
+         the challenge.  Where it does here (RLChallengeFirst), rlWarnSync
+         lights the full-width warning of each row it is true of. */}}
     <script{{ nonceAttr . }} type="text/html" id="rl-zones-help">
       <p style="margin:.2rem 0 .5rem">{{ safeHTML (t .Lang "settings.rate_limit.zones_help") }}</p>
-      <p style="margin:.5rem 0 .2rem;padding-top:.5rem;border-top:1px solid #e2e8f0">{{ safeHTML (t .Lang "settings.rate_limit.zones_deny_note") }}</p>
+      <p style="margin:.5rem 0 .2rem;padding-top:.5rem;border-top:1px solid #e2e8f0">{{ safeHTML (t .Lang "settings.rate_limit.deny_late_note") }}</p>
     </script>
     <style>
       #zones-table td{padding:.3rem .5rem}
@@ -4296,7 +4293,7 @@ function secToHuman(s){
       .zone-row.zone-off .z-view{opacity:.45}
       .zone-row.zone-off .zv-name{text-decoration:line-through}
       .zone-warn-row{display:none}
-      .zone-row.deny-overlap + .zone-warn-row{display:table-row}
+      .zone-row.deny-late + .zone-warn-row{display:table-row}
       .zone-warn-row td{padding:0 .5rem .45rem}
       .zone-warn-row .z-warn{padding:.45rem .6rem;background:#fffbeb;border-left:.1875rem solid #f59e0b;border-radius:.25rem;font-size:.78rem;line-height:1.55;color:#334155}
     </style>
@@ -4362,7 +4359,7 @@ function secToHuman(s){
             </span>
           </td>
         </tr>
-        <tr class="zone-warn-row"><td colspan="9"><div class="z-warn">{{ safeHTML (t $.Lang "settings.rate_limit.zone_deny_overlap_warn") }}</div></td></tr>
+        <tr class="zone-warn-row"><td colspan="9"><div class="z-warn">{{ safeHTML (t $.Lang "settings.rate_limit.zone_deny_late_warn") }}</div></td></tr>
         {{ end }}
       </tbody>
     </table>
@@ -4415,7 +4412,7 @@ function secToHuman(s){
             </span>
           </td>
         </tr>
-        <tr class="zone-warn-row"><td colspan="9"><div class="z-warn">{{ safeHTML (t .Lang "settings.rate_limit.zone_deny_overlap_warn") }}</div></td></tr>
+        <tr class="zone-warn-row"><td colspan="9"><div class="z-warn">{{ safeHTML (t .Lang "settings.rate_limit.zone_deny_late_warn") }}</div></td></tr>
     </template>
     <button type="button" id="rl-zone-add" style="margin-top:.6rem;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:.3rem;padding:.4rem .8rem;cursor:pointer;font-size:.85rem;color:#475569">+ {{ t .Lang "settings.rate_limit.add_zone" }}</button>
   </div>
@@ -4423,13 +4420,13 @@ function secToHuman(s){
   <button type="submit" class="btn">{{ t .Lang "settings.save" }}</button>
 </form>
 <script{{ nonceAttr . }}>
-// Zone rows: view/edit toggling, add/remove, reorder, and the deny-overlap
-// warning.  Every structural change ends in rlReseq so zone_<i>_* stays
-// 0..N-1 for the parser.
+// Zone rows: view/edit toggling, add/remove, reorder, and the warning that a
+// deny comes after the challenge.  Every structural change ends in rlReseq so
+// zone_<i>_* stays 0..N-1 for the parser.
 (function(){
-  // Literal heads of the protected paths actually enforced right now; the
-  // warning below is a live cross-check against them.
-  var RL_PP = {{ toJSON .RLProtectedPrefixes }} || [];
+  // Whether the challenge comes before a deny here.  Nothing below warns
+  // where it does not.
+  var RL_CHALLENGE_FIRST = {{ .RLChallengeFirst }};
   function rows(){ return document.querySelectorAll('#zones-tbody tr.zone-row'); }
   function rlReseq(){
     rows().forEach(function(tr, i){
@@ -4438,25 +4435,13 @@ function secToHuman(s){
       });
     });
   }
-  function overlaps(paths){
-    for (var i = 0; i < paths.length; i++) {
-      var p = paths[i];
-      if (!p) continue;
-      for (var j = 0; j < RL_PP.length; j++) {
-        var q = RL_PP[j];
-        if (p.indexOf(q) === 0 || q.indexOf(p) === 0) return true;
-      }
-    }
-    return false;
-  }
   function zonePaths(tr){
     var ta = tr.querySelector('[name$="_paths"]');
     return (ta ? ta.value : '').split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
   }
-  // The deny x protected-paths constraint, applied where it holds: the row
-  // whose effective mode is deny AND whose paths overlap a protected path.
-  // The default zone covers every path, so for it "overlap" just means any
-  // protected path exists at all.
+  // The warning belongs to every limit in force whose effective mode is deny,
+  // whatever its paths: a client is due a challenge on more than the protected
+  // ones.
   function rlWarnSync(){
     // The default limits are the axis table now: "(default 継承)" on a zone
     // row inherits the PRIMARY axis row's mode, and the deny warning fires
@@ -4464,16 +4449,15 @@ function secToHuman(s){
     var defMode = (typeof window.rlPrimaryMode === 'function') ? window.rlPrimaryMode() : 'pow_then_captcha';
     var axisDeny = (typeof window.rlAxisDenyActive === 'function') ? window.rlAxisDenyActive() : (defMode === 'deny');
     var defWarn = document.getElementById('rl-deny-warn');
-    if (defWarn) defWarn.style.display = (axisDeny && RL_PP.length > 0) ? '' : 'none';
+    if (defWarn) defWarn.style.display = (axisDeny && RL_CHALLENGE_FIRST) ? '' : 'none';
     rows().forEach(function(tr){
       var on = tr.querySelector('.z-on');
       var enabled = !on || on.checked;
       tr.classList.toggle('zone-off', !enabled);
       var sel = tr.querySelector('[name$="_chmode"]');
       var mode = (sel && sel.value) || defMode;
-      // A switched-off zone enforces nothing, so it cannot hit the
-      // deny x protected-paths constraint either.
-      tr.classList.toggle('deny-overlap', enabled && mode === 'deny' && overlaps(zonePaths(tr)));
+      // A switched-off zone enforces nothing.
+      tr.classList.toggle('deny-late', RL_CHALLENGE_FIRST && enabled && mode === 'deny');
     });
   }
   function fill(tr){

@@ -150,7 +150,7 @@ func (s Settings) PatternIssues() []PatternIssue {
 	}
 	for _, z := range s.RateLimit.Zones {
 		for _, p := range z.PathPatterns {
-			plain("rate_limit.zones["+z.Name+"].path_patterns", p, "")
+			lineRule("rate_limit.zones["+z.Name+"].path_patterns", p)
 		}
 	}
 	for i, r := range n.CustomRules {
