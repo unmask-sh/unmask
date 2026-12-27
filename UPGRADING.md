@@ -112,10 +112,37 @@ render.
   for not set up, though the field says that an empty one is Ollama's own
   address (this host, port 11434).  If you left the switch on for that reason,
   look at Settings > AI advisor before the upgrade.
+- **Geo and ASN filters: a tab's default action is what visitors get.**  With
+  the default for networks without a rule on CAPTCHA only, a visitor had to
+  solve a proof of work before the CAPTCHA, and so had one of no known country
+  under the default for countries without a rule.  It is the CAPTCHA alone
+  now, as the setting says, and statistics count both under `asn` and `geo`
+  instead of `none`.  A default is for whoever no rule names: a visitor whom a
+  row of the UA filter or a custom rule names as well gets that rule's page,
+  and is counted under it, where the countries' default used to come first.
+  Where the default asks for a CAPTCHA and the rule for a proof of work alone,
+  that page is the proof of work with the CAPTCHA behind it.
+  Hours counted before the upgrade keep their figures.
+- **Settings > UA filter > Header-integrity check: look at it, if you switched
+  it off.**  Where both actions of the Operating mode were unset as well, the
+  switch did not reach `config.yml`, and the check was on again from the next
+  start.  Switch it off once more where you want it off: it stays off now.
+- **GeoIP: with both monthly updates off, the daemon downloads nothing at its
+  start either.**  A missing file was fetched all the same, whatever the two
+  switches on Settings > Network said.  An `ipgeo.auto_fetch: true` written by
+  hand beside two updates that are off fetches nothing any more:
+  `unmask install-ipgeo` does.
+- **Webhook: a ban on a fingerprint has an empty `ip`.**  Such a ban holds from
+  any address, and `ban_created` named the one it was raised for; `ja4` says
+  what is banned.  In the hour's `ban_summary` it stands among the `ips` as
+  `JA4 t13d...`.
 - **Statistics: "Abandoned" comes out a little lower and "bots blocked" a
   little higher.**  A visitor who solved the proof of work and left before the
-  page went on was counted as passed and as gone.  Hours counted before the
-  upgrade keep their figures.
+  page went on was counted as passed and as gone.  With PoW only as the Geo
+  filter's default action it is the other way round: a visitor under it who
+  leaves counts as abandoned now, as one under the Operating mode does, and no
+  longer as a blocked bot.  Hours counted before the upgrade keep their
+  figures.
 
 ### 0.1.64
 
