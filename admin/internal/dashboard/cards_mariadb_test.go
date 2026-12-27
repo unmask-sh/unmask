@@ -14,10 +14,10 @@ import (
 // TestMariaDB_CardsReadAsOnSQLite: every card of the statistics page has the
 // same figures on MariaDB as on SQLite, from the same events.  The two read a
 // JSON value, a time and a mixed comparison each in its own way: the "cookie
-// not saved" card listed everyone who had passed on MariaDB, and the oldest
-// event had no time there -- its column keeps milliseconds, and the answer
-// did not fit the number it was read into -- so the retention page and doctor
-// could not tell a prune that had stopped.
+// not saved" card, which read a field of the payload then, listed everyone who
+// had passed on MariaDB, and the oldest event had no time there -- its column
+// keeps milliseconds, and the answer did not fit the number it was read into
+// -- so the retention page and doctor could not tell a prune that had stopped.
 func TestMariaDB_CardsReadAsOnSQLite(t *testing.T) {
 	maria, err := db.Open(mariadbSettingsFromEnv(t))
 	if err != nil {
@@ -97,8 +97,8 @@ func TestMariaDB_CardsReadAsOnSQLite(t *testing.T) {
 			t.Errorf("%s: the oldest event is of %d, %v; want %d", d.Driver, ts, err, at.Unix())
 		}
 		rows, err := CookieSetFails(ctx, d, "", nil, 24)
-		if err != nil || len(rows) != 1 || rows[0].IP != "192.0.2.3" {
-			t.Errorf("%s: cookie errors %+v, %v; want the one address whose cookie was not saved", d.Driver, rows, err)
+		if err != nil || len(rows) != 2 || rows[0].IP != "192.0.2.11" || rows[0].Count != 2 || rows[1].IP != "192.0.2.3" || rows[1].Count != 1 {
+			t.Errorf("%s: cookie errors %+v, %v; want the two addresses that ended on the screen that asks for cookies, two visits and one", d.Driver, rows, err)
 		}
 	}
 
@@ -168,6 +168,9 @@ func seedCards(t *testing.T, d *db.DB, at time.Time) {
 		{"192.0.2.1", "bv_pow_only", "", 0, 0, p{"cookie_set_ok": true}},
 		{"192.0.2.2", "bv_pow_only", "", 0, 0, p{"cookie_set_ok": true}},
 		{"192.0.2.3", "bv_pow_only", "", 0, 0, p{"cookie_set_ok": false}},
+		{"192.0.2.3", "cookie_err", "", 0, 0, p{"probe_at": "pass", "control_cookie_ok": true}},
+		{"192.0.2.11", "cookie_err", "", 0, 0, p{"probe_at": "load"}},
+		{"192.0.2.11", "cookie_err", "", 0, 0, p{"probe_at": "load"}},
 		{"192.0.2.4", "serve", "bot_x", 0, 0, p{"rl": 1, "force_reason": "rate_limit", "orig_path": "/a?x=1&y=2"}},
 		{"192.0.2.4", "serve", "bot_x", 0, 0, p{"rl": 1, "force_reason": "rate_limit", "orig_path": "/a?x=1&y=2"}},
 		{"192.0.2.4", "serve", "bot_x", 0, 0, p{"rl": 1, "force_reason": "rate_limit", "orig_path": "/e?x=3"}},
@@ -180,6 +183,8 @@ func seedCards(t *testing.T, d *db.DB, at time.Time) {
 		{"192.0.2.8", "error", "", 0, 0, p{"kind": "js_exception", "error_msg": "x is not defined", "error_filename": "https://a.example/unmask/challenge.js", "error_lineno": 12}},
 		{"192.0.2.8", "error", "", 0, 0, p{"kind": "js_exception", "error_msg": "y is not defined", "error_filename": "https://a.example/", "error_lineno": 12}},
 		{"192.0.2.8", "error", "", 0, 0, p{"kind": "js_foreign", "error_msg": "Script error."}},
+		{"192.0.2.8", "error", "", 0, 0, p{"kind": "challenge_expired", "age_ms": 900000}},
+		{"192.0.2.8", "error", "", 0, 0, p{"kind": "verify_bad_response", "http_status": 502, "error": ""}},
 		{"192.0.2.9", "load", "", 2, 5, p{"force_reason": "custom_rule", "force_rule": "cr1"}},
 		{"192.0.2.10", "part_refused", "", 0, 0, p{"force_reason": "geo", "force_rule": "XX", "non_html_client": 1, "orig_path": "/logo.png"}},
 	} {

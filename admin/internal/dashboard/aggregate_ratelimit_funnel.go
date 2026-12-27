@@ -171,6 +171,7 @@ func scanPairs(ctx context.Context, d *db.DB, stmt string, args []any, fn func(s
 // (hkRateLimitFunnel) for the settled part of the window, plus a live raw-scan
 // tail for the current unsettled hours.  Returns a zero row (no error) when the
 // rollup has not run yet, so the caller still renders the rest of the funnel.
+// ServeRL is the caller's to fill (see rateLimitFunnelRow).
 func rateLimitFunnelRowAgg(ctx context.Context, d *db.DB, hours int, botVerdicts []string) (FunnelRow, bool, error) {
 	cursor, err := stateCursor(ctx, d, rlfState)
 	if err != nil {
@@ -232,7 +233,7 @@ func rateLimitFunnelRowAgg(ctx context.Context, d *db.DB, hours int, botVerdicts
 		mergeRateLimitCounts(phase, &stealth, tail)
 	}
 
-	return assembleRateLimitRow(phase, stealth), true, nil
+	return assembleFunnelPseudoRow("rate_limit", phase, stealth), true, nil
 }
 
 // scanPairsKV is scanPairs for a (string, int) shaped query.
@@ -242,7 +243,7 @@ func scanPairsKV(ctx context.Context, d *db.DB, stmt string, args []any, fn func
 
 // mergeRateLimitCounts folds a raw-scanned tail row's phase counts into the
 // running phase map + stealth accumulator (derived fields are recomputed by
-// assembleRateLimitRow, so only the raw counts are merged here).
+// assembleFunnelPseudoRow, so only the raw counts are merged here).
 func mergeRateLimitCounts(phase map[string]int, stealth *int, tail FunnelRow) {
 	phase["serve"] += tail.Serve
 	phase["load"] += tail.Load
@@ -257,21 +258,14 @@ func mergeRateLimitCounts(phase map[string]int, stealth *int, tail FunnelRow) {
 	*stealth += tail.Stealth
 }
 
-// assembleRateLimitRow turns the per-phase counts + stealth into the funnel's
-// rate_limit row, deriving the same secondary fields rateLimitFunnelRow does.
-func assembleRateLimitRow(phase map[string]int, stealth int) FunnelRow {
-	r := assembleFunnelPseudoRow("rate_limit", phase, stealth)
-	r.ServeRL = r.Serve // every rate_limit serve came via the rl path
-	return r
-}
-
 // assembleFunnelPseudoRow turns per-phase counts + stealth into a cross-verdict
 // funnel row (rate_limit / header / asn / geo), deriving the same secondary
 // fields the per-verdict rows get.  These rows overlap the verdict rows (a
 // header challenge is also counted under its JA4 verdict), so callers keep them
-// OUT of the TOTAL.
+// OUT of the TOTAL.  The counts are by phase alone: how many addresses are
+// behind them is not known here.
 func assembleFunnelPseudoRow(label string, phase map[string]int, stealth int) FunnelRow {
-	r := FunnelRow{Verdict: label}
+	r := FunnelRow{Verdict: label, LoadUniqUnknown: true}
 	r.Serve = phase["serve"]
 	r.Load = phase["load"]
 	r.Stealth = stealth
@@ -335,7 +329,10 @@ func forceReasonRowsFromPhaseMaps(byRP map[string]map[string]int) []FunnelRow {
 		if len(ph) == 0 {
 			continue
 		}
-		out = append(out, assembleFunnelPseudoRow(reason, ph, 0))
+		// Nothing here says which loads came without a trace of automation.
+		row := assembleFunnelPseudoRow(reason, ph, 0)
+		row.Force, row.StealthUnknown = true, true
+		out = append(out, row)
 	}
 	return out
 }

@@ -85,7 +85,7 @@ func TestCardIndexesAnswerAsTheTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := []string{db.IdxEventReload, db.IdxEventVerifyNG, db.IdxEventCaptchaPass,
-		db.IdxEventCookieFail, db.IdxEventRebind, db.IdxEventRateLimited, db.IdxEventDateCover}
+		db.IdxEventRebind, db.IdxEventRateLimited, db.IdxEventDateCover}
 	for _, ix := range all {
 		if !d.HasIndex(ix) {
 			t.Fatalf("migrations 0037/0038 did not build %s", ix)
@@ -135,13 +135,16 @@ func TestCardIndexesAnswerAsTheTable(t *testing.T) {
 	add("b.example", 10, "bv_pow_then_captcha", 0, 0, "h1_lax", "UA-ten", `{"orig_path":"/z"}`)
 	add("a.example", 11, "bv_captcha_only", 0, 0, "", "UA-eleven", "")
 	add("a.example", 12, "bv_captcha_only", 0, 0, "bot_x", "UA-twelve", `{"force_reason":`) // malformed
-	// PoW passes whose cookie did not stick: .13 three times, .14 twice (as
-	// the number 0), .15 stuck (not a failure).
+	// Visits that ended on the screen that asks for cookies: .13 three times,
+	// as the page opened; .14 twice, after a PoW whose pass the browser did not
+	// keep (one screen each, however many rows the visit wrote).  .15 passed.
 	for i := 0; i < 3; i++ {
-		add("a.example", 13, "bv_pow_only", 0, 0, "", "UA-thirteen", `{"cookie_set_ok":false}`)
+		add("a.example", 13, "cookie_err", 0, 0, "", "UA-thirteen", `{"probe_at":"load"}`)
 	}
-	add("b.example", 14, "bv_pow_only", 0, 0, "", "UA-fourteen", `{"cookie_set_ok":0}`)
-	add("b.example", 14, "bv_pow_only", 0, 0, "", "UA-fourteen", `{"cookie_set_ok":0}`)
+	for i := 0; i < 2; i++ {
+		add("b.example", 14, "bv_pow_only", 0, 0, "", "UA-fourteen", `{"cookie_set_ok":false}`)
+		add("b.example", 14, "cookie_err", 0, 0, "", "UA-fourteen", `{"probe_at":"pass"}`)
+	}
 	add("a.example", 15, "bv_pow_only", 0, 0, "", "UA-fifteen", `{"cookie_set_ok":true}`)
 	// Rebinds: lineage L1 onto three addresses, L2 onto one and refused twice.
 	for ip := byte(16); ip <= 18; ip++ {
@@ -166,7 +169,7 @@ func TestCardIndexesAnswerAsTheTable(t *testing.T) {
 	}
 	// The cards found what was planted (not merely the same nothing twice).
 	if got := withIdx[""]; len(got.Reload) != 2 || len(got.VerifyNG) != 3 || len(got.PassTopIPs) != 3 ||
-		len(got.CookieFails) != 2 || len(got.Stealth) != 1 || got.RLSummary.Total != 5 || len(got.RebindLineages) != 2 ||
+		len(got.CookieFails) != 2 || got.CookieFails[0].Count != 3 || got.CookieFails[1].Count != 2 || len(got.Stealth) != 1 || got.RLSummary.Total != 5 || len(got.RebindLineages) != 2 ||
 		got.RLFunnel.Serve != 5 || got.RLFunnel.Load != 1 || got.RLFunnel.Stealth != 1 {
 		t.Fatalf("the cards missed planted rows: reload %d, verify %d, pass IPs %d, cookie %d, stealth %d, rl %d, lineages %d, rl funnel %+v",
 			len(got.Reload), len(got.VerifyNG), len(got.PassTopIPs), len(got.CookieFails), len(got.Stealth),

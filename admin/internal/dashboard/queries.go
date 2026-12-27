@@ -536,15 +536,23 @@ var keyFlags = []int{0, 1, 2, 4, 8, 16, 3, 5, 9, 17, 31}
 // the follow-up stage is in payload.next).  PowSolved / BVTotal are derived
 // summaries for chart rendering.
 type FunnelRow struct {
-	Verdict  string // free label. "ok" / "rate_limit" / "TOTAL" / preset / extra
-	Serve    int    // count of challenge HTML deliveries
-	ServeRL  int    // serves that came via ?_rl=1 (= rate-limit path)
+	Verdict string // free label. "ok" / "rate_limit" / "TOTAL" / preset / extra
+	// Force: the row of a reason that raised the challenge (honeypot, asn, ...),
+	// one of forceReasonFunnelKinds.  It overlaps the verdict rows.
+	Force bool
+	Serve int // count of challenge HTML deliveries
+	// ServeRL: serves over a rate limit (payload rl=1).  On the rate_limit row
+	// as well, whose Serve is every challenge its addresses were served.
+	ServeRL  int
 	Load     int
 	LoadUniq int // unique IPs in the load phase
-	// LoadUniqUnknown: the addresses could not be counted, and LoadUniq is no 0.
-	LoadUniqUnknown  bool
-	Silent           int // = max(0, Serve - Load). Challenge served but JS never started
-	Stealth          int // load phase rows with flags=0 + verdict configured as bot/suspect
+	// LoadUniqUnknown: the addresses could not be counted, or are not (the
+	// rows by reason, the rate_limit row), and LoadUniq is no 0.
+	LoadUniqUnknown bool
+	Silent          int // = max(0, Serve - Load). Challenge served but JS never started
+	Stealth         int // load phase rows with flags=0 + verdict configured as bot/suspect
+	// StealthUnknown: not counted (the rows by reason), and Stealth is no 0.
+	StealthUnknown   bool
 	PowPass          int // midpoint: PoW solved, handing off to next stage
 	Captcha          int // CAPTCHA UI displayed (= still unauthenticated)
 	BVPowOnly        int // terminal: _bv issued via challenge_mode=pow_only
@@ -911,6 +919,7 @@ func funnelAgg(ctx context.Context, d *db.DB, site string, hours int, botVerdict
 		frRows, err := forceReasonFunnelRowsAgg(ctx, d, "", hours)
 		rows = append(frRows, rows...)
 		if rolled && rlTotal > 0 {
+			rlRow.ServeRL = int(rlTotal)
 			rows = append([]FunnelRow{rlRow}, rows...)
 		}
 		return rows, err
@@ -1042,6 +1051,7 @@ func funnelAggSite(ctx context.Context, d *db.DB, site string, hours int, botVer
 		if err != nil {
 			return out, err
 		}
+		rlRow.ServeRL = rlTotal
 		out = append([]FunnelRow{rlRow}, out...)
 	}
 	return out, nil
@@ -1251,6 +1261,7 @@ func buildFunnelRowsWithUniq(ctx context.Context, d *db.DB, site string, hosts [
 		rlRow, err := rateLimitFunnelRow(ctx, d, site, hosts, since, botVerdicts)
 		missing = errors.Join(missing, err)
 		if err == nil {
+			rlRow.ServeRL = total.ServeRL
 			out = append([]FunnelRow{rlRow}, out...)
 		}
 	}
@@ -1277,7 +1288,9 @@ func buildFunnelRowsWithUniq(ctx context.Context, d *db.DB, site string, hosts [
 }
 
 // rateLimitFunnelRow scans one window with a single boundary for both the
-// counted events and the rate-limited-IP set.  The agg-path tail uses
+// counted events and the rate-limited-IP set.  ServeRL is the caller's to fill:
+// the window's rate-limited serves, which it has per verdict already -- each is
+// one of these addresses' by definition.  The agg-path tail uses
 // rateLimitFunnelRowRange to look the IP set back slightly further than the
 // counted events (so an interaction straddling the settled/tail boundary is
 // still attributed), so this wrapper just passes the same bound for both.
@@ -1323,8 +1336,8 @@ func rateLimitFunnelRowRange(ctx context.Context, d *db.DB, site string, hosts [
 	if err := row.Scan(&serve, &load, &stealth, &powPass, &capt, &bvPowOnly, &bvCaptOnly, &bvPowThenCapt, &vng, &ce, &jse); err != nil {
 		return r, err
 	}
+	r.LoadUniqUnknown = true
 	r.Serve = int(serve.Int64)
-	r.ServeRL = r.Serve
 	r.Load = int(load.Int64)
 	r.Stealth = int(stealth.Int64)
 	r.PowPass = int(powPass.Int64)
@@ -3179,9 +3192,10 @@ func VerifyNGRanking(ctx context.Context, d *db.DB, site string, hosts []string,
 	return out, rows.Err()
 }
 
-// CookieFailRow: bv_pow_only rows where challenge.js reported cookie_set_ok=false
-// (= _bv write was blocked client-side; only the PoW-only terminal carries this
-// flag because that's the only branch that writes the cookie from JS).
+// CookieFailRow: an address whose visits ended on the screen that asks for
+// cookies (phase cookie_err, which the page reports each time it draws it):
+// the browser keeps none, did not keep the pass, or came back without it.
+// The rows of the funnel's cookie_err column, by address.
 type CookieFailRow struct {
 	IP          string
 	Count       int
@@ -3193,19 +3207,11 @@ type CookieFailRow struct {
 }
 
 func CookieSetFails(ctx context.Context, d *db.DB, site string, hosts []string, hours int) ([]CookieFailRow, error) {
-	// SQLite reads a JSON false as 0, and pins the card's index by these very
-	// words (migration 0037).  MariaDB reads it as the text 'false', and takes
-	// any other text for equal to a number 0 beside it: with the 0 in the list,
-	// everyone whose cookie was set was on the card as well.
-	failed := jsonExtract(d, "payload_json", "$.cookie_set_ok") + " IN ('false', 0)"
-	if d.Driver != db.DriverSQLite {
-		failed = jsonExtract(d, "payload_json", "$.cookie_set_ok") + " = 'false'"
-	}
 	stmt := fmt.Sprintf(`
         SELECT ip_address, COUNT(*) AS n, MAX(user_agent) AS ua, MAX(date_created) AS ls
-        FROM unmask_event%s
-        WHERE %s%s AND phase='bv_pow_only'%s AND %s
-        GROUP BY ip_address ORDER BY n DESC LIMIT 30`, d.CardIndexHint(db.IdxEventCookieFail), tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts), d.CardPayloadTerm(), failed)
+        FROM unmask_event
+        WHERE %s%s AND phase='cookie_err'
+        GROUP BY ip_address ORDER BY n DESC LIMIT 30`, tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts))
 	rows, err := d.QueryContext(ctx, stmt)
 	if err != nil {
 		return nil, err
@@ -3311,16 +3317,18 @@ func jsForeignCond(d *db.DB) string {
 }
 
 func jsErrorRows(ctx context.Context, d *db.DB, site string, hosts []string, hours int, foreign bool, limit int) ([]JSErrorRow, error) {
-	errMsg := jsonExtract(d, "payload_json", "$.error_msg")
 	cond := "NOT " + jsForeignCond(d)
 	if foreign {
 		cond = jsForeignCond(d)
 	}
 	stmt := fmt.Sprintf(`
-        SELECT ip_address, user_agent, flags, %s AS err, date_created
+        SELECT ip_address, user_agent, flags, %s, %s, %s, %s, date_created
         FROM unmask_event
         WHERE %s%s AND phase='error' AND %s
-        ORDER BY id DESC LIMIT %d`, errMsg, tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts), cond, limit)
+        ORDER BY id DESC LIMIT %d`,
+		jsonExtract(d, "payload_json", "$.error_msg"), jsonExtract(d, "payload_json", "$.kind"),
+		jsonExtract(d, "payload_json", "$.error"), jsonExtract(d, "payload_json", "$.http_status"),
+		tsWindow(ctx, hours, "date_created"), siteCond(site)+hostCond(hosts), cond, limit)
 	rows, err := d.QueryContext(ctx, stmt)
 	if err != nil {
 		return nil, err
@@ -3329,19 +3337,41 @@ func jsErrorRows(ctx context.Context, d *db.DB, site string, hosts []string, hou
 	var out []JSErrorRow
 	for rows.Next() {
 		var raw []byte
-		var ua, errStr, ds sql.NullString
+		var ua, msg, kind, why, status, ds sql.NullString
 		var fl int
-		if err := rows.Scan(&raw, &ua, &fl, &errStr, &ds); err != nil {
+		if err := rows.Scan(&raw, &ua, &fl, &msg, &kind, &why, &status, &ds); err != nil {
 			return nil, err
 		}
 		out = append(out, JSErrorRow{
 			IP: ipFromBytes(raw), UA: truncate(ua.String, 80), UAFull: ua.String, Flags: fl,
-			Error:  truncate(strings.Trim(errStr.String, `"`), 120),
+			Error:  truncate(jsErrorText(msg.String, kind.String, why.String, status.String), 120),
 			Date:   ds.String,
 			DateTS: parseDateTimeToUnix(ds.String),
 		})
 	}
 	return out, rows.Err()
+}
+
+// jsErrorText is what the card shows for a row: the message, where there is
+// one.  Only an exception and a CAPTCHA provider's failure carry one; the
+// other reports of the page -- a check left open until it expired, an answer
+// that could not be sent -- say what they are in kind, some with a detail in
+// error and the answer's status.  Showing the message alone left those rows
+// with nothing in the column.
+func jsErrorText(msg, kind, why, status string) string {
+	if msg = strings.Trim(msg, `"`); msg != "" {
+		return msg
+	}
+	if why != "" && why != kind {
+		if kind != "" {
+			kind += ": "
+		}
+		kind += why
+	}
+	if n, err := strconv.Atoi(status); err == nil && n > 0 {
+		kind = strings.TrimSpace(kind + " (HTTP " + status + ")")
+	}
+	return kind
 }
 
 // JSErrors: failures attributable to the challenge page itself (inline page

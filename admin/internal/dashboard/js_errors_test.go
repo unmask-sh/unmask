@@ -32,6 +32,13 @@ func TestJSErrorsSplitOwnFromForeign(t *testing.T) {
 		// needs; a CAPTCHA provider's script that was blocked.
 		`{"kind":"js_stopped","error_msg":"Math.clz32 is not a function","error_lineno":0}`,
 		`{"kind":"ext_script_err","provider":"hcaptcha","error":"","error_msg":"hcaptcha: ext_script_err"}`,
+		// Reports that carry no message: a check left open until it expired,
+		// the daemon's answer to one sent after that, an answer that did not
+		// get through and one that came back as something else.
+		`{"kind":"challenge_expired","chmode":"captcha_only","age_ms":900000}`,
+		`{"kind":"stale_challenge","method":"behavioral","http_status":403,"error":"stale_challenge"}`,
+		`{"kind":"verify_network","method":"math","http_status":0,"error":"Failed to fetch"}`,
+		`{"kind":"verify_bad_response","method":"behavioral","http_status":502,"error":""}`,
 	} {
 		if _, err := d.Exec(
 			`INSERT INTO unmask_event
@@ -48,8 +55,13 @@ func TestJSErrorsSplitOwnFromForeign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := errText(own), []string{"", "Math.clz32 is not a function", "SyntaxError: Unexpected end of input", "TypeError: solve is not a function", "hcaptcha: ext_script_err"}; !equalStrings(got, want) {
-		t.Errorf("own errors = %q, want %q", got, want)
+	want := []string{
+		"Math.clz32 is not a function", "SyntaxError: Unexpected end of input", "TypeError: solve is not a function",
+		"challenge_expired", "ext_render_err: render failed", "hcaptcha: ext_script_err",
+		"stale_challenge (HTTP 403)", "verify_bad_response (HTTP 502)", "verify_network: Failed to fetch",
+	}
+	if got := errText(own); !equalStrings(got, want) {
+		t.Errorf("own errors = %q, want %q (none without a word in the column)", got, want)
 	}
 
 	foreign, err := JSForeignErrors(ctx, d, "", nil, 24)

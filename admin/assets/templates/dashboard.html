@@ -213,7 +213,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
 .funnel-grouped tr.bcd-rl td{background:#fef3c7 !important}
 .funnel-grouped tr.bcd-axis td{background:#eef2ff !important}
 .funnel-grouped tr.bcd-total td{background:#e0e7ff !important}
-/* The force-reason pseudo-rows (rate_limit / stale / header / asn / geo) are
+/* The pseudo-rows by reason (rate_limit, and FunnelRow.Force) are
    cross-verdict, not JA4 verdicts.  A "force" pill in the first cell + a violet
    left rail marks them as one group, distinct from the per-verdict rows (which
    carry bot / suspect tags) and the TOTAL row. */
@@ -330,7 +330,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
     </tr></thead>
     <tbody>
       {{range .Funnel}}
-      <tr {{if eq .Verdict "TOTAL"}}class="bcd-total"{{else if eq .Verdict "rate_limit"}}class="bcd-rl"{{else if or (eq .Verdict "honeypot") (eq .Verdict "banned") (eq .Verdict "protected") (eq .Verdict "header") (eq .Verdict "stale") (eq .Verdict "asn") (eq .Verdict "geo")}}class="bcd-axis"{{end}}>
+      <tr {{if eq .Verdict "TOTAL"}}class="bcd-total"{{else if eq .Verdict "rate_limit"}}class="bcd-rl"{{else if .Force}}class="bcd-axis"{{end}}>
         <td>
           {{- if eq .Verdict "rate_limit" -}}
             <span class="help-dotted" data-help-key="verdict.rate_limit" style="color:#92400e;border-bottom-color:#92400e;font-weight:700">rate_limit</span>
@@ -342,7 +342,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
             <span class="help-dotted" data-help-key="captcha_force.kind.protected" style="color:#1d4ed8;border-bottom-color:#1d4ed8;font-weight:600">{{.Verdict}}</span>
           {{- else if eq .Verdict "stale" -}}
             <span class="help-dotted" data-help-key="captcha_force.kind.stale" style="color:#0f766e;border-bottom-color:#0f766e;font-weight:600">{{.Verdict}}</span>
-          {{- else if or (eq .Verdict "header") (eq .Verdict "ua_tls") (eq .Verdict "asn") (eq .Verdict "geo") (eq .Verdict "cloud_herd") -}}
+          {{- else if .Force -}}
             <span class="help-dotted" data-help-key="captcha_force.kind.{{.Verdict}}" style="color:#4338ca;border-bottom-color:#4338ca;font-weight:600">{{.Verdict}}</span>
           {{- else if eq .Verdict "TOTAL" -}}
             <span class="help-dotted" data-help-key="verdict.TOTAL" style="color:#4338ca;border-bottom-color:#4338ca">TOTAL</span>
@@ -379,7 +379,7 @@ table.bcd-table.funnel-grouped > tbody > tr > td{padding:.35rem .35rem}
         <td class="bcd-num{{if gt .ServeRL 0}} n-warn{{end}}">{{comma .ServeRL}}</td>
         <td class="bcd-num">{{if .LoadUniqUnknown}}—{{else}}{{comma .LoadUniq}}{{end}}</td>
         <td class="bcd-num">{{comma .Silent}}</td>
-        <td class="bcd-num{{if gt .Stealth 0}} n-stealth{{end}}">{{comma .Stealth}}</td>
+        <td class="bcd-num{{if gt .Stealth 0}} n-stealth{{end}}">{{if .StealthUnknown}}—{{else}}{{comma .Stealth}}{{end}}</td>
       </tr>
       {{end}}
     </tbody>

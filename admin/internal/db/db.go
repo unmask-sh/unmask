@@ -1036,7 +1036,6 @@ const (
 	IdxEventReload        = "idx_unmask_event_reload"
 	IdxEventVerifyNG      = "idx_unmask_event_verify_ng"
 	IdxEventCaptchaPass   = "idx_unmask_event_captcha_pass"
-	IdxEventCookieFail    = "idx_unmask_event_cookie_fail"
 	IdxEventRebind        = "idx_unmask_event_rebind"
 	IdxEventRateLimited   = "idx_unmask_event_rate_limited"
 	IdxEventCommunityBans = "idx_unmask_event_community_bans"
