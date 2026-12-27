@@ -12,6 +12,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+
+- (2026-12-27) **A visitor whose every connection leaves from another address gets through.**  The web filter of a school or a company can give each connection an address of its own.  A pass counts at the one it was earned at, so the challenge came back without end.  It is now carried on from there, to about ten addresses an hour for one solve, and the next solve takes over.
+
+- (2026-12-27) **A challenge that is solved over and over and lets nobody in stops.**  Firefox loads the pages somebody opens often out of sight, for the pictures on its new tab, and sends no cookies there.  The challenge ran for up to thirty seconds each time, and the statistics counted a visitor who solves dozens and never gets in.  The page now stops after two solves that bring no cookie back, and after five whose pass the web server refuses, and says so.
+
+- (2026-12-27) **Browsers from before 2019 keep the pass of a solved CAPTCHA.**  The page's calls to the daemon left the cookies to the browser's default, and Safari before 12, Chrome before 72 and Firefox before 61 neither sent nor kept any.  A solved CAPTCHA was followed by the next one there, and a change of address by a new challenge.  The calls now name the cookies they go with.
+
 ## [0.1.64-rc5] - 2026-12-27 (testing build)
 
 ### Added
