@@ -94,6 +94,9 @@ func (h *Handler) AdminUsersIndex(w http.ResponseWriter, r *http.Request) {
 		// Gates the per-row "send setup link" button: without SMTP the mail
 		// cannot leave, so the button would only manufacture an error flash.
 		"MailerEnabled": h.mailerEnabled(),
+		// Alert mail goes to the recipients the notification settings name,
+		// where they do, and to no account.
+		"MailToActive": len(h.snapshotSettings().Notifications.MailToResolved()) > 0,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	h.addMeToData(r, data)

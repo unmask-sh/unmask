@@ -112,6 +112,16 @@ func (u *User) HasResetLink(now time.Time) bool {
 		u.ResetTokenExpiresAt.Valid && u.ResetTokenExpiresAt.Int64 >= now.Unix()
 }
 
+// GetsAlerts reports whether alert mail goes to the account: AlertRecipients'
+// condition, for the pages that show it.
+func (u *User) GetsAlerts() bool {
+	return MailsAlerts(u.Role) && !u.Disabled && !u.AlertOptOut && u.Email.Valid && strings.TrimSpace(u.Email.String) != ""
+}
+
+// MailsAlerts reports whether accounts with role are sent alert mail at all:
+// a viewer is not, whatever its opt-out says.
+func MailsAlerts(role string) bool { return role == RoleSuperadmin || role == RoleAdmin }
+
 // ErrNotFound: user not found.  Also used for "auth failed" so that the
 // caller can treat "username doesn't exist" vs "wrong password"
 // identically to avoid a timing leak.

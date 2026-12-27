@@ -84,7 +84,7 @@ h1{font-size:1.5rem;margin:0 0 .2rem}
 
 <div class="bcd-card">
   <h2>{{ t .Lang "profile.profile_h" }}</h2>
-  <p class="desc">{{ t .Lang "profile.profile_desc" }}</p>
+  <p class="desc">{{ if and .MailsAlerts (not .MailToActive) }}{{ t .Lang "profile.profile_desc" }}{{ end }}{{ if .PasswordLocked }}{{ t .Lang "profile.desc_locked" }}{{ else }}{{ t .Lang "profile.desc_reset" }}{{ end }}</p>
   <form method="POST" action="{{.BasePath}}/admin/profile/save" autocomplete="off">
   <input type="hidden" name="_csrf" value="{{ $.CSRFToken }}">
     <input type="hidden" name="op" value="profile">
@@ -100,6 +100,7 @@ h1{font-size:1.5rem;margin:0 0 .2rem}
       <label for="email_cur">{{ t .Lang "profile.field.current" }} <span class="muted">({{ t .Lang "profile.email_password_note" }})</span></label>
       <input type="password" id="email_cur" name="email_current_password" autocomplete="current-password">
     </div>
+    {{ if .MailsAlerts }}
     <div class="field">
       <label class="check"><input type="checkbox" name="alert_opt_out" value="1" {{ if .User.AlertOptOut }}checked{{ end }}> {{ t .Lang "profile.alert_opt_out_label" }}</label>
       {{ if .MailToActive }}
@@ -110,6 +111,7 @@ h1{font-size:1.5rem;margin:0 0 .2rem}
       <div style="margin-top:.35rem;font-size:.78rem;color:#64748b;line-height:1.5">{{ t .Lang "profile.alert_opt_out_mailto_note" }}</div>
       {{ end }}
     </div>
+    {{ end }}
     <button type="submit" class="btn">{{ t .Lang "profile.btn.save_profile" }}</button>
   </form>
 </div>

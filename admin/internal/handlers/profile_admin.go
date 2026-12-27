@@ -55,6 +55,8 @@ func (h *Handler) AdminProfileIndex(w http.ResponseWriter, r *http.Request) {
 		// its own password (a login shared by a team).  The template draws a
 		// note in place of the form; the save op refuses as well.
 		"PasswordLocked": me.PasswordLocked,
+		// MailsAlerts: a viewer is sent no alert, and is offered no opt-out.
+		"MailsAlerts": user.MailsAlerts(me.Role),
 		// MailToActive: notifications.mail_to is set, so alert mail goes to
 		// that explicit list and the per-user opt-out is never consulted.  The
 		// template disables the checkbox and says why, instead of showing a
@@ -152,6 +154,9 @@ func (h *Handler) AdminProfileSave(w http.ResponseWriter, r *http.Request) {
 	case "profile":
 		email := strings.TrimSpace(r.FormValue("email"))
 		alertOptOut := r.FormValue("alert_opt_out") == "1"
+		if !user.MailsAlerts(me.Role) {
+			alertOptOut = me.AlertOptOut // the page has no box for it
+		}
 		// The address is where a password reset goes: changing it takes the
 		// current password, as changing the password does.  With the
 		// session alone, whoever held it could move the reset to an
