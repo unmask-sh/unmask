@@ -11,9 +11,49 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/hll"
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
+
+// The heading of a reason counts an address once, also when it came under
+// several of the reason's details; adding up the rows counted it for each.
+func TestLetThroughHeadingCountsAnAddressOnce(t *testing.T) {
+	conn := migratedDB(t)
+	hour := time.Now().Unix() / 3600
+	seed := func(detail string, cnt int, ips ...string) {
+		t.Helper()
+		var sk hll.Sketch
+		for _, ip := range ips {
+			sk.Add([]byte(ip))
+		}
+		if _, err := conn.Exec(`INSERT INTO unmask_let_hourly (bucket_hour, site, reason, detail, cnt, ips) VALUES (?, 'a.example', 'path', ?, ?, ?)`,
+			hour, detail, cnt, sk.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("static-assets", 40, "203.0.113.1", "203.0.113.2", "203.0.113.3")
+	seed("feeds", 6, "203.0.113.2", "203.0.113.3")
+	h := &Handler{DB: conn}
+	var s settings.Settings
+	s.Server.BasePath = "/unmask"
+	h.SetSettings(s)
+	body := renderAs(t, h.AdminLetThroughIndex, "/unmask/admin/let-through/", "admin", "en")
+	i := strings.Index(body, `data-reason="path"`)
+	if i < 0 {
+		t.Fatal("no section for the paths")
+	}
+	section, _, _ := strings.Cut(body[i:], "</details>")
+	heading, rows, _ := strings.Cut(section, "let-chip")
+	if want := i18n.Tf(i18n.LangEN, "let.count", "46", "3"); !strings.Contains(heading, want) {
+		t.Errorf("the heading does not say %q", want)
+	}
+	for _, want := range []string{i18n.Tf(i18n.LangEN, "let.count", "40", "3"), i18n.Tf(i18n.LangEN, "let.count", "6", "2")} {
+		if !strings.Contains(rows, want) {
+			t.Errorf("the rows do not say %q", want)
+		}
+	}
+}
 
 // TestLetThroughPage drives the "Let through" tab against a migrated
 // database: the grounds requests passed on, the addresses behind them with

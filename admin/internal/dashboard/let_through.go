@@ -24,6 +24,10 @@ type LetReasonRow struct {
 	Detail    string
 	Requests  int
 	Addresses int // distinct addresses, estimated from the hours' sketches
+	// Union is the distinct addresses of the whole reason, the same on each of
+	// its rows: one address may have come under several details, so it is not
+	// what their Addresses add up to.
+	Union int
 }
 
 // LetAddrRow is one address of the window under one reason.
@@ -100,9 +104,27 @@ func LetThroughReasons(ctx context.Context, d *db.DB, site string, hours int) ([
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	out := make([]LetReasonRow, 0, len(byKey))
+	type union struct {
+		sk iphll.Sketch
+		n  int
+	}
+	whole := map[string]*union{}
 	for _, a := range byKey {
 		a.row.Addresses = a.sk.Estimate()
+		u := whole[a.row.Reason]
+		if u == nil {
+			u = &union{}
+			whole[a.row.Reason] = u
+		}
+		u.sk.Merge(&a.sk)
+		u.n = max(u.n, a.row.Addresses)
+	}
+	out := make([]LetReasonRow, 0, len(byKey))
+	for _, a := range byKey {
+		// Both are estimates, and the union's may come out a shade under its
+		// largest part's: the heading never says fewer than a row under it.
+		u := whole[a.row.Reason]
+		a.row.Union = max(u.n, u.sk.Estimate())
 		out = append(out, a.row)
 	}
 	sort.Slice(out, func(i, j int) bool {

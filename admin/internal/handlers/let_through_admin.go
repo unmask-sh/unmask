@@ -177,10 +177,7 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 			byReason[row.Reason] = s
 		}
 		s.Requests += row.Requests
-		// The addresses of two details may be the same address; the sum is
-		// what the rows say, and the section's own figure is not claimed to
-		// be more than that.
-		s.Addresses += row.Addresses
+		s.Addresses = row.Union // each address once, under however many details it came
 		label, own := letDetailLabel(row.Reason, row.Detail)
 		s.Details = append(s.Details, letDetailView{Label: label, Own: own, Requests: row.Requests, Addresses: row.Addresses})
 	}

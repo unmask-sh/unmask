@@ -44,6 +44,9 @@ func letReasonsCase(t *testing.T, d *db.DB) {
 	now := time.Now().Unix() / 3600
 	letSeedTotal(t, d, now-1, "a.example", "name", "ExampleBot", 5, "203.0.113.1", "203.0.113.2")
 	letSeedTotal(t, d, now, "a.example", "name", "ExampleBot", 7, "203.0.113.2", "203.0.113.3")
+	// Two of its addresses came under another detail of the same reason too:
+	// the reason has four, not the five the two rows add up to.
+	letSeedTotal(t, d, now, "a.example", "name", "OtherBot", 4, "203.0.113.3", "203.0.113.4")
 	letSeedTotal(t, d, now, "a.example", "cookie", "captcha", 900, "198.51.100.1")
 	letSeedTotal(t, d, now, "b.example", "none", "", 2, "192.0.2.9")
 	letSeedTotal(t, d, now-200, "a.example", "name", "ExampleBot", 1000, "203.0.113.200") // outside a day
@@ -52,13 +55,14 @@ func letReasonsCase(t *testing.T, d *db.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 {
-		t.Fatalf("%d rows, want 3: %+v", len(rows), rows)
-	}
 	want := []LetReasonRow{
-		{"cookie", "captcha", 900, 1},
-		{"name", "ExampleBot", 12, 3},
-		{"none", "", 2, 1},
+		{"cookie", "captcha", 900, 1, 1},
+		{"name", "ExampleBot", 12, 3, 4},
+		{"name", "OtherBot", 4, 2, 4},
+		{"none", "", 2, 1, 1},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("%d rows, want %d: %+v", len(rows), len(want), rows)
 	}
 	for i, w := range want {
 		if rows[i] != w {
