@@ -692,15 +692,28 @@ func (h *Handler) AdminCommunityBansCommentDelete(w http.ResponseWriter, r *http
 	h.proxyToHub(w, r, base+"/comment/"+url.PathEscape(id), false)
 }
 
-// AdminCommunityBansMySubmissions: GET /admin/api/community-bans/me/submissions
+// AdminCommunityBansMySubmissions: GET /admin/api/community-bans/me/submissions[?ip=...&ja4=...]
 //
 // Bearer-forwarded proxy that returns every row owned by this install's
 // token -- the operator's own BAN reports, comments, and votes.  Powers the
-// "自分の submit 一覧" panel on the bans page (= GDPR Art 15 surface).
+// "What you sent to the hub" panel of the settings (= GDPR Art 15 surface).
+//
+// With an ip and / or a ja4, the rows on that entry alone: how the shared-ban
+// list knows an entry's own rows.  A hub that does not know the two answers
+// with everything, which tells as well.
 func (h *Handler) AdminCommunityBansMySubmissions(w http.ResponseWriter, r *http.Request) {
 	cur := h.snapshotSettings()
-	base := resolveHubAPIBase(cur.CommunityBans.ResolvedRegisterURL())
-	h.proxyToHub(w, r, base+"/me/submissions", false)
+	target := resolveHubAPIBase(cur.CommunityBans.ResolvedRegisterURL()) + "/me/submissions"
+	entry := url.Values{}
+	for _, k := range []string{"ip", "ja4"} {
+		if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" {
+			entry.Set(k, v)
+		}
+	}
+	if len(entry) > 0 {
+		target += "?" + entry.Encode()
+	}
+	h.proxyToHub(w, r, target, false)
 }
 
 // AdminCommunityBansSubmissionDelete: DELETE /admin/api/community-bans/submission/{id}

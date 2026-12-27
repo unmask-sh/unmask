@@ -891,12 +891,40 @@ document.addEventListener('click', function(e){
   function scoreEmoji(n){
     return n === 5 ? '🛑' : n === 4 ? '🚨' : n === 3 ? '⚠️' : n === 2 ? '👀' : n === 1 ? '🤷' : '—';
   }
-  function findOwn(arr){
-    if (!MY_HN) return null;
-    return (arr || []).find(function(x){ return x.hn === MY_HN; }) || null;
+  // An entry with what is under it, for the panel and the balloons.
+  //
+  // This install's own rows are known by their ids, not by the name on them:
+  // each row keeps the name it was written under, and the name can change.
+  // The hub says which are ours (me/submissions); where it does not answer,
+  // the name has to do.
+  function fetchEntry(row){
+    var qp = new URLSearchParams();
+    if (row.dataset.ip) qp.set('ip', row.dataset.ip);
+    if (row.dataset.ja4) qp.set('ja4', row.dataset.ja4);
+    function get(what){
+      return fetch(BASE + '/admin/api/community-bans/' + what + '?' + qp.toString(), {credentials:'same-origin', cache:'no-cache'})
+        .then(function(r){ if (!r.ok) return r.text().then(function(b){ throw new Error('HTTP ' + r.status + ': ' + b); }); return r.json(); });
+    }
+    var ours = MY_HN ? get('me/submissions').catch(function(){ return null; }) : null;
+    return Promise.all([get('detail'), ours]).then(function(got){
+      var d = got[0], me = got[1];
+      function mark(rows, mine){
+        var ids = {};
+        (mine || []).forEach(function(x){ ids[x.id] = true; });
+        (rows || []).forEach(function(x){ x.mine = me ? !!ids[x.id] : (!!MY_HN && x.hn === MY_HN); });
+      }
+      mark(d.submissions, me && me.submissions);
+      mark(d.comments, me && me.comments);
+      mark(d.likers, me && me.votes);
+      mark(d.bads, me && me.votes);
+      return d;
+    });
   }
-  function selfMarker(hn){
-    return (MY_HN && hn === MY_HN) ? '<span class="self-mark">' + esc(t.selfMark) + '</span>' : '';
+  function findOwn(arr){
+    return (arr || []).find(function(x){ return x.mine; }) || null;
+  }
+  function selfMarker(mine){
+    return mine ? '<span class="self-mark">' + esc(t.selfMark) + '</span>' : '';
   }
   function deleteBtn(kind, id){
     if (!MY_HN) return '';
@@ -904,22 +932,20 @@ document.addEventListener('click', function(e){
   }
   function renderPanel(d){
     var subs = (d.submissions || []).map(function(s){
-      var mine = (MY_HN && s.hn === MY_HN);
-      return '<li>' + flagImg(s.country_code) + '<span class="hn">' + esc(s.hn) + '</span>' + selfMarker(s.hn) +
+      return '<li>' + flagImg(s.country_code) + '<span class="hn">' + esc(s.hn) + '</span>' + selfMarker(s.mine) +
              (s.reason ? '<span class="reason-inline">— ' + esc(s.reason) + '</span>' : '') +
              '<span class="when">' + fmtTime(s.submitted_at) + '</span>' +
-             (mine ? deleteBtn('submission', s.id) : '') + '</li>';
+             (s.mine ? deleteBtn('submission', s.id) : '') + '</li>';
     }).join('') || '<li class="empty">' + esc(t.none) + '</li>';
     // Voter HN roster is intentionally not rendered in the admin UI -- the
     // operator works off vote counts (button label + list row) and toggles
     // their own vote via the active button.  Anyone needing the full voter
     // list can hit the public /api/feed/aggregate?ip=&ja4= endpoint.
     var comments = (d.comments || []).map(function(c){
-      var mine = (MY_HN && c.hn === MY_HN);
-      return '<li>' + flagImg(c.country_code) + '<span class="hn">' + esc(c.hn) + '</span>' + selfMarker(c.hn) +
+      return '<li>' + flagImg(c.country_code) + '<span class="hn">' + esc(c.hn) + '</span>' + selfMarker(c.mine) +
              '<span class="comment-text">' + esc(c.text) + '</span>' +
              '<span class="when">' + fmtTime(c.created_at) + '</span>' +
-             (mine ? deleteBtn('comment', c.id) : '') + '</li>';
+             (c.mine ? deleteBtn('comment', c.id) : '') + '</li>';
     }).join('') || '<li class="empty">' + esc(t.none) + '</li>';
     var j = d.judge || {};
     var jLine = (j.score > 0)
@@ -969,14 +995,8 @@ document.addEventListener('click', function(e){
     return dr;
   }
   function fetchDetail(row, dr){
-    var ip = row.dataset.ip || '';
-    var ja4 = row.dataset.ja4 || '';
-    var qp = new URLSearchParams();
-    if (ip) qp.set('ip', ip);
-    if (ja4) qp.set('ja4', ja4);
     dr.firstElementChild.innerHTML = '<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>';
-    return fetch(BASE + '/admin/api/community-bans/detail?' + qp.toString(), {credentials:'same-origin', cache:'no-cache'})
-      .then(function(r){ if (!r.ok) return r.text().then(function(b){ throw new Error('HTTP ' + r.status + ': ' + b); }); return r.json(); })
+    return fetchEntry(row)
       .then(function(d){ dr.firstElementChild.innerHTML = renderPanel(d); return d; })
       .catch(function(err){
         dr.firstElementChild.innerHTML = '<div class="detail-panel"><span class="err">' + esc(t.err) + ' ' + esc(err.message || err) + '</span></div>';
@@ -1262,11 +1282,10 @@ document.addEventListener('click', function(e){
   // the COMMENTS column cell so each affordance maps to one data source.
   function renderCommentSection(d){
     var comments = (d.comments || []).map(function(c){
-      var mine = (MY_HN && c.hn === MY_HN);
-      return '<li>' + flagImg(c.country_code) + '<span class="hn">' + esc(c.hn) + '</span>' + selfMarker(c.hn) +
+      return '<li>' + flagImg(c.country_code) + '<span class="hn">' + esc(c.hn) + '</span>' + selfMarker(c.mine) +
              '<span class="comment-text">' + esc(c.text) + '</span>' +
              '<span class="when">' + fmtTime(c.created_at) + '</span>' +
-             (mine ? deleteBtn('comment', c.id) : '') + '</li>';
+             (c.mine ? deleteBtn('comment', c.id) : '') + '</li>';
     }).join('') || '<li class="empty">' + esc(t.none) + '</li>';
     var form = '';
     if (MY_HN) {
@@ -1288,28 +1307,18 @@ document.addEventListener('click', function(e){
       return s.comment && String(s.comment).trim();
     });
     var subComm = subItems.map(function(s){
-      return '<li>' + flagImg(s.country_code) + '<span class="hn">' + esc(s.hn) + '</span>' + selfMarker(s.hn) +
+      return '<li>' + flagImg(s.country_code) + '<span class="hn">' + esc(s.hn) + '</span>' + selfMarker(s.mine) +
              '<span class="comment-text">' + esc(s.comment) + '</span>' +
              '<span class="when">' + fmtTime(s.submitted_at) + '</span></li>';
     }).join('') || '<li class="empty">' + esc(t.none) + '</li>';
     return '<div class="detail-panel"><section><h4>' + esc(t.reporterComments) + ' (' + subItems.length + ')</h4><ul class="flat">' + subComm + '</ul></section></div>';
   }
 
-  function fetchFor(row){
-    var ip = row.dataset.ip || '';
-    var ja4 = row.dataset.ja4 || '';
-    var qp = new URLSearchParams();
-    if (ip) qp.set('ip', ip);
-    if (ja4) qp.set('ja4', ja4);
-    return fetch(BASE + '/admin/api/community-bans/detail?' + qp.toString(), {credentials:'same-origin', cache:'no-cache'})
-      .then(function(r){ if (!r.ok) return r.text().then(function(b){ throw new Error('HTTP ' + r.status + ': ' + b); }); return r.json(); });
-  }
-
   // Re-render the pinned clone's body after a comment post / delete so the
   // popover stays a fresh source of truth without forcing the operator to
   // close + reopen it.
   function refreshClone(clone, row){
-    fetchFor(row).then(function(d){
+    fetchEntry(row).then(function(d){
       var body = clone.querySelector('.popover-body');
       if (body) body.innerHTML = renderCommentSection(d);
       // Sync the list row's 💬 count badge.
@@ -1370,7 +1379,7 @@ document.addEventListener('click', function(e){
     if (infoP) infoP.style.display = 'none';
     var x = e.pageX, y = e.pageY;
     pin.showHover('<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>', x, y, cmt);
-    fetchFor(row).then(function(d){
+    fetchEntry(row).then(function(d){
       // Remember the clone's row, so the form/delete handlers can resolve the
       // row from the popover-clone alone.  The one this click pinned: when it
       // closed its own, the last on the page is another row's.
@@ -1401,7 +1410,7 @@ document.addEventListener('click', function(e){
     if (infoP) infoP.style.display = 'none';
     var x = e.pageX, y = e.pageY;
     pin.showHover('<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>', x, y, td);
-    fetchFor(row).then(function(d){
+    fetchEntry(row).then(function(d){
       var clone = pin.handleClick(renderReporterCommentsSection(d), x, y, td, t.reporterComments);
       if (clone) cloneToRow.set(clone, row);
     }).catch(function(err){
@@ -1466,7 +1475,7 @@ document.addEventListener('click', function(e){
 
   // Reports + vote popovers: mirror the comment-popover pattern so the
   // operator can browse reporters / cast a vote from the list row without
-  // expanding the detail panel.  All three share fetchFor() above.
+  // expanding the detail panel.  All three share fetchEntry() above.
 
   function detailLoading(){ return '<div class="detail-panel"><span class="loading">' + esc(t.loading) + '</span></div>'; }
   function detailErr(err){ return '<div class="detail-panel"><span class="err">' + esc(t.err) + ' ' + esc(err.message || err) + '</span></div>'; }
@@ -1496,7 +1505,7 @@ document.addEventListener('click', function(e){
       if (!row) return;
       var x = e.pageX, y = e.pageY;
       pin.showHover(detailLoading(), x, y, t);
-      fetchFor(row).then(function(d){
+      fetchEntry(row).then(function(d){
         // Skip the render if the user has already moused out (= primary is
         // hidden) or pinned (= a clone exists).  Avoids the loading spinner
         // briefly flashing the stale row's data after the cursor moved on.
@@ -1533,16 +1542,15 @@ document.addEventListener('click', function(e){
 
   function renderReportsSection(d){
     var subs = (d.submissions || []).map(function(s){
-      var mine = (MY_HN && s.hn === MY_HN);
-      return '<li>' + flagImg(s.country_code) + '<span class="hn">' + esc(s.hn) + '</span>' + selfMarker(s.hn) +
+      return '<li>' + flagImg(s.country_code) + '<span class="hn">' + esc(s.hn) + '</span>' + selfMarker(s.mine) +
              (s.reason ? '<span class="reason-inline">— ' + esc(s.reason) + '</span>' : '') +
              '<span class="when">' + fmtTime(s.submitted_at) + '</span>' +
-             (mine ? deleteBtn('submission', s.id) : '') + '</li>';
+             (s.mine ? deleteBtn('submission', s.id) : '') + '</li>';
     }).join('') || '<li class="empty">' + esc(t.none) + '</li>';
     return '<div class="detail-panel"><section><h4>' + esc(t.submitters) + ' (' + ((d.submissions||[]).length) + ')</h4><ul class="flat">' + subs + '</ul></section></div>';
   }
   function refreshReportsClone(clone, row){
-    fetchFor(row).then(function(d){
+    fetchEntry(row).then(function(d){
       var body = clone.querySelector('.popover-body');
       if (body) body.innerHTML = renderReportsSection(d);
       var badge = row.querySelector('.reports-badge');
@@ -1575,7 +1583,7 @@ document.addEventListener('click', function(e){
     hideHoverPopovers();
     var x = e.pageX, y = e.pageY;
     reportsPin.showHover(detailLoading(), x, y);
-    fetchFor(row).then(function(d){
+    fetchEntry(row).then(function(d){
       var clone = reportsPin.handleClick(renderReportsSection(d), x, y, row, t.submitters);
       if (clone) reportsCloneToRow.set(clone, row);
     }).catch(function(err){
@@ -1630,7 +1638,7 @@ document.addEventListener('click', function(e){
       '<span class="my-hn">' + esc(t.myHnLabel) + ': ' + esc(MY_HN) + '</span></div></section></div>';
   }
   function refreshVoteClone(clone, row){
-    fetchFor(row).then(function(d){
+    fetchEntry(row).then(function(d){
       var body = clone.querySelector('.popover-body');
       if (body) body.innerHTML = renderVoteSection(d);
       // Sync the list row's 👍 N counter (= likes only; bads stay private).
@@ -1653,7 +1661,7 @@ document.addEventListener('click', function(e){
     hideHoverPopovers();
     var x = e.pageX, y = e.pageY;
     votePin.showHover(detailLoading(), x, y);
-    fetchFor(row).then(function(d){
+    fetchEntry(row).then(function(d){
       var clone = votePin.handleClick(renderVoteSection(d), x, y, row, t.btnLike);
       if (clone) voteCloneToRow.set(clone, row);
     }).catch(function(err){

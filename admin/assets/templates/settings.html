@@ -8229,7 +8229,9 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
 </form>
 <script{{ nonceAttr . }}>
 // My hub-data panel (= GDPR Art 15 + Art 17 surface): submissions / comments / votes
-// owned by this install's token, each with an inline delete button.
+// owned by this install's token, each with the entry it is on and a delete
+// button.  An entry leaves the shared-ban list, and with it the page where its
+// comments and votes are taken back; the rows stay at the hub, and here.
 (function(){
   var card = document.getElementById('my-data-card');
   if (!card) return;
@@ -8238,10 +8240,19 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     subs_h:    {{ t .Lang "settings.community_bans.my_data_subs_h" }},
     empty:     {{ t .Lang "settings.community_bans.my_data_empty" }},
     del:       {{ t .Lang "settings.community_bans.my_data_delete" }},
-    confirm:   {{ t .Lang "settings.community_bans.my_data_confirm" }},
     err:       {{ t .Lang "settings.community_bans.my_data_err" }},
     reason:    {{ t .Lang "community_bans.col.reason" }},
+    comment:   {{ t .Lang "community_bans.col.comments" }},
+    vote:      {{ t .Lang "community_bans.col.votes" }},
+    like:      {{ t .Lang "community_bans.detail.btn_like" }},
+    bad:       {{ t .Lang "community_bans.detail.btn_bad" }},
     at_col:    {{ t .Lang "settings.community_bans.my_data_at_col" }}
+  };
+  // What a delete asks, by the kind of row.
+  var ASK = {
+    submission: {{ t .Lang "settings.community_bans.my_data_confirm" }},
+    comment:    {{ t .Lang "settings.community_bans.my_data_ask_comment" }},
+    vote:       {{ t .Lang "settings.community_bans.my_data_ask_vote" }}
   };
   var loaded = false, data = null;
   function esc(s){
@@ -8249,12 +8260,8 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
       return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
     });
   }
-  // Submission row delete (× button).  vote / comment are intentionally not
-  // listed in this section (= the operator can't tell which (ip, ja4) they
-  // belong to without joining back).  Use the community-bans page detail
-  // panel for those.
-  function delBtn(id, target){
-    return '<button type="button" class="my-data-del" data-id="' + esc(id) + '" data-target="' + esc(target) + '" ' +
+  function delBtn(kind, id, target){
+    return '<button type="button" class="my-data-del" data-kind="' + kind + '" data-id="' + esc(id) + '" data-target="' + esc(target) + '" ' +
            'style="border:1px solid #fecaca;background:#fff;color:#b91c1c;padding:.1rem .45rem;border-radius:.25rem;cursor:pointer;font-size:.78rem" ' +
            'aria-label="' + esc(T.del) + '">×</button>';
   }
@@ -8269,29 +8276,27 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
   }
   function render(d){
     data = d;
-    var subN = (d.submissions||[]).length;
+    var subs = d.submissions || [], comments = d.comments || [], votes = d.votes || [];
     document.getElementById('my-data-count').textContent =
-      '· ' + subN + (d.hn ? '  (HN: ' + d.hn + ')' : '');
+      '· ' + (subs.length + comments.length + votes.length) + (d.hn ? '  (HN: ' + d.hn + ')' : '');
 
-    // Only submissions are listed + deletable here.  Each submission row is
-    // self-contained (its IP / JA4 / reason carry their own context, so the
-    // operator can tell what they're deleting).  Comments / votes live on
-    // the community-bans page where the parent (ip, ja4) pair is visible.
-    var sRows = (d.submissions||[]).map(function(s){
-      return '<tr>' +
-        '<td style="padding:.2rem .4rem;font-family:ui-monospace,Menlo,monospace">' + esc(s.ip||'') + '</td>' +
-        '<td style="padding:.2rem .4rem;font-family:ui-monospace,Menlo,monospace;color:#475569;font-size:.72rem">' + esc(s.ja4||'') + '</td>' +
-        '<td style="padding:.2rem .4rem">' + esc(s.reason||'') + '</td>' +
-        '<td style="padding:.2rem .4rem;color:#94a3b8;font-size:.78rem;white-space:nowrap"><time class="js-datetime" data-ts="' + esc(s.submitted_at) + '"></time></td>' +
-        '<td style="padding:.2rem .4rem;text-align:right">' + delBtn(s.id, [s.ip, s.ja4].filter(Boolean).join(' · ')) + '</td>' +
-        '</tr>';
-    });
-
-    var html = '';
-    html += '<h4 style="font-size:.85rem;margin:.4rem 0 .25rem;color:#0f172a">' + esc(T.subs_h) + ' <span class="muted" style="font-size:.75rem">(' + subN + ')</span></h4>';
-    html += tableHTML(['IP', 'JA4', T.reason, T.at_col, ''], sRows, 5);
-
-    document.getElementById('my-data-body').innerHTML = html;
+    // One table per kind: the entry a row is on, what it says, when.
+    function section(kind, title, col, rows, says, at){
+      return '<h4 style="font-size:.85rem;margin:.7rem 0 .25rem;color:#0f172a">' + esc(title) + ' <span class="muted" style="font-size:.75rem">(' + rows.length + ')</span></h4>' +
+        tableHTML(['IP', 'JA4', col, T.at_col, ''], rows.map(function(x){
+          return '<tr>' +
+            '<td style="padding:.2rem .4rem;font-family:ui-monospace,Menlo,monospace">' + esc(x.ip||'') + '</td>' +
+            '<td style="padding:.2rem .4rem;font-family:ui-monospace,Menlo,monospace;color:#475569;font-size:.72rem">' + esc(x.ja4||'') + '</td>' +
+            '<td style="padding:.2rem .4rem;overflow-wrap:anywhere">' + esc(says(x)) + '</td>' +
+            '<td style="padding:.2rem .4rem;color:#94a3b8;font-size:.78rem;white-space:nowrap"><time class="js-datetime" data-ts="' + esc(at(x)) + '"></time></td>' +
+            '<td style="padding:.2rem .4rem;text-align:right">' + delBtn(kind, x.id, [x.ip, x.ja4].filter(Boolean).join(' · ')) + '</td>' +
+            '</tr>';
+        }), 5);
+    }
+    document.getElementById('my-data-body').innerHTML =
+      section('submission', T.subs_h, T.reason, subs, function(x){ return x.reason || ''; }, function(x){ return x.submitted_at; }) +
+      section('comment', T.comment, T.comment, comments, function(x){ return x.text || ''; }, function(x){ return x.created_at; }) +
+      section('vote', T.vote, T.vote, votes, function(x){ return x.kind === 'bad' ? T.bad : T.like; }, function(x){ return x.created_at; });
     unmaskFmtTimes();
   }
   function load(){
@@ -8309,11 +8314,12 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     var btn = e.target.closest('.my-data-del');
     if (!btn) return;
     e.preventDefault();
-    unmaskDialog.confirm({title: T.confirm.replace('%s', btn.getAttribute('data-target') || ''), ok: T.del, danger: true}).then(function(ok){
+    var kind = btn.getAttribute('data-kind');
+    unmaskDialog.confirm({title: ASK[kind].replace('%s', btn.getAttribute('data-target') || ''), ok: T.del, danger: true}).then(function(ok){
       if (!ok) return;
       var id = btn.getAttribute('data-id');
       unmaskBusy.on(btn);
-      fetch(BASE + "/admin/api/community-bans/submission/" + encodeURIComponent(id),
+      fetch(BASE + "/admin/api/community-bans/" + kind + "/" + encodeURIComponent(id),
             {method: 'DELETE', credentials:'same-origin'})
         .then(function(r){
           if (!r.ok && r.status !== 204) return r.text().then(function(b){ throw new Error('HTTP ' + r.status + ': ' + b); });
