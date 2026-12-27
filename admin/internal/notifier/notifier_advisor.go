@@ -34,7 +34,7 @@ func (n *Notifier) AdvisorDigest(newCount, total int, body string) {
 	}
 	subject := fmt.Sprintf("[unmask] %d new ban candidate(s)", newCount)
 	if cfg.Sites != "" {
-		subject = fmt.Sprintf("[unmask %s] %d new ban candidate(s)", cfg.Sites, newCount)
+		subject = fmt.Sprintf("[unmask:%s] %d new ban candidate(s)", cfg.Sites, newCount)
 	}
 	if u, f := cfg.hookFor(EventAdvisorDigest, fields); u != "" {
 		n.send(u, f, EventAdvisorDigest, fields, body)

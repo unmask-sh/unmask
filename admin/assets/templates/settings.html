@@ -6883,7 +6883,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       </div>
       <script{{ nonceAttr . }} type="text/html" id="notify-format-help">{{ safeHTML (t .Lang "settings.notify.format_desc") }}</script>
       <select id="f-format" name="format">
-        <option value="slack"   {{ if or (eq .Notifications.Format "") (eq .Notifications.Format "slack") }}selected{{ end }}>Slack / Mattermost (= text + blocks)</option>
+        <option value="slack"   {{ if or (eq .Notifications.Format "") (eq .Notifications.Format "slack") }}selected{{ end }}>Slack / Mattermost (= text)</option>
         <option value="discord" {{ if eq .Notifications.Format "discord" }}selected{{ end }}>Discord (= content)</option>
         <option value="generic" {{ if eq .Notifications.Format "generic" }}selected{{ end }}>generic (= JSON event payload)</option>
       </select>
@@ -6917,7 +6917,7 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
       <script{{ nonceAttr . }} type="text/html" id="notify-critical-format-help">{{ t .Lang "settings.notify.critical_format_desc" }}</script>
       <select id="f-critical_format" name="critical_format">
         <option value=""{{ if eq .Notifications.CriticalFormat "" }} selected{{ end }}>{{ t .Lang "settings.notify.critical_format_same" }}</option>
-        <option value="slack"{{ if eq .Notifications.CriticalFormat "slack" }} selected{{ end }}>Slack / Mattermost (= text + blocks)</option>
+        <option value="slack"{{ if eq .Notifications.CriticalFormat "slack" }} selected{{ end }}>Slack / Mattermost (= text)</option>
         <option value="discord"{{ if eq .Notifications.CriticalFormat "discord" }} selected{{ end }}>Discord (= content)</option>
         <option value="generic"{{ if eq .Notifications.CriticalFormat "generic" }} selected{{ end }}>generic (= JSON event payload)</option>
       </select>
