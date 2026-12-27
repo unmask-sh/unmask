@@ -209,11 +209,17 @@ func FormatDigest(d Digest, adminURL string) string {
 			ids = append(ids, s.ID)
 		}
 		state := "PASSING the challenge"
-		if c.Contained {
+		switch {
+		case c.RefusedOnly():
+			state = "refused by a rule or a ban"
+		case c.Contained:
 			state = "contained by the challenge"
 		}
 		fmt.Fprintf(&b, "- %s %s [%s] -- %s\n", c.Type, c.Target, strings.Join(ids, ", "), state)
 		fmt.Fprintf(&b, "    %d challenges served, %d completed", c.Serves, c.Passes)
+		if c.Refused > 0 {
+			fmt.Fprintf(&b, ", %d refused", c.Refused)
+		}
 		if c.HeldAtCaptcha() {
 			fmt.Fprintf(&b, " (proof-of-work solved %d times, CAPTCHA reached %d times, never completed)", c.PowPassed, c.CaptchaShown)
 		}

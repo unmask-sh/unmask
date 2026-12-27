@@ -90,6 +90,9 @@ func letAddressesCase(t *testing.T, d *db.DB) {
 	letSeedAddr(t, d, now, "a.example", "name", "ExampleBot", "203.0.113.3", 300, "/passed")
 	letSeedAddr(t, d, now, "a.example", "name", "ExampleBot", "203.0.113.4", 3, "/quiet")
 	letSeedAddr(t, d, now, "a.example", "path", "static-assets", "203.0.113.9", 9, "/robots.txt")
+	letSeedAddr(t, d, now, "a.example", "ip", "list:office", "203.0.113.1", 100, "/a")
+	letSeedAddr(t, d, now, "a.example", "ip", "list:office", "203.0.113.2", 500, "/b")
+	letSeedAddr(t, d, now, "a.example", "ip", "list:office", "203.0.113.4", 3, "/c")
 
 	// 203.0.113.2 was shown a challenge; 203.0.113.3 presented a pass.
 	at := time.Unix(nowTS-600, 0).UTC().Format("2006-01-02 15:04:05.000")
@@ -146,6 +149,11 @@ func letAddressesCase(t *testing.T, d *db.DB) {
 	}
 	if rows, err = LetThroughAddresses(ctx, d, "", 24, "name", 2, 0); err != nil || len(rows) != 2 {
 		t.Errorf("limit 2: %d rows, err %v", len(rows), err)
+	}
+	// A bypass address is exempt from every check: that one of them was
+	// challenged once is no reason to list a quieter one before it.
+	if rows, err = LetThroughAddresses(ctx, d, "", 24, "ip", 2, 0); err != nil || len(rows) != 2 || rows[0].IP != "203.0.113.2" || rows[1].IP != "203.0.113.1" {
+		t.Errorf("the bypass addresses: %+v, err %v; want the two busiest, by their requests", rows, err)
 	}
 	if rows, err = LetThroughAddresses(ctx, d, "", 24, "none", 50, 0); err != nil || len(rows) != 0 {
 		t.Errorf("a reason with nobody under it: %d rows, err %v", len(rows), err)

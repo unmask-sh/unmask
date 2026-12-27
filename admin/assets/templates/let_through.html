@@ -210,7 +210,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
         </tbody>
       </table>
       </div>
-      <p class="let-more">{{ tf $.Lang "let.listed_n" (comma (len .Rows)) }}</p>
+      <p class="let-more">{{ if .NoCheck }}{{ tf $.Lang "let.listed_n" (comma (len .Rows)) }}{{ else }}{{ tf $.Lang "let.listed_check_n" (comma (len .Rows)) }}{{ end }}</p>
       {{ else if .Requests }}
       <p class="let-more">{{ t $.Lang "let.no_rows" }}</p>
       {{ end }}

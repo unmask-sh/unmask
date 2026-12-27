@@ -56,6 +56,7 @@ type Candidate struct {
 	Score        int      `json:"score"`
 	Requests     int      `json:"requests"`
 	Serves       int      `json:"serves"`                 // challenge pages served
+	Refused      int      `json:"refused,omitempty"`      // refusal pages sent: a rule said no, no challenge on them (refusalCond)
 	Loads        int      `json:"js_loaded"`              // the challenge JavaScript ran
 	PowPassed    int      `json:"pow_passed"`             // proof-of-work solved (multi-step chain)
 	CaptchaShown int      `json:"captcha_shown"`          // behavioural CAPTCHA reached
@@ -70,7 +71,7 @@ type Candidate struct {
 	ShownPow     int `json:"shown_pow_only,omitempty"`
 	ShownCaptcha int `json:"shown_captcha_only,omitempty"`
 	ShownBoth    int `json:"shown_pow_then_captcha,omitempty"`
-	// The serves by the rule that escalated the client (ReasonCount).
+	// The serves and the refusals by the rule behind them (ReasonCount).
 	Reasons []ReasonCount `json:"escalation_reasons,omitempty"`
 	// The most frequent user agents (topUAs of them) and how many the
 	// client used in all; UA is the most frequent one.
@@ -97,9 +98,9 @@ type Candidate struct {
 	Relay       string   `json:"relay,omitempty"`
 	SamplePaths []string `json:"sample_paths,omitempty"`
 	// Contained: the client never completed a challenge.  The challenge is
-	// already doing its job; a ban buys the daemon fewer round trips and the
-	// log less noise, not more protection.  What deserves attention is the
-	// opposite -- an actor that passes.
+	// already doing its job, and a ban adds nothing to it: a banned client's
+	// requests reach the daemon and the log all the same.  What deserves
+	// attention is the opposite -- an actor that passes.
 	Contained bool `json:"contained"`
 	Dismissed bool `json:"dismissed,omitempty"` // shown only under the "show dismissed" filter
 	// For fingerprint candidates, filled in before the model sees them: the
@@ -249,6 +250,12 @@ func countStepped(x, y int) bool {
 	return float64(hi) > float64(lo)*1.25
 }
 
+// RefusedOnly: every answer this client got here was a refusal page.  A rule
+// of the operator's stops it, not the challenge.
+func (c Candidate) RefusedOnly() bool {
+	return c.Refused > 0 && c.Serves+c.Loads+c.Passes == 0
+}
+
 // HeldAtCaptcha: the client got past the proof-of-work (or reached the
 // CAPTCHA directly) and never completed it.  Contained, and worth saying so:
 // the second gate is what stopped it.
@@ -268,7 +275,8 @@ func (c Candidate) HeldAtCaptcha() bool {
 // beacons can land on different nodes.
 
 // JSNotRun: challenge pages served whose JavaScript never ran -- a client
-// that fetched the page and left (no JS, cookies refused, HEAD, a scraper).
+// that fetched the page and left (no JS, HEAD, a scraper).  Not one that
+// refuses cookies: the page reports itself before it tries one.
 // Operator (2026-09-13): "JS は何も実行出来ず去った人が算出出来る".
 func (c Candidate) JSNotRun() int { return floor0(c.Serves - c.Loads) }
 
@@ -308,13 +316,14 @@ func floor0(n int) int {
 }
 
 // volumeIsCost: the traffic itself is worth acting on.  A passing client at
-// a few hundred challenges a window; a contained one at ten times that.
+// a few hundred challenges a window; a contained one at ten times that.  What
+// a rule refuses is no part of it: a ban would answer it the same way.
 func (c Candidate) volumeIsCost() bool {
 	serves, requests := VolumeServes, VolumeRequests
 	if c.ChallengeHolds() {
 		serves, requests = ContainedVolumeServes, ContainedVolumeRequests
 	}
-	return c.Serves >= serves || c.Requests >= requests
+	return c.Serves >= serves || c.Requests-c.Refused >= requests
 }
 
 // NearPassMax bounds the absolute side of "barely gets through": however
@@ -344,10 +353,9 @@ func (c Candidate) NearlyContained() bool { return nearlyContained(c.Passes, c.S
 
 // ChallengeHolds: the challenge answers this client, whether it never
 // completed one (Contained) or completed a token few (NearlyContained).
-// What a ban would buy is the same either way -- fewer round trips, not more
-// protection -- so the score and the ordering treat them alike, and only the
-// ordering separates the two (SortByAttention: passing, then the token few,
-// then never).
+// A ban would buy as little either way, so the score and the ordering treat
+// them alike, and only the ordering separates the two (SortByAttention:
+// passing, then the token few, then never).
 func (c Candidate) ChallengeHolds() bool { return c.Contained || c.NearlyContained() }
 
 // HeldBelowCost: never passed, and short of the volume at which the
@@ -358,7 +366,7 @@ func (c Candidate) ChallengeHolds() bool { return c.Contained || c.NearlyContain
 // ranked by volume, so a herd that is served the page a thousand times and
 // never passes is exactly what stands out there.  Operator's ask
 // (2026-09-10): "AI picks keep surfacing zero-pass actors; few passes means
-// not important".
+// not important".  requests is without the refused ones, as in volumeIsCost.
 func HeldBelowCost(passes, serves, requests int) bool {
 	held := passes == 0 || nearlyContained(passes, serves)
 	return held && serves < ContainedVolumeServes && requests < ContainedVolumeRequests
@@ -366,7 +374,7 @@ func HeldBelowCost(passes, serves, requests int) bool {
 
 // HeldBelowCost on a row: the same test on the row's own counts.
 func (c Candidate) HeldBelowCost() bool {
-	return HeldBelowCost(c.Passes, c.Serves, c.Requests)
+	return HeldBelowCost(c.Passes, c.Serves, c.Requests-c.Refused)
 }
 
 // settleScore turns the signals into the score.  A passing client scores the
@@ -489,6 +497,19 @@ func (e Exclusions) IPBanned(ip string) bool {
 	return err == nil && slices.ContainsFunc(e.BannedNets, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
+// refusalCond matches the serve row of a refusal page (payload deny:1): a ban,
+// a country, a rate limit or another rule set to deny.  There is no challenge
+// on that page, no JavaScript to run and nothing to pass, so thirty of them are
+// not thirty challenges whose JavaScript never ran.  LIKE on the JSON text as
+// for the scanner paths: events.Insert writes it with json.Marshal, which puts
+// no space there and escapes a quote inside a value, so no address or name a
+// client sends can match.
+const (
+	refusalCond = `COALESCE(payload_json, '') LIKE '%"deny":1%'`
+	servesSum   = "SUM(CASE WHEN phase='serve' AND NOT (" + refusalCond + ") THEN 1 ELSE 0 END)"
+	refusedSum  = "SUM(CASE WHEN phase='serve' AND " + refusalCond + " THEN 1 ELSE 0 END)"
+)
+
 // requestPhases is a stopped request's own row: the challenge served to it, or
 // the 403 a page's own part got.  What the advisor calls requested (the paths,
 // the probes among them) is read on both; what it calls served, on the serves.
@@ -563,7 +584,8 @@ func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Excl
 	// accepts aliases there, MariaDB in some modes does not.
 	q := `SELECT ip_address,
 	        COUNT(*) AS total,
-	        SUM(CASE WHEN phase='serve' THEN 1 ELSE 0 END) AS serves,
+	        ` + servesSum + ` AS serves,
+	        ` + refusedSum + ` AS refused,
 	        SUM(CASE WHEN phase IN ` + loadPhaseList + ` THEN 1 ELSE 0 END) AS loads,
 	        SUM(CASE WHEN phase IN ` + powPhaseList + ` THEN 1 ELSE 0 END) AS pow_passed,
 	        SUM(CASE WHEN phase IN ` + captchaPhaseList + ` THEN 1 ELSE 0 END) AS captcha_shown,
@@ -579,7 +601,7 @@ func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Excl
 	      FROM unmask_event` + conn.EventDateIndexHint("w") + `
 	      WHERE date_created > ` + conn.NowMinusMinutes(opt.WindowMinutes) + `
 	      GROUP BY ip_address
-	      HAVING SUM(CASE WHEN phase='serve' THEN 1 ELSE 0 END) >= ?
+	      HAVING ` + servesSum + ` >= ?
 	          OR SUM(CASE WHEN ` + scannerCond() + ` THEN 1 ELSE 0 END) >= ?
 	          OR SUM(CASE WHEN phase IN ` + cookiePhaseList + ` THEN 1 ELSE 0 END) >= ?
 	      ORDER BY serves DESC
@@ -595,7 +617,7 @@ func ipCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Excl
 		var c Candidate
 		var ipBytes []byte
 		var first, last, ja4, ua string
-		if err := rows.Scan(&ipBytes, &c.Requests, &c.Serves, &c.Loads, &c.PowPassed, &c.CaptchaShown, &c.Passes, &c.PassPow, &c.PassCaptcha, &c.PassBoth,
+		if err := rows.Scan(&ipBytes, &c.Requests, &c.Serves, &c.Refused, &c.Loads, &c.PowPassed, &c.CaptchaShown, &c.Passes, &c.PassPow, &c.PassCaptcha, &c.PassBoth,
 			&c.ShownPow, &c.ShownCaptcha, &c.ShownBoth, &c.ScannerHits, &c.DistinctUAs, &c.DistinctJA4s, &first, &last, &ja4, &ua); err != nil {
 			return nil, err
 		}
@@ -721,7 +743,8 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 	q := `SELECT ja4,
 	        COUNT(DISTINCT ip_address) AS ips,
 	        COUNT(*) AS total,
-	        SUM(CASE WHEN phase='serve' THEN 1 ELSE 0 END) AS serves,
+	        ` + servesSum + ` AS serves,
+	        ` + refusedSum + ` AS refused,
 	        ` + poolStageSums + `
 	        ` + poolPassKindSums + `
 	        ` + poolChainShownSums(conn) + `
@@ -750,7 +773,7 @@ func ja4Candidates(ctx context.Context, conn *db.DB, excl Exclusions, opt Option
 		// database: no fingerprint held a second verdict over a whole
 		// window), and MAX over the group is that value rather than an
 		// approximation of it.
-		if err := rows.Scan(&ja4, &c.DistinctIPs, &c.Requests, &c.Serves, &c.Loads, &c.PowPassed, &c.CaptchaShown, &c.Passes,
+		if err := rows.Scan(&ja4, &c.DistinctIPs, &c.Requests, &c.Serves, &c.Refused, &c.Loads, &c.PowPassed, &c.CaptchaShown, &c.Passes,
 			&c.PassPow, &c.PassCaptcha, &c.PassBoth, &c.ShownPow, &c.ShownCaptcha, &c.ShownBoth, &c.Verdict, &first, &last, &ua); err != nil {
 			return nil, err
 		}

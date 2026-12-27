@@ -594,7 +594,8 @@ c.commit()
 # one IPv6 address, whose BAN dialog has a choice the others' have not), in the
 # current hour.  One of them is on a second site as well, a host with a long
 # name: the same address on two sites is two rows, told apart by the site each
-# names.
+# names.  The two in monitor mode are for the BAN dialog's collateral check
+# (bans-edit.test.js): the ground has no total, so the page's block is empty.
 _lh = int(_time.time()) // 3600
 _lsite = "a-rather-long-subdomain-for-the-clip-check.shop.ui-e2e.example"
 for site, reason, detail, cnt in [("default", "cookie", "captcha", 4000), ("default", "name", "ExampleBot", 61),
@@ -611,6 +612,8 @@ for site, reason, detail, ipb, cnt, path in [
         ("default", "path", "list:partner API",
          bytes([0x20, 0x01, 0x0d, 0xb8, 0, 9, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5]), 3, "/api/v1/items/7"),
         ("default", "nogate", "", bytes([10, 9, 0, 5]), 3, "/img/logo.png"),
+        (_lsite, "watch", "", bytes([10, 9, 0, 6]), 4, "/shop/items"),
+        (_lsite, "watch", "", bytes([10, 9, 0, 7]), 2, "/shop/items"),
         ("default", "none", "", bytes([10, 9, 0, 4]), 2, "/admin/")]:
     c.execute("""INSERT OR REPLACE INTO unmask_let_ip_hourly
         (bucket_hour, site, reason, detail, ip, cnt, first_seen, last_seen, ja4, ua, path)

@@ -89,7 +89,8 @@ type letSection struct {
 	Open      bool   // shown open: the fault, and the grounds a stranger can use
 	// NoCheck: the ground is the operator's own exemption from every check
 	// (a bypass address), so whether an address met the challenge is not a
-	// question: no mark on its rows, no count in the summary.
+	// question: no mark on its rows, no count in the summary, and the rows
+	// by their requests alone.
 	NoCheck bool
 	Fault   bool // "no ground found"
 	Counted bool // counted and not listed (the pass cookie)
@@ -198,7 +199,7 @@ func (h *Handler) AdminLetThroughIndex(w http.ResponseWriter, r *http.Request) {
 		s.Fault = reason == nginxlog.LetNone
 		s.Counted = reason == nginxlog.LetCookie
 		s.Open = s.Fault || reason == nginxlog.LetName
-		s.NoCheck = reason == nginxlog.LetIP
+		s.NoCheck = dashboard.LetExempt(reason)
 		if !s.Counted && s.Requests > 0 && queryErr == "" {
 			rows, err := dashboard.LetThroughAddresses(r.Context(), h.DB, site, hours, reason, letAddrLimit, eventsFrom)
 			if err != nil {

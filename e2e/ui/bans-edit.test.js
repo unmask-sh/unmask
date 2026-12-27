@@ -114,6 +114,7 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
   ok(b.shown && b.level === 'some' && b.text.includes('ExampleBot') && b.text.includes('partner API') && b.fits,
      `the dialog does not name who is let through with the fingerprint: ${JSON.stringify(b)}`);
   ok(/1 .*protect\.inc|protect\.inc .*1 /.test(b.text), `the dialog does not say that a location without protect.inc answered it: ${b.text}`);
+  ok(/monitor mode.* 2 |監視モード.* 2 /.test(b.text), `the dialog does not say how many a site in monitor mode let through with it: ${b.text}`);
   ok(b.ack && !b.save, `the ban can be saved without the acknowledgement: ${JSON.stringify(b)}`);
   if (SHOTS) await page.screenshot({ path: SHOTS + '/bans-fingerprint.png' });
   await page.click('#ban-dialog-collateral-ack');

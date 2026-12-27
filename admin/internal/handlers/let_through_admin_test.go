@@ -11,6 +11,7 @@ import (
 
 	"github.com/unmask-sh/unmask/admin/internal/ban"
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -126,6 +127,9 @@ func TestLetThroughPage(t *testing.T) {
 	}
 	if n := strings.Count(name, `class="let-mark never"`); n != 1 {
 		t.Errorf("%d addresses marked never checked in the name section, want 1", n)
+	}
+	if !strings.Contains(name, i18n.Tf(i18n.LangEN, "let.listed_check_n", "2")) || !strings.Contains(section("ip"), i18n.Tf(i18n.LangEN, "let.listed_n", "1")) {
+		t.Error("the lists do not say what they are ordered by")
 	}
 	if !strings.Contains(name, "let-unchecked") {
 		t.Error("the name section's summary does not say an address was never checked")

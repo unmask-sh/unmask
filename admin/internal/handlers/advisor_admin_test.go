@@ -718,6 +718,7 @@ func seedSharedFingerprint(t *testing.T, h *Handler, ja4 string) {
 		{nginxlog.LetPath, nginxconf.LetDetailOwn + "partner API", []string{"198.51.100.21", "198.51.100.22"}},
 		{nginxlog.LetGlobal, "", []string{"198.51.100.31"}},
 		{nginxlog.LetNoGate, "", []string{"198.51.100.41", "198.51.100.42"}},
+		{nginxlog.LetWatch, "", []string{"198.51.100.51", "198.51.100.52", "198.51.100.53", "198.51.100.54", "198.51.100.55"}},
 	} {
 		for _, ip := range g.ips {
 			exec(`INSERT INTO unmask_let_ip_hourly (bucket_hour, site, reason, detail, ip, cnt, ja4, ua, path)
@@ -746,6 +747,7 @@ func TestAdminJA4Collateral(t *testing.T) {
 		Let     []advisor.LetGroup `json:"let"`
 		Browser bool               `json:"browser"`
 		NoGate  int                `json:"no_gate"`
+		Watched int                `json:"watched"`
 	}
 	ask := func(ja4, lang string) (a answer, let string) {
 		t.Helper()
@@ -764,14 +766,14 @@ func TestAdminJA4Collateral(t *testing.T) {
 		"ja": google + "ExampleBot (名前だけ)=3; partner API=2; " + i18n.T("ja", "let.reason.global") + "=1; ",
 	} {
 		a, let := ask("t13d_shared", lang)
-		if a.Level != "some" || a.PassIPs != 3 || a.NoGate != 2 || len(a.PassUAs) != 1 || a.PassUAs[0] != "Mozilla/5.0 (iPhone)" {
+		if a.Level != "some" || a.PassIPs != 3 || a.NoGate != 2 || a.Watched != 5 || len(a.PassUAs) != 1 || a.PassUAs[0] != "Mozilla/5.0 (iPhone)" {
 			t.Errorf("shared fingerprint: %+v", a)
 		}
 		if let != want {
 			t.Errorf("let through, in %s: %s\nwant %s", lang, let, want)
 		}
 	}
-	if a, _ := ask("t13d_nobody", "en"); a.Level != "none" || a.Let == nil || a.Browser {
+	if a, _ := ask("t13d_nobody", "en"); a.Level != "none" || a.Let == nil || a.Browser || a.Watched != 0 {
 		t.Errorf("unknown fingerprint: %+v", a)
 	}
 	if a, _ := ask("t13d1516h2_8daaf6152771_cb7bf5808d99", "en"); a.Level != "some" || !a.Browser {
@@ -815,6 +817,7 @@ func TestAdvisorAIIsToldWhoABanWouldStop(t *testing.T) {
 	defer mu.Unlock()
 	for _, want := range []string{
 		`"also_stops":{"addresses_passed":3,"passed_days":14,"let_through":[{"who":"Google (Googlebot / common crawler IP ranges)","addresses":4},{"who":"ExampleBot (by its name alone)","addresses":3},{"who":"partner API","addresses":2},`,
+		`],"monitor_mode_addresses":5}`,
 		`"also_stops":{"addresses_passed":0,"passed_days":14}`,
 	} {
 		if !strings.Contains(sent, want) {

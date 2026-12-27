@@ -11,12 +11,14 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/events"
 )
 
-// ReasonCount: challenge pages served to a client by the rule that
-// escalated it -- payload_json.force_reason on the serve event (header /
-// stale / asn / geo / rate_limit / honeypot / banned / protected / ja4_bot /
-// community_bans; a *_deny value is a refusal, not a challenge).  Reason ""
+// ReasonCount: the pages a client was answered with, by the rule behind
+// them -- payload_json.force_reason on the serve event (header / stale / asn /
+// geo / rate_limit / honeypot / banned / protected / ja4_bot /
+// community_bans; a *_deny value is a refusal, not a challenge, and
+// rate_limit and banned are either, by their setting).  Reason ""
 // is the ordinary path: no rule, the default challenge.  The traffic cell
-// splits the served figure by it (operator, 2026-09-13: "昇格理由とその数も").
+// splits what it was served and refused by it (operator, 2026-09-13:
+// "昇格理由とその数も").
 type ReasonCount struct {
 	Reason string `json:"reason"`
 	Serves int    `json:"serves"`

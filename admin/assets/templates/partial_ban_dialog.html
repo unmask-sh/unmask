@@ -41,8 +41,9 @@
          comes before the bypass lists and the crawler exemptions.  The box
          says who has come with the fingerprint (advisor.JA4Collateral) before
          the ban can be confirmed.  Nobody on record -> allowed; a few who
-         passed the challenge, anybody let through without one, or a current
-         browser's own fingerprint -> only with an explicit acknowledgement;
+         passed the challenge, anybody let through without one (a site in
+         monitor mode lets everybody through), or a current browser's own
+         fingerprint -> only with an explicit acknowledgement;
          many who passed -> refused in the BAN dialog, acknowledged like the
          rest on the ban page. */}}
     <div id="ban-dialog-collateral" class="ban-dialog-collateral" style="display:none">
@@ -69,6 +70,7 @@ window.unmaskCollateral = function(gate, refuse){
     block:   {{ t .Lang "hunt.ban.collateral_block" }},
     let:     {{ t .Lang "hunt.ban.collateral_let" }},
     nogate:  {{ t .Lang "hunt.ban.collateral_nogate" }},
+    watched: {{ t .Lang "hunt.ban.collateral_watched" }},
     browser: {{ t .Lang "hunt.ban.collateral_browser" }},
     uas:     {{ t .Lang "hunt.ban.collateral_uas" }},
     verdict: {{ t .Lang "hunt.ban.collateral_verdict" }},
@@ -88,6 +90,7 @@ window.unmaskCollateral = function(gate, refuse){
     if (level === 'none') lines.push(fill(COL.none, d.days, d.let_days, d.ips));
     if (d.pass_ips) lines.push(fill(level === 'block' ? COL.block : COL.some, d.days, d.pass_ips));
     if (d.let.length) lines.push(fill(COL.let, d.let_days, d.let.slice(0, 5).map(function(g){ return g.label + ': ' + g.ips; }).join(' / ') + (d.let.length > 5 ? ' / …' : '')));
+    if (d.watched) lines.push(fill(COL.watched, d.let_days, d.watched));
     if (d.no_gate) lines.push(fill(COL.nogate, d.let_days, d.no_gate));
     if (d.browser) lines.push(COL.browser);
     if (d.pass_uas.length) lines.push(COL.uas + ' ' + d.pass_uas.join(' / '));

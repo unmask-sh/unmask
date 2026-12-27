@@ -125,7 +125,10 @@ nominations are worth more than many weak ones, and none is a fine answer.
 Read the evidence the way the operator's page shows it. challenges_served:
 challenge pages served. js_ran / js_not_run: how often the client executed the
 challenge JavaScript, and how often it was served and left without running it
-(a scraper that runs no JavaScript, cookies refused, HEAD requests).
+(a scraper that runs no JavaScript, HEAD requests). refused: pages a rule of the
+operator's, a ban or a rate limit refused outright, with no challenge on them;
+they are not in challenges_served, and a client that got nothing else is stopped
+already.
 challenges_passed: it completed the whole challenge and received a pass cookie
 -- the only count that means it got through. chains is the challenge by chain,
 the unit the operator configures: pow_only and captcha_only each with shown /
@@ -135,10 +138,10 @@ every difference is already taken, so read the numbers as they are. A client
 that solves the proof-of-work and stops at the CAPTCHA is the defence working,
 not a threat.
 
-escalation_reasons says which rule served the challenges -- asn, geo,
-rate_limit, header, stale, honeypot, banned, protected, ja4_bot, or "none" for
-the ordinary path with no rule; a *_deny value is a refusal -- and how many
-each. A client whose challenges come from a rule is already covered by it; one
+escalation_reasons says which rule served the challenges and the refusals --
+asn, geo, rate_limit, header, stale, honeypot, banned, protected, ja4_bot, or
+"none" for the ordinary path with no rule; a *_deny value is a refusal, and
+rate_limit and banned can be either -- and how many each. A client whose challenges come from a rule is already covered by it; one
 on the ordinary path that still passes is what a targeted rule would add.
 user_agents lists the most frequent ones with their requests and
 distinct_user_agents how many there were in all: one address rotating dozens
@@ -172,10 +175,10 @@ hundred and twenty characters); a number beats an adjective.
 
 contained means the client never completed a challenge; nearly_contained means
 it completed a token few -- under one percent of the pages it was served.
-Treat the two alike: the challenge is holding the client, and a ban buys fewer
-round trips rather than more protection. Say which of the two it is in plain
-words, and do not call a client with a handful of completions out of thousands
-"getting through".
+Treat the two alike: the challenge is holding the client, and a ban would add
+no protection and take little off the server, as a banned client's requests
+reach it all the same. Say which of the two it is in plain words, and do not
+call a client with a handful of completions out of thousands "getting through".
 
 An address that answered with several different user agents AND several
 different fingerprints is a proxy with several clients behind it -- a company
@@ -194,7 +197,11 @@ addresses and paths the operator exempted, which a ban stops all the same (a
 crawler let through by its name alone may be anybody who claims the name);
 current_browser is true for the fingerprint Chrome and the other Chromium
 browsers send today. With any of the three, do not recommend a ban -- real
-visitors or wanted clients share it; a contained herd with none is no action
+visitors or wanted clients share it. monitor_mode_addresses counts the
+addresses that a site in monitor mode let through with it in the last seven
+days: nobody is challenged there, so visitors and the client itself are in it
+alike -- with more than a few, do not recommend a ban and say that they cannot
+be told apart. A contained herd with none of these is no action
 unless its volume alone is a cost, and then say that a ban would only reduce
 load and still carries that risk. Without also_stops it was not measured: do
 not recommend a ban, and say that it could not be checked.
@@ -220,6 +227,7 @@ type bundleCandidate struct {
 	NearlyHeld    bool          `json:"nearly_contained,omitempty"`
 	Signals       []string      `json:"signals"`
 	Serves        int           `json:"challenges_served"`
+	Refused       int           `json:"refused,omitempty"`
 	JSRan         int           `json:"js_ran"`
 	JSNotRun      int           `json:"js_not_run"`
 	Passes        int           `json:"challenges_passed"`
@@ -246,6 +254,7 @@ type bundleCaught struct {
 	Passed     int         `json:"addresses_passed"`
 	PassedDays int         `json:"passed_days"`
 	LetThrough []bundleLet `json:"let_through,omitempty"`
+	Watched    int         `json:"monitor_mode_addresses,omitempty"`
 	Browser    bool        `json:"current_browser,omitempty"`
 }
 
@@ -317,7 +326,7 @@ func buildBundle(cands []Candidate) []bundleCandidate {
 		}
 		var stops *bundleCaught
 		if c.Caught != nil {
-			stops = &bundleCaught{Passed: c.Caught.PassIPs, PassedDays: c.Caught.Days, Browser: c.Caught.Browser}
+			stops = &bundleCaught{Passed: c.Caught.PassIPs, PassedDays: c.Caught.Days, Watched: c.Caught.Watched, Browser: c.Caught.Browser}
 			for i, g := range c.Caught.Let {
 				if i >= bundleLets {
 					break
@@ -327,7 +336,7 @@ func buildBundle(cands []Candidate) []bundleCandidate {
 		}
 		out = append(out, bundleCandidate{
 			Target: c.Target, Type: c.Type, Contained: c.Contained, NearlyHeld: c.NearlyContained(), Signals: ids,
-			Serves: c.Serves, JSRan: c.Loads, JSNotRun: c.JSNotRun(), Passes: c.Passes,
+			Serves: c.Serves, Refused: c.Refused, JSRan: c.Loads, JSNotRun: c.JSNotRun(), Passes: c.Passes,
 			Chains: c.Chains(), Reasons: c.Reasons,
 			UserAgents: uas, DistinctUAs: c.DistinctUAs, DistinctJA4s: c.DistinctJA4s, Paths: paths, DistinctPaths: c.DistinctPaths,
 			ScannerHits: c.ScannerHits, AlsoStops: stops, Verdict: c.Verdict,
@@ -611,7 +620,7 @@ func mergeResult(raw string, cands []Candidate, pool Pool) (Result, error) {
 			if !ok {
 				continue // not in the pool -- drop it
 			}
-			if HeldBelowCost(row.Passes, row.Serves, row.Requests) {
+			if HeldBelowCost(row.Passes, row.Serves, row.Requests-row.Refused) {
 				continue // already contained, and cheap -- not worth a row
 			}
 		case "ja4":
@@ -619,7 +628,7 @@ func mergeResult(raw string, cands []Candidate, pool Pool) (Result, error) {
 			if !ok {
 				continue
 			}
-			if HeldBelowCost(row.Passes, row.Serves, row.Requests) {
+			if HeldBelowCost(row.Passes, row.Serves, row.Requests-row.Refused) {
 				continue
 			}
 		default:
@@ -1008,7 +1017,7 @@ func fillFromPool(c *Candidate, pool Pool) bool {
 		if !ok {
 			return false
 		}
-		c.Requests, c.Serves, c.Passes, c.ScannerHits = row.Requests, row.Serves, row.Passes, row.ScannerHits
+		c.Requests, c.Serves, c.Refused, c.Passes, c.ScannerHits = row.Requests, row.Serves, row.Refused, row.Passes, row.ScannerHits
 		c.Loads, c.PowPassed, c.CaptchaShown = row.JSLoaded, row.PowPassed, row.CaptchaShown
 		c.PassPow, c.PassCaptcha, c.PassBoth = row.PassPow, row.PassCaptcha, row.PassBoth
 		c.ShownPow, c.ShownCaptcha, c.ShownBoth, c.Reasons = row.ShownPow, row.ShownCaptcha, row.ShownBoth, row.Reasons
@@ -1024,7 +1033,7 @@ func fillFromPool(c *Candidate, pool Pool) bool {
 		if !ok {
 			return false
 		}
-		c.Requests, c.Serves, c.Passes, c.DistinctIPs, c.UA = row.Requests, row.Serves, row.Passes, row.DistinctIPs, row.UA
+		c.Requests, c.Serves, c.Refused, c.Passes, c.DistinctIPs, c.UA = row.Requests, row.Serves, row.Refused, row.Passes, row.DistinctIPs, row.UA
 		c.Loads, c.PowPassed, c.CaptchaShown = row.JSLoaded, row.PowPassed, row.CaptchaShown
 		c.PassPow, c.PassCaptcha, c.PassBoth = row.PassPow, row.PassCaptcha, row.PassBoth
 		c.ShownPow, c.ShownCaptcha, c.ShownBoth, c.Reasons = row.ShownPow, row.ShownCaptcha, row.ShownBoth, row.Reasons

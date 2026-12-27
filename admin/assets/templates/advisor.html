@@ -282,8 +282,11 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
     <div class="ai-bar ai-off" id="ai-off-bar">{{ safeHTML (tf .Lang "advisor.note_ai_off" (printf "%s/admin/settings/ai-advisor/" .BasePath)) }}</div>
     {{ end }}
 
+    {{- /* "Nothing crossed the thresholds" is for a list that is there and
+           has nothing in it: not while it is computed or after it failed (the
+           banner above says which), nor when what it has is only hidden. */ -}}
     {{ if not .Candidates }}
-      <p class="kv">{{ t .Lang "advisor.empty" }}</p>
+      {{ if not (or .Hidden .Computing .EngineErr) }}<p class="kv">{{ t .Lang "advisor.empty" }}</p>{{ end }}
     {{ else }}
     <div class="cands-scroll">
     <table class="cands">
@@ -338,7 +341,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
             {{- /* new since the last answer: no review for it yet */ -}}
             {{ if and .Attention (not $rv) (or $.AIHave $.AIRunning) }}<span class="badge-new">{{ t $.Lang "advisor.badge_new" }}</span>{{ end }}
             {{ if .Dismissed }}<span class="state dismissed">{{ t $.Lang "advisor.state.dismissed" }}</span>{{ end }}
-            {{ if .Contained }}<span class="state contained">{{ if .HeldAtCaptcha }}{{ t $.Lang "advisor.state.captcha_held" }}{{ else }}{{ t $.Lang "advisor.state.contained" }}{{ end }}</span>{{ else if .NearlyContained }}<span class="state nearly">{{ t $.Lang "advisor.state.nearly_contained" }}</span>{{ else }}<span class="state passing">{{ t $.Lang "advisor.state.passing" }}</span>{{ end }}
+            {{ if .Contained }}<span class="state contained">{{ if .RefusedOnly }}{{ t $.Lang "advisor.state.refused" }}{{ else if .HeldAtCaptcha }}{{ t $.Lang "advisor.state.captcha_held" }}{{ else }}{{ t $.Lang "advisor.state.contained" }}{{ end }}</span>{{ else if .NearlyContained }}<span class="state nearly">{{ t $.Lang "advisor.state.nearly_contained" }}</span>{{ else }}<span class="state passing">{{ t $.Lang "advisor.state.passing" }}</span>{{ end }}
             {{- /* One line per signal: the badge and its reading beside it
                  (operator, 2026-09-13: "2 行使う必要無いのでは？ バッジの隣に
                  説明表示しても良い"). */ -}}
@@ -366,7 +369,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
             {{/* served -> passed on the main line, the middle stages under it,
                  then the window as a compact range in the operator's tz. */}}
             <div class="tf-main"><strong>{{ comma .Serves }}</strong> {{ t $.Lang "advisor.serves" }} <span class="tf-arrow">→</span> <strong>{{ comma .Passes }}</strong> {{ t $.Lang "advisor.passes" }}{{ if .Escalated }}<span class="tf-kinds tf-more">{{ t $.Lang "advisor.escalated" }} {{ range $i, $r := .Reasons }}{{ if $i }} · {{ end }}{{ if $r.None }}{{ t $.Lang "advisor.reason_none" }}{{ else }}{{ $r.Reason }}{{ end }} {{ comma $r.Serves }}{{ end }}</span>{{ end }}</div>
-            <div class="tf-sub"><span class="tf-stage">{{ t $.Lang "advisor.loads" }} {{ comma .Loads }} · {{ t $.Lang "advisor.js_not_run" }} {{ comma .JSNotRun }}</span>{{ if .HasPowOnly }}<span class="tf-stage">{{ t $.Lang "advisor.kind_pow" }} {{ comma .ShownPow }} {{ t $.Lang "advisor.shown" }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.gate_passed" }} {{ comma .PassPow }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .PowOnlyHeld }}</span>{{ end }}{{ if .HasCaptchaOnly }}<span class="tf-stage">{{ t $.Lang "advisor.kind_captcha" }} {{ comma .ShownCaptcha }} {{ t $.Lang "advisor.shown" }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.gate_passed" }} {{ comma .PassCaptcha }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .CaptchaOnlyHeld }}</span>{{ end }}{{ if .HasChain }}<span class="tf-stage">{{ t $.Lang "advisor.kind_both" }} {{ comma .ShownBoth }} {{ t $.Lang "advisor.shown" }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.pow" }} {{ t $.Lang "advisor.gate_passed" }} {{ comma .ChainPowPassed }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .ChainPowHeld }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.captcha" }} {{ t $.Lang "advisor.gate_passed" }} {{ comma .PassBoth }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .ChainCaptchaHeld }}</span>{{ end }}</div>
+            <div class="tf-sub"><span class="tf-stage">{{ t $.Lang "advisor.loads" }} {{ comma .Loads }} · {{ t $.Lang "advisor.js_not_run" }} {{ comma .JSNotRun }}</span>{{ if .Refused }}<span class="tf-stage">{{ t $.Lang "advisor.refused" }} {{ comma .Refused }}</span>{{ end }}{{ if .HasPowOnly }}<span class="tf-stage">{{ t $.Lang "advisor.kind_pow" }} {{ comma .ShownPow }} {{ t $.Lang "advisor.shown" }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.gate_passed" }} {{ comma .PassPow }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .PowOnlyHeld }}</span>{{ end }}{{ if .HasCaptchaOnly }}<span class="tf-stage">{{ t $.Lang "advisor.kind_captcha" }} {{ comma .ShownCaptcha }} {{ t $.Lang "advisor.shown" }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.gate_passed" }} {{ comma .PassCaptcha }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .CaptchaOnlyHeld }}</span>{{ end }}{{ if .HasChain }}<span class="tf-stage">{{ t $.Lang "advisor.kind_both" }} {{ comma .ShownBoth }} {{ t $.Lang "advisor.shown" }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.pow" }} {{ t $.Lang "advisor.gate_passed" }} {{ comma .ChainPowPassed }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .ChainPowHeld }}</span><span class="tf-kinds tf-more">{{ t $.Lang "advisor.captcha" }} {{ t $.Lang "advisor.gate_passed" }} {{ comma .PassBoth }} · {{ t $.Lang "advisor.gate_held" }} {{ comma .ChainCaptchaHeld }}</span>{{ end }}</div>
             <div class="tf-sub tf-when">{{ if .FirstTs }}<time class="js-datetime js-datetime-short" data-ts="{{ .FirstTs }}">{{ .FirstSeen }}</time>{{ else }}{{ .FirstSeen }}{{ end }} – {{ if .LastTs }}<time class="js-datetime js-datetime-short" data-ts="{{ .LastTs }}">{{ .LastSeen }}</time>{{ else }}{{ .LastSeen }}{{ end }}</div>
           </td>
           <td>
@@ -424,9 +427,9 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
         {{ end }}
       </tbody>
     </table>
-    {{ if .Hidden }}<p class="hidden-note">{{ tf .Lang "advisor.hidden_note" .Hidden }} <a href="{{ .BasePath }}/admin/advisor/?window={{ .WindowH }}&amp;min=all{{ if .ShowDismissed }}&amp;show_dismissed=1{{ end }}">{{ t .Lang "advisor.filter_all" }}</a></p>{{ end }}
     </div>
     {{ end }}
+    {{ if .Hidden }}<p class="hidden-note">{{ tf .Lang "advisor.hidden_note" .Hidden }} <a href="{{ .BasePath }}/admin/advisor/?window={{ .WindowH }}&amp;min=all{{ if .ShowDismissed }}&amp;show_dismissed=1{{ end }}">{{ t .Lang "advisor.filter_all" }}</a></p>{{ end }}
     <p class="note">{{ t .Lang "advisor.note" }}
       {{ if .AIActive }}{{ t .Lang "advisor.note_ai_on" }}{{ end }}</p>
   </div>

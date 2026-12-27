@@ -47,10 +47,10 @@ const (
 )
 
 // letReasons: the grounds somebody is let through on.  Not the ones that are
-// no exemption: a request judged a challenge that was not shown one (monitor
-// mode, a daemon that did not answer, nginx's own answer first), and the one
-// without a ground.  Nor a location without protect.inc, which is counted by
-// itself (Caught.NoGate).
+// no exemption: a request judged a challenge that was not shown one (a daemon
+// that did not answer, nginx's own answer first), and the one without a
+// ground.  Nor monitor mode and a location without protect.inc, which are
+// counted each by itself (Caught.Watched, Caught.NoGate).
 var letReasons = []string{
 	nginxlog.LetIP, nginxlog.LetPath, nginxlog.LetName, nginxlog.LetPreview,
 	nginxlog.LetSigned, nginxlog.LetGlobal,
@@ -84,6 +84,14 @@ type Caught struct {
 	// anybody but the target: the images and stylesheets of a site are often
 	// served from such a location, to whoever asks.
 	NoGate int `json:"no_gate"`
+	// Watched: distinct addresses that a site in monitor mode let through and
+	// going live would stop, in the window of Let.  Every visitor without a
+	// pass is one of them.  Nobody is asked to solve anything there, so no
+	// solve and no pass tells the people from the target -- and no event tells
+	// of either: without this the dialog said that nobody else has the
+	// fingerprint, on the very sites where nobody could have shown up.  A
+	// floor, like Let: the table keeps the busiest addresses of an hour.
+	Watched int `json:"watched"`
 }
 
 // Collateral is the answer for one fingerprint: who would be caught, how many
@@ -95,8 +103,9 @@ type Collateral struct {
 	PassUAs []string `json:"pass_uas"` // what the passers called themselves (top 3)
 	Verdict string   `json:"verdict"`  // the fingerprint's most common JA4 verdict on serves ("" = none)
 	// Level: "none" (nobody on record, and no current browser's), "some" (the
-	// operator must acknowledge the collateral), "block" (too many real
-	// visitors share it: not from the BAN dialog).
+	// operator must acknowledge the collateral, or that it cannot be told from
+	// the target), "block" (too many real visitors share it: not from the BAN
+	// dialog).
 	Level string `json:"level"`
 }
 
@@ -185,7 +194,7 @@ func (c Caught) level() string {
 	switch {
 	case c.PassIPs >= collateralAckMax:
 		return "block"
-	case c.PassIPs > 0 || len(c.Let) > 0 || c.Browser:
+	case c.PassIPs > 0 || len(c.Let) > 0 || c.Browser || c.Watched > 0:
 		return "some"
 	default:
 		return "none"
@@ -264,11 +273,11 @@ func JA4CaughtMany(ctx context.Context, conn *db.DB, ch settings.ChallengeConfig
 		return nil, fmt.Errorf("collateral passers: %w", err)
 	}
 
-	args = slices.Concat([]any{time.Now().Unix()/3600 - collateralLetDays*24}, keys, []any{nginxlog.LetNoGate})
+	args = slices.Concat([]any{time.Now().Unix()/3600 - collateralLetDays*24}, keys, []any{nginxlog.LetNoGate, nginxlog.LetWatch})
 	let, err := conn.QueryContext(ctx, `SELECT `+fp+` AS fp, reason, detail, COUNT(DISTINCT ip) AS n
 	      FROM unmask_let_ip_hourly
 	      WHERE bucket_hour >= ? AND ja4 IN `+in+`
-	        AND reason IN ('`+strings.Join(letReasons, "','")+`', ?)
+	        AND reason IN ('`+strings.Join(letReasons, "','")+`', ?, ?)
 	      GROUP BY fp, reason, detail
 	      ORDER BY n DESC, reason, detail`, args...)
 	if err != nil {
@@ -285,9 +294,12 @@ func JA4CaughtMany(ctx context.Context, conn *db.DB, ch settings.ChallengeConfig
 			continue
 		}
 		c := out[j]
-		if g.Reason == nginxlog.LetNoGate {
+		switch g.Reason {
+		case nginxlog.LetNoGate:
 			c.NoGate += g.IPs
-		} else {
+		case nginxlog.LetWatch:
+			c.Watched += g.IPs
+		default:
 			c.Let = append(c.Let, g)
 		}
 		out[j] = c

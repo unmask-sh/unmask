@@ -30,6 +30,7 @@ type PoolIP struct {
 	IP       string      `json:"ip"`
 	Requests int         `json:"requests"`
 	Serves   int         `json:"challenges_served"`
+	Refused  int         `json:"refused,omitempty"` // refusal pages: no challenge on them (refusalCond)
 	JSLoaded int         `json:"js_ran"`
 	JSNotRun int         `json:"js_not_run"`
 	Passes   int         `json:"challenges_passed"`
@@ -66,6 +67,7 @@ type PoolJA4 struct {
 	DistinctIPs  int           `json:"distinct_addresses"`
 	Requests     int           `json:"requests"`
 	Serves       int           `json:"challenges_served"`
+	Refused      int           `json:"refused,omitempty"`
 	JSLoaded     int           `json:"js_ran"`
 	JSNotRun     int           `json:"js_not_run"`
 	Passes       int           `json:"challenges_passed"`
@@ -119,6 +121,7 @@ type PoolUA struct {
 	DistinctIPs int    `json:"distinct_addresses"`
 	Requests    int    `json:"requests"`
 	Serves      int    `json:"challenges_served"`
+	Refused     int    `json:"refused,omitempty"`
 	Passes      int    `json:"challenges_passed"`
 }
 
@@ -162,13 +165,19 @@ const (
 // BuildPool runs the three ranking queries and decorates the addresses.  gip
 // may be nil.  Reverse DNS is bounded (see resolvePTRs) so a slow resolver
 // delays the page by a couple of seconds at most, never minutes.
+//
+// The busiest are ranked without what a rule refused them (notRefused): a
+// country set to deny would fill the ranking with clients that rule stops
+// already.
 func BuildPool(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) (Pool, error) {
 	opt = opt.resolved()
 	var pool Pool
 
+	const notRefused = "COUNT(*) - " + refusedSum
 	q := `SELECT ip_address,
 	        COUNT(*) AS total,
-	        SUM(CASE WHEN phase='serve' THEN 1 ELSE 0 END) AS serves,
+	        ` + servesSum + ` AS serves,
+	        ` + refusedSum + ` AS refused,
 	        ` + poolStageSums + `
 	        ` + poolPassKindSums + `
 	        ` + poolChainShownSums(conn) + `
@@ -179,7 +188,7 @@ func BuildPool(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusi
 	      FROM unmask_event` + conn.EventDateIndexHint("w") + `
 	      WHERE date_created > ` + conn.NowMinusMinutes(opt.WindowMinutes) + `
 	      GROUP BY ip_address
-	      ORDER BY total DESC
+	      ORDER BY ` + notRefused + ` DESC
 	      LIMIT ?`
 	rows, err := conn.QueryContext(ctx, q, poolIPs)
 	if err != nil {
@@ -188,7 +197,7 @@ func BuildPool(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusi
 	for rows.Next() {
 		var r PoolIP
 		var ipBytes []byte
-		if err := rows.Scan(&ipBytes, &r.Requests, &r.Serves, &r.JSLoaded, &r.PowPassed, &r.CaptchaShown, &r.Passes,
+		if err := rows.Scan(&ipBytes, &r.Requests, &r.Serves, &r.Refused, &r.JSLoaded, &r.PowPassed, &r.CaptchaShown, &r.Passes,
 			&r.PassPow, &r.PassCaptcha, &r.PassBoth, &r.ShownPow, &r.ShownCaptcha, &r.ShownBoth, &r.ScannerHits,
 			&r.DistinctUAs, &r.DistinctJA4s, &r.FirstSeen, &r.LastSeen, &r.JA4, &r.UA); err != nil {
 			rows.Close()
@@ -218,7 +227,8 @@ func BuildPool(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusi
 	q = `SELECT ja4,
 	        COUNT(DISTINCT ip_address) AS ips,
 	        COUNT(*) AS total,
-	        SUM(CASE WHEN phase='serve' THEN 1 ELSE 0 END) AS serves,
+	        ` + servesSum + ` AS serves,
+	        ` + refusedSum + ` AS refused,
 	        ` + poolStageSums + `
 	        ` + poolPassKindSums + `
 	        ` + poolChainShownSums(conn) + `
@@ -235,7 +245,7 @@ func BuildPool(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusi
 	}
 	for rows.Next() {
 		var r PoolJA4
-		if err := rows.Scan(&r.JA4, &r.DistinctIPs, &r.Requests, &r.Serves, &r.JSLoaded, &r.PowPassed, &r.CaptchaShown, &r.Passes,
+		if err := rows.Scan(&r.JA4, &r.DistinctIPs, &r.Requests, &r.Serves, &r.Refused, &r.JSLoaded, &r.PowPassed, &r.CaptchaShown, &r.Passes,
 			&r.PassPow, &r.PassCaptcha, &r.PassBoth, &r.ShownPow, &r.ShownCaptcha, &r.ShownBoth, &r.UA); err != nil {
 			rows.Close()
 			return pool, err
@@ -274,12 +284,13 @@ func BuildPool(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusi
 	q = `SELECT COALESCE(user_agent, ''),
 	        COUNT(DISTINCT ip_address) AS ips,
 	        COUNT(*) AS total,
-	        SUM(CASE WHEN phase='serve' THEN 1 ELSE 0 END) AS serves,
+	        ` + servesSum + ` AS serves,
+	        ` + refusedSum + ` AS refused,
 	        SUM(CASE WHEN phase IN ` + cookiePhaseList + ` THEN 1 ELSE 0 END) AS passes
 	      FROM unmask_event` + conn.EventDateIndexHint("w") + `
 	      WHERE date_created > ` + conn.NowMinusMinutes(opt.WindowMinutes) + `
 	      GROUP BY user_agent
-	      ORDER BY total DESC
+	      ORDER BY ` + notRefused + ` DESC
 	      LIMIT ?`
 	rows, err = conn.QueryContext(ctx, q, poolUAs)
 	if err != nil {
@@ -287,7 +298,7 @@ func BuildPool(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusi
 	}
 	for rows.Next() {
 		var r PoolUA
-		if err := rows.Scan(&r.UA, &r.DistinctIPs, &r.Requests, &r.Serves, &r.Passes); err != nil {
+		if err := rows.Scan(&r.UA, &r.DistinctIPs, &r.Requests, &r.Serves, &r.Refused, &r.Passes); err != nil {
 			rows.Close()
 			return pool, err
 		}

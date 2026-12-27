@@ -135,7 +135,9 @@ func TestCollateralWindowIsTheLongestPass(t *testing.T) {
 // whoever passes without a challenge is caught too -- and has no event to be
 // found by.  Not counted: a file any client fetches, and a request judged a
 // challenge that nothing had exempted.  Nor an answer from a location without
-// protect.inc, the images of many a site, which the dialog names beside.
+// protect.inc, the images of many a site, which the dialog names beside.  A
+// site in monitor mode exempts nobody either, and lets everybody through: who
+// comes there is told by itself, and to be acknowledged.
 func TestCollateralNamesWhoIsLetThrough(t *testing.T) {
 	d := newTestDB(t)
 	for i, c := range []struct {
@@ -155,6 +157,7 @@ func TestCollateralNamesWhoIsLetThrough(t *testing.T) {
 		{"robots.txt", nginxlog.LetPath, "static-assets", 1, false},
 		{"a browser's own files", nginxlog.LetPath, "browser-metadata", 1, false},
 		{"monitor mode", nginxlog.LetWatch, "", 1, false},
+		{"monitor mode, last month", nginxlog.LetWatch, "", 30 * 24, false},
 		{"the daemon was down", nginxlog.LetDown, "", 1, false},
 		{"nginx answered first", nginxlog.LetAhead, "", 1, false},
 		{"no ground", nginxlog.LetNone, "", 1, false},
@@ -174,8 +177,12 @@ func TestCollateralNamesWhoIsLetThrough(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !c.caught {
-				if len(got.Let) != 0 || got.Level != "none" {
-					t.Errorf("level %q with %+v, want none", got.Level, got.Let)
+				watched, level := 0, "none"
+				if c.reason == nginxlog.LetWatch && c.hours < 24 {
+					watched, level = 2, "some"
+				}
+				if len(got.Let) != 0 || got.Watched != watched || got.Level != level {
+					t.Errorf("level %q with %+v and %d addresses in monitor mode, want %s and %d", got.Level, got.Let, got.Watched, level, watched)
 				}
 				if want := map[bool]int{true: 2}[c.reason == nginxlog.LetNoGate]; got.NoGate != want {
 					t.Errorf("%d addresses at a location without the gate, want %d", got.NoGate, want)

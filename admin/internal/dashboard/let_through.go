@@ -52,6 +52,11 @@ type LetAddrRow struct {
 // challenge: no event, and no pass presented.
 func (r LetAddrRow) Unchecked() bool { return !r.Challenged && !r.HadPass && !r.EventsGone }
 
+// LetExempt reports whether reason is the operator's own exemption from every
+// check: a bypass address.  Whether one of those ever met the challenge is no
+// question, so their list goes by count alone.
+func LetExempt(reason string) bool { return reason == "ip" }
+
 // letHours is the window in the tables' unit (unix hours).
 func letHours(ctx context.Context, hours int) (from, to int64) {
 	w := windowOr(ctx, hours)
@@ -114,6 +119,8 @@ func LetThroughReasons(ctx context.Context, d *db.DB, site string, hours int) ([
 
 // LetThroughAddresses lists the window's addresses under reason: those with
 // no sign of having met the challenge first, then the busiest, limit at most.
+// Under a ground that is an exemption (LetExempt) the busiest alone decide,
+// and Challenged and HadPass are not looked up.
 //
 // The hours of an address fold in the database (GROUP BY site, address,
 // detail, in the order of the index 0053 adds), and only the busiest few
@@ -129,7 +136,11 @@ func LetThroughAddresses(ctx context.Context, d *db.DB, site string, hours int, 
 	// Whether an address met the challenge decides the order, so it is asked
 	// of every address read -- cut first to what a page could show several
 	// times over, the busiest.
+	exempt := LetExempt(reason)
 	cut := limit * 5
+	if exempt {
+		cut = limit
+	}
 	if cut <= 0 {
 		cut = 250
 	}
@@ -192,22 +203,24 @@ func LetThroughAddresses(ctx context.Context, d *db.DB, site string, hours int, 
 	}
 	// The lists hold whole hours, so the first one is asked after whole: a
 	// challenge from before the window's start is one of the same hour's.
-	w := windowOr(ctx, hours)
-	if err := letMarkChallenged(ctx, d, list, from*3600); err != nil {
-		return nil, err
-	}
-	if err := letMarkPassed(ctx, d, list, w.Start/86400, w.End/86400); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(list, func(i, j int) bool {
-		if a, b := list[i].Unchecked(), list[j].Unchecked(); a != b {
-			return a
+	if !exempt {
+		w := windowOr(ctx, hours)
+		if err := letMarkChallenged(ctx, d, list, from*3600); err != nil {
+			return nil, err
 		}
-		if list[i].Requests != list[j].Requests {
-			return list[i].Requests > list[j].Requests
+		if err := letMarkPassed(ctx, d, list, w.Start/86400, w.End/86400); err != nil {
+			return nil, err
 		}
-		return list[i].LastTS > list[j].LastTS
-	})
+		sort.SliceStable(list, func(i, j int) bool {
+			if a, b := list[i].Unchecked(), list[j].Unchecked(); a != b {
+				return a
+			}
+			if list[i].Requests != list[j].Requests {
+				return list[i].Requests > list[j].Requests
+			}
+			return list[i].LastTS > list[j].LastTS
+		})
+	}
 	if limit > 0 && len(list) > limit {
 		list = list[:limit]
 	}
