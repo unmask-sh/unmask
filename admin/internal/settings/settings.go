@@ -5791,16 +5791,11 @@ func (c AIAdvisorConfig) ResolvedNotifyMinScore() int {
 	return c.NotifyMinScore
 }
 
-// AIAdvisorActive reports whether the LLM layer should run: opted in, and
-// configured enough to reach a provider.
+// Active reports whether the LLM layer should run: opted in, and configured
+// enough to reach a provider.  A local model needs the switch alone: without
+// an endpoint it is asked at Ollama's own address on this host.
 func (c AIAdvisorConfig) Active() bool {
-	if !c.Enabled {
-		return false
-	}
-	if c.ResolvedProvider() == "ollama" {
-		return c.Endpoint != ""
-	}
-	return c.APIKey != ""
+	return c.Enabled && (c.APIKey != "" || c.ResolvedProvider() == "ollama")
 }
 
 func (c AIAdvisorConfig) ResolvedProvider() string {
