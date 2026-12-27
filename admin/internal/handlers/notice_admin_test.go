@@ -189,6 +189,32 @@ func TestNoticeTextBurstBeforeTheHour(t *testing.T) {
 	}
 }
 
+// TestNoticeTextLoopStuck: a loop that goes on failing is not one that
+// recovered.  The body says from the third time in a row that its work is on
+// hold; the title, which is all that the bell shows, said "recovered" above
+// it.
+func TestNoticeTextLoopStuck(t *testing.T) {
+	for _, c := range []struct {
+		times   int64
+		en, ja  string
+		onHold  bool
+		message string
+	}{
+		{1, "The ban loop recovered from a fault", "ban の処理で障害が起き、復帰しました", false, "once"},
+		{3, "The ban loop keeps failing and its work is on hold", "ban の処理が障害を繰り返し、止まっています", true, "three in a row"},
+		{100, "The ban loop keeps failing and its work is on hold", "ban の処理が障害を繰り返し、止まっています", true, "a hundred in a row"},
+	} {
+		e := notice.Entry{Kind: notice.KindPanic, Detail: map[string]any{"loop": "ban", "consecutive": c.times, "value": "x"}}
+		title, body, _ := noticeText(e, "en", "/unmask")
+		if title != c.en || strings.Contains(body, "panics in a row") != c.onHold {
+			t.Errorf("%s: title %q, body %q", c.message, title, body)
+		}
+		if title, _, _ = noticeText(e, "ja", "/unmask"); title != c.ja {
+			t.Errorf("%s: ja title %q", c.message, title)
+		}
+	}
+}
+
 // TestNoticeTextLetFault: a row of requests let through on no ground says how
 // many, names the busiest sites and counts the rest, and links to that
 // ground in the list of what was let through -- in the day's window while

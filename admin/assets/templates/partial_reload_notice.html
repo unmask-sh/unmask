@@ -17,8 +17,9 @@
   the plugin's fail-safe took the module out of what is on disk, and the nginx
   that runs has it loaded still.
 
-  One line: what is the case and since when.  How to apply it, and how the
-  notice knows, sit behind a "?" that is the pages' shared help tip
+  One line: what is the case and since when -- of several changes that wait,
+  the one an operator saved last, and how many more there are, which the help
+  lists.  How to apply it, and how the notice knows, sit behind a "?" that is the pages' shared help tip
   (.info-tip / .info-popup, popover-pin.css and .js): it opens on hover or
   focus, and a click pins it as a window of its own -- title bar, copy
   button, drag, Esc -- that stays when the pointer leaves.  The hover popup
@@ -41,8 +42,8 @@
 .rlnote .info-tip.pinned{background:#3b82f6}
 </style>
 <div id="rlnote" class="rlnote" role="status" hidden>
-  <span class="rlnote-msg">{{ if .CauseHTML }}{{ safeHTML (tf $.Lang .MsgKey .WrittenHTML .CauseHTML) }}{{ else }}{{ safeHTML (tf $.Lang .MsgKey .WrittenHTML) }}{{ end }}</span>
-  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang .TitleKey }}">?<span class="info-popup">{{ if .Hold }}{{ safeHTML (t $.Lang "reload_notice.sub_hold") }}{{ else if .Gateway }}{{ safeHTML (t $.Lang "reload_notice.sub_gateway") }}{{ else if .Restart }}{{ if .RestartCmd }}{{ safeHTML (tf $.Lang "reload_notice.sub_restart" .RestartCmd) }}{{ else }}{{ t $.Lang "reload_notice.sub_restart_words" }}{{ end }}{{ else }}{{ safeHTML (t $.Lang "reload_notice.sub") }}{{ end }}{{ if .Changes }}<br><b>{{ t $.Lang "reload_notice.changes_h" }}</b>{{ range .Changes }}<br>· {{ . }}{{ end }}{{ end }}</span></span>
+  <span class="rlnote-msg">{{ if .CauseHTML }}{{ safeHTML (tf $.Lang .MsgKey .WrittenHTML .CauseHTML) }}{{ else }}{{ safeHTML (tf $.Lang .MsgKey .WrittenHTML) }}{{ end }}{{ if .More }} {{ tf $.Lang "reload_notice.more" .More }}{{ end }}</span>
+  <span class="info-tip" tabindex="0" aria-label="help" data-pin-title="{{ t $.Lang .TitleKey }}">?<span class="info-popup">{{ if .Hold }}{{ safeHTML (t $.Lang "reload_notice.sub_hold") }}{{ else if .Gateway }}{{ safeHTML (t $.Lang "reload_notice.sub_gateway") }}{{ else if .Restart }}{{ if .RestartCmd }}{{ safeHTML (tf $.Lang "reload_notice.sub_restart" .RestartCmd) }}{{ else }}{{ t $.Lang "reload_notice.sub_restart_words" }}{{ end }}{{ else }}{{ safeHTML (t $.Lang "reload_notice.sub") }}{{ end }}{{ if .Waiting }}<br><b>{{ t $.Lang "reload_notice.waiting_h" }}</b>{{ range .Waiting }}<br>· {{ .WrittenHTML }} {{ .Cause }}{{ range .Changes }}<br>&emsp;{{ . }}{{ end }}{{ end }}{{ else if .Changes }}<br><b>{{ t $.Lang "reload_notice.changes_h" }}</b>{{ range .Changes }}<br>· {{ . }}{{ end }}{{ end }}</span></span>
 </div>
 <script{{ nonceAttr $ }}>
 (function(){

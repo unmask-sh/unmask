@@ -390,10 +390,11 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 		// daemon log has the stack.
 		href = base + "/admin/settings/about/"
 		n := e.Int("consecutive")
-		title = i18n.Tf(lang, "notice.panic.title", e.Str("loop"))
 		if n >= 3 {
+			title = i18n.Tf(lang, "notice.panic.title_stuck", e.Str("loop"))
 			body = i18n.Tf(lang, "notice.panic.body_stuck", n, e.Str("value"))
 		} else {
+			title = i18n.Tf(lang, "notice.panic.title", e.Str("loop"))
 			body = i18n.Tf(lang, "notice.panic.body", e.Str("value"))
 		}
 	case notice.KindAdvisor:

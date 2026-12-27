@@ -315,10 +315,11 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 			continue
 		}
 		// What moved, block by block, for the reload notice -- not the
-		// static bypass geo, which is no reason to reload, nor the block
-		// that holds the render's own id, which moves with any other.
-		for _, c := range changedBlocks(f.name, f.prev, f.next) {
-			if !strings.Contains(c.Block, "$unmask_bypass_ip_static") && !strings.Contains(c.Block, "$unmask_render_id") {
+		// static bypass geo, which is no reason to reload, nor the render's
+		// own id, which moves with anything else: the access log's format
+		// carries it, and was named as changed by every render.
+		for _, c := range changedBlocks(f.name, []byte(MaskRenderID(string(f.prev))), []byte(MaskRenderID(string(f.next)))) {
+			if !strings.Contains(c.Block, "$unmask_bypass_ip_static") {
 				changes = append(changes, c)
 			}
 		}
@@ -343,8 +344,9 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 		now := time.Now()
 		_ = os.WriteFile(filepath.Join(outDir, SubstantiveRenderMarker),
 			[]byte(now.UTC().Format(time.RFC3339)+"\n"), 0o644)
-		// Why, and what moved: the reload notice names both.
-		writeRenderRecord(outDir, RenderRecord{At: now.Unix(), Cause: cause, Changes: changes})
+		// Why, and what moved: the reload notice names both, of this render
+		// and of those before it that wait.
+		recordRender(outDir, RenderRecord{At: now.Unix(), ID: id, Cause: cause, Changes: changes})
 		// And that nginx has yet to load this render (cleared by the render
 		// watch once the access log names its id).  Only where that log
 		// reaches the daemon: an install that sends none could never clear

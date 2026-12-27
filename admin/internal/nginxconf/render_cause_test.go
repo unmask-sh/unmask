@@ -2,6 +2,7 @@ package nginxconf
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -135,6 +136,133 @@ func TestRenderForKeepsCauseAndChanges(t *testing.T) {
 	}
 	if !named {
 		t.Errorf("the rule's blocks are not among the changes: %+v", rec.Changes)
+	}
+}
+
+// The record of a render says what nginx has yet to load, not only what the
+// last render wrote.  A rule saved on Monday and never reloaded was gone from
+// the reload notice on Tuesday, when the relay list's sync wrote the files
+// again and took its place.  The renders before the last one stay in the
+// record as long as the marker says that nginx has loaded none of them, one
+// entry for each cause, and go once it has.
+func TestRenderRecordKeepsWhatWaits(t *testing.T) {
+	dir := t.TempDir()
+	s := settings.Settings{}
+	s.NginxLog.Enabled, s.NginxLog.SocketPath = true, "/run/unmask/log.sock"
+	saved := RenderCause{Kind: RenderBySettings, Detail: "custom-rules-add"}
+	synced := RenderCause{Kind: RenderByIPRange, Detail: "relay"}
+	n := 0
+	render := func(cause RenderCause) RenderRecord {
+		t.Helper()
+		n++
+		s.Nginx.CustomRules = append(s.Nginx.CustomRules, settings.CustomRule{ID: fmt.Sprintf("cr%d", n), Label: "x", Enabled: true,
+			Action: "captcha_only", Conditions: []settings.CustomCondition{{Kind: "ip", Values: []string{fmt.Sprintf("203.0.113.%d", n)}}}})
+		if err := RenderFor(s, dir, "test", cause); err != nil {
+			t.Fatal(err)
+		}
+		rec, ok := ReadRenderRecord(dir)
+		if id, _ := RenderIDOnDisk(dir); !ok || rec.ID != id || rec.Cause != cause {
+			t.Fatalf("the record of a render by %+v: %+v (%v), the files carry %s", cause, rec, ok, id)
+		}
+		return rec
+	}
+	causes := func(recs []RenderRecord) []RenderCause {
+		out := []RenderCause{}
+		for _, r := range recs {
+			if r.At == 0 || len(r.Changes) == 0 || len(r.Earlier) != 0 {
+				t.Errorf("an entry without its time or changes, or with entries of its own: %+v", r)
+			}
+			out = append(out, r.Cause)
+		}
+		return out
+	}
+
+	render(RenderCause{Kind: RenderByCLI})
+	if !ClearReloadNeeded(dir, "") {
+		t.Fatal("the first render left no marker")
+	}
+	one := render(saved) // nginx had loaded the one before
+	if got := causes(one.Waiting("")); !reflect.DeepEqual(got, []RenderCause{saved}) {
+		t.Errorf("after a save: %+v", got)
+	}
+	two := render(synced)
+	if got := causes(two.Waiting("")); !reflect.DeepEqual(got, []RenderCause{saved, synced}) {
+		t.Errorf("a sync after a save nginx has not loaded: %+v, want the save as well", got)
+	}
+	// The same cause again is one entry, the last in the list, with the lines
+	// of both.
+	three := render(saved)
+	if got := causes(three.Waiting("")); !reflect.DeepEqual(got, []RenderCause{synced, saved}) {
+		t.Errorf("a second save: %+v", got)
+	}
+	lines := func(changes []RenderChange) (n int) {
+		for _, c := range changes {
+			n += c.Added + c.Removed + c.Changed
+		}
+		return n
+	}
+	last := three.Waiting("")[1]
+	if lines(last.Changes) <= lines(one.Changes) {
+		t.Errorf("two saves in one entry count %d lines, the first alone %d", lines(last.Changes), lines(one.Changes))
+	}
+	seen := map[string]bool{}
+	for _, c := range last.Changes {
+		if seen[c.File+" "+c.Block] {
+			t.Errorf("%s %s is listed twice", c.File, c.Block)
+		}
+		seen[c.File+" "+c.Block] = true
+	}
+	// An nginx that runs one of them has loaded it and the ones before: they
+	// do not wait, whatever the marker said when the next was written.
+	if got := causes(three.Waiting(two.ID)); !reflect.DeepEqual(got, []RenderCause{saved}) {
+		t.Errorf("with nginx on the sync's render: %+v, want the save after it alone", got)
+	}
+	// Reloaded: the next render begins anew.
+	ClearReloadNeeded(dir, "")
+	if got := causes(render(synced).Waiting("")); !reflect.DeepEqual(got, []RenderCause{synced}) {
+		t.Errorf("after the reload: %+v", got)
+	}
+}
+
+// A record that a build without ids left, taken along: its id is the
+// marker's, and a block key that carried digits of the secret is cut on the
+// way.  A record that is not of the render that waits stays behind.
+func TestRenderRecordTakesAnOldOneAlong(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rec RenderRecord, marker string) {
+		t.Helper()
+		b, _ := json.Marshal(rec)
+		if err := os.WriteFile(filepath.Join(dir, renderCauseFile), b, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		writeReloadNeeded(dir, marker)
+	}
+	old := RenderRecord{At: 1700000000, Cause: RenderCause{Kind: RenderBySettings, Detail: "geo"}, Changes: []RenderChange{
+		{File: "http.inc", Block: `unmask_bv_secret "` + testSecretHex[:42], Changed: 1}}}
+	write(old, "aaaaaaaaaaaa")
+	recordRender(dir, RenderRecord{At: 1700000100, ID: "bbbbbbbbbbbb", Cause: RenderCause{Kind: RenderByCLI}})
+	rec, ok := ReadRenderRecord(dir)
+	if !ok || len(rec.Earlier) != 1 || rec.Earlier[0].Cause != old.Cause || rec.Earlier[0].ID != "aaaaaaaaaaaa" {
+		t.Fatalf("the old record: %+v (%v)", rec, ok)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, renderCauseFile))
+	if noIDs := strings.NewReplacer("aaaaaaaaaaaa", "", "bbbbbbbbbbbb", "").Replace(string(raw)); hexRunRE.MatchString(noIDs) {
+		t.Errorf("the record carries a run of the secret: %s", raw)
+	}
+
+	old.ID = "cccccccccccc"
+	write(old, "aaaaaaaaaaaa") // the render that waits could not write its record
+	recordRender(dir, RenderRecord{At: 1700000100, ID: "bbbbbbbbbbbb", Cause: RenderCause{Kind: RenderByCLI}})
+	if rec, _ := ReadRenderRecord(dir); len(rec.Earlier) != 0 {
+		t.Errorf("a record of another render was taken along: %+v", rec.Earlier)
+	}
+
+	// The scrub at the daemon's start reaches the entries before the last.
+	nested := RenderRecord{At: 1700000100, ID: "bbbbbbbbbbbb", Cause: RenderCause{Kind: RenderByCLI}, Earlier: []RenderRecord{old}}
+	write(nested, "bbbbbbbbbbbb")
+	ScrubRenderRecord(dir)
+	if rec, _ := ReadRenderRecord(dir); len(rec.Earlier) != 1 || rec.Earlier[0].Changes[0].Block != "unmask_bv_secret" {
+		t.Errorf("after the scrub: %+v", rec)
 	}
 }
 

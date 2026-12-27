@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -47,12 +48,20 @@ type RenderChange struct {
 }
 
 // RenderRecord: the cause of the last render that changed a file, and what
-// it changed, kept beside the rendered files for the reload notice.
+// it changed, kept beside the rendered files for the reload notice -- with
+// the renders before it that nginx has yet to load as well (Earlier).
 type RenderRecord struct {
-	At      int64          `json:"at"` // unix seconds
+	At      int64          `json:"at"`           // unix seconds
+	ID      string         `json:"id,omitempty"` // the render id the files carry since ("" from a build before 0.1.65)
 	Cause   RenderCause    `json:"cause"`
 	Changes []RenderChange `json:"changes,omitempty"`
+	// Earlier: the oldest first, one for each cause (recordRender).
+	Earlier []RenderRecord `json:"earlier,omitempty"`
 }
+
+// maxWaiting bounds the renders one record names.  One entry for each cause
+// -- the settings tabs and a handful of updates -- ends by itself long before.
+const maxWaiting = 48
 
 // renderCauseFile holds the RenderRecord in the render dir.  Dot-named like
 // the render watch's state: not a file nginx includes.
@@ -61,6 +70,92 @@ const renderCauseFile = ".render-cause"
 // renderCausePerm: the record names blocks of http.inc, which carries
 // bv_secret and is itself 0640 (the nginx group); so is the record.
 const renderCausePerm = 0o640
+
+// recordRender keeps rec, a render that changed a file, and takes along what
+// the record before it says nginx has yet to load.  The marker the render
+// before left (ReloadNeededMarker) goes once nginx is seen running it: while
+// it is there, nginx has loaded neither that render nor the ones its record
+// took along itself.  Called before the marker is written for rec.
+//
+// Without them the notice named the last render alone.  A rule saved on
+// Monday and not reloaded was gone from it on Tuesday, when the relay list's
+// sync wrote the files again: what was left to read was an automatic update,
+// which nobody hurries for.
+//
+// One entry for each cause: a sync that runs every night, or a tab saved ten
+// times over, is one thing to say.  The entry has the time and the id of the
+// latest, and the lines of all.
+func recordRender(outDir string, rec RenderRecord) {
+	if id, waits := ReloadNeeded(outDir); waits {
+		if prev, ok := ReadRenderRecord(outDir); ok && (prev.ID == "" || prev.ID == id) {
+			prev.ID = id
+			for _, e := range prev.Waiting("") {
+				if e.Cause == rec.Cause {
+					rec.Changes = MergeRenderChanges(e.Changes, rec.Changes)
+					continue
+				}
+				rec.Earlier = append(rec.Earlier, e)
+			}
+			rec.Earlier = rec.Earlier[max(0, len(rec.Earlier)-maxWaiting+1):]
+		}
+	}
+	// A record from before 0.1.53 may be among them (ScrubRenderRecord).
+	rec.scrub()
+	writeRenderRecord(outDir, rec)
+}
+
+// Waiting: the renders nginx has yet to load, the oldest first and this one
+// last, each by itself.  running is the render id nginx logs: the render that
+// has it is loaded, and with it the ones before.  (The marker goes up to half
+// a minute after a reload; a change saved within that time took along what
+// nginx had loaded already.)
+func (r RenderRecord) Waiting(running string) []RenderRecord {
+	last := r
+	last.Earlier = nil
+	all := append(slices.Clone(r.Earlier), last)
+	if running != "" {
+		for i := len(all) - 1; i >= 0; i-- {
+			if all[i].ID == running {
+				return all[i+1:]
+			}
+		}
+	}
+	return all
+}
+
+// MergeRenderChanges: the changes of two renders as one list, a block that
+// both moved once, with the lines of both.
+func MergeRenderChanges(a, b []RenderChange) []RenderChange {
+	out := slices.Clone(a)
+	for _, c := range b {
+		i := slices.IndexFunc(out, func(o RenderChange) bool { return o.File == c.File && o.Block == c.Block })
+		if i < 0 {
+			out = append(out, c)
+			continue
+		}
+		out[i].Added += c.Added
+		out[i].Removed += c.Removed
+		out[i].Changed += c.Changed
+	}
+	return out
+}
+
+// scrub keys every block of the record under the current rule (blockKey), and
+// reports whether that changed any.
+func (r *RenderRecord) scrub() (changed bool) {
+	for i := range r.Changes {
+		if k := blockKey(r.Changes[i].Block); k != r.Changes[i].Block {
+			r.Changes[i].Block = k
+			changed = true
+		}
+	}
+	for i := range r.Earlier {
+		if r.Earlier[i].scrub() {
+			changed = true
+		}
+	}
+	return changed
+}
 
 func writeRenderRecord(outDir string, rec RenderRecord) {
 	b, err := json.Marshal(rec)
@@ -91,18 +186,9 @@ func ScrubRenderRecord(dir string) {
 		return
 	}
 	var rec RenderRecord
-	if json.Unmarshal(b, &rec) == nil {
-		changed := false
-		for i := range rec.Changes {
-			if k := blockKey(rec.Changes[i].Block); k != rec.Changes[i].Block {
-				rec.Changes[i].Block = k
-				changed = true
-			}
-		}
-		if changed {
-			writeRenderRecord(dir, rec)
-			return
-		}
+	if json.Unmarshal(b, &rec) == nil && rec.scrub() {
+		writeRenderRecord(dir, rec)
+		return
 	}
 	_ = os.Chmod(path, renderCausePerm)
 }
@@ -368,9 +454,14 @@ func BlockLabelKey(key string) string {
 	return ""
 }
 
-// renderRecordAt: a record written at about the render's time -- the one
-// the reload notice may trust to be about the configuration waiting.
-func (r RenderRecord) About(written time.Time) bool {
+// About: whether the record is of the configuration on disk -- the one with
+// the render id and the time given -- so that the reload notice may go by it.
+// By the id: the file's time moves as well when only bypass addresses did.  A
+// record without one was written at about the file's time.
+func (r RenderRecord) About(id string, written time.Time) bool {
+	if r.ID != "" {
+		return r.ID == id
+	}
 	d := r.At - written.Unix()
 	return d >= -60 && d <= 60
 }
