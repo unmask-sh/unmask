@@ -258,7 +258,7 @@ func TestHuntMarksOldBrowsers(t *testing.T) {
 // of those cells explains it: the sentence is on the cell for the popover,
 // and absent where there is no mark.  Several of the page's tables are fed
 // here -- a cookie-reuse ranking, the rate-limit ranking, the JS error lists,
-// the failed cookie writes -- because each has its own copy of the cell's
+// the browsers without cookies -- because each has its own copy of the cell's
 // opening tag, and one whose note cannot be resolved stops the page mid-way
 // with a 200.
 func TestStatsMarksOldBrowsersAndExplainsThem(t *testing.T) {
@@ -297,7 +297,7 @@ func TestStatsMarksOldBrowsersAndExplainsThem(t *testing.T) {
 	}
 	// One event per table that is built from the event log, all from the old
 	// browser: a rate-limited serve, a JS error of the challenge's own and a
-	// foreign one, a cookie that could not be written, a failed CAPTCHA, a
+	// foreign one, a browser that kept no cookie, a failed CAPTCHA, a
 	// reload loop, and a CAPTCHA pass under a verdict the presets call a bot
 	// (the stealth table, and the CAPTCHA report's ranking and latest list).
 	// Two minutes old, so they sit inside the page's window whatever second
@@ -311,7 +311,7 @@ func TestStatsMarksOldBrowsersAndExplainsThem(t *testing.T) {
 		{"serve", "", `{"rl":1,"orig_path":"/search"}`, 0},
 		{"error", "", `{"msg":"boom","src":"challenge.js"}`, 0},
 		{"error", "", `{"kind":"js_foreign","msg":"boom"}`, 0},
-		{"bv_pow_only", "", `{"cookie_set_ok":false}`, 0},
+		{"cookie_err", "", `{}`, 0},
 		{"verify_ng", "", `{"method":"captcha","score":0.1}`, 0},
 		{"load", "", `{}`, 3},
 		{"bv_captcha_only", botVerdict, `{}`, 0},
@@ -354,7 +354,7 @@ func TestStatsMarksOldBrowsersAndExplainsThem(t *testing.T) {
 		rest = rest[i+len(mark):]
 	}
 	// One per copy of the cell in the template: the reuse ranking, the
-	// rate-limit ranking, both JS error lists, the failed cookie writes, the
+	// rate-limit ranking, both JS error lists, the browsers without cookies, the
 	// failed CAPTCHAs, the reload loops, the stealth table, and the CAPTCHA
 	// report's ranking and latest list.
 	raw, err := assets.Templates.ReadFile("templates/dashboard.html")
