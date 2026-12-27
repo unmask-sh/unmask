@@ -26,12 +26,18 @@ func TestPruneOldAudit(t *testing.T) {
 
 	// One fresh row (now, via Record) and one stale row (100 days old).
 	r.Record(ctx, 1, "alice", "login", "", "")
-	stale := db.UserAudit{Username: "bob", Action: "login", At: time.Now().Add(-100 * 24 * time.Hour)}
-	if err := d.Gorm.Create(&stale).Error; err != nil {
-		t.Fatalf("insert stale row: %v", err)
+	// Beside it, as old, a copy of the settings somebody took by hand.
+	for _, stale := range []db.UserAudit{
+		{Username: "bob", Action: "login", At: time.Now().Add(-100 * 24 * time.Hour)},
+		{Username: "carol", Action: "settings_snapshot", At: time.Now().Add(-100 * 24 * time.Hour)},
+	} {
+		if err := d.Gorm.Create(&stale).Error; err != nil {
+			t.Fatalf("insert stale row: %v", err)
+		}
 	}
 
-	// 90-day retention: the 100-day row goes, the fresh one stays.
+	// 90-day retention: the 100-day login goes, the fresh one and the
+	// snapshot stay.
 	n, err := r.PruneOldAudit(ctx, 90)
 	if err != nil {
 		t.Fatalf("prune: %v", err)
@@ -43,8 +49,8 @@ func TestPruneOldAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Username != "alice" {
-		t.Fatalf("expected only the fresh 'alice' row to remain, got %d rows", len(rows))
+	if len(rows) != 2 || rows[0].Username != "alice" || rows[1].Username != "carol" {
+		t.Fatalf("expected the fresh 'alice' row and carol's snapshot to remain, got %d rows", len(rows))
 	}
 
 	// retention <= 0 is a no-op (= keep forever), not "prune everything".

@@ -5,9 +5,10 @@
 // Settings-save rows carry a JSON payload in `detail` (= before/after yaml
 // snapshots, secrets redacted, + computed unified diff).  The template
 // renders an expandable diff block per row plus a "restore" form to re-apply
-// the captured `before` snapshot (with the live secrets put back).  Limit:
-// only the last 7 days are retained for rollback purposes (= pruned by
-// PruneOldAudit on a daily schedule, configured elsewhere).
+// the captured `before` snapshot (with the live secrets put back).  A row can
+// be restored for as long as it is kept: always, until audit_log_retention_days
+// is set, and then until the hourly sweep takes it (user.PruneOldAudit, which
+// leaves the snapshots taken by hand).
 package handlers
 
 import (

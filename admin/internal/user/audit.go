@@ -99,6 +99,9 @@ func (r *Repository) Record(ctx context.Context, userID int64, username, action,
 // is computed in Go and bound as a time.Time so the "<" comparison stays portable
 // across the mysql + glebarez/modernc drivers (no datetime() vs DATE_SUB branch).
 // Without this the admin-action log grew unbounded.
+//
+// A settings snapshot stays: it is no record of the log's own but a copy an
+// operator took by hand to come back to, and there is no other.
 func (r *Repository) PruneOldAudit(ctx context.Context, retentionDays int) (int64, error) {
 	if retentionDays <= 0 || r.DB == nil {
 		return 0, nil
@@ -106,7 +109,7 @@ func (r *Repository) PruneOldAudit(ctx context.Context, retentionDays int) (int6
 	// .UTC(): `at` is stored UTC-at-rest; a host-local cutoff would skew the
 	// retention boundary by the host TZ offset under the sqlite driver.
 	cutoff := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
-	res, err := r.DB.ExecContext(ctx, `DELETE FROM unmask_user_audit WHERE at < ?`, cutoff)
+	res, err := r.DB.ExecContext(ctx, `DELETE FROM unmask_user_audit WHERE at < ? AND action <> 'settings_snapshot'`, cutoff)
 	if err != nil {
 		return 0, err
 	}
