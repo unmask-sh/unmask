@@ -4435,7 +4435,7 @@ func pairExtras(field string, lang i18n.Lang, patterns, titles, enabled, created
 		// not dropped: silently swallowing it is exactly the bug that let a
 		// bad pattern vanish under a green "saved" banner.
 		if strings.ContainsAny(p, "\"\\\x00\r\n") {
-			return nil, nil, nil, nil, nil, nil, &listFieldError{Field: field, Value: p, Msg: i18n.Tf(lang, "err.rule_pattern_char", p)}
+			return nil, nil, nil, nil, nil, nil, &listFieldError{Field: field, Value: p, Msg: rulePatternCharMsg(lang, p)}
 		}
 		if !settings.IsLiteralPattern(p) {
 			if err := settings.CheckRegex(settings.PatternRegex(p)); err != nil {
@@ -4474,6 +4474,16 @@ func pairExtras(field string, lang i18n.Lang, patterns, titles, enabled, created
 		outA = nil
 	}
 	return outP, outT, outD, outU, outC, outA, nil
+}
+
+// rulePatternCharMsg says why pattern p is refused for a character in it.  A
+// regular expression whose backslash is all that is wrong with it gets the way
+// to write the same thing without one.
+func rulePatternCharMsg(lang i18n.Lang, p string) string {
+	if !settings.IsLiteralPattern(p) && !strings.ContainsAny(p, "\"\x00\r\n") {
+		return i18n.Tf(lang, "err.rule_pattern_bs", p)
+	}
+	return i18n.Tf(lang, "err.rule_pattern_char", p)
 }
 
 // clampUpdatedAt keeps an edit timestamp inside [added, now].  The value is
@@ -4565,7 +4575,7 @@ func applyJA4VerdictsForm(n *settings.Nginx, r *http.Request, lang i18n.Lang) er
 			return &listFieldError{Field: "ja4_extra_pat", Value: p, Msg: i18n.Tf(lang, "err.verdict_2tokens", p)}
 		}
 		if strings.ContainsAny(p, "\"\\\x00\r\n") {
-			return &listFieldError{Field: "ja4_extra_pat", Value: p, Msg: i18n.Tf(lang, "err.rule_pattern_char", p)}
+			return &listFieldError{Field: "ja4_extra_pat", Value: p, Msg: rulePatternCharMsg(lang, p)}
 		}
 		// The verdict is the value of nginx's $ja4_verdict map: a '"' would
 		// break the quote, and nginx reads a '$' as a variable

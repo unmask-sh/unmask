@@ -32,6 +32,22 @@ func TestOperatorEntriesWithAQuoteAreRefusedOnSave(t *testing.T) {
 		}
 	}
 
+	// A regular expression with a backslash is told how to do without, and
+	// the examples the empty rows show are ones the save takes.
+	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangJA} {
+		_, _, _, _, _, _, err := pairExtras("black_extra", lang, []string{`MyBot/1\.`}, []string{""}, []string{"1"}, []string{"0"}, []string{"0"}, []string{"captcha_only"})
+		if fe, is := err.(*listFieldError); !is || fe.Msg != i18n.Tf(lang, "err.rule_pattern_bs", `MyBot/1\.`) || !strings.Contains(fe.Msg, "[.]") {
+			t.Errorf("%s: a backslash in a regular expression: %v", lang, err)
+		}
+		for _, key := range []string{"settings.ua.placeholder.pattern", "settings.ua.placeholder.pattern_black"} {
+			_, example, _ := strings.Cut(strings.TrimSuffix(i18n.T(lang, key), ")"), "(")
+			example = example[strings.LastIndex(example, " ")+1:]
+			if _, _, _, _, _, _, err := pairExtras("black_extra", lang, []string{example}, []string{""}, []string{"1"}, []string{"0"}, []string{"0"}, []string{"captcha_only"}); err != nil || !strings.Contains(example, "[.]") {
+				t.Errorf("%s: the example %q of %s is refused: %v", lang, example, key, err)
+			}
+		}
+	}
+
 	asn := func(value string) error {
 		t.Helper()
 		form := url.Values{}
