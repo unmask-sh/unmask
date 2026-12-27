@@ -297,7 +297,8 @@ func buildResetURL(r *http.Request, cfg settings.Settings, token string) string 
 }
 
 // resetLinkPath: the link's path alone, for a mail with no host to build the
-// link on -- the reader opens it at the admin address they always use.
+// link on -- the whole path, base path included, so it takes the place of
+// everything after the host name in the admin's address.
 func resetLinkPath(cfg settings.Settings, token string) string {
 	return cfg.Server.BasePath + "/admin/reset-password?token=" + token
 }
@@ -348,9 +349,8 @@ func mailLang(u *user.User, r *http.Request) i18n.Lang {
 // resetMail: the subject and body of a password-reset (invite=false) or
 // account-setup (invite=true) mail for token, in lang.  With a host to
 // build the link on (buildResetURL) the mail carries the link; without one
-// it carries the path and says to open it at the admin address the reader
-// always uses -- a mail with the path still lets the account in, a mail not
-// sent does not.
+// it carries the path and says what of the admin's address it replaces -- a
+// mail with the path still lets the account in, a mail not sent does not.
 func (h *Handler) resetMail(r *http.Request, lang i18n.Lang, invite bool, token, username string) (subject, body string) {
 	cfg := h.snapshotSettings()
 	kind := "reset"

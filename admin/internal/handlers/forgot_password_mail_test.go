@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -63,6 +64,18 @@ func TestForgotPasswordMailsPathWithoutAHost(t *testing.T) {
 	}
 	if _, err := h.UserRepo.ConsumeResetToken(ctx, hex.EncodeToString(sum[:])); err == nil {
 		t.Error("the stored hash redeems as a token")
+	}
+}
+
+// The sentence beside a path alone gives no address, not as an example either:
+// a mail program makes a link of it, and that is what the reader opens.
+func TestMailPathSentencesNameNoAddress(t *testing.T) {
+	for _, key := range []string{"mail.reset.path", "mail.invite.path"} {
+		for _, lang := range []i18n.Lang{"ja", "en"} {
+			if s := i18n.T(lang, key); strings.Contains(s, "http") || strings.Contains(s, "example.") {
+				t.Errorf("%s (%s) gives an address: %s", key, lang, s)
+			}
+		}
 	}
 }
 

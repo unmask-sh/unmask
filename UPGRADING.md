@@ -558,6 +558,15 @@ render.
   93 days, in three new tables (0057) the daemon creates when it starts; of
   a person who came from an AI a digest is kept, not the address.  Nothing
   is decided by them: who is let through, challenged or banned is as before.
+- **A privacy notice you wrote from the list on Settings > Page design: check
+  it.**  The list, under the footer text, said that the path of a page is kept
+  without its query.  The query is kept: the event log has the first 200 bytes
+  of the address asked for, the first 300 of the referrer's, and the value of
+  the pass cookie, for `events_retention_days` days.  Nothing about what is
+  kept has changed; the list names it all now.  The AI advisor's list of what
+  it sends was short as well (Settings > AI advisor): the busiest addresses,
+  fingerprints and User-Agents of the window go to the model with the
+  candidates, ordinary visitors among them.
 - **`unmask-release` brings a second OpenPGP key.**  A later release will be
   signed with it; this one, and its repositories, are signed with the key you
   have.  Nothing to do where `unmask-release` is updated with the other

@@ -12,6 +12,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+
+- (2026-12-28) **The admin names all that is kept and all that goes to the AI.**  The list on Settings > Page design for a privacy notice of yours said that a page's query is not kept.  It is, and so are the referrer and the pass cookie; if you wrote a notice from that list, check it.  The AI advisor said that only the candidates go to the model.  The top of the window's rankings goes with them, ordinary visitors among it.
+
+- (2026-12-28) **A password mail without a link says where its path goes.**  An install with no public address and no allowed host mails the path alone.  The mail said to append it to the address of the admin, which opened nothing: it takes the place of everything after the host name.  An invitation also says whom to ask for the address.
+
 ## [0.1.64-rc6] - 2026-12-27 (testing build)
 
 ### Since rc5
