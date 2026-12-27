@@ -32,7 +32,6 @@ var zeroMeansDefault = map[string]string{
 	"branding.default.theme":             "a theme from a list",
 	"challenge.default.captcha.provider": "a provider from a list",
 	"community_bans.subscribe_mode":      "a mode from a list; off is spelled \"off\"",
-	"global.known_browser_action":        "a chain from a list; the page's \"unset\" row names the default",
 	"notifications.format":               "a format from a list",
 	"rate_limit.default.challenge_mode":  "a chain from a list",
 	"rate_limit.default.name":            "the zone has to have a name",
@@ -178,6 +177,71 @@ func TestZeroValuesAreKept(t *testing.T) {
 	for p, why := range zeroMeansDefault {
 		if _, ok := back[p]; !ok {
 			t.Errorf("%s is in zeroMeansDefault (%s), but a zero saved there is kept now: take it out of the table", p, why)
+		}
+	}
+}
+
+// TestZeroSectionsAreKept: the same with everything zero at once that a
+// section's operator can choose to be zero.  yaml leaves a section out of the
+// file when all of it is zero and its tag says omitempty, and with it the
+// leaves that are written out when they are zero.
+func TestZeroSectionsAreKept(t *testing.T) {
+	prev := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.yml")
+	if err := os.WriteFile(empty, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := Load(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var leaves []settingLeaf
+	settingLeaves(reflect.TypeOf(fresh), "", nil, &leaves)
+	// Every section a leaf with a default of its own sits in, at each depth.
+	sections := map[string][]settingLeaf{}
+	for _, lf := range leaves {
+		if emptyValue(reflect.ValueOf(fresh).FieldByIndex(lf.index)) || zeroMeansDefault[lf.path] != "" {
+			continue
+		}
+		parts := strings.Split(lf.path, ".")
+		for i := 1; i < len(parts); i++ {
+			sec := strings.Join(parts[:i], ".")
+			sections[sec] = append(sections[sec], lf)
+		}
+	}
+	if len(sections) < 10 {
+		t.Fatalf("only %d sections have a default that is not zero", len(sections))
+	}
+	for sec, in := range sections {
+		s, err := Load(empty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, lf := range in {
+			if fv := reflect.ValueOf(&s).Elem().FieldByIndex(lf.index); fv.Kind() == reflect.Slice {
+				fv.Set(reflect.MakeSlice(fv.Type(), 0, 0))
+			} else {
+				fv.Set(reflect.Zero(fv.Type()))
+			}
+		}
+		p := filepath.Join(dir, "probe.yml")
+		if err := Save(s, p); err != nil {
+			t.Errorf("%s: Save refuses it all zero: %v", sec, err)
+			continue
+		}
+		got, err := Load(p)
+		if err != nil {
+			t.Errorf("%s: Load fails on the file it left all zero: %v", sec, err)
+			continue
+		}
+		for _, lf := range in {
+			if rv := reflect.ValueOf(got).FieldByIndex(lf.index); !emptyValue(rv) {
+				t.Errorf("%s, all of it saved as zero: %s loaded as %v (omitempty on the section's own tag?)", sec, lf.path, rv.Interface())
+			}
 		}
 	}
 }

@@ -3802,7 +3802,7 @@ type Settings struct {
 	AIAdvisor     AIAdvisorConfig      `yaml:"ai_advisor,omitempty"`
 	Notifications Notifications        `yaml:"notifications,omitempty"`
 	SMTP          SMTP                 `yaml:"smtp,omitempty"`
-	Global        GlobalConfig         `yaml:"global,omitempty"`
+	Global        GlobalConfig         `yaml:"global"` // no omitempty: all of it may be zero, header_integrity's "off" among it
 	OverBlock     OverBlockConfig      `yaml:"over_block_breaker,omitempty"`
 	Rebind        RebindConfig         `yaml:"rebind,omitempty"`
 	AutoBan       AutoBanConfig        `yaml:"auto_ban,omitempty"` // the automatic bans' rules (auto_ban.go); every rule off by default
@@ -5226,8 +5226,14 @@ func defaults() Settings {
 			// genuine user only feels it on the first visit.
 			// known_browser_action: pass lets every browser UA through with
 			// zero friction, one with a block verdict from its JA4 included.
-			// Unknown UAs likewise PoW, via the empty UnknownUAAction.
-			KnownBrowserAction: "pow_only",
+			// Unknown UAs likewise PoW.
+			//
+			// Both by an empty value, which is what the page calls "not set"
+			// and says follows the default from version to version.
+			// KnownBrowserAction had "pow_only" written here: whichever tab
+			// was saved next put it into config.yml as the operator's choice.
+			KnownBrowserAction: "",
+			UnknownUAAction:    "",
 			// Header integrity on by default.  A UA claiming Chrome / Edge /
 			// Opera that carries no Sec-CH-UA over HTTPS is contradicting
 			// itself -- a real Chromium always sends client hints there -- and
@@ -5336,7 +5342,7 @@ func defaults() Settings {
 			},
 			ChallengeTargets: ChallengeTargetsConfig{
 				// The out-of-the-box "challenge every visitor" posture lives
-				// in the Global axis (KnownBrowserAction pow_only + empty
+				// in the Global axis (empty KnownBrowserAction and
 				// UnknownUAAction = pow_only), NOT here: this list only names
 				// UAs challenged unconditionally.  Search / AI bots are
 				// reliably bypassed via the other path (= SearchBots +
