@@ -43,7 +43,7 @@ metadata_expire=300
 # Pre-release channel, deliberately DISABLED.  It exists so that confirming a
 # fix takes one command and no setup:
 #
-#   dnf --enablerepo=unmask-testing update unmask
+#   dnf --enablerepo=unmask-testing update 'unmask*'
 #
 # Whoever reported a bug is the person least deserving of a five-step
 # instruction, and asking them to install a second release package would also

@@ -64,14 +64,16 @@ overrides:
   # apk `=`): the .so and the daemon share the _bv / JA4 contract, so a mixed
   # upgrade must be impossible.  nfpm overrides REPLACE the top-level depends.
   #
-  # deb and apk need the RELEASE as well, rpm does not.  rpm's `=` with no
-  # release given matches any release; dpkg and apk compare the whole version
-  # string, so `(= 0.1.21)` against an installed 0.1.21-1 is simply unsatisfied
-  # -- apt reports "held broken packages" and apk "breaks: ...[unmask=0.1.21]".
-  # Measured on all three after the release became settable.
+  # The RELEASE is part of the pin in all three.  dpkg and apk compare the
+  # whole version string, so `(= 0.1.21)` against an installed 0.1.21-1 is
+  # simply unsatisfied -- apt reports "held broken packages" and apk "breaks:
+  # ...[unmask=0.1.21]".  rpm's `=` with no release given matches any release:
+  # it installs, and then `dnf update unmask` moves the core from one
+  # pre-release to the next, or to the final, and leaves the module behind
+  # without a word.  Measured with dnf (EL 8 to 10) and yum (EL 7).
   rpm:
     depends:
-      - "unmask = ${UNMASK_VERSION}"
+      - "unmask = ${UNMASK_VERSION}-${UNMASK_RELEASE}"
   deb:
     depends:
       - "unmask (= ${UNMASK_VERSION}-${UNMASK_RELEASE})"

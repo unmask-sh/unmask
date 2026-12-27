@@ -41,7 +41,7 @@ That channel is configured by this package but never active on its own: an
 ordinary update cannot reach it, and nothing has to be undone afterwards.
 
   RHEL / Rocky / Alma / openSUSE
-      sudo dnf --enablerepo=unmask-testing update unmask
+      sudo dnf --enablerepo=unmask-testing update 'unmask*'
 
   Debian / Ubuntu
       sudo apt update
@@ -49,7 +49,7 @@ ordinary update cannot reach it, and nothing has to be undone afterwards.
                                              # unmask-* package you have
 
   Alpine
-      sudo apk upgrade --repository https://unmask.sh/dl/testing/apk/main
+      sudo apk upgrade --repository https://unmask.sh/dl/testing/apk/main unmask
 
 The signing key is among those this package installed, so there is nothing
 else to set up.

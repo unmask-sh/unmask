@@ -113,9 +113,9 @@ Makefile has how each format spells it.
 Then give the reporter one line:
 
 ```sh
-sudo dnf --enablerepo=unmask-testing update unmask                   # RHEL family
-sudo apt update && sudo apt install unmask/testing                   # Debian family, + <name>/testing for each unmask-* package they have
-sudo apk upgrade --repository https://unmask.sh/dl/testing/apk/main  # Alpine
+sudo dnf --enablerepo=unmask-testing update 'unmask*'                       # RHEL family
+sudo apt update && sudo apt install unmask/testing                          # Debian family, + <name>/testing for each unmask-* package they have
+sudo apk upgrade --repository https://unmask.sh/dl/testing/apk/main unmask  # Alpine
 ```
 
 Nothing else to set up: `unmask-release` already configured the channel and
@@ -178,11 +178,15 @@ and check what the tools say.
   the very version the rpm check did.
 - **`apk add` changes nothing about a package that is already installed.**  A
   reporter already has unmask, so `apk add --repository …` left them on the
-  release they had; `apk upgrade --repository …` moves them, and the companion
-  packages with their exact pins.
-- **deb and apk pin the companion packages with the release, rpm without it.**
-  rpm's `=` matches any release; dpkg and apk compare the whole string.  Get it
-  wrong and the packages build cleanly and cannot be installed.
+  release they had; `apk upgrade --repository … unmask` moves them, and the
+  companion packages with their exact pins.  With no package named it upgrades
+  the whole host.
+- **The companion packages pin the core with its release, in every format.**
+  dpkg and apk compare the whole string: without the release the packages build
+  cleanly and cannot be installed.  rpm's `=` matches any release: without it
+  `dnf update unmask` moves the core from one pre-release to the next and leaves
+  the module on the old one, which nothing reports.  That is how 0.1.64 and
+  earlier were built, so the line for a reporter names `'unmask*'`.
   `tools/pkgdeps-test.sh` checks all three.
 - **The channel is only reachable once a release ships the `unmask-release`
   that configures it.**  Before that a reporter can still use it by hand

@@ -91,7 +91,7 @@ overrides:
   # nfpm `overrides` REPLACE the top-level depends, so each lists its full set.
   rpm:
     depends:
-      - "unmask = ${UNMASK_VERSION}"
+      - "unmask = ${UNMASK_VERSION}-${UNMASK_RELEASE}"
   deb:
     depends:
       - "unmask (= ${UNMASK_VERSION}-${UNMASK_RELEASE})"

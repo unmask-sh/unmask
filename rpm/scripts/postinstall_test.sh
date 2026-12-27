@@ -537,7 +537,7 @@ repos() { # <args...>: run the script on $T/etc/apk/repositories
     sh "$T/release.sh" "$@" > "$T/out" 2>&1
 }
 ours() { # what the file has of unmask's: "<lines> <notes> <old notes>"
-    echo "$(grep -c '^https://unmask.sh/dl/apk/main$' "$T/etc/apk/repositories") $(grep -c 'to try one: apk upgrade' "$T/etc/apk/repositories") $(grep -c 'to try one: apk add' "$T/etc/apk/repositories")"
+    echo "$(grep -c '^https://unmask.sh/dl/apk/main$' "$T/etc/apk/repositories") $(grep -c 'to try one: apk upgrade .* unmask$' "$T/etc/apk/repositories") $(grep -cE 'to try one: apk (add|upgrade .*/main$)' "$T/etc/apk/repositories")"
 }
 mkdir -p "$T/etc/apk"
 echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/main" > "$T/etc/apk/repositories"
@@ -545,10 +545,14 @@ repos 0.1.64-r1
 check "unmask-release, apk add: the repository and the note" "1 1 0" "$(ours)"
 repos 0.1.64-r1
 check "unmask-release, apk add once more: nothing twice" "1 1 0" "$(ours)"
-sed 's/apk upgrade --repository \(.*\)$/apk add --repository \1 unmask/' "$T/etc/apk/repositories" > "$T/old" && cat "$T/old" > "$T/etc/apk/repositories"
-check "(the file with the note from before)" "1 0 1" "$(ours)"
-repos 0.1.65-r1 0.1.64-r1
-check "unmask-release, apk upgrade: the old note is replaced" "1 1 0" "$(ours)"
+# The two notes from before: a command that changes nothing on an install that
+# is there already, and one that upgrades every package of the host.
+for was in 's/one: apk upgrade /one: apk add /' 's|/main unmask$|/main|'; do
+    sed "$was" "$T/etc/apk/repositories" > "$T/old" && cat "$T/old" > "$T/etc/apk/repositories"
+    check "(the file with a note from before)" "1 0 1" "$(ours)"
+    repos 0.1.65-r1 0.1.64-r1
+    check "unmask-release, apk upgrade: the old note is replaced" "1 1 0" "$(ours)"
+done
 echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/main" > "$T/etc/apk/repositories"
 repos 0.1.65-r1 0.1.64-r1
 check "unmask-release, apk upgrade: what the operator took out stays out" "0 0 0" "$(ours)"

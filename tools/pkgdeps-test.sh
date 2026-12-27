@@ -3,10 +3,10 @@
 # companion packages actually resolves, in every format.
 #
 # The .so and the daemon share the _bv / JA4 contract, so the companion
-# packages pin unmask to the exact build.  That pin is spelled differently per
-# packager, and two of the three include the RELEASE while one must not:
+# packages pin unmask to the exact build, its RELEASE included.  That pin is
+# spelled differently per packager:
 #
-#   rpm   unmask = 0.1.21          release omitted -- rpm matches any release
+#   rpm   unmask = 0.1.21-1        without the release, rpm matches any
 #   deb   unmask (= 0.1.21-1)      dpkg compares the whole string
 #   apk   unmask=0.1.21-r1         apk compares the whole version
 #
@@ -17,7 +17,13 @@
 # "breaks: unmask-plugin-nginx-0.1.21-r1[unmask=0.1.21]" -- against packages
 # that had just built cleanly.
 #
-# So this installs them, in a container, per format, and checks both landed.
+# rpm failed the other way round.  `unmask = 0.1.21` installs, and any later
+# release satisfies it as well, so updating the core from one pre-release to
+# the next left the module on the old one, and nothing said so.
+#
+# So this installs them, in a container, per format, checks both landed, and
+# then offers the core's next release alone: it must not land beside the
+# companion of the release before.
 # Requires nfpm and docker; SKIPs loudly without them.
 set -eu
 
@@ -37,7 +43,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 # The pins as the templates spell them, expanded the same way the Makefile does.
-DEP_RPM="unmask = $V"
+DEP_RPM="unmask = $V-$R"
 DEP_DEB="unmask (= $V-$R)"
 DEP_APK="unmask=$V-r$R"
 
@@ -50,6 +56,9 @@ release: "$R"
 maintainer: unmask maintainers
 description: core (probe)
 EOF
+# The core's next release, which comes without a companion of its own.
+mkdir "$WORK/next"
+sed "s/^release: .*/release: \"$((R + 1))\"/" "$WORK/core.yaml" >"$WORK/next/core.yaml"
 cat >"$WORK/comp.yaml" <<EOF
 name: unmask-plugin-nginx
 arch: amd64
@@ -70,33 +79,52 @@ EOF
 for fmt in rpm deb apk; do
     "$NFPM" pkg -f "$WORK/core.yaml" -p "$fmt" -t "$WORK/" >/dev/null 2>&1
     "$NFPM" pkg -f "$WORK/comp.yaml" -p "$fmt" -t "$WORK/" >/dev/null 2>&1
+    "$NFPM" pkg -f "$WORK/next/core.yaml" -p "$fmt" -t "$WORK/next/" >/dev/null 2>&1
 done
 
 say "== companion packages must install alongside the core they pin =="
 
-check() { # <fmt> <image> <install cmd> <count cmd> <pin>
-    _fmt=$1; _img=$2; _inst=$3; _count=$4; _pin=$5
-    got=$(docker run --rm -v "$WORK:/w:ro" "$_img" sh -c \
-        "cd /tmp && cp /w/*.$_fmt . 2>/dev/null; $_inst >/dev/null 2>&1; $_count" 2>/dev/null || echo 0)
-    if [ "$got" = "2" ]; then
+# <count cmd> prints how many of the two are installed, <next cmd> updates the
+# core alone, and <mixed cmd> succeeds when the new core stands beside the old
+# companion.
+check() { # <fmt> <image> <install cmd> <count cmd> <pin> <next cmd> <mixed cmd>
+    _fmt=$1; _img=$2; _inst=$3; _count=$4; _pin=$5; _next=$6; _mixed=$7
+    out=$(docker run --rm -v "$WORK:/w:ro" "$_img" sh -c \
+        "cd /tmp && cp /w/*.$_fmt . 2>/dev/null; $_inst >/dev/null 2>&1; $_count
+         cp /w/next/*.$_fmt . 2>/dev/null; $_next >/dev/null 2>&1; { $_mixed; } >/dev/null 2>&1 && echo mixed || echo together" 2>/dev/null || echo "0 error")
+    # shellcheck disable=SC2086 # two words
+    set -- $out
+    if [ "${1:-0}" = "2" ]; then
         say "  ok    $_fmt    both installed with pin: $_pin"
     else
         say "  FAIL  $_fmt    pin '$_pin' does not resolve against the built package"
-        say "        installed $got of 2.  The companion pins a version string the core"
-        say "        does not carry -- check whether that format needs the release."
+        say "        installed ${1:-0} of 2.  The companion pins a version string the core"
+        say "        does not carry."
+        fail=$((fail + 1))
+    fi
+    if [ "${2:-error}" = "together" ]; then
+        say "  ok    $_fmt    the core's next release does not land beside the old companion"
+    else
+        say "  FAIL  $_fmt    the core moved to $V-$((R + 1)) and left the companion at $V-$R (${2:-error})"
         fail=$((fail + 1))
     fi
 }
 
 check rpm rockylinux:9 \
     "rpm -Uvh --nodigest --nosignature ./unmask-$V-$R.x86_64.rpm ./unmask-plugin-nginx-$V-$R.x86_64.rpm" \
-    "rpm -qa | grep -c '^unmask'" "$DEP_RPM"
+    "rpm -qa | grep -c '^unmask'" "$DEP_RPM" \
+    "rpm -U --nodigest --nosignature ./unmask-$V-$((R + 1)).x86_64.rpm" \
+    "rpm -q unmask-$V-$((R + 1)) && rpm -q unmask-plugin-nginx-$V-$R"
 check deb debian:12-slim \
     "apt-get install -qq ./unmask_$V-${R}_amd64.deb ./unmask-plugin-nginx_$V-${R}_amd64.deb" \
-    "dpkg -l unmask unmask-plugin-nginx 2>/dev/null | grep -c '^ii'" "$DEP_DEB"
+    "dpkg -l unmask unmask-plugin-nginx 2>/dev/null | grep -c '^ii'" "$DEP_DEB" \
+    "apt-get install -qq --no-remove ./unmask_$V-$((R + 1))_amd64.deb" \
+    "dpkg -l unmask | grep -q '^ii .* $V-$((R + 1)) ' && dpkg -l unmask-plugin-nginx | grep -q '^ii'"
 check apk alpine:3.20 \
     "apk add --allow-untrusted ./unmask_$V-r${R}_x86_64.apk ./unmask-plugin-nginx_$V-r${R}_x86_64.apk" \
-    "apk info 2>/dev/null | grep -c '^unmask'" "$DEP_APK"
+    "apk info 2>/dev/null | grep -c '^unmask'" "$DEP_APK" \
+    "apk add --allow-untrusted ./unmask_$V-r$((R + 1))_x86_64.apk" \
+    "apk info -v | grep -q '^unmask-$V-r$((R + 1))\$' && apk info -v | grep -q '^unmask-plugin-nginx-$V-r$R\$'"
 
 say ""
 if [ "$fail" -gt 0 ]; then
