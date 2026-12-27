@@ -274,7 +274,7 @@ exit 0"
 }
 said()      { grep -c "$1" "$T/out"; }
 RELOAD_LINE='apply when you choose:  sudo nginx -s reload$'
-UNCHANGED_LINE="^unmask-web-nginx: 'nginx -t' OK -- this run changed nothing nginx reads; nginx NOT touched\\.\$"
+UNCHANGED_LINE="^unmask-web-nginx: 'nginx -t' OK -- this package changed nothing nginx reads; nginx NOT touched\\.\$"
 IN_PLACE_LINE="nginx integration in place, 'nginx -t' OK -- nginx NOT reloaded\\.\$"
 
 new_root Permissive "" 252
@@ -297,6 +297,15 @@ check "an upgrade that changes nothing: nginx is not reloaded" 0 "$(called '^ngi
 # nginx -T is nginx -t with the configuration written out: asked before and
 # after, and the test is not run a third time by itself.
 check "an upgrade that changes nothing: nginx is asked twice, for what it reads" "2 0" "$(called '^nginx -T$') $(called '^nginx -t$')"
+
+# The unmask package has rendered something new a moment earlier, and nginx has
+# yet to load it: both readings of what nginx reads have it already, and these
+# are the last lines of the upgrade.
+: > "$T/var/lib/unmask/nginx/.reload-needed"
+post 2
+check "an upgrade whose render waits for a reload: the reload is named" "1 1 0" \
+      "$(said "$IN_PLACE_LINE") $(said "$RELOAD_LINE") $(said "$UNCHANGED_LINE")"
+rm "$T/var/lib/unmask/nginx/.reload-needed"
 
 # An upgrade that has a link to make again: that one is said, and the reload.
 rm -f "$T/etc/nginx/conf.d/00-unmask-upstream.conf"

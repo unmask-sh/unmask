@@ -728,15 +728,20 @@ if command -v nginx >/dev/null 2>&1; then
         #     say (unmask-plugin-nginx, in the same transaction): a module
         #     file that changed needs one, and an identical one needs nothing.
         #   - What `unmask render-nginx` rendered is the unmask package's to
-        #     say, and it does ("To apply" or "Nothing to apply").
+        #     say, and it does ("To apply" or "Nothing to apply"), further up.
+        #     These lines come last, though: while a render waits for its
+        #     reload (.reload-needed, which the daemon takes away once nginx
+        #     logs under that render), the reload is named here as well.  An
+        #     upgrade that needed one ended in "changed nothing nginx reads".
         #   - While the plugin's fail-safe has unmask out of what is on disk,
         #     a reload would take the protection away from an nginx that still
         #     has it.
         if [ "$WITHOUT_UNMASK" = 1 ]; then
             echo "unmask-web-nginx: 'nginx -t' OK, WITHOUT unmask (the fail-safe has it out, see above) -- nginx NOT touched."
             echo "  → 'unmask doctor' names the cause; fix it before nginx is reloaded or restarted."
-        elif [ -n "$READS_BEFORE" ] && [ "$READS_AFTER" = "$READS_BEFORE" ]; then
-            echo "unmask-web-nginx: 'nginx -t' OK -- this run changed nothing nginx reads; nginx NOT touched."
+        elif [ -n "$READS_BEFORE" ] && [ "$READS_AFTER" = "$READS_BEFORE" ] &&
+             [ ! -e /var/lib/unmask/nginx/.reload-needed ]; then
+            echo "unmask-web-nginx: 'nginx -t' OK -- this package changed nothing nginx reads; nginx NOT touched."
         else
             echo "unmask-web-nginx: nginx integration in place, 'nginx -t' OK -- nginx NOT reloaded."
             echo "  → apply when you choose:  sudo nginx -s reload"
