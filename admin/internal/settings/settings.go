@@ -917,8 +917,8 @@ type IPGeo struct {
 	// AutoFetch: when a managed (= default-path) DB-IP Lite mmdb is missing at
 	// startup, fetch it in the background on first run so geo features light up
 	// without a manual `unmask install-ipgeo` / 1-click -- regardless of how the
-	// daemon was installed (binary / docker / any distro). Default true; set
-	// false on air-gapped hosts to suppress the (non-fatal) fetch attempts.
+	// daemon was installed (binary / docker / any distro). Default true.  With
+	// both of the switches below off nothing is fetched either (FirstFetch).
 	AutoFetch bool `yaml:"auto_fetch"`
 	// AutoUpdate: keep a managed (= default-path) mmdb current instead of
 	// letting it rot after the first fetch.  The daemon checks daily and
@@ -933,7 +933,7 @@ type IPGeo struct {
 	// Defaults to true, but only ever acts on a file unmask itself manages:
 	// a custom mmdb_path is never touched, and nothing is downloaded for an
 	// install that has no mmdb (that is AutoFetch's decision).  Air-gapped
-	// hosts turn it off alongside AutoFetch.
+	// hosts turn this and AutoUpdateASN off.
 	AutoUpdate bool `yaml:"auto_update"`
 	// AutoUpdateASN: the same switch for the ASN database, kept separate
 	// because the two are separate decisions in practice -- an install can
@@ -949,6 +949,11 @@ type IPGeo struct {
 	// reload).  Off by default, i.e. the list is used.
 	RelayListOff bool `yaml:"relay_list_off,omitempty"`
 }
+
+// FirstFetch reports whether a managed file that is missing is fetched at
+// startup: AutoFetch, while either file is kept up to date.  The settings page
+// has those two switches, and a host with both off downloads nothing.
+func (g IPGeo) FirstFetch() bool { return g.AutoFetch && (g.AutoUpdate || g.AutoUpdateASN) }
 
 // NginxLog: the lines nginx sends the daemon, one per request.  Most of the
 // statistics are made of them, and so are the bans of the honeypot and of

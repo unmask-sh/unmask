@@ -27,7 +27,7 @@ func wizardOptionsFromSettings(s settings.Settings) wizardOptions {
 		Feed:         s.CommunityBans.SubscribeActive(),
 		Liveness:     s.CommunityBans.PublishLiveness,
 		Country:      s.CommunityBans.PublishCountry,
-		GeoIP:        g.AutoFetch || g.AutoUpdate || g.AutoUpdateASN,
+		GeoIP:        g.AutoUpdate || g.AutoUpdateASN,
 		Sync:         !s.Nginx.SyncDisabled,
 		VersionCheck: !s.VersionCheckDisabled,
 		ObserveOnly:  s.Challenge.Default.ObserveOnly != nil && *s.Challenge.Default.ObserveOnly,
@@ -52,7 +52,7 @@ func applyWizardOptions(cur *settings.Settings, o wizardOptions) {
 	switch {
 	case !o.GeoIP:
 		g.AutoFetch, g.AutoUpdate, g.AutoUpdateASN = false, false, false
-	case !g.AutoFetch && !g.AutoUpdate && !g.AutoUpdateASN:
+	case !g.AutoUpdate && !g.AutoUpdateASN:
 		g.AutoFetch, g.AutoUpdate, g.AutoUpdateASN = true, true, true
 	}
 	cur.Nginx.SyncDisabled = !o.Sync

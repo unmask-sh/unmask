@@ -3787,8 +3787,15 @@ func applyIPGeoForm(g *settings.IPGeo, r *http.Request, lang i18n.Lang) error {
 	// Auto-update: a plain checkbox, so absence means off.  Only meaningful in
 	// the managed (dbip) mode -- the custom-path mode's file belongs to the
 	// operator and AutoUpdateStale skips it regardless of this flag.
+	// The first fetch of a file that is missing goes with them when they are
+	// switched on or off: the setup wizard has one switch for the three, and
+	// says that it can be changed here.
+	was := g.AutoUpdate || g.AutoUpdateASN
 	g.AutoUpdate = r.FormValue("ipgeo_auto_update") != ""
 	g.AutoUpdateASN = r.FormValue("ipgeo_auto_update_asn") != ""
+	if now := g.AutoUpdate || g.AutoUpdateASN; now != was {
+		g.AutoFetch = now
+	}
 	// The relay list is on unless the box is cleared (a plain checkbox).
 	g.RelayListOff = r.FormValue("ipgeo_relay_list") == ""
 	mode := strings.TrimSpace(r.FormValue("ipgeo_mode"))

@@ -14,6 +14,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/safe"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // The daemon's background loops: the periodic work cmdServe starts beside
@@ -131,6 +132,16 @@ func tick(ctx context.Context, t *time.Ticker) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+// ipgeoFetchNeeded says whether a file the first tries at startup did not get
+// is asked for again: the downloads are still on, and a filter goes by it.
+func ipgeoFetchNeeded(s settings.Settings, kind ipgeo.InstallKind) bool {
+	inUse := s.Nginx.Geo.InUse()
+	if kind == ipgeo.InstallKindASN {
+		inUse = s.Nginx.Asn.InUse()
+	}
+	return inUse && s.IPGeo.FirstFetch()
 }
 
 // runIPGeoAutoUpdate keeps a managed mmdb current.  Checked DAILY against

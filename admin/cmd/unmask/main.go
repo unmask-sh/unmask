@@ -826,14 +826,11 @@ func cmdServe(args []string) error {
 	// the unmask.sh mirror, CC BY 4.0) so geo features come up without a manual
 	// install-ipgeo, whatever the install method was.  Reloads gip on success,
 	// and renders, for the country and ASN rules that had no database to go by.
-	// The switch is read when the setup is done: the wizard's options step has
-	// one for it.
+	// The switches are read when the setup is done -- the wizard's options step
+	// has one for them -- and again at each later try.
 	workers.GoAfterSetup("ipgeo-first-fetch", h, func(ctx context.Context) {
-		if g := h.SnapshotSettings().IPGeo; g.AutoFetch {
-			needed := func(kind ipgeo.InstallKind) bool {
-				n := h.SnapshotSettings().Nginx
-				return kind == ipgeo.InstallKindASN && n.Asn.InUse() || kind == ipgeo.InstallKindCountry && n.Geo.InUse()
-			}
+		if g := h.SnapshotSettings().IPGeo; g.FirstFetch() {
+			needed := func(kind ipgeo.InstallKind) bool { return ipgeoFetchNeeded(h.SnapshotSettings(), kind) }
 			ipgeo.AutoFetchMissing(ctx, g.MMDBPath, g.MMDBASNPath, gip, needed, func() {
 				renderAfterGeoUpdate(func() error { return renderNow(nginxconf.RenderCause{Kind: nginxconf.RenderByGeoIP}) }, renderOutDir())
 			})

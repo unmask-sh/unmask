@@ -7,7 +7,38 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/handlers"
+	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
+
+// A GeoIP file the first tries did not get is asked for every hour while a
+// filter goes by it, and while the downloads are on: with both of the page's
+// switches off since the start, the tries went on until the daemon ended.
+func TestGeoIPFileIsAskedForWhileTheDownloadsAreOn(t *testing.T) {
+	var geo, asn settings.Settings
+	geo.Nginx.Geo.DefaultAction, asn.Nginx.Asn.DefaultAction = settings.GeoActionDeny, settings.GeoActionDeny
+	on := settings.IPGeo{AutoFetch: true, AutoUpdateASN: true}
+	for _, c := range []struct {
+		name         string
+		s            settings.Settings
+		g            settings.IPGeo
+		country, net bool
+	}{
+		{"no filter", settings.Settings{}, on, false, false},
+		{"the country filter", geo, on, true, false},
+		{"the ASN filter", asn, on, false, true},
+		{"the country filter, both updates off", geo, settings.IPGeo{AutoFetch: true}, false, false},
+		{"the ASN filter, the first fetch off", asn, settings.IPGeo{AutoUpdate: true, AutoUpdateASN: true}, false, false},
+	} {
+		c.s.IPGeo = c.g
+		if got := ipgeoFetchNeeded(c.s, ipgeo.InstallKindCountry); got != c.country {
+			t.Errorf("%s: the country file is asked for: %v", c.name, got)
+		}
+		if got := ipgeoFetchNeeded(c.s, ipgeo.InstallKindASN); got != c.net {
+			t.Errorf("%s: the ASN file is asked for: %v", c.name, got)
+		}
+	}
+}
 
 // What the daemon does by itself towards the outside waits for the setup, and
 // starts in the daemon that ran the wizard: on the database the package sets
