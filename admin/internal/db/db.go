@@ -454,6 +454,7 @@ func sqlitePerConnBytesFor(s settings.DB) int64 {
 type SQLiteMemPlan struct {
 	Conns      int   // pooled connections actually used (custom override or CPU-derived)
 	CPUs       int   // CPUs the automatic sizing derives from
+	AutoConns  int   // the pool that sizing comes to: Conns without a custom override
 	PerConn    int64 // page cache allowance, per connection, in bytes
 	TotalCache int64 // PerConn * Conns -- anonymous memory (OOM-relevant)
 	TotalMmap  int64 // 0: memory-mapped reads are off since 2026-10-18 (the DSN says why)
@@ -473,6 +474,8 @@ type SQLiteMemPlan struct {
 func SQLiteMemPlanFor(s settings.DB) SQLiteMemPlan {
 	per := sqlitePerConnBytesFor(s)
 	conns := sqliteMaxOpenFor(s)
+	auto := s
+	auto.MaxConns = 0
 	limit, fromCgroup := memLimitDetail()
 	profile := s.ResolvedPerfProfile()
 	share, capped := 0, false
@@ -488,6 +491,7 @@ func SQLiteMemPlanFor(s settings.DB) SQLiteMemPlan {
 		Capped:       capped,
 		Conns:        conns,
 		CPUs:         runtime.GOMAXPROCS(0),
+		AutoConns:    sqliteMaxOpenFor(auto),
 		PerConn:      per,
 		TotalCache:   per * int64(conns),
 		TotalMmap:    0,

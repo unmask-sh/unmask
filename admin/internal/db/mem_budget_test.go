@@ -2,6 +2,7 @@ package db
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -127,6 +128,15 @@ func TestCustomPoolSize(t *testing.T) {
 	}
 	if got := sqliteMaxOpenFor(settings.DB{PerfProfile: settings.PerfProfileCustom, MaxConns: 9999}); got != sqliteMaxConnsCustomCeil {
 		t.Errorf("absurd MaxConns -> %d, want the ceiling %d", got, sqliteMaxConnsCustomCeil)
+	}
+	// What a blank field means is told beside it, whatever is in the field.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
+	for cpus, want := range map[int]int{1: 2, 4: 4, 16: 8} {
+		runtime.GOMAXPROCS(cpus)
+		p := SQLiteMemPlanFor(settings.DB{PerfProfile: settings.PerfProfileCustom, MaxConns: 3})
+		if p.Conns != 3 || p.AutoConns != want || p.AutoConns != SQLiteMemPlanFor(settings.DB{}).Conns {
+			t.Errorf("%d CPUs: %d connections, %d when automatic; want 3 and %d", cpus, p.Conns, p.AutoConns, want)
+		}
 	}
 	// Without the custom profile the override is ignored (CPU-derived).
 	if got := sqliteMaxOpenFor(settings.DB{MaxConns: 3}); got != sqliteMaxOpen() {

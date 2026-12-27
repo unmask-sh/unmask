@@ -1280,7 +1280,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         <input type="checkbox" name="ipgeo_relay_list" value="1" {{ if not .IPGeoRelayOff }}checked{{ end }}>
         <span>{{ t .Lang "settings.network.relay_use" }}</span>
       </label>
-      <p class="muted" style="font-size:.72rem;margin:.3rem 0 0">{{ with .IPGeoRelay }}{{ tf $.Lang "settings.network.relay_status" (comma .Prefixes) .Countries }}{{ if .GeneratedTS }} · {{ t $.Lang "settings.network.relay_generated" }} <time class="js-datetime" data-ts="{{ .GeneratedTS }}">{{ .Generated }}</time>{{ end }}{{ else }}{{ t .Lang "settings.network.relay_none" }}{{ end }}</p>
+      <p class="muted" style="font-size:.72rem;margin:.3rem 0 0">{{ with .IPGeoRelay }}{{ tf $.Lang "settings.network.relay_status" (comma .Prefixes) .Countries }}{{ if .GeneratedTS }} · {{ t $.Lang "settings.network.relay_generated" }} <time class="js-datetime" data-ts="{{ .GeneratedTS }}">{{ .Generated }}</time>{{ end }}{{ else }}{{ if .FeedSyncEnabled }}{{ t .Lang "settings.network.relay_none" }}{{ else }}{{ t .Lang "settings.network.relay_none_off" }}{{ end }}{{ end }}</p>
     </div>
     <script{{ nonceAttr . }} type="text/html" id="ipgeo-auto-update-help">{{ safeHTML (t .Lang "settings.network.ipgeo_auto_update_help") }}</script>
 
@@ -1769,9 +1769,10 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
         <span class="lbl">{{ t .Lang "settings.bypass.iprange_sync.last" }}</span>
         {{ if gt .IPRangeSync.LastSyncedAt 0 }}
           <time class="js-datetime" data-ts="{{ .IPRangeSync.LastSyncedAt }}">{{ .IPRangeSync.LastSyncedAt }}</time>
-        {{ else }}
+        {{ else if .FeedSyncEnabled }}
           <span class="muted">{{ t .Lang "settings.bypass.iprange_sync.never" }}</span>
         {{ end }}
+        {{ if not .FeedSyncEnabled }}<span class="muted">{{ t .Lang "settings.bypass.iprange_sync.off" }}</span>{{ end }}
       </div>
       {{ if .IPRangeSync.LastError }}
       <div class="row error">
@@ -7164,7 +7165,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
         {{ if .Retention.MemFromCgroup }}<span style="color:#94a3b8">(cgroup)</span>{{ end }}
         · {{ t .Lang "settings.perf.host_cpu" }} <strong>{{ .Retention.MemCPUs }}</strong>
       </div>
-      <div id="perf-profiles" data-cpus="{{ .Retention.MemCPUs }}">
+      <div id="perf-profiles" data-cpus="{{ .Retention.MemCPUs }}" data-auto-conns="{{ .Retention.MemAutoConns }}">
         {{/* Two groups, because that is the real distinction: the first three
              are shares of the host's memory (they move when the host does), the
              last is a fixed size.  Showing them as one flat row of megabytes is
@@ -7216,7 +7217,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
           <label for="perf-conns" style="display:block;font-size:.8rem;color:#475569">{{ t .Lang "settings.perf.conns_label" }}</label>
           <input type="number" id="perf-conns" name="db_max_conns" min="0" max="32" style="width:8rem"
                  value="{{ if .Retention.MemMaxConns }}{{ .Retention.MemMaxConns }}{{ end }}"
-                 placeholder="{{ printf (t .Lang "settings.perf.conns_auto") .Retention.MemCPUs }}">
+                 placeholder="{{ printf (t .Lang "settings.perf.conns_auto") .Retention.MemAutoConns }}">
         </div>
       </div>
       <div id="perf-conns-warn" class="note" style="margin-top:.6rem;display:none;background:#fef3c7;color:#92400e;border-color:#fcd34d">
@@ -7297,6 +7298,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
   var connsInp = document.getElementById('perf-conns');
   var warn     = document.getElementById('perf-conns-warn');
   var cpus     = parseInt(wrap.dataset.cpus || '2', 10);
+  var auto     = parseInt(wrap.dataset.autoConns || '2', 10); // the pool of a blank field
   function human(bytes){
     if (!bytes || bytes < 0) return '—';
     var mb = bytes / 1048576;
@@ -7312,7 +7314,7 @@ document.getElementById('smtp-test-btn').addEventListener('click', function(){
     if (isCustom) {
       // Mirror the server rule: the number is a pool-wide budget.
       var mb = parseInt(cacheInp && cacheInp.value, 10);
-      var conns = parseInt(connsInp && connsInp.value, 10) || cpus;
+      var conns = parseInt(connsInp && connsInp.value, 10) || auto;
       // Headline is the TOTAL: the pinned cache budget.  Same shape the
       // server renders for the fixed profiles.
       // Blank cache field = auto (the placeholder says so, and the server

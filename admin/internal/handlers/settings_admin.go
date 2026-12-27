@@ -475,11 +475,13 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		})
 	}
 
-	// AdminCaptchaGate: the "unmask itself" protected-path preset (= CAPTCHA in
-	// front of /unmask/admin/) is enabled, so switching to a domain-locked 3rd
-	// party CAPTCHA can lock the operator out when the admin host is not in the
-	// provider's allowed-domains list.  Drives the captcha-tab warning banner.
-	adminCaptchaGate := enabledPP["unmask"]
+	// AdminCaptchaGate: the "unmask itself" protected-path preset puts a CAPTCHA
+	// in front of /unmask/admin/ -- it is on, and its mode, its own or the tab's
+	// default, ends in one -- so switching to a domain-locked 3rd party CAPTCHA
+	// can lock the operator out when the admin host is not in the provider's
+	// allowed-domains list.  Drives the captcha-tab warning banner.
+	adminCaptchaGate := enabledPP["unmask"] && nginxconf.ModeEndsInCaptcha(
+		nginxconf.ResolveProtectedMode(cur.ProtectedPaths.PresetMode["unmask"], cur.ProtectedPaths))
 
 	// bypass IP preset groups: enabled/disabled for official IP ranges + creationTime + count.
 	// EnabledPresets is an opt-in list; a group is on when its ID appears in the set.
@@ -6675,6 +6677,7 @@ type retentionStatsView struct {
 	MemLimitStr   string // the memory limit the budget came from
 	MemFromCgroup bool   // that limit was a cgroup limit, not total RAM
 	MemCPUs       int    // CPUs the automatic pool sizing derives from
+	MemAutoConns  int    // the pool it comes to: what a blank custom field means
 	MemMaxConns   int    // stored pool override (0 = CPU-derived), for the form
 	MemProfileID  string // the active profile id
 	// MemAutoCacheStr is the cache budget the blank ("auto") custom field
@@ -6895,7 +6898,7 @@ func (h *Handler) retentionStats(ctx context.Context, loc *time.Location) retent
 		if plan.MemLimit > 0 {
 			v.MemLimitStr = humanBytes(plan.MemLimit)
 		}
-		v.MemCPUs = plan.CPUs
+		v.MemCPUs, v.MemAutoConns = plan.CPUs, plan.AutoConns
 		v.MemMaxConns = dbc.MaxConns
 		v.MemProfileID = dbc.ResolvedPerfProfile()
 		{
