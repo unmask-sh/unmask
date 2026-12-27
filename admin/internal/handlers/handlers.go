@@ -131,6 +131,11 @@ const (
 	// does not see (HttpOnly, added by a proxy) from one the https side holds,
 	// which no request here carries (challenge.js passIsOnHttps).
 	bvSentPlaceholder = `/*__BV_SENT__*/0`
+	// bvGoodPlaceholder: 1 when it was one this daemon would take at the address
+	// the request came from.  nginx did not, and will not take the next either:
+	// the page gives up after a few, where it goes on for a visitor whose address
+	// has only moved (challenge.js, E-PASS).
+	bvGoodPlaceholder = `/*__BV_GOOD__*/0`
 	// bvjRefusedPlaceholder: 1 when the browser has a credential for passes at
 	// new addresses, and the gates did not carry the pass over on it.  The page
 	// passes it on with its call for one, and what the visitor solves here
@@ -2004,6 +2009,9 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 
 	if _, err := r.Cookie("_bv"); err == nil {
 		body = bytes.ReplaceAll(body, []byte(bvSentPlaceholder), []byte(`/*__BV_SENT__*/1`))
+	}
+	if good, _ := pickValidBV(r, *h.cfg(), bindKeyFor(r), site); good != "" {
+		body = bytes.ReplaceAll(body, []byte(bvGoodPlaceholder), []byte(`/*__BV_GOOD__*/1`))
 	}
 	if bvjRefused {
 		body = bytes.ReplaceAll(body, []byte(bvjRefusedPlaceholder), []byte(`/*__BVJ_REFUSED__*/1`))

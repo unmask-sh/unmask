@@ -127,7 +127,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   };
 
   // ---- 1. the view filtered to the passes --------------------------------
-  let resp = await page.goto(BASE + '/admin/hunt/?range=24h&phase=' + encodeURIComponent(PASSES),
+  let resp = await page.goto(BASE + '/admin/hunt/?range=24h&ua=UI-E2E-referer&phase=' + encodeURIComponent(PASSES),
     { waitUntil: 'networkidle2' });
   ok(resp.status() === 200, `filtered hunt status ${resp.status()}`);
 

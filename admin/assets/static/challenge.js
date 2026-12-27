@@ -193,6 +193,11 @@
   window.__unmaskStopped = function(e){
     var at = /:(\d+):\d+/.exec(String((e && e.stack) || ''));
     _bcDebug('error', { kind: 'js_stopped', error_msg: _bcClip((e && e.message) || e, 300), error_lineno: at ? +at[1] : 0 });
+    giveUp('(E-JS)');
+  };
+  // giveUp: the check goes no further.  In place of the spinner, the card with
+  // the text of a check that failed, the code that says why, and the reload.
+  function giveUp(code){
     try {
       var gone = ['spinner', 'msg', 'powProgress'];
       for (var i = 0; i < gone.length; i++) {
@@ -202,9 +207,9 @@
       var cap = document.getElementById('captcha');
       cap.style.display = 'block';
       cap.classList.add('show');
-      offerReload((t || L.en).error + ' (E-JS)', ['captchaTitle', 'captchaDesc', 'clickRow', 'mathFallback', 'captchaNote']);
+      offerReload((t || L.en).error + ' ' + code, ['captchaTitle', 'captchaDesc', 'clickRow', 'mathFallback', 'captchaNote']);
     } catch (_) {}
-  };
+  }
 
   // --- i18n ---
   //
@@ -1437,6 +1442,9 @@
   function noteSolved(){
     try { sessionStorage.setItem(SOLVED,JSON.stringify({ to:HERE, n:solvedBefore+1, t:Date.now() })); } catch(_) {}
   }
+  function forgetSolved(){
+    try { sessionStorage.removeItem(SOLVED); } catch(_) {}
+  }
 
   function returnToArrival(to){
     try {
@@ -1943,7 +1951,13 @@
     } catch(_) { return true; }
     return false;
   }
-  function showCookieError(detail){
+  // later: draw it in so many milliseconds; the report goes out now.
+  function showCookieError(detail, later){
+    _bcDebug('cookie_err', detail || undefined);
+    if(later) setTimeout(drawCookieError, later);
+    else drawCookieError();
+  }
+  function drawCookieError(){
     revealNow(); // same contract as showError: never withhold an error screen
     var c=COOKIE_ERR_I18N[lang]||COOKIE_ERR_I18N.en;
     document.getElementById('spinner').style.display='none';
@@ -2004,7 +2018,6 @@
       };
     }
     document.getElementById('cookieErr').style.display='block';
-    _bcDebug('cookie_err', detail || undefined);
   }
 
   // --- headless browser detection ---
@@ -2089,6 +2102,41 @@
   // address on https knows them.
   if(passIsOnHttps()){
     leave('https://'+location.host+location.pathname+location.search+location.hash);
+    return;
+  }
+
+  // Solved here twice in a row, and the request for this page still brought no
+  // pass: the browser took the cookie and asks without it, and no solve will
+  // change that.  Firefox loads a page this way, out of sight, to draw its
+  // picture for the new tab, and the challenge went round in there for the
+  // thirty seconds that is given.  A proxy or a CDN that takes the cookies out
+  // of the requests is the other case, and there somebody waits for a word.
+  // Firefox takes the picture two and a half seconds after the page is there:
+  // without the focus the word comes later than that, so what goes into the
+  // new tab is this page at work and not an error nobody has.
+  if(solvedBefore>=2&&window.UNMASK&&window.UNMASK.bv_sent===0){
+    forgetSolved();
+    showCookieError({ probe_at: 'request' }, document.hasFocus() ? 0 : 5000);
+    return;
+  }
+
+  // Solved over and over, with the pass on the request each time.  Such a
+  // visitor used to go round, once a second on a fast machine, for as long as
+  // they looked on.  Now they are told, and may try again: the count starts over
+  // with the next load.
+  // After five, where the pass is good at the address the request came from
+  // (bv_good): nginx does not take what the daemon hands out, and the next is no
+  // better.  Where it is not, the address changes with every request and nothing
+  // carries the pass over (a protected path, no JA4, rebind switched off).  That
+  // ends by itself, once an exit comes round that was solved for: with a few
+  // hundred of them, mostly within a hundred.
+  // Not under a limit on the rate (rate_limit, reuse_limit): that lets them in
+  // by itself, once there is room again.
+  var _most=window.UNMASK&&window.UNMASK.bv_good===1?5:100;
+  if(chMode==='pow_only'&&solvedBefore>=_most&&!/_limit$/.test(forceReason)){
+    forgetSolved();
+    _bcDebug('error', { kind: 'pass_not_taken', error_msg: 'solved ' + solvedBefore + ' times in a row, and the pass was not taken', chmode: chMode });
+    giveUp('(E-PASS)');
     return;
   }
 

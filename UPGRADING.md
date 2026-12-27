@@ -333,8 +333,9 @@ render.
     address its page went to.  As before, nothing carries a pass on a
     protected path whose action is `pow`, where no JA4 reaches unmask, or with
     `rebind` switched off: there such a visitor solves until a connection
-    leaves by an address they solved at.  And the built-in CAPTCHA has to be
-    answered from the address its page went to.
+    leaves by an address they solved at, and after a hundred solves the page
+    says that it did not work.  And the built-in CAPTCHA has to be answered
+    from the address its page went to.
   - On a site with a `proxy_redirect` of its own, reload nginx right after
     the upgrade: until then that line can rewrite where the redirect goes.
   - In the bot hunt, `bv_rebind` is one row per change of address, and

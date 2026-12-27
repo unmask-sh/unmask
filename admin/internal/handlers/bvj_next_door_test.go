@@ -510,3 +510,37 @@ func TestChallengeSaysWhetherTheCredentialDidNotHelp(t *testing.T) {
 		}
 	}
 }
+
+// TestChallengeSaysWhetherThePassWasGoodHere: nginx sent the request to the
+// challenge with a pass that this daemon holds good at its address.  The page
+// gives up on that after a few solves, so nothing else may look like it: a
+// visitor whose address moves gets in by going on.
+func TestChallengeSaysWhetherThePassWasGoodHere(t *testing.T) {
+	page, err := assets.Static.ReadFile("static/challenge.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), "bv_good: /*__BV_GOOD__*/0,") {
+		t.Fatal("challenge.html no longer carries bv_good: /*__BV_GOOD__*/0")
+	}
+	h := poolHandler(t)
+	sec := h.cfg().Secret.BVSecret
+	const here, before = "198.51.100.7", "198.51.100.200"
+	now := time.Now().Unix()
+	elsewhere := powPassAvoiding(t, sec, before, poolHost, []string{here}, nil)
+	for name, c := range map[string]struct{ bv, want string }{
+		"no cookie":                          {"", "0"},
+		"a pass solved here":                 {powPassAt(t, sec, here, poolHost, now), "1"},
+		"a CAPTCHA's":                        {cookies.IssueValue(sec, here, poolHost, "captcha"), "1"},
+		"one handed over to this address":    {cookies.IssueValue(sec, here, poolHost, "rebind"), "1"},
+		"solved here, and another one since": {elsewhere + "~" + powPassAt(t, sec, here, poolHost, now-5), "1"},
+		"solved here ten days ago":           {powPassAt(t, sec, here, poolHost, now-10*86400), "0"},
+		"solved at the address before":       {elsewhere, "0"},
+		"not a pass":                         {"stale", "0"},
+	} {
+		rr := poolPage(h, "/challenge/?_orig=/a", here, c.bv, "")
+		if want := "bv_good: /*__BV_GOOD__*/" + c.want + ","; !strings.Contains(rr.Body.String(), want) {
+			t.Errorf("%s: %d, want the page to carry %s", name, rr.Code, want)
+		}
+	}
+}
