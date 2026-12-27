@@ -75,10 +75,11 @@ func TestDefaultScopeHasNoInheritanceMarkers(t *testing.T) {
 	}
 }
 
-// TestDisabledRecordShowsEverythingInherited: an override switched off is not
-// applied, so every field on the form is coming from Default -- the markers
-// have to say so rather than describing the remembered values as live.
-func TestDisabledRecordShowsEverythingInherited(t *testing.T) {
+// TestDisabledRecordMarksWhatItHolds: the form of an override switched off
+// shows, greyed out, the values it keeps for the day it is switched on again
+// (settings.Shown).  A marker beside one of those said "global" of a value the
+// default does not have: the fields the record holds carry none, the others do.
+func TestDisabledRecordMarksWhatItHolds(t *testing.T) {
 	var s settings.Settings
 	s.Challenge.Default.PowDifficulty = 18
 	s.Challenge.Sites = map[string]settings.ChallengeValues{
@@ -87,9 +88,12 @@ func TestDisabledRecordShowsEverythingInherited(t *testing.T) {
 	h := inheritTestHandler(t, s)
 
 	over := overrideMapFrom(t, renderSettings(t, h, "?tab=challenge&scope=shop.example.com"))
+	if len(over) < 5 {
+		t.Fatalf("the form names %d fields: %v", len(over), over)
+	}
 	for k, v := range over {
-		if v {
-			t.Errorf("a disabled record still claims %q as an active override", k)
+		if v != (k == "pow_difficulty") {
+			t.Errorf("%q: held by the record %v, want the difficulty alone", k, v)
 		}
 	}
 }

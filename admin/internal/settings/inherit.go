@@ -373,6 +373,10 @@ func colorsEq(a, b map[string]ChallengeThemeColors) bool {
 // record -- without that, a form pre-filled with resolved values looks
 // identical whether a number is pinned or borrowed.
 //
+// A record that is turned off is read like any other: the form shows its
+// values, greyed out (Shown), and none reported for it put the "global" mark
+// beside every one of them.
+//
 // The keys are the names the form's fields carry, since the page's script
 // looks each field up by its name: a key that is not a field's name marks
 // nothing, and the field it was meant for reads "inherited" whatever the
@@ -380,7 +384,7 @@ func colorsEq(a, b map[string]ChallengeThemeColors) bool {
 // "theme" and "show_credit" share with the form.)
 func ChallengeOverridesFor(c ChallengeConfig, site string) map[string]bool {
 	v, ok := c.Sites[site]
-	if !ok || v.Disabled {
+	if !ok {
 		return map[string]bool{}
 	}
 	return map[string]bool{
@@ -406,7 +410,7 @@ func ChallengeOverridesFor(c ChallengeConfig, site string) map[string]bool {
 
 func BrandingOverridesFor(b Branding, site string) map[string]bool {
 	v, ok := b.Sites[site]
-	if !ok || v.Disabled {
+	if !ok {
 		return map[string]bool{}
 	}
 	return map[string]bool{

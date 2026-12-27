@@ -145,11 +145,17 @@ func TestOverridesForReportsWhatIsSet(t *testing.T) {
 	if own["captcha_cookie_valid_seconds"] {
 		t.Error("an unset field is reported as an override")
 	}
-	// A disabled record is not applied, so nothing on it is live.
-	for k, v := range ChallengeOverridesFor(c, "disabled") {
-		if v {
-			t.Errorf("disabled record reports %q as active", k)
-		}
+	// The form of a record that is turned off shows its values (Shown): they
+	// are the site's, and the rest is Default's.
+	off := ChallengeOverridesFor(c, "disabled")
+	if !off["pow_difficulty"] || off["observe_only"] {
+		t.Errorf("a record turned off reports %v, want what it holds", off)
+	}
+	if shown := c.Shown("disabled"); shown.PowDifficulty != 22 {
+		t.Errorf("the form of a record turned off shows %d", shown.PowDifficulty)
+	}
+	if ov := BrandingOverridesFor(Branding{Sites: map[string]BrandingValues{"disabled": {SiteName: "Shop", Disabled: true}}}, "disabled"); !ov["branding_site_name"] || ov["theme"] {
+		t.Errorf("an appearance record turned off reports %v, want what it holds", ov)
 	}
 	// A site with no record at all overrides nothing.
 	if len(ChallengeOverridesFor(c, "absent")) != 0 {
