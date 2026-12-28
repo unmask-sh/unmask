@@ -56,6 +56,7 @@ func (r CustomRule) Readable() (read CustomRule, left []string, err error) {
 		}
 		var known []string
 		var why error
+		seen := map[string]bool{}
 		for _, v := range c.Values {
 			if v = strings.TrimSpace(v); v == "" {
 				continue
@@ -69,7 +70,10 @@ func (r CustomRule) Readable() (read CustomRule, left []string, err error) {
 				}
 				v = read
 			}
-			known = append(known, v)
+			if !seen[v] { // NormalizeCustomCondition has the reason
+				seen[v] = true
+				known = append(known, v)
+			}
 		}
 		if len(known) == 0 && why != nil {
 			return r, nil, fmt.Errorf("%s: %w", line, why)

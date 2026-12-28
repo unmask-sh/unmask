@@ -16,6 +16,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-29) **Custom rules: a value given twice on one line no longer stops nginx.**  "JP, jp" on a country line, or an AS number pasted twice, became the same key twice in an nginx map, and nginx refuses the whole configuration then.  Since 0.1.51 no reload went through after such a save.  A restart left the sites without unmask on a package install with systemd, and kept the container image from starting.  The value is kept once now.
+
 - (2026-12-28) **An nginx on OpenSSL 4 (Ubuntu 26.10, Fedora 45) keeps its HTTPS.**  unmask has no module for OpenSSL 4 yet and placed the one for OpenSSL 3.  Where that library was still installed, as an upgrade from Ubuntu 26.04 leaves it, every nginx worker crashed at its first HTTPS connection.  No module is placed there now, and one that is there goes: nginx serves without unmask, and the package output, `unmask doctor` and the admin say why.
 
 ## [0.1.64-rc7] - 2026-12-28 (testing build)

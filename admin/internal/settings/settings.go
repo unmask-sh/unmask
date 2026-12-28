@@ -1778,7 +1778,7 @@ func NormalizeCustomCondition(c *CustomCondition) error {
 	if n := len([]rune(c.Memo)); n > 300 {
 		return fmt.Errorf("the memo is %d characters; 300 at most", n)
 	}
-	vals := c.Values[:0]
+	vals, seen := c.Values[:0], map[string]bool{}
 	for _, v := range c.Values {
 		if v = strings.TrimSpace(v); v == "" {
 			continue
@@ -1787,7 +1787,13 @@ func NormalizeCustomCondition(c *CustomCondition) error {
 		if err != nil {
 			return err
 		}
-		vals = append(vals, v)
+		// Once is enough, and nginx refuses the same key twice in one map:
+		// with "JP, jp" on a line no reload went through, and a restart left
+		// the sites without unmask, or without nginx.
+		if !seen[v] {
+			seen[v] = true
+			vals = append(vals, v)
+		}
 	}
 	c.Values = vals
 	if len(vals) == 0 {
