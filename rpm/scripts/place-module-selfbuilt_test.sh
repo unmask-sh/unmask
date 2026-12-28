@@ -31,7 +31,9 @@
 #     could not be placed for: the panel's test stops that update;
 #   - an http include that comes after the sites: rendered inert rather than
 #     an nginx that does not start;
-#   - nothing written into a closed pipe where SIGPIPE is ignored.
+#   - nothing written into a closed pipe where SIGPIPE is ignored;
+#   - in all of them: one run at a time, by a lock that no command it runs is
+#     given and that no other user can take.
 #
 # The script is run for real against a throwaway root: a copy with its
 # absolute paths pointed into a temporary directory, and stand-ins for nginx,
@@ -45,6 +47,9 @@ pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails+1)); }
 check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected=\"$2\" got=\"$3\")"; fi; }
 SO=ngx_http_unmask_module.so
+# The stand-ins write here when they are given descriptor 9, the lock's.
+exec 9>&-
+GIVEN=$(mktemp); export GIVEN
 
 new_root() {
     T=$(mktemp -d)
@@ -74,6 +79,8 @@ new_root() {
     # nginx: built under a prefix, no --conf-path, no --modules-path.
     { printf '#!/bin/sh\nROOT=%s\nPREFIX=%s\n' "$T" "$PREFIX"; cat <<'STUB'
 echo "nginx $*" >> "$ROOT/calls.log"
+( : >&9 ) 2>/dev/null && echo "nginx $*" >> "$GIVEN"
+[ "${1:-}" != -v ] || { flock -n "$ROOT/run/unmask-place-module.lock" true && echo free || echo held; } > "$ROOT/lock-seen"
 V=${NGINX_STUB_VERSION:-$(cat "$ROOT/version" 2>/dev/null || echo 1.26.3)}
 case "${1:-}" in
     -v) [ "$(cat "$ROOT/kind")" = fork ] && echo "Tengine version: Tengine/3.1.0" >&2
@@ -154,6 +161,7 @@ STUB
     # files a server includes.
     { printf '#!/bin/sh\nROOT=%s\n' "$T"; cat <<'STUB'
 echo "unmask $*" >> "$ROOT/calls.log"
+( : >&9 ) 2>/dev/null && echo "unmask $*" >> "$GIVEN"
 [ "${1:-}" = render-nginx ] || exit 0
 m=$ROOT/var/lib/unmask/nginx/.native-failsafe
 [ -f "$ROOT/render-fails" ] && exit 1      # no database to read the settings from
@@ -166,7 +174,7 @@ fi > "$ROOT/rendered"
 exit 0
 STUB
     } > "$T/stub/unmask"
-    printf '#!/bin/sh\necho "systemctl $*" >> %s/calls.log\nexit 0\n' "$T" > "$T/stub/systemctl"
+    printf '#!/bin/sh\necho "systemctl $*" >> %s/calls.log\n( : >&9 ) 2>/dev/null && echo "systemctl $*" >> "$GIVEN"\nexit 0\n' "$T" > "$T/stub/systemctl"
     chmod +x "$T"/stub/*
     # The script asks `command -v nginx` whether there is one.  The copy asks
     # for this name instead -- a link to the stand-in, as a panel's
@@ -212,6 +220,7 @@ nginx_t() { PATH="$T/stub:$PATH" nginx -t >/dev/null 2>&1 && echo passes || echo
 WATCH_REL=etc/systemd/system/unmask-nginx-binary.path
 BUILD_WATCH_REL=etc/systemd/system/unmask-nginx-build.path
 NOTE_REL=var/lib/unmask/plugin/.nginx-includes
+LOCK_REL=run/unmask-place-module.lock
 note() { cat "$T/$NOTE_REL" 2>/dev/null || echo none; }
 systemctls() { grep '^systemctl ' "$T/calls.log" | sed 's/^systemctl //' | tr '\n' '|'; }
 
@@ -236,6 +245,10 @@ check "1 a second watch names the first object file of a build under its prefix"
 check "1 and starts the service shipped for it" "Unit=unmask-nginx-build.service" "$(grep '^Unit=' "$T/$BUILD_WATCH_REL" 2>/dev/null)"
 check "1 the watches are switched on, without waiting on anything" "daemon-reload|enable unmask-nginx-binary.path|--no-block restart unmask-nginx-binary.path|enable unmask-nginx-build.path|--no-block restart unmask-nginx-build.path|" "$(systemctls)"
 check "1 it says what happens when this nginx is built again" yes "$(out_has "takes its module out the moment the binary changes")"
+check "1 the run holds the lock, and it is one that only root can open" "held 600" "$(cat "$T/lock-seen") $(stat -c %a "$T/$LOCK_REL")"
+chmod 644 "$T/$LOCK_REL"
+place; rc=$?
+check "1 one that others can open is closed to them" "0 held 600" "$rc $(cat "$T/lock-seen") $(stat -c %a "$T/$LOCK_REL")"
 check "1 the build the module is in place for is noted" "$T/stub/nginx" "$(sed 's/^[0-9a-f]*  //' "$T/var/lib/unmask/plugin/.nginx-binary" 2>/dev/null)"
 check "1 no marker: nothing was taken out" none "$(marker)"
 check "1 what the configuration lacks is noted for doctor" "missing: main http" "$(note)"
@@ -941,6 +954,9 @@ no_proc 100
 printf '\tlibcrypto.so.3 => /lib64/libcrypto.so.3 (0x2)\n' > "$T/ldd"
 place; rc=$?
 check "30 on an OpenSSL there are modules for it is placed again" "0 MODULE-1.26.3 none full" "$rc $(module) $(marker) $(rendered)"
+rm -rf "$T"
+check "no command of any of these runs was given the lock" "" "$(sort -u "$GIVEN")"
+rm -f "$GIVEN"
 echo "----"
 [ "$fails" -eq 0 ] && echo "place-module-selfbuilt_test: all passed" || echo "place-module-selfbuilt_test: $fails FAILED"
 exit "$fails"

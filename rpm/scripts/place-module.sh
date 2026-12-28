@@ -360,11 +360,18 @@ SYSTEMD_RUN_DIR=/run/systemd/system
 # is starting.
 PM_LOCK=/run/unmask-place-module.lock
 
+# _pm_lock: wait for the lock and hold it, on descriptor 9, until this shell
+# ends.  What runs under it is written { ... } 9>&-: the shell keeps a copy of
+# the descriptor, and the lock with it, and no command it starts is given
+# either.  nginx above all: SELinux does not let nginx's domain have the file,
+# and each nginx -v, -V, -t and -T of a run left a line in the audit log.
 _pm_lock() {
     command -v flock >/dev/null 2>&1 || return 0
     # Asked in a subshell first: a redirection that fails on `exec` itself
     # ends the shell (not root, no /run).  Without the lock the run goes on.
-    ( : >> "$PM_LOCK" ) 2>/dev/null || return 0
+    # Root's alone, one that is there already as well: who can open the file
+    # can hold the lock, and with it every start of nginx for a minute.
+    ( umask 077; : >> "$PM_LOCK" && chmod 0600 "$PM_LOCK" ) 2>/dev/null || return 0
     exec 9>>"$PM_LOCK"
     flock -w 60 9 2>/dev/null || true
 }
@@ -924,17 +931,19 @@ build_watch_look() {
         _nb_hold=0
         (
             _pm_lock
-            # Unless the one that had the lock was placing it for the new build.
-            [ "$(nginx_bin_stat)" = "$_nb_stat" ] || exit 0
-            # Where nginx runs without the module already (the fail-safe has
-            # it out, or it was not started again since the install) the sites
-            # are without unmask, build or no build: that marker is an alarm.
-            if [ "$_nb_run" = 1 ]; then
-                go_inert "nginx runs without unmask, and another one is being built in $_nb_dir; the module is placed again when that is over"
-            else
-                go_inert "an nginx is being built in $_nb_dir; the module is placed again when that is over" "$_nb_dir"
-            fi
-            build_watch_say $? "$_nb_run"
+            {
+                # Unless the one that had the lock was placing it for the new build.
+                [ "$(nginx_bin_stat)" = "$_nb_stat" ] || exit 0
+                # Where nginx runs without the module already (the fail-safe has
+                # it out, or it was not started again since the install) the sites
+                # are without unmask, build or no build: that marker is an alarm.
+                if [ "$_nb_run" = 1 ]; then
+                    go_inert "nginx runs without unmask, and another one is being built in $_nb_dir; the module is placed again when that is over"
+                else
+                    go_inert "an nginx is being built in $_nb_dir; the module is placed again when that is over" "$_nb_dir"
+                fi
+                build_watch_say $? "$_nb_run"
+            } 9>&-
         )
     elif [ "$_nb_run" = 1 ] && [ -n "$_nb_had" ]; then
         # Reloaded in between: what nginx runs on now is without unmask.
@@ -942,7 +951,9 @@ build_watch_look() {
         _nb_had=""
         (
             _pm_lock
-            ! _pm_out || _pm_marker "nginx was reloaded while another one is being built in $_nb_dir; it runs without unmask until it is reloaded or started again after that" inert
+            {
+                ! _pm_out || _pm_marker "nginx was reloaded while another one is being built in $_nb_dir; it runs without unmask until it is reloaded or started again after that" inert
+            } 9>&-
         )
         echo "unmask-plugin-nginx: nginx was reloaded while the module is out: it runs WITHOUT unmask for now."
     fi
@@ -1698,6 +1709,7 @@ fi
 
 # One run at a time (not when the unit test reads the functions).
 [ -n "${PLACE_MODULE_TEST:-}" ] || _pm_lock
+{       # to the end of the file, with the lock's descriptor closed
 
 # --nginx-changed: the watch on a self-built nginx's binary saw the file
 # change or go (unmask-nginx-binary.path).  Takes unmask out and nothing
@@ -2574,3 +2586,4 @@ if [ "$SELFBUILT_NGINX" = 1 ]; then
 fi
 
 exit 0
+} 9>&-  # what runs under the lock
