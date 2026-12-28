@@ -150,13 +150,17 @@ func daemonIdentity() (uid, gid int, name string, err error) {
 	return uid, gid, name, nil
 }
 
-// privDropExempt lists the sub-commands that must keep root.  Empty today:
-// every command writes into the daemon's own directories, and the paths that
-// genuinely need root (placing the nginx module, editing the web server's
-// config) live in the packages' shell scripts, not in this binary.  Kept as
-// the explicit place to record an exception -- with its reason -- rather than
-// having one appear as a scattered euid check.
-var privDropExempt = map[string]bool{}
+// privDropExempt lists the sub-commands that must keep root, each with its
+// reason, rather than having one appear as a scattered euid check.  A command
+// writes into the daemon's own directories, and the paths that genuinely need
+// root (placing the nginx module, editing the web server's config) live in
+// the packages' shell scripts, not in this binary.
+var privDropExempt = map[string]bool{
+	// Makes a module file where nginx loads modules from, for the script
+	// that places it, and reads and writes nothing of the daemon's.  The
+	// nginx it runs for that is started as the daemon's user (trialUser).
+	"try-module": true,
+}
 
 // serve is exempt in practice rather than by listing: the service manager
 // starts it as the daemon user already, so the drop is a no-op.  Leaving it on

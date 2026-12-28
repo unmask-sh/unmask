@@ -161,3 +161,16 @@ func writeAttr(path string, b []byte) error {
 	_, err = syscall.Write(fd, b)
 	return err
 }
+
+// FileForWebServer gives the file or directory at path the type of the web
+// server's own runtime files, for a confined nginx to read and write.
+// Nothing where there is no SELinux, and nothing that has to work.
+func FileForWebServer(path string) {
+	cur, err := os.ReadFile("/proc/self/attr/current")
+	if err != nil {
+		return
+	}
+	if _, file, ok := webServerContexts(strings.TrimRight(string(cur), "\x00\n")); ok {
+		_ = syscall.Setxattr(path, "security.selinux", append([]byte(file), 0), 0)
+	}
+}

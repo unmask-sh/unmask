@@ -415,6 +415,11 @@ unwire_module() {
     [ -n "$_uw_mp" ] && _uw_rm "$_uw_mp/$SO_NAME"
     _uw_rm "$FALLBACK_SO_DIR/$SO_NAME"
     _uw_rm "$OWN_SO_DIR/$SO_NAME"
+    # And what a trial that was killed left there (adopt_bundled in
+    # place-module.sh).
+    for _uw_d in "$_uw_mp" "$FALLBACK_SO_DIR" "$OWN_SO_DIR"; do
+        [ -z "$_uw_d" ] || rm -f "$_uw_d/.$SO_NAME.trial."* 2>/dev/null
+    done
 
     # The line in nginx.conf itself (conf_rewrite: never half-written, its
     # mode and owner kept, a symlink left a symlink).  Not in a self-built
@@ -575,8 +580,8 @@ nginx_t_report() {
 # binary, one for a build under its prefix -- and the postinstall enables
 # them; their services go with the package's files.  And the placer's notes
 # -- the build the module was placed for, what that nginx's configuration
-# included -- which sit beside the module's home on a read-only /usr (removed
-# below, when it is empty).
+# included, the trial a module passed -- which sit beside the module's home on
+# a read-only /usr (removed below, when it is empty).
 #
 # The build's goes first, with its service: while an nginx is being built
 # that one is at work, and would place the module again when it ends.
@@ -598,7 +603,7 @@ for _wu in "$BUILD_WATCH_UNIT" "$WATCH_UNIT"; do
         echo "unmask-plugin-nginx: removed the watch for a build of nginx ($_wu)"
     fi
 done
-rm -f "$FALLBACK_SO_DIR/.nginx-binary" "$FALLBACK_SO_DIR/.nginx-includes" 2>/dev/null
+rm -f "$FALLBACK_SO_DIR/.nginx-binary" "$FALLBACK_SO_DIR/.nginx-includes" "$FALLBACK_SO_DIR/.module-tried" 2>/dev/null
 
 # ---- 1. the module and its load_module ----
 # Whether or not nginx is still installed: this used to stop right here

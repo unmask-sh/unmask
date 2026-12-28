@@ -35,11 +35,16 @@
 #      an nginx without a module: as in 3.
 #   3. Find /usr/share/unmask/plugin/{openssl10,openssl11,openssl3,glibc212}/ngx_http_unmask_module-X.Y.Z.so
 #      built for exactly the host's version (= host 1.18.0 -> -1.18.0.so under
-#      the matching ABI dir).  nginx loads no other: a module built for a
-#      neighbouring patch release of the same branch is refused at start.
-#      None -> say which version is missing and the ways out, then
-#      disable_unmask_module (= strip the module, re-render the configuration
-#      without it so nginx still starts) + exit 1.
+#      the matching ABI dir).  nginx loads no other: a module with the version
+#      number of a neighbouring patch release is refused at start.
+#      None, and the host's nginx is a later patch release than one there is a
+#      module for (an nginx newer than this package) -> that module gets this
+#      nginx's number, and is placed once this nginx has been run with it and
+#      gave the right answers (adopt_bundled).
+#      None at all, or that nginx failed the trial -> say which version is
+#      missing and the ways out, then disable_unmask_module (= strip the
+#      module, re-render the configuration without it so nginx still starts)
+#      + exit 1.
 #   4. Extract --modules-path= from `nginx -V`.
 #   5. Copy the chosen .so to $modules_path/ngx_http_unmask_module.so —
 #      or, when the modules path is unwritable (immutable /usr, ostree-style
@@ -451,6 +456,12 @@ includes_note() {
     return 0
 }
 
+# The trial a module built for an earlier patch release has passed
+# (adopt_bundled): with which nginx, when.  `unmask try-module` writes and
+# reads it, and `unmask doctor` says from it which module this nginx runs.  It
+# goes when a module built for this very nginx is placed.
+TRIED_NOTE=/var/lib/unmask/plugin/.module-tried
+
 # nginx_bin_same: 0 when the nginx on PATH is the build the note names.
 nginx_bin_same() {
     _bs_was=$(cat "$NGINX_BIN_NOTE" 2>/dev/null)
@@ -475,12 +486,12 @@ nginx_bin_same() {
 # (build_watch).
 #
 # Not for a build the module could not be placed for afterwards: a version
-# this plugin has none for, or one configured without what the nginx in use
-# has and the module needs (nginx_build_refused).  The test stops such an
-# update as it always did, with the nginx in use and its protection as they
-# are; stepping aside would let it through and leave the sites without
-# unmask, and whoever clicked Update is looking at the panel, not at the
-# admin's alarm.
+# this plugin has none for and none to try either (adoptable), or one
+# configured without what the nginx in use has and the module needs
+# (nginx_build_refused).  The test stops such an update as it always did,
+# with the nginx in use and its protection as they are; stepping aside would
+# let it through and leave the sites without unmask, and whoever clicked
+# Update is looking at the panel, not at the admin's alarm.
 #
 # The nginx that is running notices nothing of it: it keeps the module and
 # the configuration it has loaded, and only a reload in that time would read
@@ -509,6 +520,26 @@ nginx_source_version() {
     sed -n 's/^#define[[:space:]]*NGINX_VERSION[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$1/src/core/nginx.h" 2>/dev/null | head -1
 }
 
+# list_versions <plugin-dir>: the nginx versions the bundle under plugin-dir
+# carries a module for, newest first.
+list_versions() {
+    ls -1 "$1"/ngx_http_unmask_module-*.so 2>/dev/null | \
+        sed -n 's|.*/ngx_http_unmask_module-\(.*\)\.so$|\1|p' | \
+        sort -V -r
+}
+
+# adoptable <plugin-dir> <version>: the newest release before <version>, of
+# the same branch, that there is a module for; nothing when there is none, or
+# no `unmask` to try it with.
+adoptable() {
+    [ -x /usr/sbin/unmask ] || return 0
+    list_versions "$1" | while read -r _ad_v; do
+        [ "${_ad_v%.*}" = "${2%.*}" ] && [ "${_ad_v##*.}" -lt "${2##*.}" ] 2>/dev/null || continue
+        echo "$_ad_v"
+        break
+    done
+}
+
 # nginx_build_refused <dir>: why the module could not be placed for the build
 # in it, and what to do about it, a line each; nothing when it could, or when
 # the source does not say.  nginx's configure has left both answers there by
@@ -516,7 +547,8 @@ nginx_source_version() {
 # none to ask of the next one: that nginx takes the module as it is.
 nginx_build_refused() {
     _bx_ver=$(nginx_source_version "$1")
-    if [ -n "$_bx_ver" ] && ! ls "$PLUGIN_BASE"/*/"${SO_NAME%.so}-$_bx_ver.so" >/dev/null 2>&1; then
+    if [ -n "$_bx_ver" ] && ! ls "$PLUGIN_BASE"/*/"${SO_NAME%.so}-$_bx_ver.so" >/dev/null 2>&1 &&
+       [ -z "$(for _bx_d in "$PLUGIN_BASE"/*/; do adoptable "$_bx_d" "$_bx_ver"; done)" ]; then
         echo "this plugin has no module for nginx $_bx_ver"
         echo "Update unmask-plugin-nginx first, then nginx."
         return 0
@@ -1256,6 +1288,11 @@ unwire_module() {
     [ -n "$_uw_mp" ] && _uw_rm "$_uw_mp/$SO_NAME"
     _uw_rm "$FALLBACK_SO_DIR/$SO_NAME"
     _uw_rm "$OWN_SO_DIR/$SO_NAME"
+    # And what a trial that was killed left there (adopt_bundled in
+    # place-module.sh).
+    for _uw_d in "$_uw_mp" "$FALLBACK_SO_DIR" "$OWN_SO_DIR"; do
+        [ -z "$_uw_d" ] || rm -f "$_uw_d/.$SO_NAME.trial."* 2>/dev/null
+    done
 
     # The line in nginx.conf itself (conf_rewrite: never half-written, its
     # mode and owner kept, a symlink left a symlink).  Not in a self-built
@@ -1967,14 +2004,6 @@ resolve_libcrypto() {
     echo ""
 }
 
-# list_versions <plugin-dir>: the nginx versions the bundle under plugin-dir
-# carries a module for, newest first.
-list_versions() {
-    ls -1 "$1"/ngx_http_unmask_module-*.so 2>/dev/null | \
-        sed -n 's|.*/ngx_http_unmask_module-\(.*\)\.so$|\1|p' | \
-        sort -V -r
-}
-
 # branch_newest <plugin-dir> <version>: the newest release of <version>'s
 # branch (its major.minor) the bundle carries a module for; nothing when the
 # bundle has none of that branch.
@@ -1995,18 +2024,102 @@ branch_newest() {
 # patch of the same minor branch, calling it "assumes patch ABI
 # compatibility": that module never loaded, the verify step's nginx -t failed
 # on it, and the fail-safe stripped it -- the same end state as no module at
-# all, reached after a misleading "closest match" line.
+# all, reached after a misleading "closest match" line.  (A module built for
+# an earlier patch release is placed since 0.1.65, but not as it is, and not
+# on an assumption: adopt_bundled.)
 pick_bundled() {
     _pb_so="$1/${SO_NAME%.so}-$2.so"
     [ -f "$_pb_so" ] || return 1
     echo "$_pb_so"
 }
 
-# no_module_report <plugin-dir> <host-version>: what the operator can do when
-# the bundle has no module for this nginx.  On stderr, like the other
+# ---- an nginx newer than this package ----
+# nginx releases a patch when it has to -- a security fix, as often as not --
+# and the distribution installs it the same night.  The module for it comes
+# with the next unmask-plugin-nginx, and until then the sites were without
+# unmask, although nearly every such release takes the module of the one
+# before as it is: the version number, which nginx compares first, is the only
+# thing that differs.  Nearly, and nginx does not say which: a patch release
+# may move a member of the structures a module reads, and a module that reads
+# the wrong one answers wrongly or takes nginx down.
+#
+# So it is tried.  `unmask try-module` writes this nginx's number into a copy
+# of the newest module of the branch, starts this nginx with that copy -- as
+# the daemon's user, on a configuration and in a directory of its own, on no
+# port -- and asks for everything the module reads of a connection and of a
+# request.  It takes a few seconds, once for an nginx and a module.
+
+# adopt_bundled <so> <dir> <fallback-dir>: a module for the host's nginx out
+# of <so>, which is built for an earlier patch release, when the two work
+# together.  ADOPTED is the file to place: the one in place, when an earlier
+# start of the same nginx put it there -- nothing is made then, and nothing
+# run -- or else ADOPT_COPY, which is the caller's to remove.  That one is made
+# where the module will be loaded from: a directory that lets nothing be
+# loaded from it (noexec) is part of the answer.  On a failure ADOPT_SAID says
+# what was wrong.
+ADOPTED=""
+ADOPT_COPY=""
+ADOPT_SAID=""
+adopt_bundled() {
+    _ab_nginx=$(nginx_bin_real) || { ADOPT_SAID="no nginx binary found"; return 1; }
+    # What a run that was killed left behind: there is one run at a time.
+    rm -f "$2/.$SO_NAME.trial."* "$3/.$SO_NAME.trial."* 2>/dev/null
+    for _ab_dir in "$2" "$3"; do
+        [ -f "$_ab_dir/$SO_NAME" ] || continue
+        if _ab_out=$(/usr/sbin/unmask try-module -nginx "$_ab_nginx" -module "$1" -placed "$_ab_dir/$SO_NAME" -note "$TRIED_NOTE" 2>/dev/null); then
+            printf '%s\n' "$_ab_out" | sed 's/^/  /'
+            ADOPTED=$_ab_dir/$SO_NAME
+            return 0
+        fi
+    done
+    for _ab_dir in "$2" "$3"; do
+        # Open to all, whatever umask this runs under: the nginx of the trial
+        # is no root's.
+        [ -d "$_ab_dir" ] || ( umask 022; mkdir -p "$_ab_dir" ) 2>/dev/null || continue
+        _ab_so="$_ab_dir/.$SO_NAME.trial.$$"
+        ( set -C; : > "$_ab_so" ) 2>/dev/null || continue
+        rm -f "$_ab_so" 2>/dev/null
+        _ab_rc=0
+        _ab_out=$(/usr/sbin/unmask try-module -nginx "$_ab_nginx" -module "$1" -out "$_ab_so" -note "$TRIED_NOTE" 2>&1) || _ab_rc=$?
+        if [ "$_ab_rc" = 0 ] && [ -s "$_ab_so" ]; then
+            printf '%s\n' "$_ab_out" | sed 's/^/  /'
+            ADOPTED=$_ab_so
+            ADOPT_COPY=$_ab_so
+            return 0
+        fi
+        rm -f "$_ab_so" 2>/dev/null
+        ADOPT_SAID=$(printf '%s\n' "$_ab_out" | sed -e 's|^[0-9/]* [0-9:]* try-module: ||' -e '/^[[:space:]]*$/d' | tail -n 1 | cut -c1-300)
+        # Killed, by a host out of memory for one: it could say nothing.
+        [ -n "$ADOPT_SAID" ] || ADOPT_SAID="the trial was cut off (it ended with $_ab_rc); the next run of this script makes another"
+        return 1
+    done
+    ADOPT_SAID="neither $2 nor $3 can be written"
+    return 1
+}
+
+# adopt_or_leave: the module of ADOPT_FROM for the host's nginx, or none and
+# the end of this run.
+adopt_or_leave() {
+    echo "  no module for nginx ${HOST_VER} in this package, which is older; there is one for ${ADOPT_FROM}"
+    if adopt_bundled "$SRC" "$MODULES_PATH" "$FALLBACK_SO_DIR"; then
+        SRC=$ADOPTED
+        trap 'rm -f "$ADOPT_COPY" 2>/dev/null' EXIT
+        return 0
+    fi
+    case "$SELFBUILT_NGINX:$ADOPT_SAID" in
+        1:*"not binary compatible"*) selfbuilt_refused_report "$ADOPT_SAID" ;;
+        *) no_module_report "$PLUGIN_DIR" "$HOST_VER" "$ADOPT_FROM" "$ADOPT_SAID" ;;
+    esac
+    disable_unmask_module "nginx ${HOST_VER} is newer than this package, and the module built for ${ADOPT_FROM} could not be placed for it: $ADOPT_SAID"
+    exit 1
+}
+
+# no_module_report <plugin-dir> <host-version> [<tried> <why not>]: what the
+# operator can do when the bundle has no module for this nginx, and what came
+# of the trial when one was made (adopt_bundled).  On stderr, like the other
 # refusals; the fail-safe's own lines follow it.
 no_module_report() {
-    _nr_dir=$1; _nr_ver=$2
+    _nr_dir=$1; _nr_ver=$2; _nr_tried=${3:-}; _nr_why=${4:-}
     {
         echo "================================================================"
         echo "unmask-plugin-nginx: no module for nginx ${_nr_ver} -- nothing placed."
@@ -2014,6 +2127,12 @@ no_module_report() {
         echo "nginx loads a module built for exactly its own version, ${_nr_ver}, and"
         echo "refuses every other at start -- a neighbouring patch release of the"
         echo "same branch included (its error log then says \"version N instead of M\")."
+        if [ -n "$_nr_tried" ]; then
+            echo "For a patch release newer than this package the module of the one before,"
+            echo "${_nr_tried}, is given its number, and placed once it passed a trial with this"
+            echo "nginx.  It was not placed:"
+            echo "    ${_nr_why}"
+        fi
         echo ""
         echo "This bundle carries a module for these nginx versions (${_nr_dir};"
         echo "\`ls /usr/share/unmask/plugin/*/\` lists every build shipped):"
@@ -2109,8 +2228,8 @@ selfbuilt_refused_report() {
         echo "================================================================"
         echo "unmask-plugin-nginx: this nginx does not take the module -- nothing placed"
         echo "================================================================"
-        echo "Asked to load the module and nothing else, nginx -t said:"
-        printf '%s\n' "$1" | grep -E 'emerg|error' | head -3 | sed 's/^/    /'
+        echo "Asked to load the module on a configuration of its own, nginx said:"
+        { printf '%s\n' "$1" | grep -E 'emerg|error' || printf '%s\n' "$1"; } | head -3 | sed 's/^/    /'
         echo ""
         case "$1" in
             *"not binary compatible"*)
@@ -2204,16 +2323,26 @@ if [ -z "$HOST_VER" ]; then
 fi
 echo "unmask-plugin-nginx: host nginx ${HOST_VER}"
 
-# ---- 2. the bundled .so built for exactly this nginx ----
-SRC=$(pick_bundled "$PLUGIN_DIR" "$HOST_VER") || {
-    no_module_report "$PLUGIN_DIR" "$HOST_VER"
-    # A re-run on a host nginx upgrade to an unbundled version leaves a now-
-    # ABI-incompatible .so + load_module behind, which kills nginx on next
-    # start.  Strip the wiring so nginx still comes up (degraded), not dead.
-    disable_unmask_module "no bundled module for host nginx ${HOST_VER}"
-    exit 1
-}
-echo "  exact match: $(basename "$SRC")"
+# ---- 2. the bundled .so for this nginx ----
+# The one built for exactly its version; for a patch release that is newer
+# than this package, the one before it, which has to pass a trial (below, once
+# it is known where it goes).
+ADOPT_FROM=""
+if SRC=$(pick_bundled "$PLUGIN_DIR" "$HOST_VER"); then
+    echo "  exact match: $(basename "$SRC")"
+    rm -f "$TRIED_NOTE" 2>/dev/null
+else
+    ADOPT_FROM=$(adoptable "$PLUGIN_DIR" "$HOST_VER")
+    if [ -z "$ADOPT_FROM" ]; then
+        no_module_report "$PLUGIN_DIR" "$HOST_VER"
+        # A re-run on a host nginx upgrade to an unbundled version leaves a now-
+        # ABI-incompatible .so + load_module behind, which kills nginx on next
+        # start.  Strip the wiring so nginx still comes up (degraded), not dead.
+        disable_unmask_module "no bundled module for host nginx ${HOST_VER}"
+        exit 1
+    fi
+    SRC=$(pick_bundled "$PLUGIN_DIR" "$ADOPT_FROM")
+fi
 
 # ---- 3. where the module file goes ----
 # A distribution's nginx: its modules path, from `nginx -V`.  A self-built
@@ -2248,6 +2377,7 @@ if [ "$SELFBUILT_NGINX" = 1 ]; then
             exit 1
             ;;
     esac
+    [ -z "$ADOPT_FROM" ] || adopt_or_leave
     # Does it take the module at all?  Asked before anything is placed, so
     # that the answer comes here and in words, not as a failed `nginx -t`
     # after the operator has added the include lines.
@@ -2259,6 +2389,11 @@ if [ "$SELFBUILT_NGINX" = 1 ]; then
     fi
 else
     MODULES_PATH=$(nginx -V 2>&1 | tr ' ' '\n' | sed -n 's|^--modules-path=||p' | head -1)
+    if [ -z "$MODULES_PATH" ] && [ -n "$ADOPT_FROM" ]; then
+        no_module_report "$PLUGIN_DIR" "$HOST_VER"
+        disable_unmask_module "no bundled module for host nginx ${HOST_VER}"
+        exit 1
+    fi
     if [ -z "$MODULES_PATH" ]; then
         cat >&2 <<EOF
 ERROR: nginx -V has no --modules-path, cannot place automatically.
@@ -2267,6 +2402,7 @@ ERROR: nginx -V has no --modules-path, cannot place automatically.
 EOF
         exit 1
     fi
+    [ -z "$ADOPT_FROM" ] || adopt_or_leave
 fi
 
 # ---- 4. install (with an immutable-/usr fallback) ----

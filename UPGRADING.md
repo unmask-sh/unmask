@@ -82,6 +82,16 @@ render.
 
 ### 0.1.65
 
+- **An nginx newer than the package keeps unmask.**  nginx loads a module only
+  when it carries nginx's own version, so a patch release of nginx ran without
+  unmask until the `unmask-plugin-nginx` with a module for it.  Before such an
+  nginx starts, the module of the release before it is now tried with it, on a
+  configuration of its own and as the daemon's user, and is put in place when
+  every answer is right.  That takes a few seconds, once for an nginx.  There
+  is nothing to do: `unmask doctor` names the module in use, and a later
+  package replaces it.  Where the two do not work together nginx starts without
+  unmask, as before, and the package output, `unmask doctor` and the admin say
+  why.  A new branch of nginx (1.32) still needs the package that knows it.
 - **rpm, from a pre-release of 0.1.64: `dnf update 'unmask*'`.**  The module
   and the nginx snippets of those builds asked for the core's version without
   its release, so `dnf update unmask` moves the core alone from one build of

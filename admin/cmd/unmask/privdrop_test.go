@@ -143,8 +143,9 @@ func TestServeIsNotExemptFromTheDrop(t *testing.T) {
 	if privDropExempt["serve"] {
 		t.Error("serve is exempt; a root-started serve would recreate the problem")
 	}
-	if len(privDropExempt) != 0 {
-		t.Errorf("exemptions must be justified in the map's comment, found %v", privDropExempt)
+	// The one there is writes where nginx loads modules from.
+	if len(privDropExempt) != 1 || !privDropExempt["try-module"] {
+		t.Errorf("exemptions must be justified in the map's comment, and here: found %v", privDropExempt)
 	}
 }
 

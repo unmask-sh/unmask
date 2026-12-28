@@ -3,8 +3,10 @@
 # has run to its end before anything of nginx.service does.
 #
 # It picks the module for the nginx on the host (place-module.sh): after the
-# host's nginx was upgraded, the module built for the new version -- or none,
-# and the configuration rendered without it, where the plugin bundles none.
+# host's nginx was upgraded, the module built for the new version.  Where the
+# plugin bundles none, the one of the release before it, tried with the new
+# nginx first (a few seconds, once) -- or none, and the configuration rendered
+# without it.
 #
 # A unit of its own and not an ExecStartPre= of nginx.service: a drop-in's
 # ExecStartPre= runs after the unit's own, and the nginx units of Debian,

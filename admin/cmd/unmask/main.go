@@ -156,6 +156,8 @@ func main() {
 		err = cmdUpgradeReview(args)
 	case "install-ipgeo":
 		err = cmdInstallIPGeo(args)
+	case "try-module":
+		err = cmdTryModule(args)
 	case "mcp":
 		err = cmdMCP(args)
 	case "version", "-v", "--version":
@@ -210,6 +212,7 @@ usage:
   unmask doctor [-config PATH]
   unmask upgrade-review [-config PATH] [--apply] [--policy review|apply]
   unmask install-ipgeo [-config PATH] [-path PATH] [-kind country|asn|all] [-quiet]
+  unmask try-module -module FILE {-out FILE | -placed FILE} [-nginx PATH] [-note FILE]
   unmask mcp [-config PATH]
   unmask version
 

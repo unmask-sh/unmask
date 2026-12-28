@@ -21,7 +21,7 @@ trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 # script whose dynamic-loader paths point at nothing.
 nginx() { :; }
 ldd() { echo "ldd (GNU libc) 2.34"; }
-sed "s|/lib/ld-|$T/lib/ld-|g" "$DIR/place-module.sh" > "$T/place-module.sh"
+sed -e "s|/lib/ld-|$T/lib/ld-|g" -e "s|/usr/sbin/unmask|$T/unmask|g" "$DIR/place-module.sh" > "$T/place-module.sh"
 PLACE_MODULE_TEST=1
 # shellcheck source=./place-module.sh
 . "$T/place-module.sh"
@@ -352,6 +352,91 @@ check "8 a release newer than the bundle is not sent back" "no" "$(has 'Moving n
 check "8 ... it is told a later package carries it" "yes" "$(has 'nginx 1.26.4 is newer than every 1.26 release here (the newest is')"
 out=$(no_module_report "$T/bundle" 1.29.8 2>&1 >/dev/null)
 check "8 a branch not bundled gets neither line" "no no" "$(has 'The newest 1.29') $(has 'newer than every')"
+
+# --- case 8b: a patch release newer than the bundle ---
+# The module of the release before it, once it passed a trial with the nginx
+# that is here.  Later releases of the same branch only, and numbers are
+# numbers: 1.26.10 comes after 1.26.9.
+printf '#!/bin/sh\nexit 0\n' > "$T/unmask"; chmod +x "$T/unmask"
+check "8b a newer patch release: the newest module of its branch" "1.26.3" "$(adoptable "$T/bundle" 1.26.4)"
+check "8b ... two digits of it" "1.26.3" "$(adoptable "$T/bundle" 1.26.10)"
+mkdir -p "$T/gap"
+for v in 1.26.2 1.26.9 1.26.10; do : > "$T/gap/ngx_http_unmask_module-$v.so"; done
+check "8b a release between two bundled ones: the one before it" "1.26.2 1.26.9 1.26.10" "$(adoptable "$T/gap" 1.26.3) $(adoptable "$T/gap" 1.26.10) $(adoptable "$T/gap" 1.26.11)"
+check "8b a release older than every one of its branch: none" "" "$(adoptable "$T/bundle" 1.26.1)"
+check "8b another branch: none" " " "$(adoptable "$T/bundle" 1.27.1) $(adoptable "$T/bundle" 1.3.9)"
+check "8b an empty bundle: none" "" "$(adoptable "$T/nowhere" 1.26.4)"
+chmod -x "$T/unmask"
+check "8b nothing to try it with: none" "" "$(adoptable "$T/bundle" 1.26.4)"
+
+# The trial itself: what the script gives to \`unmask try-module\` and what it
+# makes of the answer.
+nginx_bin_real() { echo /opt/nginx; }
+TRIED_NOTE=$T/tried
+cat > "$T/unmask" <<'STUB'
+#!/bin/sh
+d=${0%/*}
+echo "$*" >> "$d/asked"
+while [ $# -gt 0 ]; do case "$1" in -out) out=$2 ;; -placed) placed=$2 ;; esac; shift; done
+if [ -n "${placed:-}" ]; then
+    [ "$(cat "$placed")" = ADOPTED ] || { echo "2026/12/28 07:02:27 try-module: $placed is another module" >&2; exit 1; }
+    echo "nginx 1.26.4 works with it (tried before)"
+    exit 0
+fi
+case "$(cat "$d/trial")" in
+    passes) echo ADOPTED > "$out"; echo "nginx 1.26.4 works with it" ;;
+    empty)  echo "nginx 1.26.4 works with it" ;;
+    killed) echo half > "$out"; kill -KILL $$ ;;
+    *)      echo half > "$out"; echo "2026/12/28 07:02:27 try-module: worker process 7 exited on signal 11" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$T/unmask"
+mkdir -p "$T/mods" "$T/mods_fb"
+trial() { # <passes|empty|fails>
+    : > "$T/asked"; echo "$1" > "$T/trial"; ADOPTED=""; ADOPT_COPY=""; ADOPT_SAID=""
+    adopt_bundled "$T/bundle/ngx_http_unmask_module-1.26.3.so" "$T/mods" "$T/mods_fb" > "$T/said"; trial_rc=$?
+}
+echo stray > "$T/mods/.$SO_NAME.trial.99999"
+trial passes
+check "8b a module that passed is there, where it will be loaded from" "0 $T/mods/.$SO_NAME.trial.$$ same ADOPTED" "$trial_rc $ADOPTED $([ "$ADOPT_COPY" = "$ADOPTED" ] && echo same) $(cat "$ADOPTED")"
+check "8b the trial is told the nginx, the module and the note" "try-module -nginx /opt/nginx -module $T/bundle/ngx_http_unmask_module-1.26.3.so -out $ADOPTED -note $T/tried" "$(cat "$T/asked")"
+check "8b what it said is passed on" "  nginx 1.26.4 works with it" "$(cat "$T/said")"
+check "8b what a killed run left is gone" "$ADOPTED" "$(ls -d "$T/mods"/.*trial*)"
+# In place from an earlier start: found there, with nothing made and nothing run.
+mv "$ADOPTED" "$T/mods/$SO_NAME"
+trial passes
+check "8b one that is in place already is the one" "0 $T/mods/$SO_NAME  1" "$trial_rc $ADOPTED $ADOPT_COPY $(grep -c . "$T/asked")"
+check "8b ... asked for by its name" "try-module -nginx /opt/nginx -module $T/bundle/ngx_http_unmask_module-1.26.3.so -placed $T/mods/$SO_NAME -note $T/tried" "$(cat "$T/asked")"
+echo "of the nginx before" > "$T/mods/$SO_NAME"
+trial passes
+check "8b another one in place: a trial" "0 $T/mods/.$SO_NAME.trial.$$ 2" "$trial_rc $ADOPTED $(grep -c . "$T/asked")"
+rm -f "$ADOPTED" "$T/mods/$SO_NAME"
+rmdir "$T/mods"; old_umask=$(umask); umask 077
+trial passes
+umask "$old_umask"
+check "8b a directory made for it can be read by the nginx of the trial" "0 drwxr-xr-x" "$trial_rc $(ls -ld "$T/mods" | cut -c1-10)"
+rm -f "$ADOPTED"
+trial fails
+check "8b one that failed is not, and why is known" "1 none worker process 7 exited on signal 11" "$trial_rc $(ls -A "$T/mods" | grep . || echo none) $ADOPT_SAID"
+trial empty
+check "8b a yes with no file is a no" "1 " "$trial_rc $ADOPTED"
+trial killed
+check "8b one that was killed is a no, and that is said" "1 none the trial was cut off (it ended with 137); the next run of this script makes another" \
+      "$trial_rc $(ls -A "$T/mods" | grep . || echo none) $ADOPT_SAID"
+if [ "$(id -u)" != 0 ]; then
+    chmod a-w "$T/mods"
+    trial passes
+    check "8b a modules path that cannot be written: beside the fallback" "0 $T/mods_fb/.$SO_NAME.trial.$$" "$trial_rc $ADOPTED"
+    rm -f "$ADOPTED"
+    chmod a-w "$T/mods_fb"
+    trial passes
+    check "8b neither can be written: said, and nothing is tried" "1 neither $T/mods nor $T/mods_fb can be written " "$trial_rc $ADOPT_SAID $(cat "$T/asked")"
+    chmod u+w "$T/mods" "$T/mods_fb"
+fi
+out=$(no_module_report "$T/bundle" 1.26.4 1.26.3 "worker process 7 exited on signal 11" 2>&1 >/dev/null)
+check "8b the report says what was tried, and what came of it" "yes yes yes" "$(has '1.26.3, is given its number, and placed once it passed a trial with this') $(has 'It was not placed:') $(has '    worker process 7 exited on signal 11')"
+out=$(no_module_report "$T/bundle" 1.26.1 2>&1 >/dev/null)
+check "8b ... and nothing of it where nothing was tried" "no" "$(has 'is given its number')"
 
 # --- case 9: the directory nginx.conf loads modules from ---
 # The first absolute-path include ahead of every block: where the load_module

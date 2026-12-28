@@ -1,0 +1,89 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"os/user"
+	"strconv"
+	"syscall"
+
+	"github.com/unmask-sh/unmask/admin/internal/moduletrial"
+)
+
+// cmdTryModule makes a module file for an nginx the package has none for: the
+// one built for an earlier patch release of the same branch, with this nginx's
+// version number in it, once this nginx has been run with it and gave the
+// right answers (package moduletrial).  Called by place-module.sh, before
+// every start of such an nginx.
+func cmdTryModule(args []string) error {
+	fs := flag.NewFlagSet("try-module", flag.ExitOnError)
+	var q moduletrial.Request
+	fs.StringVar(&q.Module, "module", "", "the module file built for an earlier patch release")
+	fs.StringVar(&q.Nginx, "nginx", "", "the nginx to try it with (default: the one on PATH)")
+	fs.StringVar(&q.Out, "out", "", "the file to make: the same module, for this nginx; it must not exist yet, and is there only when the trial passed")
+	fs.StringVar(&q.Placed, "placed", "", "in the place of -out: only say whether this file is that module and has been tried with this nginx")
+	fs.StringVar(&q.Note, "note", "", "the file that keeps what passed last: the same nginx with the same module is not tried again")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if q.Module == "" || (q.Out == "") == (q.Placed == "") {
+		return usageError("-module FILE and one of -out FILE and -placed FILE are needed")
+	}
+	if q.Nginx == "" {
+		bin, err := exec.LookPath("nginx")
+		if err != nil {
+			return err
+		}
+		q.Nginx = bin
+	}
+	if q.Out != "" {
+		as, err := trialUser()
+		if err != nil {
+			return err
+		}
+		q.As = as
+	}
+	q.Warn = func(err error) { fmt.Fprintln(os.Stderr, "unmask try-module:", err) }
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+
+	n, took, err := moduletrial.Adopt(ctx, q)
+	if err != nil {
+		return err
+	}
+	how := fmt.Sprintf("%d answers checked in %.1f s", n.Checks, took.Seconds())
+	if took == 0 {
+		how = "tried " + n.Tried.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	fmt.Printf("nginx %s works with the module built for nginx %s (%s)\n", n.Nginx, n.Module, how)
+	return nil
+}
+
+// trialUser is who a trial's nginx runs as when root asks for the trial: the
+// daemon's user, or nobody where the daemon runs as root as well.
+func trialUser() (*syscall.Credential, error) {
+	if os.Geteuid() != 0 {
+		return nil, nil
+	}
+	uid, gid, _, err := daemonIdentity()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err != nil || uid == 0 {
+		uid, gid = 65534, 65534
+		if u, err := user.Lookup("nobody"); err == nil {
+			if n, err := strconv.Atoi(u.Uid); err == nil && n > 0 {
+				uid = n
+			}
+			if n, err := strconv.Atoi(u.Gid); err == nil && n > 0 {
+				gid = n
+			}
+		}
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, nil //nolint:gosec // ids of the host's own accounts
+}

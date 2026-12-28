@@ -17,6 +17,8 @@
 #     lines and file stay;
 #   - it runs on an OpenSSL there are no modules for: the module is taken out,
 #     though nginx -t passes with it;
+#   - a patch release newer than the plugin: the module of the one before,
+#     once it passed a trial with this nginx -- and none when it did not;
 #   - a load_module the operator wrote: theirs, no second one beside it;
 #   - the nginx is built again (a panel installs another build and tests its
 #     configuration before it starts anything): the watch's run takes the
@@ -158,10 +160,27 @@ STUB
     printf '#!/bin/sh\ncase "${1:-}" in --version) echo "ldd (GNU libc) 2.36" ;; *) cat %s/ldd 2>/dev/null ;; esac\n' "$T" > "$T/stub/ldd"
     # unmask render-nginx: what it would write follows the marker, as the
     # real render does -- full, without the module, or with nothing in the
-    # files a server includes.
+    # files a server includes.  unmask try-module: a module for this nginx,
+    # and the note, or what $ROOT/trial-fails says is wrong.
     { printf '#!/bin/sh\nROOT=%s\n' "$T"; cat <<'STUB'
 echo "unmask $*" >> "$ROOT/calls.log"
 ( : >&9 ) 2>/dev/null && echo "unmask $*" >> "$GIVEN"
+if [ "${1:-}" = try-module ]; then
+    p=""
+    while [ $# -gt 0 ]; do case "$1" in -nginx) n=$2 ;; -module) m=$2 ;; -out) o=$2 ;; -placed) p=$2 ;; -note) t=$2 ;; esac; shift; done
+    v=$("$n" -v 2>&1 | sed 's|.*nginx/||')
+    was=$(cat "$m")
+    if [ -n "$p" ]; then
+        [ "$(cat "$p") $(cat "$t" 2>/dev/null)" = "MODULE-$v nginx: $v" ] || { echo "2026/12/28 07:02:27 try-module: $p is another module" >&2; exit 1; }
+        echo "nginx $v works with the module built for nginx ${was#MODULE-} (tried 2026-12-28 07:02 UTC)"
+        exit 0
+    fi
+    [ ! -f "$ROOT/trial-fails" ] || { echo "2026/12/28 07:02:27 try-module: $(cat "$ROOT/trial-fails")" >&2; exit 1; }
+    echo "MODULE-$v" > "$o" || exit 1
+    echo "nginx: $v" > "$t"
+    echo "nginx $v works with the module built for nginx ${was#MODULE-} (3 answers checked in 0.1 s)"
+    exit 0
+fi
 [ "${1:-}" = render-nginx ] || exit 0
 m=$ROOT/var/lib/unmask/nginx/.native-failsafe
 [ -f "$ROOT/render-fails" ] && exit 1      # no database to read the settings from
@@ -298,6 +317,50 @@ check "5 it names the version" yes "$(out_has "no module for nginx 1.26.3 -- not
 check "5 the loader and the module are gone" "absent absent" "$([ -e "$OWN/modules-enabled/50-mod-unmask.conf" ] && echo present || echo absent) $([ -e "$OWN/modules/$SO" ] && echo present || echo absent)"
 check "5 nginx.conf still carries the operator's lines, untouched" same "$(conf_same "$T/nginx.conf.wired")"
 mv "$T/held.so" "$BUNDLE/ngx_http_unmask_module-1.26.3.so"
+
+# --- 5b. an nginx newer than the plugin ---
+# The module of the patch release before it is tried with this nginx, and
+# placed for it when it passed.
+place
+TRIED=$T/var/lib/unmask/plugin/.module-tried
+echo 1.26.4 > "$T/version"
+check "5b the module in place is for the nginx before" fails "$(nginx_t)"
+place; rc=$?
+check "5b a module for this nginx is placed" "0 MODULE-1.26.4" "$rc $(cat "$OWN/modules/$SO" 2>/dev/null)"
+check "5b it says which one was tried, and that it works" "yes yes" "$(out_has "no module for nginx 1.26.4 in this package, which is older; there is one for 1.26.3") $(out_has "nginx 1.26.4 works with the module built for nginx 1.26.3 (3 answers")"
+check "5b nginx loads, with the full configuration and no marker" "passes full none" "$(nginx_t) $(rendered) $(marker)"
+check "5b the trial is noted" "nginx: 1.26.4" "$(cat "$TRIED" 2>/dev/null)"
+check "5b and nothing else is left of it" "$SO" "$(ls -A "$OWN/modules")"
+ino=$(stat -c %i "$OWN/modules/$SO")
+echo "nothing is tried now" > "$T/trial-fails"
+place; rc=$?
+check "5b the next start finds it unchanged, and tries nothing" "0 yes $ino yes" "$rc $(out_has "module unchanged") $(stat -c %i "$OWN/modules/$SO") $(out_has "(tried 2026-12-28 07:02 UTC)")"
+rm -f "$T/trial-fails"
+# The plugin that has the module for it.
+echo "MODULE-1.26.4" > "$BUNDLE/ngx_http_unmask_module-1.26.4.so"
+: > "$T/calls.log"
+place; rc=$?
+check "5b a plugin with a module for it: that one, and no trial" "0 yes 0 absent" "$rc $(out_has "exact match: ngx_http_unmask_module-1.26.4.so") $(grep -c '^unmask try-module' "$T/calls.log") $(is_there "$TRIED")"
+rm -f "$BUNDLE/ngx_http_unmask_module-1.26.4.so"
+# One that does not work with this nginx.
+echo "worker process 7 exited on signal 11" > "$T/trial-fails"
+place; rc=$?
+check "5b a trial that failed: nothing is placed" "1 none absent" "$rc $(cat "$OWN/modules/$SO" 2>/dev/null || echo none) $(is_there "$OWN/modules-enabled/50-mod-unmask.conf")"
+check "5b it says what was wrong" "yes yes" "$(out_has "no module for nginx 1.26.4 -- nothing placed") $(out_has "    worker process 7 exited on signal 11")"
+check "5b so does the marker" yes "$(marker_says "reason: nginx 1.26.4 is newer than this package, and the module built for 1.26.3 could not be placed for it: worker process 7 exited on signal 11")"
+check "5b nginx starts without the module" "passes degraded" "$(nginx_t) $(rendered)"
+echo "module \"/x/$SO\" is not binary compatible" > "$T/trial-fails"
+place; rc=$?
+check "5b one built without --with-compat is told so" "1 yes yes" "$rc $(out_has "    module \"/x/$SO\" is not binary compatible") $(out_has "configured --with-compat")"
+rm -f "$T/trial-fails"
+place; rc=$?
+check "5b once it passes, everything is back" "0 MODULE-1.26.4 full none" "$rc $(cat "$OWN/modules/$SO" 2>/dev/null) $(rendered) $(marker)"
+echo fork > "$T/kind"
+: > "$T/calls.log"
+place; rc=$?
+check "5b a fork is not tried" "1 0 yes" "$rc $(grep -c '^unmask try-module' "$T/calls.log") $(out_has "a fork of nginx, not nginx 1.26.4")"
+echo nginx > "$T/kind"
+rm -f "$T/version"
 
 # --- 6. a load_module the operator wrote themselves ---
 { echo "load_module \"/opt/own/$SO\";"; cat "$T/nginx.conf.orig"; } > "$PREFIX/conf/nginx.conf"
@@ -585,7 +648,7 @@ build_starts() {
     mkdir -p "$PREFIX/src/objs/src/core"
     : > "$PREFIX/src/objs/src/core/nginx.o"
     mkdir -p "$PREFIX/src/src/core"
-    printf '#define nginx_version      1028003\n#define NGINX_VERSION      "1.28.3"\n' > "$PREFIX/src/src/core/nginx.h"
+    printf '#define NGINX_VERSION      "%s"\n' "${BUILD_VERSION:-1.28.3}" > "$PREFIX/src/src/core/nginx.h"
     printf '#define NGX_CONFIGURE " --prefix=%s --with-cc-opt='"'-O2 -g'"' %s"\n#define NGX_COMPILER  "gcc"\n' "$PREFIX" "$BUILD_OPTS" > "$PREFIX/src/objs/ngx_auto_config.h"
     proc 200 "$PREFIX/src" /usr/bin/bash - /bin/bash nginx.sh update 1.28
     proc 201 "$PREFIX/src" /usr/bin/make - make -j1
@@ -817,6 +880,22 @@ within '[ "$(rendered)" = inert ]'
 check "26 with a plugin that has it, the test passes" "nginx: configuration file $PREFIX/conf/nginx.conf test is successful" "$(new_build_t)"
 build_ends
 check "26 and the end is the usual one" "ended MODULE-1.26.3 none full" "$(watch_ends) $(module) $(marker) $(rendered)"
+# A patch release newer than the plugin: there is a module to try with it, so
+# the build is let through, and the trial comes when that nginx is in place.
+updating_root
+BUILD_VERSION=1.26.4
+build_starts
+watch_starts
+within '[ "$(rendered)" = inert ]'
+check "26 a patch release newer than the plugin: the module is out of its way" "none $PREFIX/src" "$(module) $(building)"
+echo "# the new build" >> "$T/stub/nginx"; echo 1.26.4 > "$T/version"
+build_ends
+check "26 and the module of the one before is placed for it" "ended MODULE-1.26.4 none full" "$(watch_ends) $(module) $(marker) $(rendered)"
+BUILD_VERSION=1.26.2
+updating_root
+build_starts
+check "26 one older than every module here is none to try" "ended MODULE-1.26.3 none 0" "$(once)"
+BUILD_VERSION=""
 # Nor for a build that has lost an option the module needs: a panel's extra
 # parameter that was switched off since.
 for opt in --with-compat --with-http_realip_module; do

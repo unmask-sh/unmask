@@ -267,6 +267,22 @@ case "${1:-}" in
         } > "$d/server.inc"
         echo "set \$unmask_protect \$unmask_bv_kind;" > "$d/protect.inc"
         ;;
+    try-module)
+        # A module for this nginx out of the one before, and the note -- or,
+        # with -placed, whether that file is it.  $ROOT/trial-fails: no.
+        p=""
+        while [ $# -gt 0 ]; do case "$1" in -module) m=$2 ;; -out) o=$2 ;; -placed) p=$2 ;; -note) t=$2 ;; esac; shift; done
+        v=$(cat "$ROOT/nginx-version")
+        if [ -n "$p" ]; then
+            [ "$(cat "$p" "$t" 2>/dev/null)" = "MODULE-FOR-${v}tried with $v" ] || exit 1
+            echo "nginx $v works with it (tried before)"
+            exit 0
+        fi
+        [ ! -e "$ROOT/trial-fails" ] || { echo "2026/12/28 07:02:27 try-module: it does not work" >&2; exit 1; }
+        printf 'MODULE-FOR-%s' "$v" 2>/dev/null > "$o" && echo "tried with $v" 2>/dev/null > "$t" ||
+            { echo "2026/12/28 07:02:27 try-module: write $o: no space left on device" >&2; exit 1; }
+        echo "nginx $v works with the module built for nginx $(sed 's/MODULE-FOR-//' "$m") (3 answers checked in 0.1 s)"
+        ;;
 esac
 exit 0
 STUB
@@ -277,7 +293,7 @@ STUB
     # What the scripts need from the system, and nothing else: no real nginx,
     # systemctl or restorecon may be reachable from here.  `sh` is the shell
     # under test, for the scripts that start another.
-    for c in awk sed grep cat cp mv rm rmdir mkdir mktemp chmod ln readlink cmp tr head sort ls dirname basename date dd wc; do
+    for c in awk sed grep cat cp mv rm rmdir mkdir mktemp chmod ln readlink cmp tr cut head tail sort ls dirname basename date dd wc; do
         p=$(command -v "$c") && ln -s "$p" "$T/tools/$c"
     done
     ln -s "$SH" "$T/tools/sh"
@@ -656,7 +672,7 @@ for cmp_there in yes no; do
     new_root rhel
     if [ "$cmp_there" = no ]; then
         rm -f "$T/tools/cmp"
-        for c in sha256sum cut; do ln -s "$(command -v "$c")" "$T/tools/$c"; done
+        ln -s "$(command -v sha256sum)" "$T/tools/sha256sum"
     fi
     plugin_install
     ino=$(inode "$MP/$SO")
@@ -1159,6 +1175,50 @@ run_full postinstall-plugin-nginx-fat.sh 2
 check "no room for a newer build of the module: the one nginx loads stays" "conf there $ON full MODULE-FOR-1.26.3" "$(state) $(conf_is) $(cat "$MP/$SO")"
 check "... it says so, and that a module is in place" "1 1 0" "$(says 'The module from before stays in place.') $(says 'module in place') $(says 'unmask is NOT in place')"
 rm -rf "$T"
+
+# --- nginx is upgraded to a patch release newer than the package ----------------
+# The module of the release before it, tried with this nginx, takes its place
+# until the package that has one.
+for layout in debian none; do
+    new_root "$layout"
+    install_all
+    upgrade_nginx 1.26.4
+    run place-module.sh
+    check "$layout: a patch release newer than the package: the module before it, which works, is placed" "0 $WIRES there $ON full MODULE-FOR-1.26.4" "$RC $(state) $(conf_is) $(cat "$MP/$SO")"
+    check "$layout: ... which the run says" "1 1" "$(says "no module for nginx 1.26.4 in this package, which is older; there is one for 1.26.3") $(says "nginx 1.26.4 works with the module built for nginx 1.26.3")"
+    ino=$(inode "$MP/$SO")
+    run_full place-module.sh
+    check "$layout: ... the next start, on a full disk: it stays, untouched" "0 $WIRES there $ON full $ino" "$RC $(state) $(conf_is) $(inode "$MP/$SO")"
+    check "$layout: ... and nothing is left beside it" "$SO" "$(ls -A "$MP")"
+    run postinstall-plugin-nginx-fat.sh 2
+    check "$layout: ... the package's own script says that a module is in place" "0 1 0" "$RC $(says 'module in place') $(says 'unmask is NOT in place')"
+    # The next one, on a disk that is full: nothing was tried, so nothing goes
+    # in.  (Where the line is in nginx.conf, see above: it takes a byte.)
+    upgrade_nginx 1.26.5
+    if [ "$WIRES" = conf ]; then
+        run_full place-module.sh
+        check "$layout: another one, and no room to try it: nginx starts without the module" "1 no $OUT" "$RC $(state)"
+    fi
+    run place-module.sh
+    check "$layout: ... with room again: the module, and the full configuration" "0 $WIRES there $ON full MODULE-FOR-1.26.5" "$RC $(state) $(conf_is) $(cat "$MP/$SO")"
+    # One that does not work with the module.
+    upgrade_nginx 1.26.6
+    : > "$T/trial-fails"
+    run place-module.sh
+    check "$layout: one that does not work with it: nginx starts without the module" "1 no $OUT degraded" "$RC $(state) $(conf_is)"
+    check "$layout: ... and the marker says why" "nginx 1.26.6 is newer than this package, and the module built for 1.26.3 could not be placed for it: it does not work" "$(reason)"
+    # The package that has the module for it.
+    bundle 1.26.6
+    run postinstall-plugin-nginx-fat.sh 2
+    check "$layout: the package with a module for it: that one" "0 $WIRES there $ON full 1" "$RC $(state) $(conf_is) $(says 'exact match: ngx_http_unmask_module-1.26.6.so')"
+    rm -f "$T/trial-fails"
+    upgrade_nginx 1.26.7
+    run place-module.sh
+    echo stray > "$MP/.$SO.trial.99999"
+    plugin_prerm remove
+    check "$layout: the package goes, and all of it with it" "0 gone gone 0" "$RC $(there "$MP/$SO") $(there "$T/var/lib/unmask/plugin") $(ls -A "$MP" | grep -c .)"
+    rm -rf "$T"
+done
 
 # The other ends of a run that place nothing, for the same nginx that moved on
 # and for the one the module is for.

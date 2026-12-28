@@ -47,8 +47,11 @@ The install guide takes you through either way, step by step: **https://unmask.s
 - **nginx**, one of the versions the plugin package bundles a module for
   (1.10.3 up to 1.30.9), built `--with-compat`: the distributions' packages
   are (Alpine's own from 3.23 on), and so are nginx.org's.  The plugin places
-  the module built for exactly the version `nginx -v` reports; when there is
-  none, it says so and leaves nginx running without unmask
+  the module built for exactly the version `nginx -v` reports.  For a patch
+  release that is newer than the package it tries the module of the one
+  before with that nginx, and places it when the two work together.  When
+  there is none, or it does not work, it says so and leaves nginx running
+  without unmask
   ([FAQ](https://unmask.sh/docs/faq/#nginx-version)).  An nginx built from
   source, by hand or by a hosting panel, also needs
   `--with-http_realip_module`, and gets two `include` lines to add to its

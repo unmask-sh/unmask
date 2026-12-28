@@ -158,6 +158,8 @@ jobs:
   # supported and the newest each parse the table of
   # TestNginxAcceptsTheRender, and each compiles the patterns the settings
   # page accepts -- with PCRE 1 and PCRE 2, which refuse different things.
+  # Each also has to pass the trial a host makes of a module built for the
+  # patch release before its nginx (admin/internal/moduletrial).
   # `make test-nginx-accepts` is the command line the local target runs, and
   # it fails when a test skipped instead of running.
   #

@@ -1,7 +1,7 @@
 #!/bin/sh
 # tools/build-test-nginx.sh -- build one nginx, with the unmask module, for
-# the renderer's `nginx -t` test (TestNginxAcceptsTheRender in
-# admin/internal/nginxconf).
+# the tests that need a real one (TestNginx* in admin/internal/nginxconf and
+# admin/internal/moduletrial).
 #
 #   usage: tools/build-test-nginx.sh <nginx-version> <dir>
 #
@@ -12,10 +12,11 @@
 #   UNMASK_TEST_NGINX=<dir>/nginx-<version>/objs/nginx
 #   UNMASK_TEST_NGINX_MODULE=<dir>/nginx-<version>/objs/ngx_http_unmask_module.so
 #
-# This binary exists to parse configuration and nothing else.  It is not how
-# any package's nginx or module is built, it serves no request, and its
-# options are the ones the rendered files need: TLS, realip, auth_request,
-# and IPv6 addresses in geo blocks.  That is what lets it be the oldest
+# This binary exists for the tests and nothing else.  It is not how any
+# package's nginx or module is built, and its options are the ones the
+# rendered files need, TLS, realip, auth_request and IPv6 addresses in geo
+# blocks, and HTTP/2, which every package's nginx has and the trial of a module
+# speaks (admin/internal/moduletrial).  That is what lets it be the oldest
 # supported nginx on a current compiler:
 #
 #   - before 1.11.5 IPv6 is a configure option and --with-compat does not
@@ -43,7 +44,7 @@ src="$dir/nginx-$ver"
 # x.y.z as one number, to compare versions.
 code=$(echo "$ver" | awk -F. '{ print $1 * 1000000 + $2 * 1000 + $3 }')
 
-opts="--with-http_ssl_module --with-http_realip_module --with-http_auth_request_module"
+opts="--with-http_ssl_module --with-http_v2_module --with-http_realip_module --with-http_auth_request_module"
 if [ "$code" -lt 1011005 ]; then
     opts="$opts --with-ipv6"
 else

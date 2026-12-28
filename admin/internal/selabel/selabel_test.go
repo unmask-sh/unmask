@@ -3,6 +3,7 @@ package selabel
 import (
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -102,5 +103,19 @@ func TestForWebServerFallsBackWithoutTheLabels(t *testing.T) {
 	want := errors.New("address in use")
 	if _, err := ForWebServer(func() error { runs++; return want }); err != want || runs != 1 {
 		t.Errorf("nothing set: err=%v runs=%d, want the error from a single run", err, runs)
+	}
+}
+
+// So it is for a file: with SELinux or without, there or not, nothing fails
+// and what is in it stays.
+func TestFileForWebServerIsAnExtra(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, []byte("as it was"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	FileForWebServer(path)
+	FileForWebServer(path + ".none")
+	if b, err := os.ReadFile(path); err != nil || string(b) != "as it was" {
+		t.Errorf("%q, %v", b, err)
 	}
 }

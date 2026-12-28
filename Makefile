@@ -1134,7 +1134,7 @@ test-mariadb-env:
 
 ## test-nginx-accepts - run a real nginx over what the renderer writes
 # Builds nginx $(NGINX_TEST_VERSION) with the module under build/test-nginx/
-# (tools/build-test-nginx.sh: a binary for `nginx -t`, not the one any
+# (tools/build-test-nginx.sh: a binary for these tests, not the one any
 # package ships) and runs the renderer's TestNginx* tests against it: every
 # configuration in TestNginxAcceptsTheRender's table has to pass `nginx -t`,
 # every pattern the settings page accepts has to compile
@@ -1198,6 +1198,10 @@ test-mariadb-env:
 # (TestNginxJudgesADetouredRequestAtAServerWideGate), whatever the site asks
 # itself there (TestNginxAsksAboutASignatureWhateverTheSiteAsksItself,
 # TestNginxHoldsASignedRequestToALimitOfTheSite).
+# And an nginx newer than the package is tried with the module built for the
+# release before it: the nginx here has to pass that with its own module
+# (internal/moduletrial, TestNginxWorksWithTheModule), or every host with a new
+# nginx is refused one that works.
 # The default is the oldest nginx supported, the one that refuses a directive
 # or a parameter newer than itself, and it is built with PCRE 1; CI runs that,
 # the newest, built with PCRE 2, and 1.14.1, where the fail-open's test is the
@@ -1205,7 +1209,7 @@ test-mariadb-env:
 #
 # These tests skip themselves when they are given no nginx, and a run that
 # skipped is green and proves nothing: the target fails unless every TestNginx*
-# of the package ran and passed.
+# of the two packages ran and passed.
 #
 # It waits until the machine has been up for 63 seconds, which CI's may not have
 # been.  nginx counts a client's first request to a rate zone from the zero of
@@ -1219,10 +1223,10 @@ test-nginx-accepts:
 		|| { cat build/test-nginx/build-$(NGINX_TEST_VERSION).log; exit 1; }
 	@up=$$(cut -d. -f1 /proc/uptime 2>/dev/null); [ "$${up:-63}" -ge 63 ] || sleep $$((63 - up))
 	@eval "$$(tail -n 2 build/test-nginx/build-$(NGINX_TEST_VERSION).log | sed 's/^/export /')"; \
-	out=$$(cd admin && go test -timeout $(GO_TEST_TIMEOUT) ./internal/nginxconf/ -run '^TestNginx' -v -count=1 2>&1); ret=$$?; \
+	out=$$(cd admin && go test -timeout $(GO_TEST_TIMEOUT) ./internal/nginxconf/ ./internal/moduletrial/ -run '^TestNginx' -v -count=1 2>&1); ret=$$?; \
 	echo "$$out" | grep -E '^( *--- (PASS|FAIL|SKIP)|FAIL|ok|panic:)|_test\.go:[0-9]+:'; \
 	ran=$$(echo "$$out" | grep -c -- '^--- PASS: TestNginx'); \
-	want=$$(cat admin/internal/nginxconf/*_test.go | grep -c '^func TestNginx'); \
+	want=$$(cat admin/internal/nginxconf/*_test.go admin/internal/moduletrial/*_test.go | grep -c '^func TestNginx'); \
 	echo "test-nginx-accepts: nginx $(NGINX_TEST_VERSION): $$ran of $$want tests passed"; \
 	[ "$$ret" = 0 ] || exit "$$ret"; \
 	if [ "$$ran" != "$$want" ]; then echo "test-nginx-accepts: not every test ran against nginx $(NGINX_TEST_VERSION)" >&2; exit 1; fi

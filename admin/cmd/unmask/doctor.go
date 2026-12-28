@@ -48,6 +48,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/handlers"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
+	"github.com/unmask-sh/unmask/admin/internal/moduletrial"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxpath"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
@@ -518,6 +519,7 @@ func cmdDoctor(args []string) error {
 	checkRealIPFrom(conf, s, addOK, addWarn)
 	checkForwardAuthRemoved(conf, s, addWarn, addErr)
 	checkNativeFailsafe(s.Nginx.OutputDir, addWarn, addErr)
+	checkTriedModule(ngxVer, s.Nginx.OutputDir, addOK)
 	checkNginxRuns(addWarn)
 	checkNginxConfTest(conf, addOK, addSkip, addErr)
 	checkSelfBuiltNginx(addOK, addWarn)
@@ -1526,6 +1528,20 @@ func nginxErrLine(out string) string {
 		}
 	}
 	return last
+}
+
+// checkTriedModule names the module an nginx newer than the package runs: the
+// one built for an earlier patch release, which place-module.sh has tried with
+// this nginx and placed.  Of a trial that failed the fail-safe's reason tells
+// (checkNativeFailsafe).
+func checkTriedModule(ngxVer, outputDir string, addOK func(t, m string)) {
+	n, ok := moduletrial.ReadNote(moduletrial.NotePath)
+	if !ok || n.Nginx.String() != ngxVer || nginxconf.FailsafeActive(strings.TrimSpace(outputDir)) {
+		return
+	}
+	addOK("nginx module", fmt.Sprintf("nginx %s is newer than this unmask-plugin-nginx and runs its module for nginx %s, which was tried with this nginx before it was put in place (%s, %d answers checked). "+
+		"Nothing to do: a later unmask-plugin-nginx has a module built for nginx %s, and replaces it",
+		n.Nginx, n.Module, n.Tried.Local().Format("2006-01-02 15:04:05"), n.Checks, n.Nginx))
 }
 
 // checkNativeFailsafe reports an error (protection is off) when the plugin's
