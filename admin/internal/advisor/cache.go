@@ -3,7 +3,6 @@ package advisor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -55,14 +54,19 @@ type cacheEntry struct {
 	lastErr    error         // the last computation's failure; cleared by a success
 }
 
+// cacheKey names one window's list of one database.  It holds the connection
+// itself, not its address written out: a connection the map does not hold is
+// freed once it is closed, the next one may come to lie at the same address,
+// and was shown the list of the one before (in the tests, which open many).
+type cacheKey struct {
+	conn *db.DB
+	opt  Options // resolved
+}
+
 var candCache = struct {
 	sync.Mutex
-	m map[string]*cacheEntry
-}{m: map[string]*cacheEntry{}}
-
-func cacheKey(conn *db.DB, opt Options) string {
-	return fmt.Sprintf("%p|w%d|%d|%d|%d|%d", conn, opt.WindowMinutes, opt.MinServes, opt.MinScanner, opt.MinPasses, opt.HerdMinIPs)
-}
+	m map[cacheKey]*cacheEntry
+}{m: map[cacheKey]*cacheEntry{}}
 
 // CachedCandidates returns the window's list and when it was computed.  It is
 // the whole list, less the exclusions of the moment: a row banned or dismissed
@@ -72,7 +76,7 @@ func cacheKey(conn *db.DB, opt Options) string {
 // CandidateStatus), or the computation's error when it failed.
 func CachedCandidates(ctx context.Context, conn *db.DB, gip *ipgeo.Reader, excl Exclusions, opt Options) ([]Candidate, time.Time, error) {
 	opt = opt.resolved()
-	key := cacheKey(conn, opt)
+	key := cacheKey{conn, opt}
 	now := time.Now()
 	candCache.Lock()
 	e := candCache.m[key]
@@ -154,7 +158,7 @@ func CandidateStatus(conn *db.DB, opt Options) Status {
 	opt = opt.resolved()
 	candCache.Lock()
 	defer candCache.Unlock()
-	e := candCache.m[cacheKey(conn, opt)]
+	e := candCache.m[cacheKey{conn, opt}]
 	if e == nil {
 		return Status{}
 	}
@@ -187,7 +191,7 @@ func applyExclusions(raw []Candidate, excl Exclusions) []Candidate {
 // seeds; a restart does the same for real.
 func ResetCandidateCache() {
 	candCache.Lock()
-	candCache.m = map[string]*cacheEntry{}
+	candCache.m = map[cacheKey]*cacheEntry{}
 	candCache.Unlock()
 }
 

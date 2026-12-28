@@ -3,6 +3,7 @@ package advisor
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -131,5 +132,24 @@ func TestCandidatesComputeFailureIsReported(t *testing.T) {
 	}
 	if st := CandidateStatus(d, Options{WindowMinutes: 60}); st.Err == "" || st.Computing {
 		t.Errorf("status after a failure: %+v", st)
+	}
+}
+
+// A list goes with its connection.  Kept under the connection's address alone,
+// it was shown to a later connection that came to lie where a closed one had
+// lain.
+func TestCandidateListIsNotALaterConnections(t *testing.T) {
+	ResetCandidateCache()
+	t.Cleanup(ResetCandidateCache)
+	opt := Options{}.resolved()
+	for i := 0; i < 100; i++ {
+		d := &db.DB{}
+		if st := CandidateStatus(d, opt); !st.At.IsZero() {
+			t.Fatalf("connection %d is shown the list of one before it", i)
+		}
+		candCache.Lock()
+		candCache.m[cacheKey{d, opt}] = &cacheEntry{at: time.Now()}
+		candCache.Unlock()
+		runtime.GC()
 	}
 }
