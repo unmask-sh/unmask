@@ -15,6 +15,8 @@
 #   - a fork that names an nginx version: not placed;
 #   - no module for its version: the module is taken out, the operator's
 #     lines and file stay;
+#   - it runs on an OpenSSL there are no modules for: the module is taken out,
+#     though nginx -t passes with it;
 #   - a load_module the operator wrote: theirs, no second one beside it;
 #   - the nginx is built again (a panel installs another build and tests its
 #     configuration before it starts anything): the watch's run takes the
@@ -145,7 +147,8 @@ echo "nginx: configuration file $conf test is successful" >&2
 exit 0
 STUB
     } > "$T/stub/nginx"
-    printf '#!/bin/sh\ncase "${1:-}" in --version) echo "ldd (GNU libc) 2.36" ;; *) : ;; esac\n' > "$T/stub/ldd"
+    # Names no libcrypto (its OpenSSL is built in), or what $ROOT/ldd says.
+    printf '#!/bin/sh\ncase "${1:-}" in --version) echo "ldd (GNU libc) 2.36" ;; *) cat %s/ldd 2>/dev/null ;; esac\n' "$T" > "$T/stub/ldd"
     # unmask render-nginx: what it would write follows the marker, as the
     # real render does -- full, without the module, or with nothing in the
     # files a server includes.
@@ -900,6 +903,44 @@ check "29 with room again, the one for this nginx is in" "0 MODULE-1.28.3 none f
       "$rc $(module) $(marker) $(rendered) $(nginx_t)"
 
 rm -rf "$T"
+# --- 30. an nginx on an OpenSSL the bundle has no modules for ---
+# An upgrade of the distribution: nginx comes back on OpenSSL 4, and the
+# library of OpenSSL 3 is still on the system.  The module built for that one
+# loads there and passes nginx -t -- as here -- and kills every worker at its
+# first HTTPS connection.
+rm -rf "$T"
+new_root
+: > "$T/usr/lib64/libcrypto.so.4"
+printf '\tlibssl.so.3 => /lib64/libssl.so.3 (0x1)\n\tlibcrypto.so.3 => /lib64/libcrypto.so.3 (0x2)\n' > "$T/ldd"
+place
+wired_conf
+place; rc=$?
+check "30 on OpenSSL 3: placed" "0 MODULE-1.26.3 none" "$rc $(module) $(marker)"
+printf '\tlibssl.so.4 => /lib64/libssl.so.4 (0x1)\n\tlibcrypto.so.4 => /lib64/libcrypto.so.4 (0x2)\n' > "$T/ldd"
+check "30 on OpenSSL 4 nginx -t takes the module from before" passes "$(nginx_t)"
+place; rc=$?
+check "30 it is taken out all the same" "1 none degraded" "$rc $(module) $(marker)"
+check "30 the marker names the library" yes "$(marker_says "no module for this nginx's OpenSSL (libcrypto.so.4)")"
+check "30 and so does the report" yes "$(out_has "no module for this nginx's OpenSSL (libcrypto.so.4)")"
+check "30 none of another family is tried" no "$(out_has "exact match")"
+check "30 nginx starts without it" passes "$(nginx_t)"
+check "30 no nginx runs: nothing to restart" no "$(out_has "Restart it now")"
+# The nginx that runs has it loaded, on OpenSSL 4: placed by an unmask from
+# before this one.
+nginx_up with
+echo "7f10-7f20 r-xp 00000000 fd:00 77 /usr/lib64/libcrypto.so.4.0.3" >> "$T/proc/100/maps"
+place
+check "30 an nginx that dies of it is to be restarted" "yes no" "$(out_has "fails every HTTPS connection.  Restart it now:") $(out_has "Do NOT reload or restart it")"
+# The nginx from before the upgrade, on OpenSSL 3, works.
+nginx_up with
+echo "7f10-7f20 r-xp 00000000 fd:00 77 /usr/lib64/libcrypto.so.3.5.9" >> "$T/proc/100/maps"
+place
+check "30 one that runs on OpenSSL 3 goes on with it" "no yes" "$(out_has "Restart it now") $(out_has "goes on protecting the sites")"
+no_proc 100
+# Back on OpenSSL 3, or a package that has modules for 4.
+printf '\tlibcrypto.so.3 => /lib64/libcrypto.so.3 (0x2)\n' > "$T/ldd"
+place; rc=$?
+check "30 on an OpenSSL there are modules for it is placed again" "0 MODULE-1.26.3 none full" "$rc $(module) $(marker) $(rendered)"
 echo "----"
 [ "$fails" -eq 0 ] && echo "place-module-selfbuilt_test: all passed" || echo "place-module-selfbuilt_test: $fails FAILED"
 exit "$fails"

@@ -31,7 +31,8 @@
 # Flow:
 #   1. Get the host nginx version (= X.Y.Z) from `nginx -v`.
 #   2. Look up the host nginx's libcrypto dependency to determine the
-#      OpenSSL ABI (= 1.1 or 3).
+#      OpenSSL ABI (= 1.0, 1.1 or 3).  An nginx on another one (OpenSSL 4) is
+#      an nginx without a module: as in 3.
 #   3. Find /usr/share/unmask/plugin/{openssl10,openssl11,openssl3,glibc212}/ngx_http_unmask_module-X.Y.Z.so
 #      built for exactly the host's version (= host 1.18.0 -> -1.18.0.so under
 #      the matching ABI dir).  nginx loads no other: a module built for a
@@ -292,6 +293,8 @@ FAILSAFE_MARKER=/var/lib/unmask/nginx/.native-failsafe
 # Whether the module was out before this run already (module_out_say).
 WAS_OUT=0
 [ ! -e "$FAILSAFE_MARKER" ] || WAS_OUT=1
+# The libcrypto of an nginx the bundle has no modules for, once that is known.
+OTHER_OPENSSL=""
 # The http.inc auto-load symlink the two postinstalls create (= see the wiring
 # step below for the http.d variant, and for a self-built nginx's).
 HTTP_INC_LINKS="/etc/nginx/conf.d/00-unmask.conf /etc/nginx/http.d/00-unmask.conf $OWN_HTTP_DIR/00-unmask.conf"
@@ -603,6 +606,17 @@ nginx_has_module() {
         grep "/${SO_NAME%.so}" "$PROC_DIR/$_nh_p/maps" >/dev/null 2>&1 || continue
         [ "${1:-}" != musl ] || grep '/ld-musl-' "$PROC_DIR/$_nh_p/maps" >/dev/null 2>&1 || continue
         return 0
+    done
+    return 1
+}
+
+# nginx_dies_of_module <soname>: 0 when one has the module and that libcrypto
+# loaded, which the module is not built for (see "Not one the bundle has
+# modules for" below).
+nginx_dies_of_module() {
+    for _nd_p in $(nginx_masters); do
+        grep "/${SO_NAME%.so}" "$PROC_DIR/$_nd_p/maps" >/dev/null 2>&1 || continue
+        grep -F "/$1" "$PROC_DIR/$_nd_p/maps" >/dev/null 2>&1 && return 0
     done
     return 1
 }
@@ -1534,8 +1548,16 @@ disable_unmask_module() {
 #
 # Where the module was out before this run, somebody may have reloaded nginx
 # since, and on musl the memory map does not show it (nginx_has_module).
+#
+# One case is the other way round: an nginx that the module kills.
 module_out_say() {
     nginx_has_module || return 0
+    if [ -n "$OTHER_OPENSSL" ] && nginx_dies_of_module "$OTHER_OPENSSL"; then
+        echo "  !! The nginx that is running has the module loaded, and with it fails every HTTPS connection.  Restart it now:"
+        _mo_restart=$(service_restart_cmd nginx)
+        [ -z "$_mo_restart" ] || echo "       $_mo_restart"
+        return 0
+    fi
     if [ "$WAS_OUT" = 1 ] && nginx_has_module musl; then
         echo "  !! Unless nginx was reloaded or restarted since the module was taken out, it still has it loaded and"
         echo "     goes on protecting the sites."
@@ -2021,6 +2043,28 @@ no_module_report() {
     } >&2
 }
 
+# no_openssl_report <soname>: the same for an nginx that runs on an OpenSSL the
+# bundle has no modules for.
+no_openssl_report() {
+    {
+        echo "================================================================"
+        echo "unmask-plugin-nginx: no module for this nginx's OpenSSL ($1)"
+        echo "-- nothing placed."
+        echo "================================================================"
+        echo "The bundled modules are built for OpenSSL 1.0, 1.1 and 3.  One of them"
+        echo "is not tried instead: where its library is installed too, this nginx"
+        echo "loads it, and then fails every HTTPS connection."
+        echo ""
+        echo "Until a module is in place, nginx starts WITHOUT unmask (the fail-safe"
+        echo "below sees to that) and no request is challenged; \`unmask doctor\`"
+        echo "and the admin's notification list say so.  Ways out:"
+        echo "  1) Run the gateway container in front of this server, with an nginx of"
+        echo "     its own: https://unmask.sh/install/#gateway"
+        echo "  2) Install a later unmask-plugin-nginx that has modules for it."
+        echo "================================================================"
+    } >&2
+}
+
 # _pm_dry_load <so>: whether THIS nginx takes THIS file -- `nginx -t` on a
 # configuration of three lines that loads the module and nothing else, in a
 # directory of its own.  Nothing of the operator's is read or written for it.
@@ -2108,9 +2152,24 @@ if command -v ldd >/dev/null 2>&1; then
                 echo "unmask-plugin-nginx: host OpenSSL = 1.0.x ($NGINX_LIBCRYPTO), glibc=$GLIBC_VER"
             fi
             ;;
-        *)
-            echo "WARNING: unrecognized libcrypto: $NGINX_LIBCRYPTO. Trying OpenSSL 3 path." >&2
+        "")
+            echo "WARNING: this nginx's OpenSSL cannot be told.  Trying the OpenSSL 3 path." >&2
             PLUGIN_DIR="$PLUGIN_BASE/openssl3"
+            ;;
+        *)
+            # Not one the bundle has modules for: OpenSSL 4, a LibreSSL.  The
+            # module for another one is no second best.  Where the library it
+            # names is on the system as well -- an upgrade of the distribution
+            # leaves it there -- it loads and `nginx -t` passes.  But then two
+            # libraries that know nothing of each other number what is kept
+            # with a connection: the module's entry takes the place of nginx's
+            # own, and every worker dies at its first HTTPS connection.  For
+            # the same reason the module from before goes as well, whatever
+            # `nginx -t` says of it (place_none would leave it).
+            OTHER_OPENSSL=$NGINX_LIBCRYPTO
+            no_openssl_report "$OTHER_OPENSSL"
+            disable_unmask_module "no module for this nginx's OpenSSL ($OTHER_OPENSSL)"
+            exit 1
             ;;
     esac
 else

@@ -12,6 +12,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Fixed
+
+- (2026-12-28) **An nginx on OpenSSL 4 (Ubuntu 26.10, Fedora 45) keeps its HTTPS.**  unmask has no module for OpenSSL 4 yet and placed the one for OpenSSL 3.  Where that library was still installed, as an upgrade from Ubuntu 26.04 leaves it, every nginx worker crashed at its first HTTPS connection.  No module is placed there now, and one that is there goes: nginx serves without unmask, and the package output, `unmask doctor` and the admin say why.
+
 ## [0.1.64-rc7] - 2026-12-28 (testing build)
 
 ### Since rc6
