@@ -340,9 +340,13 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 		}
 	case notice.KindAxisRest:
 		// The database is fetched, and its path set, on the Network tab.
-		axis := axisGeo
-		if e.Str("axis") == axisASN {
-			axis = axisASN
+		axis, tab, backBody := e.Str("axis"), e.Str("axis"), "notice.axis_rest.back_body"
+		switch axis {
+		case axisGeo, axisASN:
+		case axisRulesGeo, axisRulesASN:
+			tab, backBody = "custom-rules", "notice.axis_rest.back_body_rules"
+		default:
+			axis, tab = axisGeo, axisGeo
 		}
 		if e.Bool("resting") {
 			href = base + "/admin/settings/network/"
@@ -352,9 +356,9 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 				body += " " + i18n.Tf(lang, "notice.failsafe.reason", reason)
 			}
 		} else {
-			href = base + "/admin/settings/" + axis + "/"
+			href = base + "/admin/settings/" + tab + "/"
 			title = i18n.T(lang, "notice.axis_rest.back_title_"+axis)
-			body = i18n.T(lang, "notice.axis_rest.back_body")
+			body = i18n.T(lang, backBody)
 		}
 		if host := e.Str("host"); host != "" {
 			body = i18n.Tf(lang, "notice.failsafe.host", host) + " " + body

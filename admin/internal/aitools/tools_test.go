@@ -205,6 +205,21 @@ func TestProposeCustomRule(t *testing.T) {
 			t.Errorf("propose: lacks %q in %s", want, js)
 		}
 	}
+	// Hosting companies by the ids the tool's schema lists, or all of them.
+	for _, c := range []struct{ named, want string }{{"sakura", "c=hosting%3Asakura"}, {settings.CustomHostingAny, "c=hosting%3Aany"}} {
+		out, err := d.Run(ctx, "propose_custom_rule", map[string]any{"countries": []any{"JP"}, "hosting": []any{c.named}, "action": "captcha_only"})
+		if js := MarshalResult(out, 1<<20); err != nil || !strings.Contains(js, "c=country%3AJP") || !strings.Contains(js, c.want) {
+			t.Errorf("hosting %q: lacks %q (%v) in %s", c.named, c.want, err, js)
+		}
+	}
+	for _, spec := range d.List() {
+		if spec.Name != "propose_custom_rule" {
+			continue
+		}
+		if js := MarshalResult(spec.Schema, 1<<20); !strings.Contains(js, `"enum":["amazon","microsoft",`) || !strings.Contains(js, `"kagoya","any"]`) {
+			t.Errorf("the schema does not list the companies: %s", js)
+		}
+	}
 	if _, err := d.Run(ctx, "propose_custom_rule", map[string]any{"label": "x", "ips": []any{"not-an-address"}, "action": "deny"}); err == nil {
 		t.Error("a bad address must be refused")
 	}

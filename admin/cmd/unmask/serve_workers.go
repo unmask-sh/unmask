@@ -135,11 +135,13 @@ func tick(ctx context.Context, t *time.Ticker) bool {
 }
 
 // ipgeoFetchNeeded says whether a file the first tries at startup did not get
-// is asked for again: the downloads are still on, and a filter goes by it.
+// is asked for again: the downloads are still on, and a filter or a custom
+// rule goes by it.
 func ipgeoFetchNeeded(s settings.Settings, kind ipgeo.InstallKind) bool {
-	inUse := s.Nginx.Geo.InUse()
+	byCountry, byNetwork := s.Nginx.CustomRulesGoBy()
+	inUse := s.Nginx.Geo.InUse() || byCountry
 	if kind == ipgeo.InstallKindASN {
-		inUse = s.Nginx.Asn.InUse()
+		inUse = s.Nginx.Asn.InUse() || byNetwork
 	}
 	return inUse && s.IPGeo.FirstFetch()
 }

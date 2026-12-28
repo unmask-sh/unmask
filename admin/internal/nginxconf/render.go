@@ -1511,6 +1511,10 @@ type renderData struct {
 	// the networks of the numbers the rules name, and of no others.
 	CustomRulesReadASN bool
 	CustomRuleASNCIDRs string
+	// CustomRulesReadHosting, CustomRuleHostingCIDRs: the same for hosting
+	// companies and $unmask_cr_hosting, whose values are the companies' ids.
+	CustomRulesReadHosting bool
+	CustomRuleHostingCIDRs string
 	// PreviewVerify: the link-preview fetchers the country and ASN axes leave
 	// alone when the fetcher's name and the calling network agree
 	// (previewverify.go).  Nil when the check is inert; the template then
@@ -1992,11 +1996,11 @@ type AsnRateZoneRender struct {
 }
 
 // CustomRuleRender: one custom rule as http.inc draws it.  Each condition
-// present becomes a map to 0/1 on its own variable ({{Var}}_ip, _ja4, _cc,
-// _asn, _ua, _path, _host); Keys joins those variables and Match is the all-
-// ones value, so one more map ANDs them into {{Var}}.  The rules are then
-// chained first-match through {{Var}}_pick: a rule's pick is its id when it
-// matched, else the next rule's pick (Next), the last falling to "".
+// line becomes a map to 0/1 on its own variable ({{Var}}_c1, _c2 and on);
+// Keys joins those variables and Match is the all-ones value, so one more map
+// ANDs them into {{Var}}.  The rules are then chained first-match through
+// {{Var}}_pick: a rule's pick is its id when it matched, else the next rule's
+// pick (Next), the last falling to "".
 type CustomRuleRender struct {
 	ID         string
 	Var        string
@@ -2113,16 +2117,18 @@ func OneLine(v string) string {
 // customRulesRender lays the enabled rules out for the templates and
 // returns the countries they name, which join the country filter's address
 // walk (a rule's country condition reads $unmask_country, and that resolves
-// the addresses the walk emitted), and the AS numbers, which get a walk and a
-// variable of their own ($unmask_cr_asn).
+// the addresses the walk emitted), and the AS numbers and the values of the
+// hosting conditions, which get a walk and a variable of their own each
+// ($unmask_cr_asn, $unmask_cr_hosting).
 //
 // The two differ because the filters do.  A country is one answer per address
 // whoever asks.  What the ASN filter keeps of an address is the row it falls
 // under -- an AS number, an organisation's name, a provider -- so a number
 // that only a custom rule named took the address away from the organisation's
 // row, the provider and the throttle it belonged to, and left it to the
-// default action.
-func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []CustomRuleRateZoneRender, countries []string, asns []uint32) {
+// default action.  An address has one value in each of the two as well: its AS
+// number, and the company the number belongs to, and rules may name both.
+func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []CustomRuleRateZoneRender, countries []string, asns []uint32, hosting []string) {
 	enabled := s.Nginx.EnabledCustomRules()
 	seenCC, seenASN := map[string]bool{}, map[uint32]bool{}
 	for i, r := range enabled {
@@ -2166,6 +2172,12 @@ func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []C
 						asns = append(asns, uint32(n))
 					}
 				}
+			case settings.CustomCondHosting:
+				cc.Source = "$unmask_cr_hosting"
+				for _, hp := range settings.HostingProvidersIn(c.Values) {
+					cc.Entries = append(cc.Entries, `"`+mapKey(hp.ID)+`"`)
+				}
+				hosting = append(hosting, c.Values...)
 			case settings.CustomCondUA:
 				cc.Source = "$http_user_agent"
 				for _, x := range c.Values {
@@ -2216,7 +2228,7 @@ func customRulesRender(s settings.Settings) (rules []CustomRuleRender, zones []C
 			rules[i].BypassedNext, next = next, rules[i].Var+"_bp"
 		}
 	}
-	return rules, zones, countries, asns
+	return rules, zones, countries, asns, hosting
 }
 
 // firstBypassedRule is where the chain of the rules of a bypassed path begins:
@@ -2230,17 +2242,12 @@ func firstBypassedRule(rules []CustomRuleRender) string {
 	return `""`
 }
 
-// customRulesReadASN: whether a condition reads $unmask_cr_asn, which nginx
-// refuses the configuration without, whatever the values are.
-func customRulesReadASN(rules []CustomRuleRender) bool {
-	for _, r := range rules {
-		for _, c := range r.Conds {
-			if c.Source == "$unmask_cr_asn" {
-				return true
-			}
-		}
-	}
-	return false
+// customRulesRead: whether a condition reads the variable, which nginx refuses
+// the configuration without, whatever the values are.
+func customRulesRead(rules []CustomRuleRender, variable string) bool {
+	return slices.ContainsFunc(rules, func(r CustomRuleRender) bool {
+		return slices.ContainsFunc(r.Conds, func(c CustomCondRender) bool { return c.Source == variable })
+	})
 }
 
 // GeoRateZoneRender: one native rate zone for a RatePerMin>0 country rule --
@@ -3011,12 +3018,24 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	if resting.Country != nil {
 		restGeo(resting.Country)
 	}
+	// The custom rules' own: a condition on the country, or on the network,
+	// holds for nobody without the database it goes by.
+	restRules := func(axis, by string, why error) {
+		d.restWarnings = append(d.restWarnings, fmt.Sprintf("the custom rules with a condition on %s hold for nobody: %v", by, why))
+		d.AtRest = append(d.AtRest, restNote(axis, why))
+	}
+	if resting.RulesCountry != nil {
+		restRules(restRulesCountry, "the country", resting.RulesCountry)
+	}
+	if resting.RulesASN != nil {
+		restRules(restRulesASN, "the network", resting.RulesASN)
+	}
 	geoCountrySet := map[string]bool{}
 	var geoCIDRCodes []string
 	// The operator's custom rules (settings.Nginx.CustomRules): laid out for
 	// the templates here, and the countries / networks they name join the
 	// address walks below so their conditions can resolve.
-	crRules, crZones, crCountries, crASNs := customRulesRender(s)
+	crRules, crZones, crCountries, crASNs, crHosting := customRulesRender(s)
 	d.CustomRules, d.CustomRuleRateZones = crRules, crZones
 	d.CustomRuleFirstPick, d.CustomRuleFirstBypassed = `""`, firstBypassedRule(crRules)
 	if len(crRules) > 0 {
@@ -3055,13 +3074,17 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			geoCIDRCodes = append(geoCIDRCodes, cc)
 		}
 	}
-	if len(geoCIDRCodes) > 0 && strings.TrimSpace(s.IPGeo.MMDBPath) != "" {
+	if len(geoCIDRCodes) > 0 && resting.Country == nil && resting.RulesCountry == nil && strings.TrimSpace(s.IPGeo.MMDBPath) != "" {
 		cidrs, err := ipgeo.GeoCIDRsForCountries(s.IPGeo.MMDBPath, geoCIDRCodes)
-		switch {
-		case err == nil:
+		if err == nil {
 			d.GeoCIDRs = cidrs
-		case geo.InUse():
-			restGeo(err) // it opens and names countries, and breaks off
+		} else { // it opens and names countries, and breaks off
+			if geo.InUse() {
+				restGeo(err)
+			}
+			if len(crCountries) > 0 {
+				restRules(restRulesCountry, "the country", err)
+			}
 		}
 	}
 	// Relay egress ranges -> the $unmask_bind_key geo block, one line per
@@ -3153,17 +3176,34 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			}
 		}
 	}
-	// The networks of the AS numbers the custom rules name (customRulesRender
-	// says why they have a variable of their own).  Without a database it is
-	// there and empty, and the conditions that read it hold for nobody.
-	d.CustomRulesReadASN = customRulesReadASN(crRules)
-	if len(crASNs) > 0 && strings.TrimSpace(s.IPGeo.MMDBASNPath) != "" {
-		targets := make([]ipgeo.ASNTarget, 0, len(crASNs))
+	// The networks of the AS numbers and of the hosting companies the custom
+	// rules name (customRulesRender says why they have variables of their own).
+	// Without a database these are there and empty, and the conditions that read
+	// them hold for nobody.
+	d.CustomRulesReadASN = customRulesRead(crRules, "$unmask_cr_asn")
+	d.CustomRulesReadHosting = customRulesRead(crRules, "$unmask_cr_hosting")
+	if (d.CustomRulesReadASN || d.CustomRulesReadHosting) && resting.RulesASN == nil {
+		var byNumber, byCompany []ipgeo.ASNTarget
 		for _, n := range crASNs {
-			targets = append(targets, ipgeo.ASNTarget{ASN: uint(n), Value: "AS" + strconv.FormatUint(uint64(n), 10)})
+			byNumber = append(byNumber, ipgeo.ASNTarget{ASN: uint(n), Value: "AS" + strconv.FormatUint(uint64(n), 10)})
 		}
-		if cidrs, err := ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, targets); err == nil {
-			d.CustomRuleASNCIDRs = cidrs
+		for _, hp := range settings.HostingProvidersIn(crHosting) {
+			for _, p := range hp.OrgPatterns {
+				byCompany = append(byCompany, ipgeo.ASNTarget{OrgPattern: p, Value: hp.ID})
+			}
+			for _, n := range hp.ASNs {
+				byCompany = append(byCompany, ipgeo.ASNTarget{ASN: n, InOrder: true, Value: hp.ID})
+			}
+		}
+		numbers, err := ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, byNumber)
+		var companies string
+		if err == nil {
+			companies, err = ipgeo.CIDRsForASNTargets(s.IPGeo.MMDBASNPath, byCompany)
+		}
+		if err == nil {
+			d.CustomRuleASNCIDRs, d.CustomRuleHostingCIDRs = numbers, companies
+		} else {
+			restRules(restRulesASN, "the network", err)
 		}
 	}
 

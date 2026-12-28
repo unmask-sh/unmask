@@ -242,3 +242,74 @@ func TestTheRenderNamesAFilterAtRest(t *testing.T) {
 		t.Errorf("the render logged: %s", got)
 	}
 }
+
+// A custom rule with a condition on the country or on the network goes by the
+// same databases.  Without one it stays, holds for nobody, and the head of
+// http.inc and the log say why; the filters beside it are their own matter.
+func TestACustomRuleWithoutItsDatabase(t *testing.T) {
+	country := testutil.CountryDB(t, "203.0.113.0/24", "JP")
+	asn := testutil.ASNDB(t, testutil.ASNet{Prefix: "203.0.113.0/24", ASN: 16509, Org: "Amazon.com, Inc."})
+	broken := testutil.ASNDB(t, testutil.ASNet{Prefix: "10.0.0.0/16", ASN: 16509, Org: "Amazon.com, Inc."}, testutil.ASNet{Prefix: "200.0.0.0/16", ASN: 7684, Org: "SAKURA Internet Inc."})
+	testutil.BreakMMDB(t, broken)
+	gone := filepath.Join(t.TempDir(), "gone.mmdb")
+	rule := func(id, kind, value string) settings.CustomRule {
+		return settings.CustomRule{ID: id, Enabled: true, Action: settings.GeoActionDeny, Conditions: []settings.CustomCondition{{Kind: kind, Values: []string{value}}}}
+	}
+	byCountry, byNumber, byCompany := rule("crcountry", "country", "JP"), rule("crnumber", "asn", "16509"), rule("crcompany", "hosting", "amazon")
+	for _, c := range []struct {
+		what                   string
+		rules                  []settings.CustomRule
+		country, asn           string
+		countryWhy, networkWhy string // in the reason; "" for none
+		networks               int    // the lines of the rules' own networks
+	}{
+		{"both databases", []settings.CustomRule{byCountry, byNumber, byCompany}, country, asn, "", "", 3},
+		{"neither", []settings.CustomRule{byCountry, byNumber, byCompany}, gone, "", "open " + gone, "no database is configured", 0},
+		{"no ASN database", []settings.CustomRule{byCountry, byCompany}, country, gone, "", "open " + gone, 1},
+		{"a damaged one", []settings.CustomRule{byNumber, byCompany}, country, broken, "", "invalid", 0},
+		{"no rule that needs one", []settings.CustomRule{rule("crip", "ip", "203.0.113.5")}, "", "", "", "", 0},
+	} {
+		var logged strings.Builder
+		log.SetOutput(&logged)
+		var s settings.Settings
+		s.Nginx.CustomRules, s.IPGeo.MMDBPath, s.IPGeo.MMDBASNPath = c.rules, c.country, c.asn
+		dir := t.TempDir()
+		err := Render(s, dir, "test")
+		log.SetOutput(os.Stderr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		left, _ := LeftOut(dir)
+		if left.Country != nil || left.ASN != nil {
+			t.Errorf("%s: a filter that is not in use was left out: %+v", c.what, left)
+		}
+		for _, f := range []struct {
+			by   string
+			why  error
+			want string
+		}{{"the country", left.RulesCountry, c.countryWhy}, {"the network", left.RulesASN, c.networkWhy}} {
+			if (f.why != nil) != (f.want != "") || f.why != nil && !strings.Contains(f.why.Error(), f.want) {
+				t.Errorf("%s: the rules by %s hold for nobody because %v, want %q", c.what, f.by, f.why, f.want)
+			}
+			if got := strings.Count(logged.String(), "WARNING: the custom rules with a condition on "+f.by+" hold for nobody: "); (got == 1) != (f.want != "") {
+				t.Errorf("%s: the log names the rules by %s %d time(s): %s", c.what, f.by, got, logged.String())
+			}
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "http.inc"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inc, networks := string(b), 0
+		for _, line := range []string{"203.0.113.0/24 JP;", "203.0.113.0/24 \"AS16509\";", "203.0.113.0/24 \"amazon\";"} {
+			networks += strings.Count(inc, line)
+		}
+		if networks != c.networks {
+			t.Errorf("%s: %d line(s) of networks, want %d", c.what, networks, c.networks)
+		}
+		for _, r := range c.rules {
+			if !strings.Contains(inc, `"1"     "`+r.ID+`";`) {
+				t.Errorf("%s: the rule %s is not in the configuration", c.what, r.ID)
+			}
+		}
+	}
+}

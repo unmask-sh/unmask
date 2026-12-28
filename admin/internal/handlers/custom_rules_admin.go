@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 type customCondView struct {
 	Kind       string
 	ValuesText string // the values joined for the field; one regex as is
+	Shown      string // the same as the row reads it: the companies by name
 	Memo       string
 }
 
@@ -45,6 +47,9 @@ type customRuleView struct {
 	// holds and the save would refuse; LeftOut, the values it was given
 	// without.
 	NotApplied, LeftOut string
+	// Rests: the database a condition goes by cannot be used, and the rule
+	// holds for nobody (customRuleRests).
+	Rests []string
 	// RateDefault names what the rate limit answers with when the rule
 	// picks no answer of its own: the rate-limit tab's mode, as the row's
 	// radios name it, so the operator need not look it up.
@@ -54,13 +59,30 @@ type customRuleView struct {
 func customRuleViewOf(r settings.CustomRule, lang i18n.Lang, rateDefault string) customRuleView {
 	v := customRuleView{CustomRule: r, Key: r.ID, Lang: lang, Kinds: settings.CustomConditionKinds, RateDefault: rateDefault}
 	for _, c := range r.Conditions {
-		v.Conds = append(v.Conds, customCondView{Kind: c.Kind, ValuesText: strings.Join(c.Values, ", "), Memo: c.Memo})
+		v.Conds = append(v.Conds, customCondView{Kind: c.Kind, ValuesText: strings.Join(c.Values, ", "), Shown: customCondShown(c, lang), Memo: c.Memo})
 	}
 	return v
 }
 
+// customCondShown is a line's values as the rule's row reads them.  A hosting
+// company is stored by its id, and shown by the name the lists call it.
+func customCondShown(c settings.CustomCondition, lang i18n.Lang) string {
+	shown := slices.Clone(c.Values)
+	if c.Kind == settings.CustomCondHosting {
+		for i, v := range shown {
+			if v == settings.CustomHostingAny {
+				shown[i] = i18n.T(lang, "settings.cr.hosting_any")
+			} else if hp := settings.HostingProviderNamed(v); hp != nil {
+				shown[i] = hp.Label
+			}
+		}
+	}
+	return strings.Join(shown, ", ")
+}
+
 func (h *Handler) customRuleViews(rules []settings.CustomRule, lang i18n.Lang) []customRuleView {
 	stats, _ := h.RuleHits.Snapshot(time.Now())
+	rests := h.customRuleRests(lang)
 	out := make([]customRuleView, 0, len(rules))
 	def := h.customRuleRateDefault(lang)
 	for _, r := range rules {
@@ -73,6 +95,7 @@ func (h *Handler) customRuleViews(rules []settings.CustomRule, lang i18n.Lang) [
 			v.NotApplied = err.Error()
 		}
 		v.LeftOut = strings.Join(left, "; ")
+		v.Rests = rests(r)
 		out = append(out, v)
 	}
 	return out
@@ -114,7 +137,8 @@ func splitList(v string) []string {
 }
 
 // condValues splits a line's field for its kind: a regex is one value as
-// typed (a comma inside it is part of the pattern); the rest are lists.
+// typed (a comma inside it is part of the pattern); the rest are lists.  A
+// hosting company's name can have a blank in it ("Alibaba Cloud").
 func condValues(kind, field string) []string {
 	if settings.CustomCondIsRegex(kind) {
 		if field = strings.TrimSpace(field); field != "" {
@@ -122,7 +146,18 @@ func condValues(kind, field string) []string {
 		}
 		return nil
 	}
-	return splitList(field)
+	if kind != settings.CustomCondHosting {
+		return splitList(field)
+	}
+	var out []string
+	for _, name := range strings.FieldsFunc(field, func(r rune) bool { return r == ',' || r == '、' || r == '\n' }) {
+		if settings.HostingProviderNamed(name) != nil {
+			out = append(out, strings.TrimSpace(name))
+		} else {
+			out = append(out, splitList(name)...)
+		}
+	}
+	return out
 }
 
 // customRuleDraft reads a rule the hunt or the assistant proposed
@@ -342,6 +377,7 @@ func (h *Handler) AdminCustomRuleDraftCard(w http.ResponseWriter, r *http.Reques
 	q := r.URL.Query()
 	q.Set("new", "1")
 	card := customRuleDraft(q, lang, h.customRuleRateDefault(lang))
+	card.Rests = h.customRuleRests(lang)(card.CustomRule)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	data := map[string]any{"Card": card, "Dup": customRuleWithConditions(h.cfg().Nginx.CustomRules, card.Conditions)}
 	if err := tmpl.ExecuteTemplate(w, "cr_draft_body", data); err != nil {

@@ -1301,6 +1301,12 @@ geo $remote_addr $unmask_cr_asn {
     default "";
 {{ .CustomRuleASNCIDRs }}}
 {{- end }}
+{{- if .CustomRulesReadHosting }}
+# The networks of the hosting companies the rules name, by the company's id.
+geo $remote_addr $unmask_cr_hosting {
+    default "";
+{{ .CustomRuleHostingCIDRs }}}
+{{- end }}
 {{- range .CustomRules }}
 {{- range .Conds }}
 {{- if .Geo }}

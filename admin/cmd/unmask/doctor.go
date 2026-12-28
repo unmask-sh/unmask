@@ -2468,6 +2468,9 @@ func checkNamedRescue(conn *db.DB, addOK, addWarn func(t, m string)) {
 // The configuration on disk has a word in it (nginxconf.LeftOut): one written
 // without a filter whose database looks fine, and one that has the rules yet
 // of a database that went since.
+//
+// The custom rules with a condition on the country or on the network go by the
+// same databases, and have a line of their own.
 func checkRestingAxes(s settings.Settings, addOK, addWarn func(t, m string)) {
 	missing := nginxconf.RestingAxes(s)
 	left, known := nginxconf.LeftOut(nginxconf.LiveOutputDir(s))
@@ -2489,6 +2492,28 @@ func checkRestingAxes(s settings.Settings, addOK, addWarn func(t, m string)) {
 			addWarn(a.title, fmt.Sprintf("at rest: nginx's configuration was written without %s, and they apply to nobody (%v).  The daemon writes it again within a minute of the database being back; if this stays, the file is damaged -- run `unmask install-ipgeo`, or set %s to another database (the Network tab)", a.what, a.left, a.key))
 		default:
 			addOK(a.title, "has a database to go by")
+		}
+	}
+	byCountry, byNetwork := s.Nginx.CustomRulesGoBy()
+	for _, a := range []struct {
+		what, key     string
+		inUse         bool
+		missing, left error
+	}{
+		{"on the country", "ipgeo.mmdb_path", byCountry, missing.RulesCountry, left.RulesCountry},
+		{"on the network (an AS number, a hosting company)", "ipgeo.mmdb_asn_path", byNetwork, missing.RulesASN, left.RulesASN},
+	} {
+		const title = "custom rules"
+		switch {
+		case !a.inUse:
+		case a.missing != nil && known && a.left == nil:
+			addWarn(title, fmt.Sprintf("the ones with a condition %s are about to hold for nobody: the database they go by cannot be used (%v), and nginx's configuration is written without its networks the next time -- run `unmask install-ipgeo`, or set %s to a database (the Network tab)", a.what, a.missing, a.key))
+		case a.missing != nil:
+			addWarn(title, fmt.Sprintf("the ones with a condition %s hold for nobody, because the database they go by cannot be used (%v) -- run `unmask install-ipgeo`, or set %s to a database (the Network tab)", a.what, a.missing, a.key))
+		case a.left != nil:
+			addWarn(title, fmt.Sprintf("the ones with a condition %s hold for nobody: nginx's configuration was written without their networks (%v).  The daemon writes it again within a minute of the database being back; if this stays, the file is damaged -- run `unmask install-ipgeo`, or set %s to another database (the Network tab)", a.what, a.left, a.key))
+		default:
+			addOK(title, fmt.Sprintf("the ones with a condition %s have a database to go by", a.what))
 		}
 	}
 }

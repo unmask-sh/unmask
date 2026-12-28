@@ -56,6 +56,7 @@ func TestNormalizeCustomRule(t *testing.T) {
 		"bad ja4":        ok(CustomCondition{Kind: "ja4", Values: []string{"t13d 1516"}}),
 		"bad country":    ok(CustomCondition{Kind: "country", Values: []string{"JPN"}}),
 		"bad asn":        ok(CustomCondition{Kind: "asn", Values: []string{"AS0"}}),
+		"bad hosting":    ok(CustomCondition{Kind: "hosting", Values: []string{"sakura", "example cloud"}}),
 		"bad regex":      ok(CustomCondition{Kind: "ua", Values: []string{"("}}),
 		"bad host":       ok(CustomCondition{Kind: "host", Values: []string{"a b"}}),
 		"long memo":      ok(CustomCondition{Kind: "ip", Values: []string{"203.0.113.5"}, Memo: strings.Repeat("x", 301)}),

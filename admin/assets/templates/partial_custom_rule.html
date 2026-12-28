@@ -5,8 +5,10 @@
     settings_cr_card : one rule (handlers.customRuleView) -- the row as the
                        list shows it, and the form it opens into
     settings_cr_cond : one condition line of a card (dict Key Kinds Lang
-                       Kind ValuesText Memo); a page that adds lines carries
-                       it as <template id="cc-template"> with Key "KEY"
+                       Kind ValuesText Memo)
+    cr_templates     : what the script makes a new line from, and the list
+                       of the hosting companies to tick; once per page
+                       (dict Kinds Lang)
     cr_draft_body    : the modal's body -- a proposed rule's card, with the
                        rule already on the list that has the same conditions
                        named above it (dict Card Dup)
@@ -21,15 +23,25 @@
             <div class="cr-cond" data-cond>
               <select name="cc_{{ .Key }}_kind" class="cc-kind">{{ range .Kinds }}<option value="{{ . }}" data-pill="{{ t $.Lang (printf "settings.cr.ks_%s" .) }}"{{ if eq . $.Kind }} selected{{ end }}>{{ t $.Lang (printf "settings.cr.k_%s" .) }}</option>{{ end }}</select>
               <input type="text" name="cc_{{ .Key }}_values" value="{{ .ValuesText }}" class="cc-values" placeholder="{{ t .Lang "settings.cr.cond_values_ph" }}">
+              <button type="button" class="cc-pick" aria-expanded="false"{{ if ne .Kind "hosting" }} hidden{{ end }}>{{ t .Lang "settings.cr.hosting_pick" }}</button>
               <input type="text" name="cc_{{ .Key }}_memo" value="{{ .Memo }}" class="cc-memo" placeholder="{{ t .Lang "settings.cr.cond_memo_ph" }}" data-maxchars="300" data-maxchars-msg="{{ tf .Lang "err.value_long" 300 }}">
               <button type="button" class="cc-del" aria-label="{{ t .Lang "settings.cr.cond_del" }}">×</button>
             </div>
+{{ end }}
+{{ define "cr_templates" }}
+    <template id="cc-template">{{ template "settings_cr_cond" (dict "Key" "KEY" "Kinds" .Kinds "Lang" .Lang "Kind" "ip" "ValuesText" "" "Memo" "") }}</template>
+    <template id="cc-hosting"><div class="cc-hosting">
+      <label class="cc-h-any"><input type="checkbox" value="any"><span>{{ t .Lang "settings.cr.hosting_any" }}</span></label>
+      <div class="cc-h-list">{{ range hostingProviders }}<label data-names="{{ range .Aliases }}{{ . }}|{{ end }}"><input type="checkbox" value="{{ .ID }}"><span>{{ .Label }}</span></label>{{ end }}</div>
+      <p class="cc-h-note">{{ t .Lang "settings.cr.hosting_note" }}</p>
+    </div></template>
 {{ end }}
 {{ define "settings_cr_card" }}
       <div class="cr-rule{{ if not .Enabled }} disabled-row{{ end }}{{ if .Draft }} cr-draft{{ end }}{{ if or .Draft .Blank }} editing{{ end }}" data-cr data-key="{{ .Key }}"{{ if .Draft }} id="cr-draft"{{ else if .ID }} id="rule-{{ .ID }}"{{ end }}>
         <input type="hidden" name="cr_id" value="{{ .ID }}"><input type="hidden" name="cr_key" value="{{ .Key }}"><input type="hidden" name="cr_created_at" value="{{ .CreatedAt }}"><input type="hidden" name="cr_updated_at" value="{{ .UpdatedAt }}">
         {{ if .Draft }}<p class="cr-draft-note">{{ t .Lang "settings.cr.draft_note" }}</p>{{ end }}
         {{ if .NotApplied }}<p class="cr-draft-note">{{ tf .Lang "settings.cr.not_applied" .NotApplied }}</p>{{ else if .LeftOut }}<p class="cr-draft-note">{{ tf .Lang "settings.cr.left_out" .LeftOut }}</p>{{ end }}
+        {{ range .Rests }}<p class="cr-draft-note" data-rests>⚠ {{ . }}</p>{{ end }}
         <div class="cr-head">
           <label class="cr-toggle"><input type="checkbox" class="cr-enabled-cb" {{ if .Enabled }}checked{{ end }}><input type="hidden" name="cr_enabled" value="{{ if .Enabled }}1{{ else }}0{{ end }}">{{ t .Lang "settings.cr.enabled" }}</label>
           {{/* The row as the list shows it: the name, the condition lines as
@@ -40,7 +52,7 @@
           {{- $ract := "" }}{{ if eq .RateAction "" }}{{ $ract = tf .Lang "settings.cr.rate_default" .RateDefault }}{{ else if eq .RateAction "deny" }}{{ $ract = t .Lang "settings.cr.ract_deny" }}{{ else }}{{ $ract = t .Lang (printf "settings.cr.act_%s" .RateAction) }}{{ end }}
           <div class="cr-view">
             <span class="cr-v-name{{ if not .Label }} empty{{ end }}" data-empty="{{ t .Lang "settings.cr.v_noname" }}">{{ if .Label }}{{ .Label }}{{ else }}{{ t .Lang "settings.cr.v_noname" }}{{ end }}</span>
-            <span class="cr-v-conds" data-empty="{{ t .Lang "settings.cr.v_nocond" }}">{{ range .Conds }}{{ if .ValuesText }}<span class="cr-pill cr-pill-cond"><b>{{ t $.Lang (printf "settings.cr.ks_%s" .Kind) }}</b> {{ .ValuesText }}</span>{{ end }}{{ end }}</span>
+            <span class="cr-v-conds" data-empty="{{ t .Lang "settings.cr.v_nocond" }}">{{ range .Conds }}{{ if .ValuesText }}<span class="cr-pill cr-pill-cond"><b>{{ t $.Lang (printf "settings.cr.ks_%s" .Kind) }}</b> {{ .Shown }}</span>{{ end }}{{ end }}</span>
             <span class="cr-pill cr-pill-act{{ if eq .Action "monitor" }} off{{ end }}" data-none="{{ t .Lang "settings.cr.v_none" }}">{{ if eq .Action "monitor" }}{{ t .Lang "settings.cr.v_none" }}{{ else }}{{ t .Lang (printf "settings.cr.act_%s" .Action) }}{{ end }}</span>
             <span class="cr-pill cr-pill-rate" data-fmt="{{ t .Lang "settings.cr.v_rate" }}"{{ if not (gt .RatePerMin 0) }} hidden{{ end }}>{{ if gt .RatePerMin 0 }}{{ tf .Lang "settings.cr.v_rate" .RatePerMin $ract }}{{ end }}</span>
           </div>
@@ -106,6 +118,13 @@
 .cr-cond .cc-memo{flex:1;min-width:8rem;color:#475569}
 .cr-cond .cc-del{font:inherit;font-size:.9rem;width:1.6rem;height:1.6rem;border:1px solid #cbd5e1;border-radius:.25rem;background:#fff;color:#64748b;cursor:pointer}
 .cr-cond .cc-del:hover{color:#b91c1c;border-color:#fca5a5}
+.cr-cond .cc-pick{font:inherit;font-size:.78rem;padding:.3rem .6rem;border:1px solid #cbd5e1;border-radius:.25rem;background:#fff;color:#334155;cursor:pointer}
+/* The companies to tick for a hosting line: a row of its own under it. */
+.cc-hosting{flex-basis:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:.3rem;background:#f8fafc;padding:.5rem .7rem;font-size:.82rem;color:#334155}
+.cc-hosting label{display:inline-flex;align-items:center;gap:.35rem;cursor:pointer}
+.cc-h-any{font-weight:600}
+.cc-h-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:.25rem .8rem;margin-top:.4rem;padding-top:.4rem;border-top:1px solid #e2e8f0}
+.cc-h-note{margin:.5rem 0 0;font-size:.75rem;color:#64748b}
 .cc-add{font:inherit;font-size:.78rem;margin-top:.4rem;padding:.25rem .6rem;border:1px dashed #94a3b8;border-radius:.25rem;background:#fff;color:#334155;cursor:pointer}
 .cr-box{border:1px solid #cbd5e1;border-radius:.4rem;padding:.5rem .8rem .7rem;margin:.5rem 0 0;min-width:0}
 .cr-box legend{font-size:.75rem;font-weight:600;color:#334155;padding:0 .35rem}
@@ -138,6 +157,7 @@
 .cr-v-conds{display:inline-flex;flex-wrap:wrap;gap:.25rem}
 .cr-v-empty{color:#cbd5e1;font-style:italic;font-size:.8rem}
 .cr-pill{display:inline-block;padding:.1rem .45rem;border-radius:.25rem;font-size:.75rem;line-height:1.4;white-space:nowrap;max-width:24rem;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.cr-pill[hidden]{display:none}
 .cr-pill-cond{background:#f1f5f9;color:#334155;border:1px solid #e2e8f0;font-family:ui-monospace,Menlo,monospace}
 .cr-pill-cond b{font-weight:600;color:#64748b;margin-right:.2rem;font-family:inherit}
 .cr-pill-act{background:#0f172a;color:#f8fafc;font-weight:600}
@@ -152,11 +172,55 @@
 // The custom-rule card's wiring (partial_custom_rule.html).
 window.unmaskCustomRule = (function(){
   var seq = 0;
-  var PH = { ip: '203.0.113.0/24, 198.51.100.7', ja4: 't13d1516h2_8daaf6152771_b0da82dd1658, t13d*', country: 'CN, RU', asn: '4134, 16509', ua: 'python-requests|scrapy', path: '^/search', host: 'shop.example.jp' };
+  var PH = { ip: '203.0.113.0/24, 198.51.100.7', ja4: 't13d1516h2_8daaf6152771_b0da82dd1658, t13d*', country: 'CN, RU', asn: '4134, 16509', hosting: 'amazon, sakura', ua: 'python-requests|scrapy', path: '^/search', host: 'shop.example.jp' };
+  // The hosting companies, from the list to tick: id, name, and the brands
+  // the save takes for one.
+  function companies(){
+    return [].slice.call(document.getElementById('cc-hosting').content.querySelectorAll('label')).map(function(l){
+      var id = l.querySelector('input').value, name = l.textContent.trim();
+      return { id: id, name: name, names: [id, name].concat((l.dataset.names || '').split('|')).filter(Boolean).map(function(s){ return s.toLowerCase(); }) };
+    });
+  }
+  function companyOf(all, word){ word = word.trim().toLowerCase(); return all.filter(function(c){ return c.names.indexOf(word) >= 0; })[0]; }
+  // The words of a hosting line's field, as the save splits them: a name can
+  // have a blank in it.
+  function hostingWords(all, text){
+    var out = [];
+    text.split(/[,、]/).forEach(function(part){ out = out.concat(companyOf(all, part) ? [part.trim()] : part.split(/\s+/).filter(Boolean)); });
+    return out;
+  }
+  // The list to tick.  The field is what is posted, and holds the ids: the
+  // ticks are read from it, and written into it.  A word that is no company
+  // stays where it is, for the save to refuse.
+  function hostingList(val){
+    var all = companies(), box = document.getElementById('cc-hosting').content.firstElementChild.cloneNode(true);
+    var ticks = [].slice.call(box.querySelectorAll('input')), any = ticks.shift(), other = [];
+    function off(){ ticks.forEach(function(t){ t.disabled = any.checked; }); }
+    function read(){
+      var ids = []; other = [];
+      hostingWords(all, val.value).forEach(function(w){ var c = companyOf(all, w); if (c) ids.push(c.id); else other.push(w); });
+      any.checked = ids.indexOf(any.value) >= 0;
+      ticks.forEach(function(t){ t.checked = ids.indexOf(t.value) >= 0; });
+      off();
+    }
+    box.addEventListener('change', function(){
+      off();
+      val.value = (any.checked ? [any] : ticks.filter(function(t){ return t.checked; })).map(function(t){ return t.value; }).concat(other).join(', ');
+    });
+    val.addEventListener('input', read);
+    read();
+    return { box: box, close: function(){ val.removeEventListener('input', read); box.remove(); } };
+  }
   function wireCond(line){
-    var sel = line.querySelector('.cc-kind'), val = line.querySelector('.cc-values');
-    function ph(){ val.placeholder = PH[sel.value] || ''; }
-    sel.addEventListener('change', ph); ph();
+    var sel = line.querySelector('.cc-kind'), val = line.querySelector('.cc-values'), pick = line.querySelector('.cc-pick'), list = null;
+    function show(open){
+      if (list) { list.close(); list = null; }
+      if (open) { list = hostingList(val); line.appendChild(list.box); }
+      pick.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    function kind(){ val.placeholder = PH[sel.value] || ''; pick.hidden = sel.value !== 'hosting'; }
+    sel.addEventListener('change', function(){ kind(); show(sel.value === 'hosting'); }); kind();
+    pick.addEventListener('click', function(){ show(!list); });
     line.querySelector('.cc-del').addEventListener('click', function(){
       var box = line.parentNode, card = line.closest('[data-cr]');
       line.remove();
@@ -211,6 +275,10 @@ window.unmaskCustomRule = (function(){
       card.querySelectorAll('[data-cond]').forEach(function(line){
         var sel = line.querySelector('.cc-kind'), vals = line.querySelector('.cc-values').value.trim();
         if (!vals) return;
+        if (sel.value === 'hosting') {
+          var all = companies();
+          vals = hostingWords(all, vals).map(function(w){ var c = companyOf(all, w); return c ? c.name : w; }).join(', ');
+        }
         var pill = document.createElement('span'), b = document.createElement('b');
         pill.className = 'cr-pill cr-pill-cond'; b.textContent = sel.options[sel.selectedIndex].dataset.pill || sel.value;
         pill.appendChild(b); pill.appendChild(document.createTextNode(' ' + vals)); conds.appendChild(pill);

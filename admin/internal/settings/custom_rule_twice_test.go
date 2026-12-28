@@ -17,6 +17,7 @@ func TestAValueGivenTwiceIsKeptOnce(t *testing.T) {
 		CustomCondJA4:     {[]string{ja4, strings.ToUpper(ja4), "t13d*", "t13d*"}, []string{ja4, "t13d*"}},
 		CustomCondCountry: {[]string{"JP", "US", "jp"}, []string{"JP", "US"}},
 		CustomCondASN:     {[]string{"16509", "AS16509", "016509", "4134"}, []string{"16509", "4134"}},
+		CustomCondHosting: {[]string{"gmo", "ConoHa"}, []string{"gmo"}},
 		CustomCondHost:    {[]string{"shop.example.jp", "Shop.Example.JP"}, []string{"shop.example.jp"}},
 	} {
 		line := CustomCondition{Kind: kind, Values: slices.Clone(c.values)}

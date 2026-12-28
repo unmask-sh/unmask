@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/db"
@@ -29,6 +30,10 @@ import (
 // render that met the moment a database was being replaced has written the
 // configuration without the filter, and no later look finds the file missing;
 // and a database that breaks off midway looks fine to all but the render.
+//
+// The custom rules with a condition on the country or on the network go by the
+// same databases, and are watched beside the filters: without one they hold
+// for nobody.
 
 // axisRestEvery is how often the watch looks at the two files.
 const axisRestEvery = time.Minute
@@ -41,9 +46,14 @@ const axisRestSettle = 10 * time.Minute
 
 // The axes as the rows name them.
 const (
-	axisGeo = "geo"
-	axisASN = "asn"
+	axisGeo      = "geo"
+	axisASN      = "asn"
+	axisRulesGeo = "cr_geo"
+	axisRulesASN = "cr_asn"
 )
+
+// restAxes are the axes the watch keeps an eye on.
+var restAxes = []string{axisGeo, axisASN, axisRulesGeo, axisRulesASN}
 
 // axisRestSeen is what the watch knows of one filter from look to look.
 type axisRestSeen struct {
@@ -59,7 +69,7 @@ type axisRestSeen struct {
 // away and moved back is the one the daemon has open, so nothing else sees
 // that the configuration was written without it.
 func (h *Handler) RunAxisRestWatch(ctx context.Context, render func()) {
-	seen := map[string]*axisRestSeen{axisGeo: {}, axisASN: {}}
+	seen := newAxisRestSeen()
 	for {
 		func() {
 			defer safe.Recover("axis-rest-watch")
@@ -73,21 +83,38 @@ func (h *Handler) RunAxisRestWatch(ctx context.Context, render func()) {
 	}
 }
 
-// axisRestTick is one look at both filters.
+// newAxisRestSeen is what a start knows of the axes: nothing.
+func newAxisRestSeen() map[string]*axisRestSeen {
+	seen := map[string]*axisRestSeen{}
+	for _, axis := range restAxes {
+		seen[axis] = &axisRestSeen{}
+	}
+	return seen
+}
+
+// axisRestTick is one look at all of them.
 func (h *Handler) axisRestTick(ctx context.Context, seen map[string]*axisRestSeen, render func(), now time.Time) {
 	s := h.cfg()
 	missing := nginxconf.RestingAxes(*s)
 	left, _ := nginxconf.LeftOut(nginxconf.LiveOutputDir(*s))
+	rulesGeo, rulesASN := s.Nginx.CustomRulesGoBy()
+	type look struct {
+		axis, path    string
+		inUse         bool
+		missing, left error
+	}
+	looks := func() []look {
+		return []look{
+			{axisGeo, s.IPGeo.MMDBPath, s.Nginx.Geo.InUse(), missing.Country, left.Country},
+			{axisASN, s.IPGeo.MMDBASNPath, s.Nginx.Asn.InUse(), missing.ASN, left.ASN},
+			{axisRulesGeo, s.IPGeo.MMDBPath, rulesGeo, missing.RulesCountry, left.RulesCountry},
+			{axisRulesASN, s.IPGeo.MMDBASNPath, rulesASN, missing.RulesASN, left.RulesASN},
+		}
+	}
 	// Written without a filter whose database is there: once more, unless it
 	// is the database that this was done for already.
 	again := false
-	for _, a := range []struct {
-		axis, path    string
-		missing, left error
-	}{
-		{axisGeo, s.IPGeo.MMDBPath, missing.Country, left.Country},
-		{axisASN, s.IPGeo.MMDBASNPath, missing.ASN, left.ASN},
-	} {
+	for _, a := range looks() {
 		if a.missing == nil && a.left != nil {
 			if is := fileStamp(a.path); is != seen[a.axis].tried {
 				seen[a.axis].tried, again = is, true
@@ -100,14 +127,7 @@ func (h *Handler) axisRestTick(ctx context.Context, seen map[string]*axisRestSee
 	}
 	h.axesLeftOut.Store(&left)
 	back := false
-	for _, a := range []struct {
-		axis          string
-		inUse         bool
-		missing, left error
-	}{
-		{axisGeo, s.Nginx.Geo.InUse(), missing.Country, left.Country},
-		{axisASN, s.Nginx.Asn.InUse(), missing.ASN, left.ASN},
-	} {
+	for _, a := range looks() {
 		why := a.missing
 		if why == nil && a.inUse {
 			why = a.left
@@ -151,6 +171,14 @@ func fileStamp(path string) string {
 	return fmt.Sprintf("%d %d", fi.Size(), fi.ModTime().UnixNano())
 }
 
+// axisRestLog names an axis for the daemon's log, at rest and back.
+var axisRestLog = map[string][2]string{
+	axisGeo:      {"geo filter at rest: it has rules or a default action and no database to go by, so they apply to nobody", "geo filter back: its database can be read again; reload nginx to apply its rules"},
+	axisASN:      {"asn filter at rest: it has rules or a default action and no database to go by, so they apply to nobody", "asn filter back: its database can be read again; reload nginx to apply its rules"},
+	axisRulesGeo: {"custom rules at rest: the ones with a condition on the country have no database to go by, so they hold for nobody", "custom rules back: the country database can be read again; reload nginx to apply the ones that go by it"},
+	axisRulesASN: {"custom rules at rest: the ones with a condition on the network (an AS number, a hosting company) have no database to go by, so they hold for nobody", "custom rules back: the ASN database can be read again; reload nginx to apply the ones that go by it"},
+}
+
 // noticeAxisRest writes the row: the filter rests, for the reason why, or --
 // why is nil -- is back.
 func (h *Handler) noticeAxisRest(axis string, why error, since time.Time) {
@@ -162,9 +190,9 @@ func (h *Handler) noticeAxisRest(axis string, why error, since time.Time) {
 		e.Severity = notice.SeverityWarn
 		e.Detail["reason"] = why.Error()
 		e.Detail["since"] = since.Unix()
-		log.Printf("%s filter at rest: it has rules or a default action and no database to go by, so they apply to nobody: %v", axis, why)
+		log.Printf("%s: %v", axisRestLog[axis][0], why)
 	} else {
-		log.Printf("%s filter back: its database can be read again; reload nginx to apply its rules", axis)
+		log.Print(axisRestLog[axis][1])
 	}
 	h.Notices.Write(e)
 }
@@ -234,6 +262,39 @@ func axisDBViewOf(tab string, s settings.Settings, lang i18n.Lang) (v axisDBView
 	}
 	v.ASNWhy, v.ASNRests, v.ASNStill = view(s.IPGeo.MMDBASNPath, ipgeo.ASNDBUsable(s.IPGeo.MMDBASNPath), left.ASN, s.Nginx.Asn.InUse())
 	return v
+}
+
+// customRuleRests answers, rule by rule, what is the matter with the databases
+// a custom rule goes by, a line for each: without one the rule holds for
+// nobody.  The files are looked at once however many rules are asked about, and
+// not at all where none of them goes by one.
+func (h *Handler) customRuleRests(lang i18n.Lang) func(settings.CustomRule) []string {
+	s := h.cfg()
+	note := func(key, path string, usable func(string) error, leftOut func(nginxconf.Resting) error) func() string {
+		return sync.OnceValue(func() string {
+			why := usable(path)
+			if why == nil {
+				left, _ := nginxconf.LeftOut(nginxconf.LiveOutputDir(*s))
+				why = leftOut(left)
+			}
+			if why == nil {
+				return ""
+			}
+			return i18n.Tf(lang, key, axisDBReason(lang, path, why))
+		})
+	}
+	country := note("settings.cr.rests_geo", s.IPGeo.MMDBPath, ipgeo.CountryDBUsable, func(r nginxconf.Resting) error { return r.RulesCountry })
+	network := note("settings.cr.rests_asn", s.IPGeo.MMDBASNPath, ipgeo.ASNDBUsable, func(r nginxconf.Resting) error { return r.RulesASN })
+	return func(r settings.CustomRule) (notes []string) {
+		byCountry, byNetwork := r.GoesBy()
+		if byCountry && country() != "" {
+			notes = append(notes, country())
+		}
+		if byNetwork && network() != "" {
+			notes = append(notes, network())
+		}
+		return notes
+	}
 }
 
 // axisDBReason says in the reader's language what is the matter with a

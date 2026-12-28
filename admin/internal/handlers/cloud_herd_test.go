@@ -803,9 +803,9 @@ func TestTheAsnTabListsTheHerds(t *testing.T) {
 	if rule.Action != settings.GeoActionDeny || len(rule.Conditions) != 2 || rule.Label == "" {
 		t.Fatalf("the draft is %+v", rule)
 	}
-	asn, ua := rule.Conditions[0], rule.Conditions[1]
-	if asn.Kind != settings.CustomCondASN || len(asn.Values) != 1 || asn.Values[0] != "45102" {
-		t.Errorf("on the network: %+v", asn)
+	company, ua := rule.Conditions[0], rule.Conditions[1]
+	if company.Kind != settings.CustomCondHosting || len(company.Values) != 1 || company.Values[0] != "alibaba" {
+		t.Errorf("on the company: %+v", company)
 	}
 	if ua.Kind != settings.CustomCondUA || len(ua.Values) != 1 || !matchedRegex("~*"+ua.Values[0], herdUA) || matchedRegex("~*"+ua.Values[0], herdOtherUA) {
 		t.Errorf("on the browser: %+v", ua)

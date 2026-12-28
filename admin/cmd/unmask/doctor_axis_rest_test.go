@@ -132,3 +132,55 @@ func TestDoctorReadsWhatTheConfigurationWasWrittenWithout(t *testing.T) {
 	render()
 	check("damaged", "if this stays, the file is damaged")
 }
+
+// The custom rules that go by a database have a line of their own, whether the
+// filters are in use or not; the ones that need none have no line.
+func TestDoctorNamesTheCustomRulesAtRest(t *testing.T) {
+	country := testutil.CountryDB(t, "203.0.113.0/24", "JP")
+	asn := testutil.ASNDB(t, testutil.ASNet{Prefix: "203.0.113.0/24", ASN: 16509, Org: "Amazon.com, Inc."})
+	gone := filepath.Join(t.TempDir(), "gone.mmdb")
+	rule := func(id, kind, value string) settings.CustomRule {
+		return settings.CustomRule{ID: id, Enabled: true, Action: settings.GeoActionDeny, Conditions: []settings.CustomCondition{{Kind: kind, Values: []string{value}}}}
+	}
+	both := []settings.CustomRule{rule("crjp", settings.CustomCondCountry, "JP"), rule("crcloud", settings.CustomCondHosting, "sakura")}
+	for _, c := range []struct {
+		what                 string
+		rules                []settings.CustomRule
+		country, asn         string // at the look
+		renderedBy, renderAS string // the ones the configuration on disk was written with; "-" for no configuration
+		ok, warn             []string
+	}{
+		{"both databases", both, country, asn, "-", "",
+			[]string{"custom rules | the ones with a condition on the country have a database to go by", "custom rules | the ones with a condition on the network (an AS number, a hosting company) have a database to go by"}, nil},
+		{"neither", both, gone, "", "-", "", nil,
+			[]string{"custom rules | the ones with a condition on the country hold for nobody, because the database they go by cannot be used (open " + gone, "set ipgeo.mmdb_path to a database",
+				"custom rules | the ones with a condition on the network (an AS number, a hosting company) hold for nobody, because", "set ipgeo.mmdb_asn_path to a database"}},
+		{"gone since the last render", both[1:], country, gone, country, asn, nil,
+			[]string{"custom rules | the ones with a condition on the network (an AS number, a hosting company) are about to hold for nobody"}},
+		{"back since the last render", both[:1], country, asn, gone, asn, nil,
+			[]string{"custom rules | the ones with a condition on the country hold for nobody: nginx's configuration was written without their networks (open " + gone}},
+		{"rules that need none", []settings.CustomRule{rule("crip", settings.CustomCondIP, "203.0.113.5")}, "", "", "-", "", nil, nil},
+	} {
+		s := settings.Settings{Nginx: settings.Nginx{CustomRules: c.rules, OutputDir: t.TempDir()}}
+		if c.renderedBy != "-" {
+			s.IPGeo.MMDBPath, s.IPGeo.MMDBASNPath = c.renderedBy, c.renderAS
+			if err := nginxconf.Render(s, s.Nginx.OutputDir, "test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.IPGeo.MMDBPath, s.IPGeo.MMDBASNPath = c.country, c.asn
+		got, addOK, addWarn, _ := newCaptures()
+		checkRestingAxes(s, addOK, addWarn)
+		for _, k := range []struct{ got, want []string }{{got.ok, c.ok}, {got.warn, c.warn}} {
+			all := strings.Join(k.got, "\n")
+			for _, w := range k.want {
+				if !strings.Contains(all, w) {
+					t.Errorf("%s: no line %q in %q", c.what, w, k.got)
+				}
+			}
+			if len(k.want) == 0 && len(k.got) != 0 {
+				t.Errorf("%s: says %q", c.what, k.got)
+			}
+		}
+	}
+}

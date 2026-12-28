@@ -1,6 +1,9 @@
 package settings
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // HostingProvider: one entry in the built-in catalog of well-known cloud /
 // VPS / hosting / bulletproof networks.  An operator enables a provider (with
@@ -18,9 +21,10 @@ import "strings"
 // machines out, whatever they are called.  asncatalog_test.go lists the names
 // that used to be caught.
 //
-// This same catalog powers three things: the preset table (enable a provider),
-// the "block all data centers" bulk action (enable them all), and the
-// autocomplete suggestions on the custom org-rule input.
+// This same catalog powers four things: the preset table (enable a provider),
+// the "block all data centers" bulk action (enable them all), the
+// autocomplete suggestions on the custom org-rule input, and the hosting
+// condition of a custom rule (CustomCondHosting).
 type HostingProvider struct {
 	ID          string   // stable identifier (config + UI); never renamed
 	Label       string   // display name
@@ -169,6 +173,46 @@ func HostingProviderOf(asn uint, org string) *HostingProvider {
 		}
 	}
 	return nil
+}
+
+// HostingProviderNamed is the catalog's provider that a person means by name:
+// its id, its label, or a brand of its own (Aliases), in any case; nil for a
+// name of nobody in the catalog.
+func HostingProviderNamed(name string) *HostingProvider {
+	name = strings.TrimSpace(name)
+	for i := range HostingProviders {
+		hp := &HostingProviders[i]
+		if strings.EqualFold(name, hp.ID) || strings.EqualFold(name, hp.Label) ||
+			slices.ContainsFunc(hp.Aliases, func(a string) bool { return strings.EqualFold(name, a) }) {
+			return hp
+		}
+	}
+	return nil
+}
+
+// HostingProviderIDs are the ids of the catalog, in its order.
+func HostingProviderIDs() []string {
+	ids := make([]string, len(HostingProviders))
+	for i, hp := range HostingProviders {
+		ids[i] = hp.ID
+	}
+	return ids
+}
+
+// HostingProvidersIn are the providers that the values of a custom rule's
+// hosting condition stand for, in the catalog's order: every one of them for
+// CustomHostingAny.
+func HostingProvidersIn(values []string) []HostingProvider {
+	if slices.Contains(values, CustomHostingAny) {
+		return HostingProviders
+	}
+	var out []HostingProvider
+	for _, hp := range HostingProviders {
+		if slices.Contains(values, hp.ID) {
+			out = append(out, hp)
+		}
+	}
+	return out
 }
 
 // HostingProviderByID is the catalog's provider with the id, nil for none.

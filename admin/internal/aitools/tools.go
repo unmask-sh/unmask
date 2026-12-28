@@ -168,13 +168,14 @@ func (d Deps) List() []Tool {
 			Schema: obj(map[string]any{"tab": map[string]any{"type": "string", "description": "the tab's name as in its path /admin/settings/<tab>/"}}, "tab")},
 		{Name: "doctor", Description: "The install's health checks (unmask doctor): configuration, database, nginx render freshness, services.  A line marked [SKIP] is a check that could not look, not a fault.  Slow (a few seconds).",
 			Schema: obj(map[string]any{})},
-		{Name: "propose_custom_rule", Description: "Proposes a custom rule for the operator to review: condition lines that must all hold (addresses, JA4 fingerprints, countries, networks by AS number, a user-agent regex, a path regex, hosts; each given kind becomes one line, any of its values matching) and one action, with an optional rate limit beside it.  Validates the rule and returns create_path, the admin page with the rule filled in; the operator saves it there.  Nothing is changed by this call.",
+		{Name: "propose_custom_rule", Description: "Proposes a custom rule for the operator to review: condition lines that must all hold (addresses, JA4 fingerprints, countries, networks by AS number, hosting companies, a user-agent regex, a path regex, hosts; each given kind becomes one line, any of its values matching) and one action, with an optional rate limit beside it.  Validates the rule and returns create_path, the admin page with the rule filled in; the operator saves it there.  Nothing is changed by this call.",
 			Schema: obj(map[string]any{
 				"label":        map[string]any{"type": "string", "description": "the rule's name (optional): what it catches"},
 				"ips":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "addresses or CIDR ranges"},
 				"ja4s":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "JA4 fingerprints; a trailing * matches a prefix"},
 				"countries":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "ISO 3166 two-letter country codes"},
 				"asns":         map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "AS numbers"},
+				"hosting":      map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": append(settings.HostingProviderIDs(), settings.CustomHostingAny)}, "description": "hosting companies (cloud and rented servers): every network of each, so their AS numbers need not be listed; " + settings.CustomHostingAny + " is all of them"},
 				"ua":           map[string]any{"type": "string", "description": "a case-insensitive regex over the user agent"},
 				"path":         map[string]any{"type": "string", "description": "a regex over the request path and query"},
 				"hosts":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "host names on a multi-site install"},
@@ -326,6 +327,7 @@ func proposeCustomRule(args map[string]any) (any, error) {
 		}
 	}
 	line(settings.CustomCondASN, asns)
+	line(settings.CustomCondHosting, strs("hosting"))
 	if v := str("ua"); v != "" {
 		line(settings.CustomCondUA, []string{v})
 	}

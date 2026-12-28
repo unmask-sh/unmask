@@ -135,9 +135,12 @@ func loadDashboardTemplate() (*template.Template, error) {
 				}
 				return m
 			},
-			"hasPrefix": strings.HasPrefix,
-			"replace":   strings.ReplaceAll,
-			"lower":     strings.ToLower,
+			// hostingProviders: the catalog of hosting companies, for a page
+			// that has them picked from a list.
+			"hostingProviders": func() []settings.HostingProvider { return settings.HostingProviders },
+			"hasPrefix":        strings.HasPrefix,
+			"replace":          strings.ReplaceAll,
+			"lower":            strings.ToLower,
 			"percent": func(x float64) string {
 				return fmt.Sprintf("%.1f%%", x*100)
 			},

@@ -1700,8 +1700,8 @@ type CustomRule struct {
 // CustomCondition: one line of a rule -- a kind, the values any of which
 // holds, and a note.
 type CustomCondition struct {
-	Kind   string   `yaml:"kind"`           // ip / ja4 / country / asn / ua / path / host
-	Values []string `yaml:"values"`         // addresses or CIDRs; fingerprints (a trailing * matches a prefix); country codes; AS numbers; regexes (ua, path); host names
+	Kind   string   `yaml:"kind"`           // ip / ja4 / country / asn / hosting / ua / path / host
+	Values []string `yaml:"values"`         // addresses or CIDRs; fingerprints (a trailing * matches a prefix); country codes; AS numbers; hosting companies by their id in the catalog, or "any"; regexes (ua, path); host names
 	Memo   string   `yaml:"memo,omitempty"` // the operator's note on this line
 	// Unknown: what else a config.yml has on the line.  The rule is not applied
 	// (Readable), and a save writes the key back.
@@ -1714,12 +1714,18 @@ const (
 	CustomCondJA4     = "ja4"
 	CustomCondCountry = "country"
 	CustomCondASN     = "asn"
+	CustomCondHosting = "hosting"
 	CustomCondUA      = "ua"
 	CustomCondPath    = "path"
 	CustomCondHost    = "host"
 )
 
-var CustomConditionKinds = []string{CustomCondIP, CustomCondJA4, CustomCondCountry, CustomCondASN, CustomCondUA, CustomCondPath, CustomCondHost}
+var CustomConditionKinds = []string{CustomCondIP, CustomCondJA4, CustomCondCountry, CustomCondASN, CustomCondHosting, CustomCondUA, CustomCondPath, CustomCondHost}
+
+// CustomHostingAny is the value of a hosting condition that stands for every
+// company of the catalog (HostingProviders), the ones a later release adds
+// included.
+const CustomHostingAny = "any"
 
 func IsValidCustomConditionKind(k string) bool {
 	for _, x := range CustomConditionKinds {
@@ -1842,6 +1848,15 @@ func customCondValue(kind, v string) (string, error) {
 			return "", fmt.Errorf("%q is not an AS number", v)
 		}
 		v = strconv.FormatUint(n, 10)
+	case CustomCondHosting:
+		if strings.EqualFold(v, CustomHostingAny) {
+			return CustomHostingAny, nil
+		}
+		hp := HostingProviderNamed(v)
+		if hp == nil {
+			return "", fmt.Errorf("%q is not a hosting company on the list: %s, or %s for all of them", v, strings.Join(HostingProviderIDs(), ", "), CustomHostingAny)
+		}
+		v = hp.ID
 	case CustomCondUA:
 		if err := CheckRegex("(?i)" + v); err != nil {
 			return "", fmt.Errorf("user-agent pattern %q: %v", v, err)
@@ -1968,6 +1983,30 @@ func CustomRuleDraftQuery(r CustomRule) string {
 		return "?new=1"
 	}
 	return "?new=1&" + enc
+}
+
+// CustomRulesGoBy says which of the two address databases the rules that render
+// go by: the one of countries, for a condition on the country, and the one of
+// networks, for an AS number or a hosting company.
+func (n Nginx) CustomRulesGoBy() (country, network bool) {
+	for _, r := range n.EnabledCustomRules() {
+		c, a := r.GoesBy()
+		country, network = country || c, network || a
+	}
+	return country, network
+}
+
+// GoesBy is CustomRulesGoBy for one rule.
+func (r CustomRule) GoesBy() (country, network bool) {
+	for _, c := range r.Conditions {
+		switch c.Kind {
+		case CustomCondCountry:
+			country = true
+		case CustomCondASN, CustomCondHosting:
+			network = true
+		}
+	}
+	return country, network
 }
 
 // EnabledCustomRules returns the rules that render, in order: the enabled

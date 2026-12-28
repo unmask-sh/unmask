@@ -121,7 +121,7 @@ func proofWillDo(r *http.Request, rules []settings.CustomRule) bool {
 		switch c.Kind {
 		case settings.CustomCondPath:
 			return false
-		case settings.CustomCondIP, settings.CustomCondJA4, settings.CustomCondCountry, settings.CustomCondASN, settings.CustomCondUA:
+		case settings.CustomCondIP, settings.CustomCondJA4, settings.CustomCondCountry, settings.CustomCondASN, settings.CustomCondHosting, settings.CustomCondUA:
 			visitors = true
 		}
 	}
@@ -255,27 +255,25 @@ func (h *Handler) cloudHerdList(lang i18n.Lang) (list cloudHerdList) {
 			Addresses: f.Addresses, Outside: f.Outside, Since: f.Since.Unix(), LastMet: f.LastMet.Unix(),
 			Hunt: "?" + url.Values{"range": {"24h"}, "force_reason": {cloudHerdReason}, "ua": {f.UA}}.Encode(),
 		}
-		var asns, names []string
+		var names []string
 		for _, n := range f.ASNs {
-			asns = append(asns, strconv.FormatUint(uint64(n), 10))
-			names = append(names, "AS"+asns[len(asns)-1])
+			names = append(names, "AS"+strconv.FormatUint(uint64(n), 10))
 		}
 		row.Networks = strings.Join(names, ", ")
-		if len(asns) > 0 {
-			// Refused by both together: the browser alone is everybody's who
-			// uses it, and the network is its other customers' too.
-			label := i18n.Tf(lang, "settings.asn.herd.rule_name", provider.Label, row.Browser)
-			if utf8.RuneCountInString(label) > settings.CustomRuleLabelMax {
-				label = provider.Label
-			}
-			row.Deny = settings.CustomRuleDraftQuery(settings.CustomRule{
-				Label: label, Action: settings.GeoActionDeny,
-				Conditions: []settings.CustomCondition{
-					{Kind: settings.CustomCondASN, Values: asns},
-					{Kind: settings.CustomCondUA, Values: []string{"^" + regexp.QuoteMeta(f.UA) + "$"}},
-				},
-			})
+		// Refused by both together: the browser alone is everybody's who uses
+		// it, and the company's networks are its other customers' too.  All of
+		// the company's: a herd moves on, to networks it has not come from yet.
+		label := i18n.Tf(lang, "settings.asn.herd.rule_name", provider.Label, row.Browser)
+		if utf8.RuneCountInString(label) > settings.CustomRuleLabelMax {
+			label = provider.Label
 		}
+		row.Deny = settings.CustomRuleDraftQuery(settings.CustomRule{
+			Label: label, Action: settings.GeoActionDeny,
+			Conditions: []settings.CustomCondition{
+				{Kind: settings.CustomCondHosting, Values: []string{provider.ID}},
+				{Kind: settings.CustomCondUA, Values: []string{"^" + regexp.QuoteMeta(f.UA) + "$"}},
+			},
+		})
 		list.Rows = append(list.Rows, row)
 	}
 	return list

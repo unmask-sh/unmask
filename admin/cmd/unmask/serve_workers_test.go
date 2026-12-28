@@ -18,6 +18,10 @@ func TestGeoIPFileIsAskedForWhileTheDownloadsAreOn(t *testing.T) {
 	var geo, asn settings.Settings
 	geo.Nginx.Geo.DefaultAction, asn.Nginx.Asn.DefaultAction = settings.GeoActionDeny, settings.GeoActionDeny
 	on := settings.IPGeo{AutoFetch: true, AutoUpdateASN: true}
+	rule := func(kind, value string, enabled bool) (s settings.Settings) {
+		s.Nginx.CustomRules = []settings.CustomRule{{ID: "cr1", Enabled: enabled, Action: settings.GeoActionDeny, Conditions: []settings.CustomCondition{{Kind: kind, Values: []string{value}}}}}
+		return s
+	}
 	for _, c := range []struct {
 		name         string
 		s            settings.Settings
@@ -27,6 +31,11 @@ func TestGeoIPFileIsAskedForWhileTheDownloadsAreOn(t *testing.T) {
 		{"no filter", settings.Settings{}, on, false, false},
 		{"the country filter", geo, on, true, false},
 		{"the ASN filter", asn, on, false, true},
+		{"a custom rule by country", rule("country", "JP", true), on, true, false},
+		{"a custom rule by AS number", rule("asn", "64500", true), on, false, true},
+		{"a custom rule by hosting company", rule("hosting", "any", true), on, false, true},
+		{"a custom rule by address", rule("ip", "203.0.113.5", true), on, false, false},
+		{"a custom rule that is off", rule("country", "JP", false), on, false, false},
 		{"the country filter, both updates off", geo, settings.IPGeo{AutoFetch: true}, false, false},
 		{"the ASN filter, the first fetch off", asn, settings.IPGeo{AutoUpdate: true, AutoUpdateASN: true}, false, false},
 	} {

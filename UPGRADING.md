@@ -61,7 +61,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.65** | Reload, where a custom rule has a rate limit or is left out; restart on OpenSSL 4 (Ubuntu 26.10, Fedora 45) | -- | -- | 0058 (SQLite) |
+| **0.1.65** | Reload, where a custom rule has a rate limit, is left out or lacks its database; restart on OpenSSL 4 (Ubuntu 26.10, Fedora 45) | -- | -- | 0058 (SQLite) |
 | **0.1.64** | Reload | -- | 1 new; 15 new values, optional | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
@@ -126,6 +126,17 @@ render.
   the log name the key.  nginx: reload once, if you have such a rule; it is
   applied until then.  There is no "not" for a condition: write the rule the
   other way round.  A note of your own goes into `memo`.
+- **A custom rule says that the database it goes by is not there.**  A
+  condition on the country goes by the GeoIP country database, one on an AS
+  number or a hosting company by the ASN database.  Without it the rule holds
+  for nobody, which nothing said: a deny refused no one, and the lighter check
+  for your own country was nobody's.  The rule's card, the notification list,
+  `unmask doctor` and the log say it now, and the daemon goes on asking for the
+  file every hour where the download is on.  nginx: reload once, if you have
+  such a rule without its database.
+- **Before going back to 0.1.64, look at the rules with a condition on the
+  hosting company.**  0.1.64 does not know the kind: it leaves such a rule out,
+  whole, and says so on the rule's card.
 - **Mails for a password reset or a new account may lose their link.**  Where
   Settings > Network has no public address for the admin, and the hostnames it
   allows are patterns only, the mail gives the path

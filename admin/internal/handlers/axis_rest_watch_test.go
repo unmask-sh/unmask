@@ -43,7 +43,7 @@ func newAxisRestLook(t *testing.T) *axisRestLook {
 
 // start is what a start of the daemon leaves of the watch's memory: nothing.
 func (l *axisRestLook) start() {
-	l.seen = map[string]*axisRestSeen{axisGeo: {}, axisASN: {}}
+	l.seen = newAxisRestSeen()
 }
 
 func (l *axisRestLook) at(now time.Time) {
@@ -229,6 +229,58 @@ func TestARenderThatMetNoDatabaseIsRepeated(t *testing.T) {
 	}
 }
 
+// rulesByCountryAndNetwork: custom rules that go by the two databases.
+var rulesByCountryAndNetwork = []settings.CustomRule{
+	{ID: "crjp", Enabled: true, Action: settings.GeoActionPoWOnly, Conditions: []settings.CustomCondition{{Kind: settings.CustomCondCountry, Values: []string{"JP"}}}},
+	{ID: "crcloud", Enabled: true, Action: settings.GeoActionCaptchaOnly, Conditions: []settings.CustomCondition{{Kind: settings.CustomCondHosting, Values: []string{settings.CustomHostingAny}}}},
+}
+
+// A custom rule goes by the same databases, whether the filters are in use or
+// not: without one it holds for nobody, and nothing said so, nor wrote nginx's
+// configuration again when the database came.
+func TestTheListHearsOfCustomRulesAtRest(t *testing.T) {
+	l := newAxisRestLook(t)
+	st := *l.h.cfg()
+	st.Nginx.Geo, st.Nginx.Asn, st.Nginx.CustomRules = settings.GeoConfig{}, settings.AsnConfig{}, rulesByCountryAndNetwork
+	l.h.SetSettings(st)
+	dir := st.Nginx.OutputDir
+	l.render = func() {
+		if err := nginxconf.Render(*l.h.cfg(), dir, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	networks := func() (n int) {
+		inc, err := os.ReadFile(filepath.Join(dir, "http.inc"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range []string{"203.0.113.0/24 JP;", "203.0.113.0/24 \"amazon\";"} {
+			if strings.Contains(string(inc), line) {
+				n++
+			}
+		}
+		return n
+	}
+	t0 := time.Unix(1_800_000_000, 0)
+	min := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Minute) }
+	l.render()
+	for n := 0; n <= 11; n++ {
+		l.at(min(n))
+	}
+	rows := l.rows(t)
+	if len(rows) != 2 || rows[0].Str("axis") != axisRulesASN || rows[1].Str("axis") != axisRulesGeo || !rows[0].Bool("resting") || !rows[1].Bool("resting") ||
+		!strings.Contains(rows[0].Str("reason"), l.asn) || !strings.Contains(rows[1].Str("reason"), l.country) || l.renders != 0 || networks() != 0 {
+		t.Fatalf("neither database: %d render(s), %d network(s), %+v", l.renders, networks(), rows)
+	}
+	put(t, testutil.CountryDB(t, "203.0.113.0/24", "JP"), l.country)
+	put(t, testutil.ASNDB(t, testutil.ASNet{Prefix: "203.0.113.0/24", ASN: 16509, Org: "Amazon.com, Inc."}), l.asn)
+	l.at(min(12))
+	l.at(min(13))
+	if rows = l.rows(t); len(rows) != 4 || rows[0].Bool("resting") || rows[1].Bool("resting") || l.renders != 1 || networks() != 2 {
+		t.Fatalf("both databases are there: %d render(s), %d network(s), %+v", l.renders, networks(), rows)
+	}
+}
+
 // Several nodes may write into one list: each reads its own last word.
 func TestANodeReadsItsOwnWordOnAFilterAtRest(t *testing.T) {
 	row := func(axis, host string, resting bool) notice.Entry {
@@ -258,25 +310,32 @@ func TestANodeReadsItsOwnWordOnAFilterAtRest(t *testing.T) {
 func TestTheNoticesOfAFilterAtRestRead(t *testing.T) {
 	l := newAxisRestLook(t)
 	l.h.HostID = "web1"
+	st := *l.h.cfg()
+	st.Nginx.CustomRules = rulesByCountryAndNetwork
+	l.h.SetSettings(st)
 	t0 := time.Unix(1_800_000_000, 0)
 	l.at(t0)
 	l.at(t0.Add(axisRestSettle))
 	put(t, testutil.CountryDB(t, "203.0.113.0/24", "JP"), l.country)
 	put(t, testutil.ASNDB(t, testutil.ASNet{Prefix: "203.0.113.0/24", ASN: 64500, Org: "Example Cloud"}), l.asn)
 	l.at(t0.Add(axisRestSettle + time.Minute))
-	if rows := l.rows(t); len(rows) != 4 {
-		t.Fatalf("both at rest and both back: %+v", rows)
+	if rows := l.rows(t); len(rows) != 8 {
+		t.Fatalf("all four at rest and back: %+v", rows)
 	}
 	for lang, want := range map[string][]string{
 		"en": {
 			"The country filter is at rest: its database cannot be used", "The ASN filter is at rest: its database cannot be used",
 			"The country filter is back", "The ASN filter is back",
 			"Cause: open " + l.country + ": no such file or directory", "web1",
-			">Country / ASN filter at rest<",
+			">Country / ASN rules at rest<",
+			"Custom rules by country are at rest: their database cannot be used", "Custom rules by ASN or hosting company are at rest: their database cannot be used",
+			"The custom rules by country are back", "The custom rules by ASN or hosting company are back", "written with the networks they go by",
 		},
 		"ja": {
 			"国別フィルタが休んでいます", "ASN フィルタが休んでいます", "国別フィルタが戻りました", "ASN フィルタが戻りました",
-			"原因: open " + l.country, ">国・ASN フィルタの休止<",
+			"原因: open " + l.country, ">国・ASN のルールの休止<",
+			"国を条件にしたカスタムルールが休んでいます", "ASN かホスティング業者を条件にしたカスタムルールが休んでいます",
+			"国を条件にしたカスタムルールが戻りました", "ASN かホスティング業者を条件にしたカスタムルールが戻りました", "ルールが当てはまる nginx の設定を書き出しました",
 		},
 	} {
 		req := asRole(httptest.NewRequest(http.MethodGet, "/unmask/admin/notices/?kind=axis_rest", nil), user.RoleAdmin)
@@ -287,7 +346,7 @@ func TestTheNoticesOfAFilterAtRestRead(t *testing.T) {
 		if rr.Code != http.StatusOK {
 			t.Fatalf("notices page (%s): %d %s", lang, rr.Code, page)
 		}
-		for _, w := range append(want, `href="/unmask/admin/settings/network/"`, `href="/unmask/admin/settings/geo/"`, `href="/unmask/admin/settings/asn/"`, `class="sev sev-warn"`, `class="sev sev-info"`) {
+		for _, w := range append(want, `href="/unmask/admin/settings/network/"`, `href="/unmask/admin/settings/geo/"`, `href="/unmask/admin/settings/asn/"`, `href="/unmask/admin/settings/custom-rules/"`, `class="sev sev-warn"`, `class="sev sev-info"`) {
 			if !strings.Contains(page, w) {
 				t.Errorf("the notices page (%s) lacks %q", lang, w)
 			}
