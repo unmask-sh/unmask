@@ -24,7 +24,9 @@ type OverBlockReport struct {
 	// MinStuck / MinPct: where the breaker trips.
 	MinStuck, MinPct int
 	Examples         []OverBlockExample
-	AutoPassthrough  bool
+	// AutoPassthrough: the setting.  PassOpen: the pass-through is open; in the
+	// report of the alert's end, it was until now.
+	AutoPassthrough, PassOpen bool
 	// AdminURL: the admin's address, scheme to base path ("https://host/unmask"),
 	// for the link to the bot hunt; "" when it is not known, and the mail says
 	// where to look instead.
@@ -38,7 +40,8 @@ type OverBlockExample struct {
 }
 
 // OverBlock: the over-block circuit breaker changed state.  Called only on a
-// transition (trip or clear), so there is no flap to throttle.
+// transition (trip or clear, or the pass-through opening while the alert is
+// out), so there is no flap to throttle.
 //
 // The mail says, in the reader's language, what is happening, the figures it
 // was decided on, the addresses stuck, whether protection changed, and where
@@ -60,6 +63,7 @@ func (n *Notifier) OverBlock(r OverBlockReport) {
 		"rechallenged":     r.Rechallenged,
 		"verify_failed":    r.VerifyFailed,
 		"auto_passthrough": r.AutoPassthrough,
+		"passthrough_open": r.PassOpen,
 		// where the breaker trips: the list's line for a clearing says what
 		// the figures fell below
 		"min_stuck":   r.MinStuck,
@@ -91,10 +95,40 @@ func overBlockLine(r OverBlockReport, lang i18n.Lang, site string) string {
 }
 
 func overBlockTitle(r OverBlockReport, lang i18n.Lang) string {
-	if r.Tripped {
-		return i18n.T(lang, "mail.overblock.title_tripped")
+	return i18n.T(lang, OverBlockTitleKey(r.Tripped, r.PassOpen))
+}
+
+// OverBlockTitleKey is the i18n key of the alert's title, for the mail, the
+// webhook's line (which says nothing else of the pass-through) and the
+// notification list.  open: the pass-through is open, or was until the alert
+// ended.  Ended with it, the alert does not say that visitors get past the
+// challenge: hardly anyone was asked for one.
+func OverBlockTitleKey(tripped, open bool) string {
+	switch {
+	case tripped && open:
+		return "mail.overblock.title_open"
+	case tripped:
+		return "mail.overblock.title_tripped"
+	case open:
+		return "mail.overblock.title_closed"
 	}
-	return i18n.T(lang, "mail.overblock.title_cleared")
+	return "mail.overblock.title_cleared"
+}
+
+// OverBlockPassKey is the i18n key of the sentence on what the alert lets
+// through; "" where there is nothing to say.
+func OverBlockPassKey(tripped, auto, open bool) string {
+	switch {
+	case tripped && open:
+		return "mail.overblock.protection_passthrough"
+	case tripped && auto:
+		return "mail.overblock.passthrough_waits"
+	case tripped:
+		return "mail.overblock.protection_unchanged"
+	case open:
+		return "mail.overblock.passthrough_closed"
+	}
+	return ""
 }
 
 func overBlockSummary(r OverBlockReport, lang i18n.Lang) string {
@@ -132,6 +166,12 @@ func renderOverBlock(r OverBlockReport, lang i18n.Lang, site, adminURL string) (
 		Volume:  i18n.Tf(lang, "mail.overblock.volume", r.Serves, r.ServeIPs, r.Loads, r.Passed),
 		Footer:  i18n.T(lang, "mail.overblock.footer"),
 	}
+	if r.AutoPassthrough {
+		m.Footer = i18n.T(lang, "mail.overblock.footer_auto")
+	}
+	if k := OverBlockPassKey(r.Tripped, r.AutoPassthrough, r.PassOpen); k != "" {
+		m.Protection = i18n.T(lang, k)
+	}
 	if site == "" {
 		subject = "[unmask] " + m.Title
 	} else {
@@ -149,11 +189,6 @@ func renderOverBlock(r OverBlockReport, lang i18n.Lang, site, adminURL string) (
 			m.Reasons = append(m.Reasons, i18n.Tf(lang, "mail.overblock.reason_verify", r.VerifyFailed))
 		}
 		m.Why = i18n.Tf(lang, "mail.overblock.why", r.MinStuck, r.MinPct)
-		if r.AutoPassthrough {
-			m.Protection = i18n.T(lang, "mail.overblock.protection_passthrough")
-		} else {
-			m.Protection = i18n.T(lang, "mail.overblock.protection_unchanged")
-		}
 		m.ChecksH = i18n.T(lang, "mail.overblock.checks_h")
 		if m.HuntURL == "" {
 			m.Checks = append(m.Checks, overBlockCheck{Text: i18n.T(lang, "mail.overblock.check_hunt")})

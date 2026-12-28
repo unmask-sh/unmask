@@ -269,17 +269,15 @@ func noticeText(e notice.Entry, lang i18n.Lang, base string) (title, body, href 
 	case notice.KindOverBlock:
 		href = base + "/admin/hunt/?range=1h"
 		minutes, stuck, loaders, pct := e.Int("window_minutes"), e.Int("stuck"), e.Int("ran_challenge"), e.Int("stuck_percent")
-		if e.Bool("tripped") {
-			title = i18n.T(lang, "mail.overblock.title_tripped")
+		tripped, open := e.Bool("tripped"), passThroughOpen(e)
+		title = i18n.T(lang, notifier.OverBlockTitleKey(tripped, open))
+		if tripped {
 			body = i18n.Tf(lang, "mail.overblock.summary_tripped", minutes, stuck, loaders, pct)
-			if e.Bool("auto_passthrough") {
-				body += " " + i18n.T(lang, "mail.overblock.protection_passthrough")
-			} else {
-				body += " " + i18n.T(lang, "mail.overblock.protection_unchanged")
-			}
 		} else {
-			title = i18n.T(lang, "mail.overblock.title_cleared")
 			body = i18n.Tf(lang, "mail.overblock.summary_cleared", minutes, stuck, loaders, pct, e.Int("min_stuck"), e.Int("min_percent"))
+		}
+		if k := notifier.OverBlockPassKey(tripped, e.Bool("auto_passthrough"), open); k != "" {
+			body += " " + i18n.T(lang, k)
 		}
 	case notice.KindPreview:
 		// The rule that stopped them is on the country tab, or the ASN tab.

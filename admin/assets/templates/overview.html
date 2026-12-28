@@ -352,7 +352,7 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
 {{ with .OverBlock }}{{ if .Tripped }}
 <div role="alert" id="over-block" style="margin:0 0 1rem;padding:.7rem 1rem;border:1px solid #dc2626;background:#fef2f2;border-radius:.4rem;color:#991b1b;line-height:1.5">⚠ <strong>{{ t $.Lang "mail.overblock.title_tripped" }}</strong>
   {{ if .Stuck }}<div>{{ tf $.Lang "mail.overblock.summary_tripped" .WindowMin .Stuck .Loaders .StuckPct }}</div>{{ end }}
-  {{ if .AutoPass }}<div>{{ t $.Lang "mail.overblock.protection_passthrough" }}</div>{{ end }}
+  {{ if .PassOpen }}<div>{{ t $.Lang "mail.overblock.protection_passthrough" }}</div>{{ else if .AutoPass }}<div>{{ t $.Lang "mail.overblock.passthrough_waits" }}</div>{{ end }}
   <a href="{{ $.BasePath }}/admin/hunt/?range=1h" style="color:inherit;font-weight:600">{{ t $.Lang "mail.overblock.hunt_link" }} →</a>
 </div>
 {{ end }}{{ end }}

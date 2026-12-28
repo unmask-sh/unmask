@@ -2,11 +2,14 @@ package handlers
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/notice"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // overBlockAlerts is a daemon that writes its alerts to the list of h, and the
@@ -99,5 +102,71 @@ func TestTheEndOfAnOverBlockIsToldAfterARestart(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if r := rows(1); len(r) != 1 {
 		t.Errorf("the end of an alert of the day before yesterday was told: %d rows", len(r))
+	}
+}
+
+// The alert says whether its pass-through is open, and comes once more where
+// that opens later.  Scripts that fail a CAPTCHA can have the alert out for
+// days, and nobody learned that the proof of work was off.  Ended with the
+// alert, the pass-through is what the last word is about: hardly anyone was
+// asked for a challenge while it was open.
+func TestTheOverBlockAlertTellsOfItsPassThrough(t *testing.T) {
+	h := failsafeHandler(t, t.TempDir())
+	daemon, rows := overBlockAlerts(t, h)
+	ctx, now := t.Context(), time.Now().UTC().Add(-time.Minute)
+	start := func() *Handler {
+		d := daemon()
+		d.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.AutoPassthrough = true })
+		return d
+	}
+	said := func(n int, tripped, open bool, title, sentence string) {
+		t.Helper()
+		rows(n)
+		time.Sleep(200 * time.Millisecond) // for one too many
+		r := rows(n)
+		if len(r) != n {
+			t.Fatalf("%d rows on the list, want %d", len(r), n)
+		}
+		got, body, _ := noticeText(r[0], i18n.LangEN, "/unmask")
+		if r[0].Bool("tripped") != tripped || r[0].Bool("passthrough_open") != open || got != i18n.T(i18n.LangEN, title) || !strings.HasSuffix(body, " "+i18n.T(i18n.LangEN, sentence)) {
+			t.Errorf("row %d: tripped %v, open %v, %q, %q; want %v, %v, %s, %s", n, r[0].Bool("tripped"), r[0].Bool("passthrough_open"), got, body, tripped, open, title, sentence)
+		}
+	}
+
+	d := start()
+	for i := 1; i <= 4; i++ {
+		obCaptchaFailed(t, h, fmt.Sprintf("192.0.2.%d", i), now)
+	}
+	d.checkOverBlock(ctx, true)
+	said(1, true, false, "mail.overblock.title_tripped", "mail.overblock.passthrough_waits")
+
+	for i := 1; i <= 4; i++ {
+		obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now)
+	}
+	d.checkOverBlock(ctx, true)
+	said(2, true, true, "mail.overblock.title_open", "mail.overblock.protection_passthrough")
+
+	// Another look, and a restart: nothing new to say.
+	d.checkOverBlock(ctx, true)
+	d = start()
+	d.checkOverBlock(ctx, true)
+	if !d.overBlockPassthrough() {
+		t.Error("restarted while visitors are stuck, and the pass-through is closed")
+	}
+	said(2, true, true, "mail.overblock.title_open", "mail.overblock.protection_passthrough")
+
+	if _, err := h.DB.Exec(`UPDATE unmask_event SET date_created = datetime('now', '-1 day')`); err != nil {
+		t.Fatal(err)
+	}
+	d.checkOverBlock(ctx, true)
+	said(3, false, true, "mail.overblock.title_closed", "mail.overblock.passthrough_closed")
+
+	// A row from before the state was recorded: with the setting on, it was
+	// open for as long as the alert was out.
+	for tripped, title := range map[bool]string{true: "mail.overblock.title_open", false: "mail.overblock.title_closed"} {
+		old := notice.Entry{Kind: notice.KindOverBlock, Detail: map[string]any{"tripped": tripped, "auto_passthrough": true}}
+		if got, _, _ := noticeText(old, i18n.LangEN, "/unmask"); got != i18n.T(i18n.LangEN, title) {
+			t.Errorf("an older row, tripped %v: %q, want %s", tripped, got, title)
+		}
 	}
 }

@@ -113,24 +113,32 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 		atProof = long.AtProof()
 	}
 	passing := overBlocking && cfg.AutoPassthrough && evalOverBlock(cfg, atProof)
-	if h.overBlockPassing.Swap(passing) != passing {
+	wasPassing := h.overBlockPassing.Swap(passing)
+	if wasPassing != passing {
 		log.Printf("over-block pass-through %s: %d of %d addresses that ran a proof of work alone are stuck (%d%%) over %dm",
 			map[bool]string{true: "on", false: "off"}[passing], atProof.Stuck, atProof.Loaders, atProof.StuckShare(), atProof.Minutes)
 	}
 	if !h.overBlockAsked.Load() {
 		// Asked again at the next pass when the list could not be read.
-		out, err := h.overBlockWasOut(ctx)
+		out, open, err := h.overBlockWasOut(ctx)
 		if err != nil {
 			log.Printf("over-block monitor: the last alert: %v", err)
 		}
 		h.overBlockAsked.Store(err == nil)
 		if out {
 			h.overBlockTripped.Store(true)
+			wasPassing = wasPassing || open
 		}
 	}
 	tripped := h.overBlockTripped.Load()
+	tell := func(out, open bool, r events.StuckReport) {
+		h.Notifier.OverBlock(overBlockReport(out, open, r, cfg, adminURL(st)))
+	}
 	switch {
-	case overBlocking && !tripped:
+	case overBlocking && (!tripped || passing && !wasPassing):
+		// Told a second time where the pass-through opens later than the alert
+		// began: scripts that fail a CAPTCHA can have it out for days, and
+		// nobody would learn that the proof of work is off.
 		if report.Minutes != short.Minutes {
 			// Tripped on the long window, read without the volume: the mail
 			// says how many challenges the hour saw, so count them now.
@@ -138,15 +146,17 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 				report = r
 			}
 		}
-		h.overBlockTripped.Store(true)
-		log.Printf("over-block TRIPPED: %d of %d addresses that ran the challenge are stuck (%d%%; %d re-challenged after passing, %d failing verification) over %dm (auto_passthrough=%v)",
-			report.Stuck, report.Loaders, report.StuckShare(), report.Rechallenged, report.VerifyFailed, report.Minutes, cfg.AutoPassthrough)
-		h.Notifier.OverBlock(overBlockReport(true, report, cfg.MinStuckIPsResolved(), cfg.StuckPercentResolved(), cfg.AutoPassthrough, adminURL(st)))
+		if !tripped {
+			h.overBlockTripped.Store(true)
+			log.Printf("over-block TRIPPED: %d of %d addresses that ran the challenge are stuck (%d%%; %d re-challenged after passing, %d failing verification) over %dm (auto_passthrough=%v)",
+				report.Stuck, report.Loaders, report.StuckShare(), report.Rechallenged, report.VerifyFailed, report.Minutes, cfg.AutoPassthrough)
+		}
+		tell(true, passing, report)
 	case !overBlocking && tripped:
 		h.overBlockTripped.Store(false)
 		log.Printf("over-block cleared: %d of %d addresses that ran the challenge are stuck (%d%%) over %dm",
 			short.Stuck, short.Loaders, short.StuckShare(), short.Minutes)
-		h.Notifier.OverBlock(overBlockReport(false, short, cfg.MinStuckIPsResolved(), cfg.StuckPercentResolved(), cfg.AutoPassthrough, adminURL(st)))
+		tell(false, wasPassing, short)
 	}
 }
 
@@ -155,21 +165,33 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 const overBlockOutFor = 24 * time.Hour
 
 // overBlockWasOut reports whether the breaker's alert was out when the daemon
-// was stopped, by the last row of it on the notification list.  The alert's
-// own advice after an update is to restart the daemon, which then knew of no
-// alert: nobody was told that visitors get through again, and where they did
-// not, the alert came a second time.
-func (h *Handler) overBlockWasOut(ctx context.Context) (bool, error) {
+// was stopped, and its pass-through open, by the last row of it on the
+// notification list.  The alert's own advice after an update is to restart the
+// daemon, which then knew of no alert: nobody was told that visitors get
+// through again, and where they did not, the alert came a second time.
+func (h *Handler) overBlockWasOut(ctx context.Context) (out, open bool, err error) {
 	if h.Notices == nil {
-		return false, nil
+		return false, false, nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rows, err := h.Notices.List(rctx, 0, notice.KindOverBlock, 1, 0)
-	if err != nil {
-		return false, err
+	if err != nil || len(rows) == 0 {
+		return false, false, err
 	}
-	return len(rows) > 0 && rows[0].Bool("tripped") && time.Since(time.Unix(rows[0].CreatedAt, 0)) < overBlockOutFor, nil
+	out = rows[0].Bool("tripped") && time.Since(time.Unix(rows[0].CreatedAt, 0)) < overBlockOutFor
+	return out, out && passThroughOpen(rows[0]), nil
+}
+
+// passThroughOpen: the pass-through was open when this row of the breaker's was
+// written; for the row of an alert's end, until then.  A row from before that
+// was recorded is of a version that had it open from the alert's start to its
+// end.
+func passThroughOpen(e notice.Entry) bool {
+	if open, ok := e.Detail["passthrough_open"].(bool); ok {
+		return open
+	}
+	return e.Bool("auto_passthrough")
 }
 
 // evalOverBlock is the pure decision: are visitors stuck in this window?  At
@@ -193,13 +215,14 @@ type overBlockThresholds interface {
 }
 
 // overBlockReport turns a window's reading into the notifier's report.
-func overBlockReport(tripped bool, r events.StuckReport, minStuck, minPct int, autoPass bool, admin string) notifier.OverBlockReport {
+func overBlockReport(tripped, passOpen bool, r events.StuckReport, cfg settings.OverBlockConfig, admin string) notifier.OverBlockReport {
 	out := notifier.OverBlockReport{
 		Tripped: tripped, Minutes: r.Minutes,
 		Stuck: r.Stuck, Loaders: r.Loaders, StuckPct: r.StuckShare(),
 		Rechallenged: r.Rechallenged, VerifyFailed: r.VerifyFailed,
 		Passed: r.Passed, Serves: r.Serves, ServeIPs: r.ServeIPs, Loads: r.Loads,
-		MinStuck: minStuck, MinPct: minPct, AutoPassthrough: autoPass, AdminURL: admin,
+		MinStuck: cfg.MinStuckIPsResolved(), MinPct: cfg.StuckPercentResolved(),
+		AutoPassthrough: cfg.AutoPassthrough, PassOpen: passOpen, AdminURL: admin,
 	}
 	for _, e := range r.Examples {
 		out.Examples = append(out.Examples, notifier.OverBlockExample{
@@ -248,7 +271,8 @@ type OverBlockHealth struct {
 	// Stuck of Loaders (StuckPct percent) could not get through over WindowMin.
 	Stuck, Loaders, StuckPct int
 	WindowMin                int
-	AutoPass                 bool
+	// AutoPass: auto_passthrough is set; PassOpen: its pass-through is open.
+	AutoPass, PassOpen bool
 }
 
 // OverBlockHealth samples the breaker's current signal for the overview banner.
@@ -261,6 +285,7 @@ func (h *Handler) OverBlockHealth(ctx context.Context) (OverBlockHealth, error) 
 		Tripped:   h.overBlockTripped.Load(),
 		WindowMin: cfg.WindowMinutesResolved(),
 		AutoPass:  cfg.AutoPassthrough,
+		PassOpen:  h.overBlockPassthrough(),
 	}
 	if !hh.Tripped {
 		return hh, nil

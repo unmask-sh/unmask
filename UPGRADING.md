@@ -139,7 +139,8 @@ render.
   ends in a CAPTCHA is shown as ever, and clients that fail one raise the alert
   without opening anything.  The pass it hands out counts as a solved proof of
   work, as it did: whoever holds one is not asked for the CAPTCHA of a rate
-  limit.
+  limit.  The alert says whether the pass-through is open, and comes once more
+  where it opens later.
 - **Webhook: a ban on a fingerprint has an empty `ip`.**  Such a ban holds from
   any address, and `ban_created` named the one it was raised for; `ja4` says
   what is banned.  In the hour's `ban_summary` it stands among the `ips` as

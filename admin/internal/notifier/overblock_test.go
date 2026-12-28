@@ -55,23 +55,6 @@ func TestRenderOverBlockTripped(t *testing.T) {
 			t.Errorf("%s html fetches or runs something", c.lang)
 		}
 	}
-	// With auto_passthrough the mail says what is let in, and what is not.
-	passing := stuckReport
-	passing.AutoPassthrough = true
-	for lang, want := range map[i18n.Lang][]string{
-		i18n.LangEN: {"while visitors are stuck at a proof of work", "the CAPTCHA stays"},
-		i18n.LangJA: {"PoW だけのページが全員を通します", "CAPTCHA のままです"},
-	} {
-		_, text, _ := renderOverBlock(passing, lang, "", "")
-		for _, w := range want {
-			if !strings.Contains(text, w) {
-				t.Errorf("%s, auto_passthrough: the text lacks %q:\n%s", lang, w, text)
-			}
-		}
-		if strings.Contains(text, i18n.T(lang, "mail.overblock.protection_unchanged")) {
-			t.Errorf("%s, auto_passthrough: the text says protection is unchanged", lang)
-		}
-	}
 	// Without the admin's address there is no link, and the mail says where to look.
 	_, text, html := renderOverBlock(stuckReport, i18n.LangEN, "", "")
 	if strings.Contains(text, "/admin/hunt/") || strings.Contains(html, "href=") || !strings.Contains(text, i18n.T(i18n.LangEN, "mail.overblock.check_hunt")) {
@@ -95,6 +78,39 @@ func TestRenderOverBlockCleared(t *testing.T) {
 	_, ja, _ := renderOverBlock(r, i18n.LangJA, "web1", "")
 	if !strings.Contains(ja, "challenge を通れるようになりました") || !strings.Contains(ja, "下回りました") {
 		t.Errorf("cleared (ja):\n%s", ja)
+	}
+}
+
+// With auto_passthrough the mail says whether the pass-through is open, not
+// that it is set: what it lets in and what not, or when it would open.  Ended
+// with the alert, it does not say that visitors get past the challenge.
+func TestRenderOverBlockPassThrough(t *testing.T) {
+	keys := []string{"protection_unchanged", "protection_passthrough", "passthrough_waits", "passthrough_closed"}
+	for _, c := range []struct {
+		tripped, auto, open bool
+		title, says, footer string
+	}{
+		{true, false, false, "title_tripped", "protection_unchanged", "footer"},
+		{true, true, true, "title_open", "protection_passthrough", "footer_auto"},
+		{true, true, false, "title_tripped", "passthrough_waits", "footer_auto"},
+		{false, true, true, "title_closed", "passthrough_closed", "footer_auto"},
+		{false, true, false, "title_cleared", "", "footer_auto"},
+		{false, false, false, "title_cleared", "", "footer"},
+	} {
+		r := stuckReport
+		r.Tripped, r.AutoPassthrough, r.PassOpen = c.tripped, c.auto, c.open
+		for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangJA} {
+			subject, text, html := renderOverBlock(r, lang, "", "")
+			title, foot := i18n.T(lang, "mail.overblock."+c.title), i18n.T(lang, "mail.overblock."+c.footer)
+			if subject != "[unmask] "+title || !strings.HasSuffix(text, foot+"\n") || !strings.Contains(html, foot) || !strings.Contains(overBlockLine(r, lang, ""), title) {
+				t.Errorf("%+v, %s: subject %q\n%s", c, lang, subject, text)
+			}
+			for _, k := range keys {
+				if s := i18n.T(lang, "mail.overblock."+k); strings.Contains(text, s) != (k == c.says) || strings.Contains(html, s) != (k == c.says) {
+					t.Errorf("%+v, %s: says %s: %v", c, lang, k, k != c.says)
+				}
+			}
+		}
 	}
 }
 

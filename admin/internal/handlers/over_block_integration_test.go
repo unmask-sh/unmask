@@ -255,13 +255,31 @@ func TestOverviewShowsTheOverBlockAlarm(t *testing.T) {
 	}
 	obEvent(t, h, "203.0.113.9", "load", "/a", "", now)
 	h.checkOverBlock(context.Background(), true)
-	passing := i18n.T(i18n.LangEN, "mail.overblock.protection_passthrough")
-	both(true, i18n.T(i18n.LangEN, "mail.overblock.title_tripped"), "4 of the 5 addresses that ran the challenge could not get through (80%)", "/admin/hunt/?range=1h")
-	if strings.Contains(renderOverviewQuery(t, h, ""), passing) {
-		t.Error("the alarm speaks of a pass-through that is not configured")
+	const figures = "4 of the 5 addresses that ran the challenge could not get through (80%)"
+	both(true, i18n.T(i18n.LangEN, "mail.overblock.title_tripped"), figures, "/admin/hunt/?range=1h")
+	// Of the pass-through it says what it is doing, and nothing where there is
+	// none.
+	open, closed := i18n.T(i18n.LangEN, "mail.overblock.protection_passthrough"), i18n.T(i18n.LangEN, "mail.overblock.passthrough_waits")
+	says := func(state string, wantOpen, wantClosed bool) {
+		t.Helper()
+		if body := renderOverviewQuery(t, h, ""); strings.Contains(body, open) != wantOpen || strings.Contains(body, closed) != wantClosed {
+			t.Errorf("%s: open said %v, closed said %v; want %v, %v", state, !wantOpen, !wantClosed, wantOpen, wantClosed)
+		}
 	}
+	says("not configured", false, false)
 	h.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.AutoPassthrough = true })
-	both(true, passing)
+	says("configured, and the breaker has not looked since", false, true)
+	h.checkOverBlock(context.Background(), true)
+	says("open", true, false)
+	// The figures cannot be read: it is there without them.
+	for _, name := range [][2]string{{"unmask_event", "unmask_event_away"}, {"unmask_event_away", "unmask_event"}} {
+		if _, err := h.DB.Exec(`ALTER TABLE ` + name[0] + ` RENAME TO ` + name[1]); err != nil {
+			t.Fatal(err)
+		}
+		if body := renderOverviewQuery(t, h, ""); !strings.Contains(body, banner) || strings.Contains(body, figures) != (name[1] == "unmask_event") {
+			t.Errorf("the log named %s: the alarm %v, its figures %v", name[1], strings.Contains(body, banner), strings.Contains(body, figures))
+		}
+	}
 	h.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.Disabled = true })
 	h.checkOverBlock(context.Background(), true)
 	both(false)
