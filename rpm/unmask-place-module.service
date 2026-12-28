@@ -6,7 +6,8 @@
 # host's nginx was upgraded, the module built for the new version.  Where the
 # plugin bundles none, the one of the release before it, tried with the new
 # nginx first (a few seconds, once) -- or none, and the configuration rendered
-# without it.
+# without it.  --nginx-start: a trial that failed is not made again before the
+# next day, for nginx is down while it lasts.
 #
 # A unit of its own and not an ExecStartPre= of nginx.service: a drop-in's
 # ExecStartPre= runs after the unit's own, and the nginx units of Debian,
@@ -31,5 +32,5 @@ After=network-online.target remote-fs.target nss-lookup.target
 
 [Service]
 Type=oneshot
-ExecStart=-/bin/sh /usr/share/unmask/plugin/place-module.sh
+ExecStart=-/bin/sh /usr/share/unmask/plugin/place-module.sh --nginx-start
 TimeoutStartSec=120

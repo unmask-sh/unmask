@@ -79,6 +79,20 @@ func TestNginxWorksWithTheModule(t *testing.T) {
 	}
 }
 
+// An nginx that has something to say of itself at every start, as one does with
+// another module built in that finds a library too old, is judged by the rest.
+func TestNginxThatComplainsOfItself(t *testing.T) {
+	nginx, module, _ := underTest(t)
+	noisy := filepath.Join(readable(t), "nginx")
+	script := "#!/bin/sh\n[ \"$1\" = -V ] || echo 'nginx: [alert] a library is too old' >&2\nexec '" + nginx + "' \"$@\"\n"
+	if err := os.WriteFile(noisy, []byte(script), 0o755); err != nil { //nolint:gosec // a program, for another user as well
+		t.Fatal(err)
+	}
+	if _, err := Run(t.Context(), Options{Nginx: noisy, Module: module, As: as()}); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestTrialOfAFile is for files named by hand: UNMASK_TRIAL_MODULES, a list
 // with a colon between two.  Says of each what the trial says.
 func TestTrialOfAFile(t *testing.T) {

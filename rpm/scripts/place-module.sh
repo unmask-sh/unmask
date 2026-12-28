@@ -378,7 +378,13 @@ _pm_lock() {
     # can hold the lock, and with it every start of nginx for a minute.
     ( umask 077; : >> "$PM_LOCK" && chmod 0600 "$PM_LOCK" ) 2>/dev/null || return 0
     exec 9>>"$PM_LOCK"
-    flock -w 60 9 2>/dev/null || true
+    # A minute at the most.  Not flock's own -w: BusyBox's has none, refused
+    # it, and the run went on without the lock.
+    _pk_n=0
+    until flock -n 9 2>/dev/null || [ "$_pk_n" -ge 60 ]; do
+        sleep 1
+        _pk_n=$((_pk_n + 1))
+    done
 }
 
 # nginx_bin_real: the nginx on PATH as a file, its links followed (a panel
@@ -456,10 +462,11 @@ includes_note() {
     return 0
 }
 
-# The trial a module built for an earlier patch release has passed
-# (adopt_bundled): with which nginx, when.  `unmask try-module` writes and
-# reads it, and `unmask doctor` says from it which module this nginx runs.  It
-# goes when a module built for this very nginx is placed.
+# The last trial of a module built for an earlier patch release
+# (adopt_bundled): with which nginx, when, what came of it.  `unmask
+# try-module` writes and reads it, and `unmask doctor` says from it which
+# module this nginx runs.  It goes when a module built for this very nginx is
+# placed.
 TRIED_NOTE=/var/lib/unmask/plugin/.module-tried
 
 # nginx_bin_same: 0 when the nginx on PATH is the build the note names.
@@ -540,18 +547,53 @@ adoptable() {
     done
 }
 
-# nginx_build_refused <dir>: why the module could not be placed for the build
-# in it, and what to do about it, a line each; nothing when it could, or when
-# the source does not say.  nginx's configure has left both answers there by
-# the time anything is compiled.  An option the nginx in use does without is
-# none to ask of the next one: that nginx takes the module as it is.
+# try_module <argument ...>: `unmask try-module` with those.  What it printed
+# is in TRIAL_OUT and, when it did not work out, the reason in TRIAL_SAID: its
+# last line, less the time and the command's name.
+TRIAL_OUT=""
+TRIAL_SAID=""
+try_module() {
+    _tm_rc=0
+    TRIAL_OUT=$(/usr/sbin/unmask try-module "$@" 2>&1) || _tm_rc=$?
+    TRIAL_SAID=""
+    case "$_tm_rc" in
+        0) return 0 ;;
+        2) TRIAL_SAID="/usr/sbin/unmask is not of this version and does not know the trial: update the unmask package as well" ;;
+        *) TRIAL_SAID=$(printf '%s\n' "$TRIAL_OUT" | sed -e 's|^[0-9/]* [0-9:]* try-module: ||' -e '/^[[:space:]]*$/d' | tail -n 1 | cut -c1-300) ;;
+    esac
+    # Killed, by a host out of memory for one: it could say nothing.
+    [ -n "$TRIAL_SAID" ] || TRIAL_SAID="the trial was cut off (it ended with $_tm_rc); the next run of this script makes another"
+    return 1
+}
+
+# nginx_build_refused <dir> <nginx in use>: why the module could not be placed
+# for the build in it, and what to do about it, a line each; nothing when it
+# could, or when the source does not say.  nginx's configure has left both
+# answers there by the time anything is compiled.  An option the nginx in use
+# does without is none to ask of the next one: that nginx takes the module as
+# it is.
+#
+# A build newer than this plugin gets the module of the release before it, if
+# that passes a trial -- which can be made once the build is in place, and the
+# nginx with the protection gone.  So the one in use is tried now, with the
+# module it has: where that fails, the next one of the same making is not let
+# through on the chance.
 nginx_build_refused() {
     _bx_ver=$(nginx_source_version "$1")
-    if [ -n "$_bx_ver" ] && ! ls "$PLUGIN_BASE"/*/"${SO_NAME%.so}-$_bx_ver.so" >/dev/null 2>&1 &&
-       [ -z "$(for _bx_d in "$PLUGIN_BASE"/*/; do adoptable "$_bx_d" "$_bx_ver"; done)" ]; then
-        echo "this plugin has no module for nginx $_bx_ver"
-        echo "Update unmask-plugin-nginx first, then nginx."
-        return 0
+    if [ -n "$_bx_ver" ] && ! ls "$PLUGIN_BASE"/*/"${SO_NAME%.so}-$_bx_ver.so" >/dev/null 2>&1; then
+        _bx_why="this plugin has no module for nginx $_bx_ver"
+        if [ -n "$(for _bx_d in "$PLUGIN_BASE"/*/; do adoptable "$_bx_d" "$_bx_ver"; done)" ]; then
+            if [ ! -f "$OWN_SO_DIR/$SO_NAME" ] || try_module -nginx "$2" -module "$OWN_SO_DIR/$SO_NAME"; then
+                _bx_why=""
+            else
+                _bx_why="$_bx_why, and the nginx in use does not pass the trial that one built for an earlier release needs ($TRIAL_SAID)"
+            fi
+        fi
+        if [ -n "$_bx_why" ]; then
+            echo "$_bx_why"
+            echo "Update unmask-plugin-nginx first, then nginx."
+            return 0
+        fi
     fi
     _bx_new=$(sed -n 's/^#define NGX_CONFIGURE //p' "$1/objs/ngx_auto_config.h" 2>/dev/null | head -1)
     [ -n "$_bx_new" ] || return 0
@@ -900,7 +942,7 @@ build_watch() {
     _nb_ver=$(nginx_source_version "$_nb_dir")
     echo "unmask-plugin-nginx: an nginx${_nb_ver:+ $_nb_ver} is being built in $_nb_dir."
     # One the module could not be placed for (above): nothing is taken out.
-    _nb_why=$(nginx_build_refused "$_nb_dir")
+    _nb_why=$(nginx_build_refused "$_nb_dir" "$_nb_bin")
     if [ -n "$_nb_why" ]; then
         echo "  Nothing is changed for it: $(printf '%s\n' "$_nb_why" | head -1)."
         echo "  A panel that tests the new build with the configuration in use stops there (\"version N instead of M\")"
@@ -1744,6 +1786,12 @@ if [ "${1:-}" = "--nginx-building" ]; then
     exit 0
 fi
 
+# --nginx-start: from the unit that comes before nginx's service.  The sites
+# are down for as long as it takes, so a trial that failed is not made again
+# with every start (adopt_bundled).
+TRY_ONCE=""
+[ "${1:-}" != "--nginx-start" ] || TRY_ONCE=1
+
 # One run at a time (not when the unit test reads the functions).
 [ -n "${PLACE_MODULE_TEST:-}" ] || _pm_lock
 {       # to the end of the file, with the lock's descriptor closed
@@ -1946,9 +1994,21 @@ install_so() {
     done
     return 1
 }
+# can_write <dir>: 0 when a file can be made in <dir>.  Asked by making one: a
+# shell's `test -w` may say yes to root where the filesystem is mounted
+# read-only.  A <dir> that is not there is made, open to all whatever umask
+# this runs under: the nginx of a trial is not root's.
+can_write() {
+    [ -d "$1" ] || ( umask 022; mkdir -p "$1" ) 2>/dev/null || return 1
+    rm -f "$1/.$SO_NAME.trial.$$" 2>/dev/null
+    ( set -C; : > "$1/.$SO_NAME.trial.$$" ) 2>/dev/null || return 1
+    rm -f "$1/.$SO_NAME.trial.$$" 2>/dev/null
+}
 # so_in_place <src> <primary-dir> <fallback-dir>: when the module already
 # sitting at either location has exactly these bytes, print that path and
-# return 0; install_so is then skipped.
+# return 0; install_so is then skipped.  The fallback counts only where the
+# primary cannot be written: it lies in a directory the daemon's user can
+# change, and nginx loads the module as root.
 #
 # install_so's rename is atomic, but it still gives the path a new inode, and
 # nginx loads a module only at startup -- so replacing even an identical file
@@ -1957,10 +2017,10 @@ install_so() {
 # than the admin), and those should not touch nginx.
 so_in_place() {
     for _sp_dir in "$2" "$3"; do
-        if [ -f "$_sp_dir/$SO_NAME" ] && same_bytes "$1" "$_sp_dir/$SO_NAME"; then
-            echo "$_sp_dir/$SO_NAME"
-            return 0
-        fi
+        [ -f "$_sp_dir/$SO_NAME" ] && same_bytes "$1" "$_sp_dir/$SO_NAME" || continue
+        [ "$_sp_dir" = "$2" ] || ! can_write "$2" || continue
+        echo "$_sp_dir/$SO_NAME"
+        return 0
     done
     return 1
 }
@@ -2062,35 +2122,32 @@ ADOPT_COPY=""
 ADOPT_SAID=""
 adopt_bundled() {
     _ab_nginx=$(nginx_bin_real) || { ADOPT_SAID="no nginx binary found"; return 1; }
-    # What a run that was killed left behind: there is one run at a time.
-    rm -f "$2/.$SO_NAME.trial."* "$3/.$SO_NAME.trial."* 2>/dev/null
+    # What a run that was killed left behind.  Not the copy of one that is at
+    # it now, on a host where no lock keeps the two apart (no flock).
+    for _ab_so in "$2/.$SO_NAME.trial."* "$3/.$SO_NAME.trial."*; do
+        case "${_ab_so##*.}" in "$$"|*[!0-9]*) ;; *) kill -0 "${_ab_so##*.}" 2>/dev/null && continue ;; esac
+        rm -f "$_ab_so" 2>/dev/null
+    done
     for _ab_dir in "$2" "$3"; do
         [ -f "$_ab_dir/$SO_NAME" ] || continue
-        if _ab_out=$(/usr/sbin/unmask try-module -nginx "$_ab_nginx" -module "$1" -placed "$_ab_dir/$SO_NAME" -note "$TRIED_NOTE" 2>/dev/null); then
-            printf '%s\n' "$_ab_out" | sed 's/^/  /'
+        [ "$_ab_dir" = "$2" ] || ! can_write "$2" || continue       # as in so_in_place
+        if try_module -nginx "$_ab_nginx" -module "$1" -placed "$_ab_dir/$SO_NAME" -note "$TRIED_NOTE"; then
+            printf '%s\n' "$TRIAL_OUT" | sed 's/^/  /'
             ADOPTED=$_ab_dir/$SO_NAME
             return 0
         fi
     done
     for _ab_dir in "$2" "$3"; do
-        # Open to all, whatever umask this runs under: the nginx of the trial
-        # is no root's.
-        [ -d "$_ab_dir" ] || ( umask 022; mkdir -p "$_ab_dir" ) 2>/dev/null || continue
-        _ab_so="$_ab_dir/.$SO_NAME.trial.$$"
-        ( set -C; : > "$_ab_so" ) 2>/dev/null || continue
-        rm -f "$_ab_so" 2>/dev/null
-        _ab_rc=0
-        _ab_out=$(/usr/sbin/unmask try-module -nginx "$_ab_nginx" -module "$1" -out "$_ab_so" -note "$TRIED_NOTE" 2>&1) || _ab_rc=$?
-        if [ "$_ab_rc" = 0 ] && [ -s "$_ab_so" ]; then
-            printf '%s\n' "$_ab_out" | sed 's/^/  /'
-            ADOPTED=$_ab_so
-            ADOPT_COPY=$_ab_so
+        can_write "$_ab_dir" || continue
+        ADOPT_COPY="$_ab_dir/.$SO_NAME.trial.$$"
+        if try_module -nginx "$_ab_nginx" -module "$1" -out "$ADOPT_COPY" -note "$TRIED_NOTE" ${TRY_ONCE:+-once} && [ -s "$ADOPT_COPY" ]; then
+            printf '%s\n' "$TRIAL_OUT" | sed 's/^/  /'
+            ADOPTED=$ADOPT_COPY
             return 0
         fi
-        rm -f "$_ab_so" 2>/dev/null
-        ADOPT_SAID=$(printf '%s\n' "$_ab_out" | sed -e 's|^[0-9/]* [0-9:]* try-module: ||' -e '/^[[:space:]]*$/d' | tail -n 1 | cut -c1-300)
-        # Killed, by a host out of memory for one: it could say nothing.
-        [ -n "$ADOPT_SAID" ] || ADOPT_SAID="the trial was cut off (it ended with $_ab_rc); the next run of this script makes another"
+        rm -f "$ADOPT_COPY" 2>/dev/null
+        ADOPT_COPY=""
+        ADOPT_SAID=${TRIAL_SAID:-"the trial made no file"}
         return 1
     done
     ADOPT_SAID="neither $2 nor $3 can be written"
@@ -2101,7 +2158,13 @@ adopt_bundled() {
 # the end of this run.
 adopt_or_leave() {
     echo "  no module for nginx ${HOST_VER} in this package, which is older; there is one for ${ADOPT_FROM}"
-    if adopt_bundled "$SRC" "$MODULES_PATH" "$FALLBACK_SO_DIR"; then
+    # Until the trial is over the module in place is the one of the nginx
+    # before, and this nginx does not start with it.
+    trap adopt_stopped HUP INT TERM
+    adopt_bundled "$SRC" "$MODULES_PATH" "$FALLBACK_SO_DIR"
+    _al_rc=$?
+    trap - HUP INT TERM
+    if [ "$_al_rc" = 0 ]; then
         SRC=$ADOPTED
         trap 'rm -f "$ADOPT_COPY" 2>/dev/null' EXIT
         return 0
@@ -2111,6 +2174,15 @@ adopt_or_leave() {
         *) no_module_report "$PLUGIN_DIR" "$HOST_VER" "$ADOPT_FROM" "$ADOPT_SAID" ;;
     esac
     disable_unmask_module "nginx ${HOST_VER} is newer than this package, and the module built for ${ADOPT_FROM} could not be placed for it: $ADOPT_SAID"
+    exit 1
+}
+# adopt_stopped: told to end in the middle of a trial (the unit's time limit, a
+# shutdown).  The module of the nginx before does not stay behind.
+adopt_stopped() {
+    trap '' HUP INT TERM
+    rm -f "$ADOPT_COPY" 2>/dev/null
+    echo "unmask-plugin-nginx: stopped while the module for nginx ${ADOPT_FROM} was being tried with nginx ${HOST_VER}." >&2
+    disable_unmask_module "nginx ${HOST_VER} is newer than this package, and the run that was trying the module built for ${ADOPT_FROM} with it was stopped"
     exit 1
 }
 
@@ -2132,6 +2204,9 @@ no_module_report() {
             echo "${_nr_tried}, is given its number, and placed once it passed a trial with this"
             echo "nginx.  It was not placed:"
             echo "    ${_nr_why}"
+            echo "To have it tried again:"
+            echo "    sh $PLUGIN_BASE/place-module.sh"
+            [ ! -d "$SYSTEMD_RUN_DIR" ] || echo "(From a day later on, a start of nginx does so by itself.)"
         fi
         echo ""
         echo "This bundle carries a module for these nginx versions (${_nr_dir};"

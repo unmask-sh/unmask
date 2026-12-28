@@ -34,9 +34,21 @@ func TestDoctorNamesTheTriedModule(t *testing.T) {
 	if got := says("1.30.10"); !strings.HasPrefix(got, "nginx module: nginx 1.30.10 ") || !strings.Contains(got, "its module for nginx 1.30.9") || !strings.Contains(got, "Nothing to do") {
 		t.Errorf("the tried module: %q", got)
 	}
-	// Of an nginx that is gone, or while the module is out, it says nothing.
+	// Of an nginx that is gone, of a trial that failed, or while the module is
+	// out, it says nothing.
 	if got := says("1.30.11"); got != "" {
 		t.Errorf("another nginx: %s", got)
+	}
+	failed := n
+	failed.Failed = "worker process 7 exited on signal 11"
+	if err := failed.Write(moduletrial.NotePath); err != nil {
+		t.Fatal(err)
+	}
+	if got := says("1.30.10"); got != "" {
+		t.Errorf("a trial that failed: %s", got)
+	}
+	if err := n.Write(moduletrial.NotePath); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, nginxconf.FailsafeMarker), []byte("reason: x\n"), 0o600); err != nil {
 		t.Fatal(err)

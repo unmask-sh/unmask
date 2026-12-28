@@ -127,11 +127,17 @@ got=$(so_in_place "$T/src.so" "$T/live" "$T/live_fb"); rc=$?
 check "so_in_place finds the identical module" "0 $T/live/$SO_NAME" "$rc $got"
 check "so_in_place leaves the file's inode alone" "$ino_before" "$(stat -c %i "$T/live/$SO_NAME")"
 
-# Same bytes but only in the fallback location (immutable-/usr host) counts too.
+# Same bytes but only in the fallback location counts too, on a host where the
+# modules path cannot be written (immutable /usr) -- and nowhere else: what is
+# there may be the daemon's user's.
 rm -f "$T/live/$SO_NAME"
 printf 'SOBYTES' > "$T/live_fb/$SO_NAME"
-got=$(so_in_place "$T/src.so" "$T/live" "$T/live_fb"); rc=$?
+: > "$T/afile"      # no directory can be made under it, by root either
+got=$(so_in_place "$T/src.so" "$T/afile/modules" "$T/live_fb"); rc=$?
 check "so_in_place finds it in the fallback" "0 $T/live_fb/$SO_NAME" "$rc $got"
+got=$(so_in_place "$T/src.so" "$T/live" "$T/live_fb"); rc=$?
+check "so_in_place does not look there when the modules path can be written" "1 " "$rc $got"
+check "so_in_place leaves nothing of the question behind" "" "$(ls -A "$T/live")"
 
 # Different bytes: not in place, so the caller replaces it -- and the
 # replacement really is a new file.
@@ -387,26 +393,40 @@ case "$(cat "$d/trial")" in
     passes) echo ADOPTED > "$out"; echo "nginx 1.26.4 works with it" ;;
     empty)  echo "nginx 1.26.4 works with it" ;;
     killed) echo half > "$out"; kill -KILL $$ ;;
+    old)    echo "unknown sub-command: try-module" >&2; echo "the usage" >&2; exit 2 ;;
+    slow)   echo half > "$out"; echo "$$" > "$d/slow"; exec sleep 60 ;;
     *)      echo half > "$out"; echo "2026/12/28 07:02:27 try-module: worker process 7 exited on signal 11" >&2; exit 1 ;;
 esac
 STUB
 chmod +x "$T/unmask"
 mkdir -p "$T/mods" "$T/mods_fb"
-trial() { # <passes|empty|fails>
-    : > "$T/asked"; echo "$1" > "$T/trial"; ADOPTED=""; ADOPT_COPY=""; ADOPT_SAID=""
+trial() { # <passes|empty|fails|killed|old> [<1: before a start of nginx>]
+    : > "$T/asked"; echo "$1" > "$T/trial"; ADOPTED=""; ADOPT_COPY=""; ADOPT_SAID=""; TRY_ONCE=${2:-}
     adopt_bundled "$T/bundle/ngx_http_unmask_module-1.26.3.so" "$T/mods" "$T/mods_fb" > "$T/said"; trial_rc=$?
 }
-echo stray > "$T/mods/.$SO_NAME.trial.99999"
+sleep 0 & gone=$!; wait $gone       # the number of a process that is no more
+echo stray > "$T/mods/.$SO_NAME.trial.$gone"
 trial passes
 check "8b a module that passed is there, where it will be loaded from" "0 $T/mods/.$SO_NAME.trial.$$ same ADOPTED" "$trial_rc $ADOPTED $([ "$ADOPT_COPY" = "$ADOPTED" ] && echo same) $(cat "$ADOPTED")"
 check "8b the trial is told the nginx, the module and the note" "try-module -nginx /opt/nginx -module $T/bundle/ngx_http_unmask_module-1.26.3.so -out $ADOPTED -note $T/tried" "$(cat "$T/asked")"
 check "8b what it said is passed on" "  nginx 1.26.4 works with it" "$(cat "$T/said")"
 check "8b what a killed run left is gone" "$ADOPTED" "$(ls -d "$T/mods"/.*trial*)"
+# Not what one that is at it has made: where there is no flock, two can be.
+sleep 30 & beside=$!
+mv "$ADOPTED" "$T/mods/.$SO_NAME.trial.$beside"
+trial passes 1
+check "8b the copy of a run beside this one stays" "ADOPTED ADOPTED" "$(cat "$T/mods/.$SO_NAME.trial.$beside") $(cat "$ADOPTED")"
+kill "$beside"; wait "$beside" 2>/dev/null; rm -f "$T/mods/.$SO_NAME.trial.$beside"
+check "8b before a start of nginx: one that failed is not to be repeated" "try-module -nginx /opt/nginx -module $T/bundle/ngx_http_unmask_module-1.26.3.so -out $ADOPTED -note $T/tried -once" "$(cat "$T/asked")"
 # In place from an earlier start: found there, with nothing made and nothing run.
 mv "$ADOPTED" "$T/mods/$SO_NAME"
 trial passes
 check "8b one that is in place already is the one" "0 $T/mods/$SO_NAME  1" "$trial_rc $ADOPTED $ADOPT_COPY $(grep -c . "$T/asked")"
 check "8b ... asked for by its name" "try-module -nginx /opt/nginx -module $T/bundle/ngx_http_unmask_module-1.26.3.so -placed $T/mods/$SO_NAME -note $T/tried" "$(cat "$T/asked")"
+mv "$T/mods/$SO_NAME" "$T/mods_fb/$SO_NAME"
+trial passes
+check "8b one in the fallback is not, where the modules path can be written" "0 $T/mods/.$SO_NAME.trial.$$ 1" "$trial_rc $ADOPTED $(grep -c . "$T/asked")"
+rm -f "$ADOPTED" "$T/mods_fb/$SO_NAME"
 echo "of the nginx before" > "$T/mods/$SO_NAME"
 trial passes
 check "8b another one in place: a trial" "0 $T/mods/.$SO_NAME.trial.$$ 2" "$trial_rc $ADOPTED $(grep -c . "$T/asked")"
@@ -423,6 +443,24 @@ check "8b a yes with no file is a no" "1 " "$trial_rc $ADOPTED"
 trial killed
 check "8b one that was killed is a no, and that is said" "1 none the trial was cut off (it ended with 137); the next run of this script makes another" \
       "$trial_rc $(ls -A "$T/mods" | grep . || echo none) $ADOPT_SAID"
+trial old
+check "8b an unmask that knows no trial: which package to update" "1 $T/unmask is not of this version and does not know the trial: update the unmask package as well" "$trial_rc $ADOPT_SAID"
+# Told to end in the middle of it: the module of the nginx before goes.
+echo "of the nginx before" > "$T/mods/$SO_NAME"
+echo slow > "$T/trial"
+rm -f "$T/slow"
+(
+    trap - EXIT
+    SRC=$T/bundle/ngx_http_unmask_module-1.26.3.so MODULES_PATH=$T/mods FALLBACK_SO_DIR=$T/mods_fb HOST_VER=1.26.4 ADOPT_FROM=1.26.3
+    disable_unmask_module() { echo "out: $1" > "$T/out"; }
+    adopt_or_leave > /dev/null 2>&1
+) & stopped=$!
+n=0; until [ -s "$T/slow" ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n+1)); done
+kill -TERM "$stopped"; kill -TERM "$(cat "$T/slow")"
+wait "$stopped"; rc=$?
+check "8b stopped in the middle of a trial: the module is taken out" "1 out: nginx 1.26.4 is newer than this package, and the run that was trying the module built for 1.26.3 with it was stopped" "$rc $(cat "$T/out" 2>/dev/null)"
+check "8b ... and the copy is gone" "$SO_NAME" "$(ls -A "$T/mods")"
+rm -f "$T/mods/$SO_NAME"
 if [ "$(id -u)" != 0 ]; then
     chmod a-w "$T/mods"
     trial passes
@@ -435,6 +473,13 @@ if [ "$(id -u)" != 0 ]; then
 fi
 out=$(no_module_report "$T/bundle" 1.26.4 1.26.3 "worker process 7 exited on signal 11" 2>&1 >/dev/null)
 check "8b the report says what was tried, and what came of it" "yes yes yes" "$(has '1.26.3, is given its number, and placed once it passed a trial with this') $(has 'It was not placed:') $(has '    worker process 7 exited on signal 11')"
+check "8b ... and how to have it tried again" "yes yes" "$(has 'To have it tried again:') $(has "    sh $PLUGIN_BASE/place-module.sh")"
+SYSTEMD_RUN_DIR=$T/no-systemd
+out=$(no_module_report "$T/bundle" 1.26.4 1.26.3 "worker process 7 exited on signal 11" 2>&1 >/dev/null)
+check "8b ... a start of nginx is not named where nothing runs this then" "no" "$(has 'a start of nginx does so')"
+mkdir -p "$SYSTEMD_RUN_DIR"
+out=$(no_module_report "$T/bundle" 1.26.4 1.26.3 "worker process 7 exited on signal 11" 2>&1 >/dev/null)
+check "8b ... and is under systemd" "yes" "$(has 'From a day later on, a start of nginx does so by itself.')"
 out=$(no_module_report "$T/bundle" 1.26.1 2>&1 >/dev/null)
 check "8b ... and nothing of it where nothing was tried" "no" "$(has 'is given its number')"
 

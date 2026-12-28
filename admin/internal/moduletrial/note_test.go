@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -21,6 +22,14 @@ func TestNoteKeepsWhatPassed(t *testing.T) {
 	got, ok := ReadNote(path)
 	if !ok || got != n {
 		t.Errorf("ReadNote = %+v, %v; want %+v", got, ok, n)
+	}
+	failed := n
+	failed.Checks, failed.Failed = 0, "worker process 7 exited on signal 11"
+	if err := failed.Write(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := ReadNote(path); !ok || got != failed {
+		t.Errorf("of one that failed: ReadNote = %+v, %v; want %+v", got, ok, failed)
 	}
 	// doctor reads it as the daemon's user.
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o644 {
@@ -73,5 +82,30 @@ func TestReadNoteRefusesHalfOfOne(t *testing.T) {
 		if n, ok := ReadNote(path); ok {
 			t.Errorf("without %q: %+v", lines[i], n)
 		}
+	}
+}
+
+// Root reads it, and what is in its place may be the daemon's user's.
+func TestReadNoteWaitsForNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "note")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := ReadNote(path); ok {
+		t.Errorf("a pipe is a note: %+v", n)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := f.Truncate(1 << 40); err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := ReadNote(path); ok {
+		t.Errorf("a terabyte of nothing is a note: %+v", n)
 	}
 }

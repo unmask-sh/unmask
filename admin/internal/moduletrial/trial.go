@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -35,6 +35,10 @@ type Report struct {
 	Took   time.Duration
 }
 
+// errNotTried: something stood in the way of a trial, which says nothing of the
+// module and may be gone the next time.
+var errNotTried = errors.New("not tried")
+
 // limit is how long a trial may take, whatever it has found by then.  It runs
 // before nginx starts (unmask-place-module.service), and nginx waits for it.
 const limit = 30 * time.Second
@@ -42,7 +46,7 @@ const limit = 30 * time.Second
 // Run starts the nginx with the module, asks it for what the module reads
 // (questions.go), and stops it.  The error says what was wrong: what nginx
 // refused, which answer was not the right one, or what the log holds of a
-// worker that died.
+// worker that died.  Before that the nginx is run without the module (alone).
 func Run(ctx context.Context, o Options) (Report, error) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, limit)
@@ -53,14 +57,17 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		return Report{}, err
 	}
 	if !b.with("http_realip_module") {
-		return Report{}, errors.New("not tried: this nginx is built without --with-http_realip_module, which a trial needs")
+		return Report{}, fmt.Errorf("%w: this nginx is built without --with-http_realip_module, which a trial needs", errNotTried)
 	}
 	t, err := newTrial(b, o)
 	if err != nil {
 		return Report{}, err
 	}
 	defer func() { _ = os.RemoveAll(t.dir) }()
-	srv, err := t.start(ctx)
+	if err := t.alone(ctx); err != nil {
+		return Report{}, fmt.Errorf("%w: this nginx, without the module, does not run on the configuration of a trial: %w", errNotTried, err)
+	}
+	srv, err := t.start(ctx, "nginx.conf")
 	if err != nil {
 		return Report{}, err
 	}
@@ -136,6 +143,22 @@ func parseBuild(out string) (Build, error) {
 func (b Build) with(module string) bool    { return strings.Contains(b.options, "--with-"+module) }
 func (b Build) without(module string) bool { return strings.Contains(b.options, "--without-"+module) }
 
+// luaPath is where an nginx with the Lua module built in, as a hosting panel
+// builds it, finds that module's own library.  It loads resty.core at every
+// start, whatever the configuration, and does not start without.  Where that
+// is says the operator's nginx.conf (lua_package_path), which is not the
+// trial's: here it is the prefix of nginx, as the module's documentation and
+// the panels have it, or the library's own default, or where LuaJIT looks.
+func (b Build) luaPath() string {
+	prefix := "/usr/local/nginx"
+	for _, f := range strings.Fields(b.options) {
+		if p, ok := strings.CutPrefix(f, "--prefix="); ok {
+			prefix = p
+		}
+	}
+	return prefix + "/lib/lua/?.lua;/usr/local/lib/lua/?.lua;;"
+}
+
 // trial is one run: the directory it has to itself, and what it counts.
 type trial struct {
 	Options
@@ -148,6 +171,7 @@ type trial struct {
 	secret   string // unmask_bv_secret
 	moduleID string // what $unmask_module_id has to say of Module
 	visitors []*visitor
+	usual    []string // what this nginx complains of without the module (alone)
 	checks   int
 }
 
@@ -226,9 +250,45 @@ const (
 	stopWait = 5 * time.Second
 )
 
-// start runs nginx and waits until it listens.
-func (t *trial) start(ctx context.Context) (*server, error) {
-	args := []string{"-p", t.dir + "/", "-c", t.dir + "/nginx.conf"}
+// alone runs nginx without the module, on the same configuration less what is
+// the module's, and has it answer every visitor once.  What it complains of
+// then is not the module's doing when it says so again: another module that is
+// built into it and finds a library too old, a host with no AIO contexts left.
+// Nor is the version of HTTP it answers in.  And an nginx that does not get as
+// far as an answer says nothing of the module.
+func (t *trial) alone(ctx context.Context) error {
+	srv, err := t.start(ctx, "alone.conf")
+	if err != nil {
+		return err
+	}
+	for _, v := range t.visitors {
+		var a answer
+		if a, err = t.get(ctx, v, "/", clean); err != nil {
+			break
+		}
+		v.proto = a.proto
+	}
+	srv.kill()
+	if err != nil {
+		if line := t.complaint(); line != "" {
+			err = fmt.Errorf("%s (%w)", line, err)
+		}
+		return err
+	}
+	for _, v := range t.visitors {
+		v.http.CloseIdleConnections()
+	}
+	t.usual = t.complaints()
+	// nginx takes its sockets with it, unless it had to be killed.
+	for _, s := range []string{t.plainSocket(), t.tlsSocket()} {
+		_ = os.Remove(s)
+	}
+	return nil
+}
+
+// start runs nginx on conf, a file of the trial's, and waits until it listens.
+func (t *trial) start(ctx context.Context, conf string) (*server, error) {
+	args := []string{"-p", t.dir + "/", "-c", t.dir + "/" + conf}
 	if t.build.Version.AtLeast(Version{1, 19, 5}) {
 		// Or it opens the log it was built with, and a module it refuses
 		// leaves its line in the operator's error log.
@@ -249,6 +309,7 @@ func (t *trial) start(ctx context.Context) (*server, error) {
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
+	cmd.Env = append(cmd.Env, "LUA_PATH="+t.build.luaPath())
 	// A process group of its own, to reach its worker by.  The signal is
 	// for this process being killed before it could stop nginx; the kernel
 	// sends it when the thread that started the child ends, which is why the
@@ -274,8 +335,9 @@ func (t *trial) start(ctx context.Context) (*server, error) {
 		}
 		select {
 		case <-s.done:
-			if line := t.complaint(); line != "" {
-				return nil, errors.New(line)
+			// What it stopped at comes last.
+			if c := t.complaints(); len(c) > 0 {
+				return nil, errors.New(c[len(c)-1])
 			}
 			return nil, fmt.Errorf("nginx ended at once: %v", s.err)
 		case <-up.C:
@@ -355,24 +417,15 @@ func (t *trial) watch(ctx context.Context, giveUp func()) {
 // logLine is an error_log line, and what nginx writes to its terminal: what
 // matters of either is behind the level.  A complaint about the configuration
 // ends with the place in the file, which is gone by the time it is read.
-var logLine = regexp.MustCompile(`\[(emerg|alert|crit|error|warn)\] (?:[0-9]+#[0-9]+: )?(?:\*[0-9]+ )?(.*?)(?: in \S+/nginx\.conf:[0-9]+)?$`)
+var logLine = regexp.MustCompile(`\[(emerg|alert|crit|error|warn)\] (?:[0-9]+#[0-9]+: )?(?:\*[0-9]+ )?(.*?)(?: in \S+/(?:nginx|alone)\.conf:[0-9]+)?$`)
 
 // Where nginx writes: its terminal, and its log.
 func (t *trial) output() string   { return t.dir + "/output" }
 func (t *trial) errorLog() string { return t.own + "/error.log" }
 
-// logLines is what nginx has written to one of the two.  A link or a pipe in
-// its place is not nginx's doing, and not followed.
+// logLines is what nginx has written to one of the two.
 func (t *trial) logLines(path string) []string {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return nil
-	}
-	b, err := io.ReadAll(f)
+	b, err := readUpTo(path, 8<<20) // a trial leaves a hundredth of that
 	if err != nil {
 		return nil
 	}
@@ -380,10 +433,20 @@ func (t *trial) logLines(path string) []string {
 	return lines[:len(lines)-1] // what is behind the last end of a line is still being written
 }
 
-// complaint is the first line of nginx's that says something is wrong: a
-// worker that died, a connection that was left open, the module's own
-// complaints.  "" when there is none.
+// complaint is the first of nginx's lines that say something is wrong, "" when
+// there is none.
 func (t *trial) complaint() string {
+	if c := t.complaints(); len(c) > 0 {
+		return c[0]
+	}
+	return ""
+}
+
+// complaints are those lines, less what this nginx says without the module as
+// well: a worker that died, a connection that was left open, the module's own
+// complaints.
+func (t *trial) complaints() []string {
+	var found []string
 	for _, l := range append(t.logLines(t.output()), t.logLines(t.errorLog())...) {
 		m := logLine.FindStringSubmatch(l)
 		if m == nil {
@@ -392,6 +455,7 @@ func (t *trial) complaint() string {
 		level, text := m[1], m[2]
 		switch {
 		case level == "warn" && !strings.HasPrefix(text, "unmask:"),
+			slices.Contains(t.usual, text),
 			strings.Contains(text, "could not open error log file"),
 			// An older nginx with a later OpenSSL: about its own configuration
 			// (before 1.11), and about a client that hung up, as Go's does with a
@@ -400,8 +464,8 @@ func (t *trial) complaint() string {
 			strings.Contains(text, "unexpected eof while reading"),
 			strings.HasPrefix(text, t.unread()): // the trial's own doing
 		default:
-			return text
+			found = append(found, text)
 		}
 	}
-	return ""
+	return found
 }

@@ -80,7 +80,10 @@ type visitor struct {
 	url  string // scheme and host
 	http *http.Client
 	ja4  string // "" without TLS
-	h2   bool
+	// The version of HTTP nginx speaks with it (alone).  Being built with
+	// HTTP/2 does not settle it: an OpenSSL before 1.0.2 has no ALPN to agree
+	// on that with.
+	proto int
 }
 
 // variables: what /vars answers with, by the name used in the trial.
@@ -136,7 +139,8 @@ func (t *trial) prepare() error {
 		return err
 	}
 	for name, text := range map[string]string{
-		"nginx.conf":    t.config(),
+		"nginx.conf":    t.config(true),
+		"alone.conf":    t.config(false),
 		"page":          page,
 		"bypass-ip.txt": bypassFile, // the ban list comes later: absent
 	} {
@@ -147,13 +151,15 @@ func (t *trial) prepare() error {
 	return nil
 }
 
-// config is the configuration of the trial's nginx.  Nothing in it is the
-// operator's, and nothing it names is outside the trial's directory but the
-// module.
-func (t *trial) config() string {
+// config is the configuration of the trial's nginx, with the module or, for
+// alone, without what is the module's.  Nothing in it is the operator's, and
+// nothing it names is outside the trial's directory but the module.
+func (t *trial) config(module bool) string {
 	var b strings.Builder
 	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
-	line(`load_module "%s";`, t.Module)
+	if module {
+		line(`load_module "%s";`, t.Module)
+	}
 	line(`daemon off;`)
 	line(`worker_processes 1;`)
 	line(`pid "%s/pid";`, t.own)
@@ -171,16 +177,18 @@ func (t *trial) config() string {
 			line(`    %s_temp_path "%s/tmp-%s";`, p.prefix, t.own, p.prefix)
 		}
 	}
-	line(`    unmask_bv_secret "%s";`, t.secret)
-	line(`    unmask_bv_pow_valid_seconds 3600;`)
-	line(`    unmask_bv_captcha_valid_seconds 7200;`)
-	line(`    unmask_bv_pow_difficulty %d;`, powBits)
-	line(`    unmask_ban_file "%s/ban.txt";`, t.dir)
+	if module {
+		line(`    unmask_bv_secret "%s";`, t.secret)
+		line(`    unmask_bv_pow_valid_seconds 3600;`)
+		line(`    unmask_bv_captcha_valid_seconds 7200;`)
+		line(`    unmask_bv_pow_difficulty %d;`, powBits)
+		line(`    unmask_ban_file "%s/ban.txt";`, t.dir)
+		if t.dryRun() {
+			line(`    limit_req_zone $unmask_client_net zone=trial:1m rate=1r/m;`)
+		}
+	}
 	line(`    set_real_ip_from unix:;`)
 	line(`    real_ip_header %s;`, addressHeader)
-	if t.dryRun() {
-		line(`    limit_req_zone $unmask_client_net zone=trial:1m rate=1r/m;`)
-	}
 	line(`    ssl_certificate "%s/certificate";`, t.dir)
 	line(`    ssl_certificate_key "%s/key";`, t.dir)
 	line(`    ssl_ciphers HIGH:!aNULL:!MD5;`) // nginx's own default, where a distribution has another
@@ -199,6 +207,17 @@ func (t *trial) config() string {
 	default:
 		line(`        listen "unix:%s" ssl http2;`, t.tlsSocket())
 	}
+	line(`        location = / { return 200; }`)
+	if module {
+		t.locations(line)
+	}
+	line(`    }`)
+	line(`}`)
+	return b.String()
+}
+
+// locations: the addresses the questions are asked at.
+func (t *trial) locations(line func(format string, a ...any)) {
 	vars := "pid=$pid\\n"
 	for _, v := range variables {
 		vars += v.name + "=$" + v.variable + "\\n"
@@ -218,9 +237,6 @@ func (t *trial) config() string {
 		flow("capped", "0:", "limit_req zone=trial; limit_req_dry_run on; limit_req_log_level info; ")
 	}
 	line(`        location /unmask/ { return 200 "uri=$uri\nargs=$args\n%s"; }`, vars)
-	line(`    }`)
-	line(`}`)
-	return b.String()
 }
 
 func (t *trial) http2() bool { return t.build.with("http_v2_module") }
@@ -300,9 +316,9 @@ func (t *trial) addVisitors(roots *x509.CertPool) error {
 		if err != nil {
 			return err
 		}
-		v := &visitor{name: name, url: "https://" + host, ja4: ja4, h2: len(cfg.NextProtos) > 0 && cfg.NextProtos[0] == "h2"}
+		v := &visitor{name: name, url: "https://" + host, ja4: ja4}
 		v.http = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-			ForceAttemptHTTP2: v.h2,
+			ForceAttemptHTTP2: slices.Contains(cfg.NextProtos, "h2"),
 			DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				raw, err := (&net.Dialer{}).DialContext(ctx, "unix", t.tlsSocket())
 				if err != nil {
@@ -525,8 +541,8 @@ func (t *trial) lists(ctx context.Context, v *visitor) error {
 		if err := t.compare(v, a.body, c); err != nil {
 			return err
 		}
-		if want := map[bool]int{false: 1, true: 2}[v.h2]; a.proto != want {
-			return wrong(v, "the protocol", strconv.Itoa(a.proto), strconv.Itoa(want))
+		if a.proto != v.proto {
+			return wrong(v, "the version of HTTP", strconv.Itoa(a.proto), strconv.Itoa(v.proto))
 		}
 	}
 	for _, from := range []string{clean, cleanV6, mappedNet} {

@@ -1536,7 +1536,7 @@ func nginxErrLine(out string) string {
 // (checkNativeFailsafe).
 func checkTriedModule(ngxVer, outputDir string, addOK func(t, m string)) {
 	n, ok := moduletrial.ReadNote(moduletrial.NotePath)
-	if !ok || n.Nginx.String() != ngxVer || nginxconf.FailsafeActive(strings.TrimSpace(outputDir)) {
+	if !ok || n.Failed != "" || n.Nginx.String() != ngxVer || nginxconf.FailsafeActive(strings.TrimSpace(outputDir)) {
 		return
 	}
 	addOK("nginx module", fmt.Sprintf("nginx %s is newer than this unmask-plugin-nginx and runs its module for nginx %s, which was tried with this nginx before it was put in place (%s, %d answers checked). "+

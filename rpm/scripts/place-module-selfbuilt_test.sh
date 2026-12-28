@@ -161,13 +161,14 @@ STUB
     # unmask render-nginx: what it would write follows the marker, as the
     # real render does -- full, without the module, or with nothing in the
     # files a server includes.  unmask try-module: a module for this nginx,
-    # and the note, or what $ROOT/trial-fails says is wrong.
+    # and the note, or what $ROOT/trial-fails says is wrong; of one that is
+    # not to be made (no -out), whether it is for this nginx.
     { printf '#!/bin/sh\nROOT=%s\n' "$T"; cat <<'STUB'
 echo "unmask $*" >> "$ROOT/calls.log"
 ( : >&9 ) 2>/dev/null && echo "unmask $*" >> "$GIVEN"
 if [ "${1:-}" = try-module ]; then
-    p=""
-    while [ $# -gt 0 ]; do case "$1" in -nginx) n=$2 ;; -module) m=$2 ;; -out) o=$2 ;; -placed) p=$2 ;; -note) t=$2 ;; esac; shift; done
+    p=""; o=""; once=""
+    while [ $# -gt 0 ]; do case "$1" in -nginx) n=$2 ;; -module) m=$2 ;; -out) o=$2 ;; -placed) p=$2 ;; -note) t=$2 ;; -once) once=1 ;; esac; shift; done
     v=$("$n" -v 2>&1 | sed 's|.*nginx/||')
     was=$(cat "$m")
     if [ -n "$p" ]; then
@@ -175,7 +176,19 @@ if [ "${1:-}" = try-module ]; then
         echo "nginx $v works with the module built for nginx ${was#MODULE-} (tried 2026-12-28 07:02 UTC)"
         exit 0
     fi
-    [ ! -f "$ROOT/trial-fails" ] || { echo "2026/12/28 07:02:27 try-module: $(cat "$ROOT/trial-fails")" >&2; exit 1; }
+    if [ -n "$once" ] && was_said=$(sed -n 's/^failed: //p' "$t" 2>/dev/null) && [ -n "$was_said" ]; then
+        echo "2026/12/28 07:02:27 try-module: $was_said" >&2; exit 1
+    fi
+    if [ -f "$ROOT/trial-fails" ]; then
+        echo "tried" >> "$ROOT/trials"
+        [ -z "$o" ] || echo "failed: $(cat "$ROOT/trial-fails")" > "$t"
+        echo "2026/12/28 07:02:27 try-module: $(cat "$ROOT/trial-fails")" >&2; exit 1
+    fi
+    if [ -z "$o" ]; then
+        [ "$was" = "MODULE-$v" ] || { echo "2026/12/28 07:02:27 try-module: it is for another nginx" >&2; exit 1; }
+        echo "nginx $v works with this module (3 answers checked in 0.1 s)"
+        exit 0
+    fi
     echo "MODULE-$v" > "$o" || exit 1
     echo "nginx: $v" > "$t"
     echo "nginx $v works with the module built for nginx ${was#MODULE-} (3 answers checked in 0.1 s)"
@@ -349,6 +362,12 @@ check "5b a trial that failed: nothing is placed" "1 none absent" "$rc $(cat "$O
 check "5b it says what was wrong" "yes yes" "$(out_has "no module for nginx 1.26.4 -- nothing placed") $(out_has "    worker process 7 exited on signal 11")"
 check "5b so does the marker" yes "$(marker_says "reason: nginx 1.26.4 is newer than this package, and the module built for 1.26.3 could not be placed for it: worker process 7 exited on signal 11")"
 check "5b nginx starts without the module" "passes degraded" "$(nginx_t) $(rendered)"
+# nginx waits for this script with every start: what failed is not tried with
+# each.  Somebody who runs the script wants to know.
+place --nginx-start; rc=$?
+check "5b the next start does not try it again, and says the same" "1 1 yes degraded" "$rc $(grep -c . "$T/trials") $(marker_says "could not be placed for it: worker process 7 exited on signal 11") $(rendered)"
+place; rc=$?
+check "5b by hand it is tried again" "1 2" "$rc $(grep -c . "$T/trials")"
 echo "module \"/x/$SO\" is not binary compatible" > "$T/trial-fails"
 place; rc=$?
 check "5b one built without --with-compat is told so" "1 yes yes" "$rc $(out_has "    module \"/x/$SO\" is not binary compatible") $(out_has "configured --with-compat")"
@@ -891,6 +910,18 @@ check "26 a patch release newer than the plugin: the module is out of its way" "
 echo "# the new build" >> "$T/stub/nginx"; echo 1.26.4 > "$T/version"
 build_ends
 check "26 and the module of the one before is placed for it" "ended MODULE-1.26.4 none full" "$(watch_ends) $(module) $(marker) $(rendered)"
+# Where the nginx in use does not pass the trial itself, with the module it
+# has, the new one would be left without unmask: it is not let through.
+updating_root
+BUILD_VERSION=1.26.4
+echo "it does not start on the configuration of a trial" > "$T/trial-fails"
+build_starts
+watch_starts
+within '[ "$(watch_says "this plugin has no module for nginx 1.26.4")" = yes ]'
+check "26 an nginx that cannot be tried: the module stays, and the panel's test stops the build" "MODULE-1.26.3 none 0 yes" "$(module) $(marker) $(renders) $(watch_says "and the nginx in use does not pass the trial that one built for an earlier release needs (it does not start on the configuration of a trial)")"
+check "26 and what to do is said" yes "$(watch_says "Update unmask-plugin-nginx first, then nginx.")"
+build_ends
+check "26 and nothing was changed" "ended MODULE-1.26.3 none 0" "$(watch_ends) $(module) $(marker) $(renders)"
 BUILD_VERSION=1.26.2
 updating_root
 build_starts
