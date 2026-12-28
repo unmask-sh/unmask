@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -20,7 +21,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -464,24 +467,39 @@ func startNginxOn(t *testing.T, bin, mod, yaml, answer, httpTop, master string) 
 // costs the wait once, and the failure then prints why.
 const nginxUpWait = time.Minute
 
-// freePorts asks the kernel for n ports nobody listens on, and holds them
-// all until the last is known.  Asked for one at a time, each given back
-// before the next was asked for, the kernel was free to name the same port
-// twice -- and nginx refuses a server told to listen on one port twice: it
-// never came up, and what it said went to a stderr nobody read.
+// freePorts returns n ports of 127.0.0.1 that nobody listens on, for the nginx
+// a test is about to start.  A port seen to be free stays so only until
+// someone takes it, and nginx takes it a moment later.  So none is given twice
+// in a run -- nginx refuses a server told to listen on one port twice -- and
+// none is of the range the kernel serves whoever asks for any port at all
+// from: a stand-in daemon started after the port was picked got that very one
+// now and then, and answered in nginx's place.
 func freePorts(t *testing.T, n int) []int {
 	t.Helper()
+	const lowest, span = 20000, 12000 // the kernel's own begin at 32768
 	ports := make([]int, 0, n)
-	for i := 0; i < n; i++ {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+	for tries := 0; len(ports) < n; tries++ {
+		if tries == span {
+			t.Fatalf("no free port from %d to %d", lowest, lowest+span-1)
 		}
-		defer l.Close()
-		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+		port := lowest + int(portsSeen.Add(1)%span)
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		ports = append(ports, port)
 	}
 	return ports
 }
+
+// portsSeen counts the ports freePorts looked at, from a start of this run's
+// own: two runs on one machine rarely ask for the same ones.
+var portsSeen = func() *atomic.Uint32 {
+	n := new(atomic.Uint32)
+	n.Store(mathrand.Uint32N(1 << 20))
+	return n
+}()
 
 // selfSigned writes a throwaway certificate and key for test.local into dir.
 func selfSigned(t *testing.T, dir string) (certPath, keyPath string) {
