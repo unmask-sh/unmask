@@ -2,10 +2,14 @@ package moduletrial
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // underTest is the nginx UNMASK_TEST_NGINX names and the module for it in
@@ -91,6 +95,68 @@ func TestNginxThatComplainsOfItself(t *testing.T) {
 	if _, err := Run(t.Context(), Options{Nginx: noisy, Module: module, As: as()}); err != nil {
 		t.Error(err)
 	}
+}
+
+// Somebody else ends the nginx of a trial in the middle of it, or its worker:
+// that is no word about the module.
+func TestNginxStoppedFromOutside(t *testing.T) {
+	nginx, module, _ := underTest(t)
+	for _, c := range []struct {
+		name   string
+		sig    syscall.Signal
+		worker bool
+	}{{"asked to end", syscall.SIGTERM, false}, {"killed", syscall.SIGKILL, false}, {"its worker killed", syscall.SIGKILL, true}} {
+		dir := readable(t)
+		if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // the nginx of the trial, another user's, leaves its number there
+			t.Fatal(err)
+		}
+		// The shell writes its number itself.  A program it ran for that, a mv,
+		// would be a child of it as well, and be taken for the worker below.
+		script := "#!/bin/sh\ncase \"$4\" in */nginx.conf) echo $$ > '" + dir + "/pid' ;; esac\nexec '" + nginx + "' \"$@\"\n"
+		if err := os.WriteFile(dir+"/nginx", []byte(script), 0o755); err != nil { //nolint:gosec // a program, for another user as well
+			t.Fatal(err)
+		}
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			for t.Context().Err() == nil {
+				time.Sleep(20 * time.Millisecond)
+				b, err := os.ReadFile(dir + "/pid")
+				if err != nil {
+					continue
+				}
+				who := strings.TrimSpace(string(b))
+				if childOf(who) == "" {
+					continue
+				}
+				time.Sleep(200 * time.Millisecond) // it is being asked by now
+				if c.worker {
+					who = childOf(who) // the one of now: the trial has nginx reload, which gives it another
+				}
+				if pid, err := strconv.Atoi(who); err == nil {
+					_ = syscall.Kill(pid, c.sig)
+				}
+				return
+			}
+		}()
+		if _, err := Run(t.Context(), Options{Nginx: dir + "/nginx", Module: module, As: as()}); !errors.Is(err, errNotTried) {
+			t.Errorf("%s: %v", c.name, err)
+		} else {
+			t.Logf("%s: %v", c.name, err)
+		}
+		<-ended
+	}
+}
+
+// childOf is a process that pid has started, "" when there is none.
+func childOf(pid string) string {
+	all, _ := filepath.Glob("/proc/[0-9]*/status")
+	for _, s := range all {
+		if b, err := os.ReadFile(s); err == nil && strings.Contains(string(b), "\nPPid:\t"+pid+"\n") {
+			return filepath.Base(filepath.Dir(s))
+		}
+	}
+	return ""
 }
 
 // TestTrialOfAFile is for files named by hand: UNMASK_TRIAL_MODULES, a list

@@ -77,17 +77,23 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	go t.watch(asking, giveUp)
 	if err = t.ask(asking, srv); err == nil {
 		err = srv.quit()
-	} else if ctx.Err() != nil {
+	}
+	if err != nil && ctx.Err() != nil {
 		err = fmt.Errorf("not over within %s: %w", limit, err)
+	} else if err != nil && srv.wasStopped() {
+		return Report{}, fmt.Errorf("%w to the end: nginx was stopped from outside (%w)", errNotTried, err)
 	}
 	// A worker that died is the reason for whatever went unanswered.  The
 	// master says so once it has seen to it, and has when it is gone itself.
 	// By then it may also say that it killed one itself, which did not go when
 	// it was told to: that is no reason.
 	line := t.complaint()
+	if strings.HasSuffix(line, killed) { // and this is not the module's doing
+		return Report{}, fmt.Errorf("%w to the end: %s", errNotTried, line)
+	}
 	srv.kill()
 	if line == "" {
-		if line = t.complaint(); strings.HasSuffix(line, " exited on signal 9") {
+		if line = t.complaint(); strings.HasSuffix(line, killed) {
 			line = ""
 		}
 	}
@@ -339,7 +345,10 @@ func (t *trial) start(ctx context.Context, conf string) (*server, error) {
 			if c := t.complaints(); len(c) > 0 {
 				return nil, errors.New(c[len(c)-1])
 			}
-			return nil, fmt.Errorf("nginx ended at once: %v", s.err)
+			if s.wasStopped() {
+				return nil, fmt.Errorf("%w: nginx was stopped from outside", errNotTried)
+			}
+			return nil, fmt.Errorf("nginx ended at once: %w", s.err)
 		case <-up.C:
 			s.kill()
 			return nil, fmt.Errorf("nginx did not listen within %s", upWait)
@@ -378,6 +387,27 @@ func (s *server) quit() error {
 		return fmt.Errorf("nginx did not end within %s of being asked to", stopWait)
 	}
 }
+
+// wasStopped reports whether nginx is gone and somebody else is behind it:
+// `pkill nginx`, a panel that clears away every nginx of its own before it
+// starts one, the kernel when there is no memory left.  None of its own faults
+// ends it in good order or with SIGKILL.
+func (s *server) wasStopped() bool {
+	select {
+	case <-s.done:
+	case <-time.After(300 * time.Millisecond): // its connections end before it does
+		return false
+	}
+	var e *exec.ExitError
+	if !errors.As(s.err, &e) {
+		return s.err == nil
+	}
+	w, ok := e.Sys().(syscall.WaitStatus)
+	return ok && w.Signaled() && w.Signal() == syscall.SIGKILL
+}
+
+// killed is how nginx says that a worker had to be, or was.
+const killed = " exited on signal 9"
 
 // kill ends nginx and its worker, unless it has ended.
 func (s *server) kill() {

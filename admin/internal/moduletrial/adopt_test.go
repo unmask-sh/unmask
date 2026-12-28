@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -140,6 +141,32 @@ func TestAdoptNotTried(t *testing.T) {
 	does(t, nginx, "")
 	if _, _, err := Adopt(t.Context(), q); err == nil || starts(nginx) != 1 {
 		t.Errorf("the next start: %v, started with the module %d times", err, starts(nginx))
+	}
+}
+
+// Nor does it speak against the module when somebody else ended its nginx: a
+// panel's service script kills every nginx of the panel's before it starts one.
+func TestAdoptStoppedFromOutside(t *testing.T) {
+	nginx := stubNginx(t, "nginx/1.30.10")
+	does(t, nginx, "hang")
+	dir := t.TempDir()
+	go func() {
+		for starts(nginx) == 0 && t.Context().Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if pids := started(nginx); len(pids) == 1 {
+			if pid, err := strconv.Atoi(pids[0]); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	}()
+	_, _, err := Adopt(t.Context(), Request{Nginx: nginx, Module: fakeModule(t, binary.LittleEndian, moduleSymbol, moduleHead(1030009)),
+		Out: filepath.Join(dir, "new.so"), Note: filepath.Join(dir, "note"), Once: true})
+	if err == nil || err.Error() != "not tried: nginx was stopped from outside" {
+		t.Errorf("%v", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
 

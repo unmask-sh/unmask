@@ -41,7 +41,7 @@ case "$4" in
     export UNMASK_TEST_SERVE="$4" UNMASK_TEST_DOES="$does"
     exec '%s' ;;
 esac
-echo started >> "$0.starts"
+echo $$ >> "$0.starts"
 [ "$does" != hang ] || exec sleep 60
 echo "nginx: [emerg] it does not like the module in $4:1" >&2
 exit 1
@@ -61,9 +61,12 @@ func does(t *testing.T, nginx, what string) {
 }
 
 // starts is how often a stubNginx was started with the module.
-func starts(nginx string) int {
+func starts(nginx string) int { return len(started(nginx)) }
+
+// started is the processes it was then.
+func started(nginx string) []string {
 	b, _ := os.ReadFile(nginx + ".starts")
-	return strings.Count(string(b), "started")
+	return strings.Fields(string(b))
 }
 
 // TestMain: the test program is what a stubNginx becomes, with the
