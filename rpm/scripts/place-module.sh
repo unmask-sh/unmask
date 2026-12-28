@@ -31,9 +31,9 @@
 # Flow:
 #   1. Get the host nginx version (= X.Y.Z) from `nginx -v`.
 #   2. Look up the host nginx's libcrypto dependency to determine the
-#      OpenSSL ABI (= 1.0, 1.1 or 3).  An nginx on another one (OpenSSL 4) is
-#      an nginx without a module: as in 3.
-#   3. Find /usr/share/unmask/plugin/{openssl10,openssl11,openssl3,glibc212}/ngx_http_unmask_module-X.Y.Z.so
+#      OpenSSL ABI (= 1.0, 1.1, 3 or 4).  An nginx on another one (a LibreSSL,
+#      an OpenSSL of tomorrow) is an nginx without a module: as in 3.
+#   3. Find /usr/share/unmask/plugin/{openssl10,openssl11,openssl3,openssl4,glibc212}/ngx_http_unmask_module-X.Y.Z.so
 #      built for exactly the host's version (= host 1.18.0 -> -1.18.0.so under
 #      the matching ABI dir).  nginx loads no other: a module with the version
 #      number of a neighbouring patch release is refused at start.
@@ -2024,27 +2024,27 @@ so_in_place() {
     done
     return 1
 }
-# _rl_static_pick <own> <other>: the SONAME for an nginx that has OpenSSL 1.1
-# or 3 linked in statically (a self-built nginx, a hosting panel's).
+# _rl_static_pick <own> <other ...>: the SONAME for an nginx that has OpenSSL
+# 1.1, 3 or 4 linked in statically (a self-built nginx, a hosting panel's).
 #
 # The module then calls the OpenSSL inside the nginx binary -- nginx exports
-# it, and the loader looks there first -- whichever of the two families the
-# module was built in: the functions it uses are the same in both.  What the
+# it, and the loader looks there first -- whichever of the three families the
+# module was built in: the functions it uses are the same in all.  What the
 # family does decide is the libcrypto the module FILE names, and the loader
 # has to find that one on this system or the module is not loaded at all.
 # Going by nginx's own OpenSSL alone picked the 1.1 module for an nginx built
-# with a static 1.1.1 on a system that only has libcrypto.so.3 (every current
-# distribution), and that module could not be opened.  So: nginx's own family
-# when its libcrypto is on the system, the other one when only that is, and
-# nginx's own again when neither is, for the error to name it.
-# OpenSSL 1.0 is not part of this: its ex-data classes are numbered
+# with a static 1.1.1 on a system that only has libcrypto.so.3 (most current
+# distributions), and that module could not be opened.  So: nginx's own family
+# when its libcrypto is on the system, the first of the others that is there
+# when it is not, and nginx's own again when none is, for the error to name
+# it.  OpenSSL 1.0 is not part of this: its ex-data classes are numbered
 # differently, and a module of another family would file its per-connection
 # data under the wrong one.
 _rl_static_pick() {
-    if _rl_have_so "$1"; then echo "$1"
-    elif _rl_have_so "$2"; then echo "$2"
-    else echo "$1"
-    fi
+    for _sp_so in "$@"; do
+        _rl_have_so "$_sp_so" && { echo "$_sp_so"; return; }
+    done
+    echo "$1"
 }
 resolve_libcrypto() {
     local so ver
@@ -2053,12 +2053,14 @@ resolve_libcrypto() {
     # ldd silent: parse `nginx -V`'s OpenSSL version.
     ver=$(_rl_nginx_v | sed -n 's|.*[Oo]pen[Ss][Ss][Ll] \([0-9][0-9.]*\).*|\1|p' | head -1)
     case "$ver" in
-        3.*)   _rl_static_pick libcrypto.so.3 libcrypto.so.1.1; return ;;
-        1.1.*) _rl_static_pick libcrypto.so.1.1 libcrypto.so.3; return ;;
+        4.*)   _rl_static_pick libcrypto.so.4 libcrypto.so.3 libcrypto.so.1.1; return ;;
+        3.*)   _rl_static_pick libcrypto.so.3 libcrypto.so.4 libcrypto.so.1.1; return ;;
+        1.1.*) _rl_static_pick libcrypto.so.1.1 libcrypto.so.3 libcrypto.so.4; return ;;
         1.0.*) echo "libcrypto.so.10";  return ;;
     esac
-    # Still unknown (LibreSSL/BoringSSL/no version): newest system SONAME.
-    for cand in libcrypto.so.3 libcrypto.so.1.1 libcrypto.so.10; do
+    # Still unknown (LibreSSL/BoringSSL/no version): the system's.  Where it
+    # has several, 3 before 4: that family has a module for every version.
+    for cand in libcrypto.so.3 libcrypto.so.4 libcrypto.so.1.1 libcrypto.so.10; do
         _rl_have_so "$cand" && { echo "$cand"; return; }
     done
     echo ""
@@ -2257,9 +2259,9 @@ no_openssl_report() {
         echo "unmask-plugin-nginx: no module for this nginx's OpenSSL ($1)"
         echo "-- nothing placed."
         echo "================================================================"
-        echo "The bundled modules are built for OpenSSL 1.0, 1.1 and 3.  One of them"
-        echo "is not tried instead: where its library is installed too, this nginx"
-        echo "loads it, and then fails every HTTPS connection."
+        echo "The bundled modules are built for libcrypto.so.10, .so.1.1, .so.3 and"
+        echo ".so.4.  One of them is not tried instead: where its library is installed"
+        echo "too, this nginx loads it, and then fails every HTTPS connection."
         echo ""
         echo "Until a module is in place, nginx starts WITHOUT unmask (the fail-safe"
         echo "below sees to that) and no request is challenged; \`unmask doctor\`"
@@ -2340,6 +2342,10 @@ if command -v ldd >/dev/null 2>&1; then
             echo "unmask-plugin-nginx: nginx -V/system probe -> $NGINX_LIBCRYPTO (ldd was silent: this nginx has its OpenSSL built in)"
     fi
     case "$NGINX_LIBCRYPTO" in
+        libcrypto.so.4)
+            PLUGIN_DIR="$PLUGIN_BASE/openssl4"
+            echo "unmask-plugin-nginx: host OpenSSL = 4.x ($NGINX_LIBCRYPTO), glibc=$GLIBC_VER"
+            ;;
         libcrypto.so.3)
             PLUGIN_DIR="$PLUGIN_BASE/openssl3"
             echo "unmask-plugin-nginx: host OpenSSL = 3.x ($NGINX_LIBCRYPTO), glibc=$GLIBC_VER"
@@ -2363,15 +2369,16 @@ if command -v ldd >/dev/null 2>&1; then
             PLUGIN_DIR="$PLUGIN_BASE/openssl3"
             ;;
         *)
-            # Not one the bundle has modules for: OpenSSL 4, a LibreSSL.  The
-            # module for another one is no second best.  Where the library it
-            # names is on the system as well -- an upgrade of the distribution
-            # leaves it there -- it loads and `nginx -t` passes.  But then two
-            # libraries that know nothing of each other number what is kept
-            # with a connection: the module's entry takes the place of nginx's
-            # own, and every worker dies at its first HTTPS connection.  For
-            # the same reason the module from before goes as well, whatever
-            # `nginx -t` says of it (place_none would leave it).
+            # Not one the bundle has modules for: a LibreSSL, the OpenSSL
+            # after 4.  The module for another one is no second best.  Where
+            # the library it names is on the system as well -- an upgrade of
+            # the distribution leaves it there -- it loads and `nginx -t`
+            # passes.  But then two libraries that know nothing of each other
+            # number what is kept with a connection: the module's entry takes
+            # the place of nginx's own, and every worker dies at its first
+            # HTTPS connection.  For the same reason the module from before
+            # goes as well, whatever `nginx -t` says of it (place_none would
+            # leave it).
             OTHER_OPENSSL=$NGINX_LIBCRYPTO
             no_openssl_report "$OTHER_OPENSSL"
             disable_unmask_module "no module for this nginx's OpenSSL ($OTHER_OPENSSL)"

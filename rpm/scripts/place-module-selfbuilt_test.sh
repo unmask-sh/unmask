@@ -15,8 +15,9 @@
 #   - a fork that names an nginx version: not placed;
 #   - no module for its version: the module is taken out, the operator's
 #     lines and file stay;
-#   - it runs on an OpenSSL there are no modules for: the module is taken out,
-#     though nginx -t passes with it;
+#   - it runs on another OpenSSL than before: the module built for that one
+#     takes the place of the one that was there, though nginx -t passes with
+#     it; and where there are no modules for it, that one is taken out;
 #   - a patch release newer than the plugin: the module of the one before,
 #     once it passed a trial with this nginx -- and none when it did not;
 #   - a load_module the operator wrote: theirs, no second one beside it;
@@ -1026,32 +1027,68 @@ check "29 with room again, the one for this nginx is in" "0 MODULE-1.28.3 none f
       "$rc $(module) $(marker) $(rendered) $(nginx_t)"
 
 rm -rf "$T"
-# --- 30. an nginx on an OpenSSL the bundle has no modules for ---
-# An upgrade of the distribution: nginx comes back on OpenSSL 4, and the
-# library of OpenSSL 3 is still on the system.  The module built for that one
-# loads there and passes nginx -t -- as here -- and kills every worker at its
-# first HTTPS connection.
+# --- 30. an nginx that comes back on another OpenSSL ---
+# An upgrade of the distribution: nginx is on OpenSSL 4 now, and the library of
+# OpenSSL 3 is still on the system.  The module built for that one loads there
+# and passes nginx -t -- as here -- and kills every worker at its first HTTPS
+# connection.
 rm -rf "$T"
 new_root
+ldd_says() { printf '\tlibssl.so.%s => /lib64/libssl.so.%s (0x1)\n\tlibcrypto.so.%s => /lib64/libcrypto.so.%s (0x2)\n' "$1" "$1" "$1" "$1" > "$T/ldd"; }
+FOUR=$T/usr/share/unmask/plugin/openssl4
+mkdir -p "$FOUR"
+printf 'MODULE-1.26.3\nfor OpenSSL 4\n' > "$FOUR/ngx_http_unmask_module-1.26.3.so"
+for_four() { cmp -s "$OWN/modules/$SO" "$FOUR/ngx_http_unmask_module-1.26.3.so" && echo four || echo other; }
 : > "$T/usr/lib64/libcrypto.so.4"
-printf '\tlibssl.so.3 => /lib64/libssl.so.3 (0x1)\n\tlibcrypto.so.3 => /lib64/libcrypto.so.3 (0x2)\n' > "$T/ldd"
+ldd_says 3
 place
 wired_conf
 place; rc=$?
 check "30 on OpenSSL 3: placed" "0 MODULE-1.26.3 none" "$rc $(module) $(marker)"
-printf '\tlibssl.so.4 => /lib64/libssl.so.4 (0x1)\n\tlibcrypto.so.4 => /lib64/libcrypto.so.4 (0x2)\n' > "$T/ldd"
+ldd_says 4
 check "30 on OpenSSL 4 nginx -t takes the module from before" passes "$(nginx_t)"
 place; rc=$?
+check "30 the one built for OpenSSL 4 takes its place" "0 four none full passes" "$rc $(for_four) $(marker) $(rendered) $(nginx_t)"
+# An nginx newer than the package: the module of the release before it, of
+# this nginx's OpenSSL.
+echo 1.26.4 > "$T/version"
+: > "$T/calls.log"
+place; rc=$?
+check "30 newer than the package: the one tried is the one for OpenSSL 4" "0 MODULE-1.26.4 $FOUR/ngx_http_unmask_module-1.26.3.so" \
+      "$rc $(module) $(sed -n 's/^unmask try-module .*-module \([^ ]*\) .*/\1/p' "$T/calls.log" | sort -u)"
+echo 1.26.3 > "$T/version"
+# No module for this nginx among those for OpenSSL 4: the one for OpenSSL 3,
+# which there is, is not it.
+mv "$FOUR/ngx_http_unmask_module-1.26.3.so" "$T/held.so"
+echo "MODULE-1.30.9" > "$FOUR/ngx_http_unmask_module-1.30.9.so"
+place; rc=$?
+check "30 no module of its version for OpenSSL 4: none" "1 none degraded passes" "$rc $(module) $(marker) $(nginx_t)"
+check "30 the report lists the ones for OpenSSL 4" "yes no" "$(out_has "  - 1.30.9") $(out_has "  - 1.26.3")"
+mv "$T/held.so" "$FOUR/ngx_http_unmask_module-1.26.3.so"
+# An nginx with an OpenSSL of its own (the stand-in's is 1.1.1w): what counts
+# is which libcrypto the system has for the module's file to name.
+rm -f "$T/ldd" "$T/usr/lib64/libcrypto.so.3"
+place; rc=$?
+check "30 its OpenSSL built in, the system on 4 alone: the module for 4" "0 four none" "$rc $(for_four) $(marker)"
+: > "$T/usr/lib64/libcrypto.so.3"
+ldd_says 3
+place; rc=$?
+check "30 back on OpenSSL 3" "0 MODULE-1.26.3 none" "$rc $(module) $(marker)"
+# An OpenSSL the bundle has no modules for.
+: > "$T/usr/lib64/libcrypto.so.5"
+ldd_says 5
+check "30 on OpenSSL 5 nginx -t takes the module from before" passes "$(nginx_t)"
+place; rc=$?
 check "30 it is taken out all the same" "1 none degraded" "$rc $(module) $(marker)"
-check "30 the marker names the library" yes "$(marker_says "no module for this nginx's OpenSSL (libcrypto.so.4)")"
-check "30 and so does the report" yes "$(out_has "no module for this nginx's OpenSSL (libcrypto.so.4)")"
+check "30 the marker names the library" yes "$(marker_says "no module for this nginx's OpenSSL (libcrypto.so.5)")"
+check "30 and so does the report" yes "$(out_has "no module for this nginx's OpenSSL (libcrypto.so.5)")"
 check "30 none of another family is tried" no "$(out_has "exact match")"
 check "30 nginx starts without it" passes "$(nginx_t)"
 check "30 no nginx runs: nothing to restart" no "$(out_has "Restart it now")"
-# The nginx that runs has it loaded, on OpenSSL 4: placed by an unmask from
+# The nginx that runs has it loaded, on OpenSSL 5: placed by an unmask from
 # before this one.
 nginx_up with
-echo "7f10-7f20 r-xp 00000000 fd:00 77 /usr/lib64/libcrypto.so.4.0.3" >> "$T/proc/100/maps"
+echo "7f10-7f20 r-xp 00000000 fd:00 77 /usr/lib64/libcrypto.so.5.0.1" >> "$T/proc/100/maps"
 place
 check "30 an nginx that dies of it is to be restarted" "yes no" "$(out_has "fails every HTTPS connection.  Restart it now:") $(out_has "Do NOT reload or restart it")"
 # The nginx from before the upgrade, on OpenSSL 3, works.
@@ -1060,8 +1097,8 @@ echo "7f10-7f20 r-xp 00000000 fd:00 77 /usr/lib64/libcrypto.so.3.5.9" >> "$T/pro
 place
 check "30 one that runs on OpenSSL 3 goes on with it" "no yes" "$(out_has "Restart it now") $(out_has "goes on protecting the sites")"
 no_proc 100
-# Back on OpenSSL 3, or a package that has modules for 4.
-printf '\tlibcrypto.so.3 => /lib64/libcrypto.so.3 (0x2)\n' > "$T/ldd"
+# Back on OpenSSL 3, or a package that has modules for 5.
+ldd_says 3
 place; rc=$?
 check "30 on an OpenSSL there are modules for it is placed again" "0 MODULE-1.26.3 none full" "$rc $(module) $(marker) $(rendered)"
 rm -rf "$T"

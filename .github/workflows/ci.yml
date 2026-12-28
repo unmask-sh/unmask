@@ -546,13 +546,13 @@ jobs:
   # --------------------------------------------------------------------
   # package-lifecycle: build the packages and take them through install,
   # upgrade, the module fail-safe and removal on Ubuntu (deb), AlmaLinux
-  # (rpm) and Alpine (apk), each with its own package manager and nginx.
+  # (rpm), Alpine (apk) and Fedora (rpm, an nginx on OpenSSL 4), each with
+  # its own package manager and nginx.
   # No package was built or installed here before: what a maintainer script
   # does under a real package manager -- a user it failed to create while
   # apt reported success, a module loader an uninstall left behind -- showed
   # only on the maintainer's lab, before a release.  The modules are built
-  # in an AlmaLinux 9 container (e2e/lifecycle/build.sh says why), the
-  # packages unsigned.
+  # in containers (e2e/lifecycle/build.sh says why), the packages unsigned.
   # --------------------------------------------------------------------
   package-lifecycle:
     runs-on: ubuntu-latest
@@ -567,7 +567,7 @@ jobs:
       # The version the Makefile's header names.
       - name: install nfpm
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.46.3
-      - name: build, then install / upgrade / remove on three distributions
+      - name: build, then install / upgrade / remove on four distributions
         run: make e2e-lifecycle-modern
 
   # --------------------------------------------------------------------

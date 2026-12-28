@@ -7,16 +7,17 @@
 # the current stable -- against the host OpenSSL 3, which is how the release's
 # own `make build-module-multi` builds them.  The release also links the same
 # versions against OpenSSL 1.1 and 1.0 and against glibc 2.12 for the hosts
-# that still run those (the openssl11/10 and glibc212 builders of
-# `make build-module-multi-all`, recipes under build-docker/); those three
-# sets are built here too, each in its container, so every .so the plugin
-# package ships can be produced from this tree by anyone.  Each build reads
-# its hardening back out of the .so (tools/check-so-hardening.sh), and one
-# .so of each container-built set is loaded into the nginx of a distribution
-# of that ABI (tools/module-load-test.sh), so a build change that a host
-# would refuse to load is refused here.  Before a release every build is
-# also installed on a lab of real distributions (`make distro-check`;
-# CONTRIBUTING.md, "Release gate").
+# that still run those, and the ones from 1.22 on against OpenSSL 4 (the
+# openssl4/11/10 and glibc212 builders of `make build-module-multi-all`,
+# recipes under build-docker/); those four sets are built here too, each in
+# its container, so every .so the plugin package ships can be produced from
+# this tree by anyone.  Each build reads its hardening back out of the .so
+# (tools/check-so-hardening.sh), and one .so of each container-built set is
+# put into the nginx of a distribution of that ABI and asked over HTTPS
+# (tools/module-load-test.sh), so a build change that a host would not work
+# with is refused here.  Before a release every build is also installed on a
+# lab of real distributions (`make distro-check`; CONTRIBUTING.md, "Release
+# gate").
 name: module-matrix
 
 on:
@@ -28,6 +29,7 @@ on:
       - "tools/fetch-nginx-src.sh"
       - "tools/check-so-hardening.sh"
       - "tools/module-load-test.sh"
+      - "tools/module-src-hash.sh"
       - "Makefile"
       - ".github/workflows/module-matrix.yml"
   pull_request:
@@ -38,6 +40,7 @@ on:
       - "tools/fetch-nginx-src.sh"
       - "tools/check-so-hardening.sh"
       - "tools/module-load-test.sh"
+      - "tools/module-src-hash.sh"
       - "Makefile"
       - ".github/workflows/module-matrix.yml"
   workflow_dispatch:
@@ -107,7 +110,7 @@ jobs:
           make build-module NGINX_VERSION=${{ matrix.nginx }} NGINX_WITH_COMPAT=$compat
           ls -la dist/ngx_http_unmask_module-linux-amd64.so
 
-  # The other three ABIs, the way the release builds them: every version in
+  # The other four ABIs, the way the release builds them: every version in
   # the builder container of each (build-docker/<name>/, built here from the
   # recipe, so a recipe that no longer builds is caught).  The make targets go
   # on past a version that fails, so the .so files are counted afterwards.
@@ -118,17 +121,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - target: build-module-multi-openssl4
+            abi: OpenSSL 4 (Fedora 45)
+            dir: dist/multi-modules-openssl4
+            versions: OPENSSL4_NGINX_VERSIONS
+            load: openssl4
           - target: build-module-multi-openssl11
             abi: OpenSSL 1.1 (AlmaLinux 8)
             dir: dist/multi-modules-openssl11
+            versions: PLUGIN_NGINX_VERSIONS
             load: openssl11
           - target: build-module-multi-openssl10
             abi: OpenSSL 1.0 (CentOS 7)
             dir: dist/multi-modules-openssl10
+            versions: PLUGIN_NGINX_VERSIONS
             load: openssl10
           - target: build-module-multi-glibc212
             abi: glibc 2.12 / OpenSSL 1.0 (CentOS 6)
             dir: dist/multi-modules-glibc212
+            versions: PLUGIN_NGINX_VERSIONS
             load: glibc212
     runs-on: ubuntu-latest
     steps:
@@ -137,7 +148,8 @@ jobs:
         run: make ${{ matrix.target }}
       - name: every version built
         run: |
-          want=$(sed -n 's/^PLUGIN_NGINX_VERSIONS ?= //p' Makefile)
+          want=$(make -s --eval 'versions: ; @echo $(${{ matrix.versions }})' versions)
+          [ -n "$want" ] || { echo "the Makefile has no ${{ matrix.versions }}" >&2; exit 1; }
           missing=""
           for v in $want; do
             [ -f "${{ matrix.dir }}/$v/ngx_http_unmask_module.so" ] || missing="$missing $v"
@@ -147,7 +159,7 @@ jobs:
             exit 1
           fi
           echo "built: $want"
-      # The build above checked each .so's hardening; this asks an nginx of
-      # the ABI whether it will start with one of them.
-      - name: the module loads into an nginx of ${{ matrix.abi }}
+      # The build above checked each .so's hardening; this starts an nginx of
+      # the ABI with one of them and asks it over HTTPS.
+      - name: the module works in an nginx of ${{ matrix.abi }}
         run: tools/module-load-test.sh ${{ matrix.load }}

@@ -95,17 +95,19 @@ workflow in CI (every nginx version the plugin ships).
 ## Release gate
 
 CI runs on every push: Go lint, vet and tests (the MariaDB ones against a
-server of their own), the C parsers' unit tests and a sanitizer fuzz, the module built against a few recent nginx versions,
-the container images, the docker e2e stack (`make e2e-docker`, which
-anyone can run), and the packages through install, upgrade and removal on
-three distributions (`make e2e-lifecycle-modern`).  When the module or its build changes, a second workflow
-(`module-matrix`) builds the .so against every nginx version the plugin
-package ships -- twenty-six, from 1.10.3 to the current stable -- against
-OpenSSL 3 and, in containers whose recipes are under `build-docker/`,
-OpenSSL 1.1, OpenSSL 1.0 and glibc 2.12; every .so in the plugin package
-can be rebuilt from this tree.  Every build reads its hardening back out of
-the .so, and one .so of each container-built set is loaded into an nginx of
-that ABI (`make module-load-test`).  Before a release the
+server of their own), the C parsers' unit tests and a sanitizer fuzz, the
+module built against a few recent nginx versions, the container images, the
+docker e2e stack (`make e2e-docker`, which anyone can run), and the packages
+through install, upgrade and removal on four distributions
+(`make e2e-lifecycle-modern`).  When the module or its build changes, a second
+workflow (`module-matrix`) builds the .so against every nginx version the
+plugin package ships -- twenty-six, from 1.10.3 to the current stable --
+against OpenSSL 3 and, in containers whose recipes are under `build-docker/`,
+OpenSSL 1.1, OpenSSL 1.0 and glibc 2.12, and against OpenSSL 4 from nginx
+1.22 on; every .so in the plugin package can be rebuilt from this tree.  Every
+build reads its hardening back out of the .so, and one .so of each
+container-built set is put into an nginx of that ABI and asked over HTTPS
+(`make module-load-test`).  Before a release the
 maintainer also installs the packages on a lab of real distributions
 (`make distro-check`: the official install path on ten distributions,
 CentOS 6 among them, through to `nginx -t`, the module loading and a

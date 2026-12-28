@@ -326,7 +326,7 @@ jobs:
             ## Artifacts
 
             - `unmask` (rpm / deb / apk) — the daemon: binary + service unit + config skeleton
-            - `unmask-plugin-nginx` (rpm / deb / apk) — the nginx dynamic module bundle (${{ steps.plugin.outputs.count }} nginx versions, ${{ steps.plugin.outputs.first }} to ${{ steps.plugin.outputs.last }}, each loaded only by exactly that version; OpenSSL 1.0 / 1.1 / 3 builds on x86_64, 1.1 / 3 on arm64)
+            - `unmask-plugin-nginx` (rpm / deb / apk) — the nginx dynamic module bundle (${{ steps.plugin.outputs.count }} nginx versions, ${{ steps.plugin.outputs.first }} to ${{ steps.plugin.outputs.last }}, each loaded only by exactly that version; OpenSSL 1.0 / 1.1 / 3 builds on x86_64, 1.1 / 3 on arm64, and OpenSSL 4 on both from nginx 1.22 on)
             - `unmask-web-nginx` (rpm / deb / apk) — the nginx snippets: the daemon's upstream and the includes for the module
             - `unmask-release` (rpm / deb / apk) — the repository definition and public keys
             - `unmask-linux-{amd64,arm64}` — raw Go binary (= no system integration)

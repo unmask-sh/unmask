@@ -1,17 +1,19 @@
 #!/bin/sh
 # unmask package-lifecycle scenarios on a current distribution, run INSIDE a
-# container by e2e/lifecycle/modern.sh: Ubuntu (deb), AlmaLinux (rpm) or
-# Alpine (apk), each with the nginx it ships.
+# container by e2e/lifecycle/modern.sh: Ubuntu (deb), AlmaLinux (rpm), Alpine
+# (apk) or Fedora (rpm, an nginx on OpenSSL 4), each with the nginx it ships.
 #
 # scenario.sh next to this file covers CentOS 6, the one distribution whose
-# nginx.conf gets the load_module line edited in.  These three take the other
+# nginx.conf gets the load_module line edited in.  These four take the other
 # road: the package manager resolves and removes the packages (no --nodeps),
 # and the loader is a file dropped into the directory nginx.conf includes --
 # a different directory on each of them, which is where an uninstall used to
 # leave it behind.
 #
 # Mounts (read-only):
-#   /work   dist/: the three packages at v$V1 and v$V2, and multi-modules/
+#   /work   dist/: the three packages at v$V1 and v$V2, multi-modules/ and
+#           multi-modules-openssl4/
+#   /tls    cert.pem and key.pem, for the site the scenario protects
 #
 # Emits "LC-PASS <name>" / "LC-FAIL <name>" per check, a final tally line
 # "lifecycle: passed=N failed=M", and exits non-zero on any failure.
@@ -21,12 +23,17 @@ ok()  { P=$((P+1)); echo "  LC-PASS $1"; }
 ng()  { F=$((F+1)); echo "  LC-FAIL $1${2:+ -- $2}"; }
 V1=0.1.0; V2=0.1.1
 PORT=8088
+TLS_PORT=8089
 UA_BOT='curl/8.0'
 
 # ---- the package family ---------------------------------------------------
 if command -v dnf >/dev/null 2>&1; then
     FAM=rpm
-    pkg_setup()   { dnf -q -y install nginx >/tmp/setup.log 2>&1; }
+    # Fedora moves its nginx to each new release.  The one its own release came
+    # out with stays in a repository of its own, and its version what it is.
+    # (util-linux, procps-ng: su and pkill, which its image comes without.)
+    REPOS=""; grep -q '^ID=fedora$' /etc/os-release && REPOS=--disablerepo=updates
+    pkg_setup()   { dnf -q -y $REPOS install nginx util-linux procps-ng >/tmp/setup.log 2>&1; }
     pkg_files()   { echo "/work/unmask-$1-1.x86_64.rpm /work/unmask-plugin-nginx-$1-1.x86_64.rpm /work/unmask-web-nginx-$1-1.x86_64.rpm"; }
     pkg_install() { dnf -q -y install $(pkg_files "$1"); }
     # Not -q: dnf then drops what the scriptlets print, and what a removal
@@ -77,6 +84,11 @@ daemon_stop() {
     pkill -x unmask 2>/dev/null
     for _ in $(seq 1 20); do pgrep -x unmask >/dev/null 2>&1 || break; sleep 0.25; done
 }
+https_twice() {
+    for _ in 1 2; do
+        curl -ks -o /dev/null -w '%{http_code} ' -m 5 -A "$UA_BOT" "https://127.0.0.1:$TLS_PORT/" 2>/dev/null
+    done | sed 's/ $//'
+}
 nginx_restart() {
     nginx -s stop >/dev/null 2>&1
     for _ in $(seq 1 20); do pgrep -x nginx >/dev/null 2>&1 || break; sleep 0.25; done
@@ -102,9 +114,11 @@ fi
 command -v nginx >/dev/null 2>&1 || { echo "FATAL: nginx missing; the package manager said:"; tail -n 25 /tmp/setup.log 2>/dev/null; exit 2; }
 NGINX_VER=$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 MODULES_PATH=$(nginx -V 2>&1 | tr ' ' '\n' | sed -n 's|^--modules-path=||p' | head -1)
-echo "    nginx $NGINX_VER, modules in $MODULES_PATH"
-[ -f "/work/multi-modules/$NGINX_VER/ngx_http_unmask_module.so" ] \
-    || { echo "FATAL: dist/ has no module for nginx $NGINX_VER (e2e/lifecycle/build.sh builds 1.20.1, 1.24.0 and 1.28.3)"; exit 2; }
+LIBCRYPTO=$(ldd "$(command -v nginx)" 2>/dev/null | grep -oE 'libcrypto\.so\.[0-9.]+' | head -1)
+case "$LIBCRYPTO" in libcrypto.so.4) SET=multi-modules-openssl4 ;; *) SET=multi-modules ;; esac
+BUILT="/work/$SET/$NGINX_VER/ngx_http_unmask_module.so"
+echo "    nginx $NGINX_VER on $LIBCRYPTO, modules in $MODULES_PATH"
+[ -f "$BUILT" ] || { echo "FATAL: dist/$SET has no module for nginx $NGINX_VER (e2e/lifecycle/build.sh says which it builds)"; exit 2; }
 [ "$(ngxt)" = ok ] || { echo "FATAL: the stock nginx configuration does not pass nginx -t"; exit 2; }
 # Where a server{} block of the operator's goes on this distribution.
 if [ -d /etc/nginx/http.d ]; then SITES=/etc/nginx/http.d; else SITES=/etc/nginx/conf.d; fi
@@ -117,10 +131,10 @@ SO="$MODULES_PATH/ngx_http_unmask_module.so"
 [ -e "$SO" ] && ok ".so placed in $MODULES_PATH" || ng ".so placed"
 # (sha256sum: a minimal image has no cmp.)
 sum_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
-if [ -e "$SO" ] && [ "$(sum_of "$SO")" = "$(sum_of "/work/multi-modules/$NGINX_VER/ngx_http_unmask_module.so")" ]; then
-    ok ".so is the one built for nginx $NGINX_VER"
+if [ -e "$SO" ] && [ "$(sum_of "$SO")" = "$(sum_of "$BUILT")" ]; then
+    ok ".so is the one built for nginx $NGINX_VER and $LIBCRYPTO"
 else
-    ng ".so is the one built for nginx $NGINX_VER"
+    ng ".so is the one built for nginx $NGINX_VER and $LIBCRYPTO"
 fi
 [ "$(loader_count)" = 1 ] && ok "one load_module for the module ($(loader_files | tr '\n' ' '))" \
     || ng "one load_module for the module" "found in: $(loader_files | tr '\n' ' ')"
@@ -135,6 +149,9 @@ mkdir -p /srv/lifecycle && echo '[origin]' > /srv/lifecycle/index.html
 cat > "$SITES/zz-lifecycle.conf" <<EOF
 server {
     listen 127.0.0.1:$PORT;
+    listen 127.0.0.1:$TLS_PORT ssl;
+    ssl_certificate /tls/cert.pem;
+    ssl_certificate_key /tls/key.pem;
     server_name lifecycle.test;
     root /srv/lifecycle;
     include /var/lib/unmask/nginx/server.inc;
@@ -149,6 +166,10 @@ nginx_restart
 http=$(curl -s -o /tmp/resp.html -w '%{http_code}' -m 5 -A "$UA_BOT" "http://127.0.0.1:$PORT/" 2>/dev/null || echo 000)
 [ "$http" = 403 ] && grep -qi 'unmask' /tmp/resp.html \
     && ok "a client without a pass gets the challenge (403)" || ng "challenge served" "http=$http; $(tail -2 /tmp/nginx-start.log 2>/dev/null | tr '\n' ' ')"
+# And over HTTPS, where the module reads the handshake through nginx's own
+# OpenSSL: one built for another takes the worker down here, and nowhere else.
+https=$(https_twice)
+[ "$https" = "403 403" ] && ok "so does one over HTTPS, twice" || ng "challenge over HTTPS" "https=$https; $(tail -n 2 /var/log/nginx/error.log 2>/dev/null | tr '\n' ' ')"
 
 echo "### scenario 2: upgrade v$V1 -> v$V2 ###"
 SECRETS_BEFORE=$(grep -E 'bv_secret:|captcha_secret_base:|^[[:space:]]*driver:' /etc/unmask/config.yml 2>/dev/null | sort)
@@ -175,7 +196,8 @@ code=$(daemon_start)
 [ "$code" = 200 ] && ok "the upgraded daemon serves healthz 200" || ng "healthz after the upgrade" "got $code"
 nginx_restart
 http=$(curl -s -o /dev/null -w '%{http_code}' -m 5 -A "$UA_BOT" "http://127.0.0.1:$PORT/" 2>/dev/null || echo 000)
-[ "$http" = 403 ] && ok "the challenge is still served after the upgrade" || ng "challenge after the upgrade" "http=$http"
+https=$(https_twice)
+[ "$http $https" = "403 403 403" ] && ok "the challenge is still served after the upgrade, over HTTPS too" || ng "challenge after the upgrade" "http=$http https=$https"
 
 echo "### scenario 3: the fail-safe strips a module nginx cannot load a configuration with ###"
 echo 'bogus_host_directive_xyz on;' > "$SITES/zz-host-error.conf"

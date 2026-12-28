@@ -41,6 +41,10 @@ check "distro nginx: ldd libcrypto.so.3" "libcrypto.so.3" "$(resolve_libcrypto)"
 _rl_ldd_soname() { echo "libcrypto.so.1.1"; }
 check "distro nginx: ldd libcrypto.so.1.1" "libcrypto.so.1.1" "$(resolve_libcrypto)"
 
+_rl_ldd_soname() { echo "libcrypto.so.4"; }
+_rl_have_so() { [ "$1" = "libcrypto.so.3" ] || [ "$1" = "libcrypto.so.4" ]; }
+check "distro nginx: ldd libcrypto.so.4, whatever else the system has" "libcrypto.so.4" "$(resolve_libcrypto)"
+
 # --- case 2: ldd silent, nginx -V says OpenSSL 3.x (unmask.sh's static build) ---
 _rl_ldd_soname() { echo ""; }
 _rl_nginx_v() { echo "built with OpenSSL 3.6.2 7 Apr 2026 (running with OpenSSL 3.6.2)"; }
@@ -50,10 +54,13 @@ check "static OpenSSL 3.6.2 via nginx -V" "libcrypto.so.3" "$(resolve_libcrypto)
 _rl_nginx_v() { echo "built with OpenSSL 1.1.1w  11 Sep 2023"; }
 check "static OpenSSL 1.1.1w via nginx -V" "libcrypto.so.1.1" "$(resolve_libcrypto)"
 
+_rl_nginx_v() { echo "built with OpenSSL 4.0.4 1 Dec 2026"; }
+check "static OpenSSL 4.0.4 via nginx -V" "libcrypto.so.4" "$(resolve_libcrypto)"
+
 _rl_nginx_v() { echo "built with OpenSSL 1.0.2k-fips"; }
 check "static OpenSSL 1.0.2k via nginx -V" "libcrypto.so.10" "$(resolve_libcrypto)"
 
-# --- case 2b: a static OpenSSL 1.1 / 3, and what the SYSTEM has ---
+# --- case 2b: a static OpenSSL 1.1 / 3 / 4, and what the SYSTEM has ---
 # The module's calls go into the OpenSSL inside the nginx binary either way;
 # the family decides the libcrypto the module file names, which the loader
 # must find.  A hosting panel's nginx is the case: built with a static 1.1.1w
@@ -70,6 +77,21 @@ _rl_have_so() { [ "$1" = "libcrypto.so.1.1" ]; }
 check "static 3.5.4, system has only libcrypto.so.1.1 -> the 1.1 module" "libcrypto.so.1.1" "$(resolve_libcrypto)"
 _rl_have_so() { [ "$1" = "libcrypto.so.1.1" ] || [ "$1" = "libcrypto.so.3" ]; }
 check "static 3.5.4, system has both -> nginx's own family" "libcrypto.so.3" "$(resolve_libcrypto)"
+# A system on OpenSSL 4 (Ubuntu 26.10, Fedora 45), with or without the
+# libcrypto.so.3 other packages there still ask for.
+_rl_have_so() { [ "$1" = "libcrypto.so.4" ]; }
+check "static 3.5.4, system has only libcrypto.so.4 -> the 4 module" "libcrypto.so.4" "$(resolve_libcrypto)"
+_rl_have_so() { [ "$1" = "libcrypto.so.4" ] || [ "$1" = "libcrypto.so.3" ]; }
+check "static 3.5.4, system has 3 and 4 -> nginx's own family" "libcrypto.so.3" "$(resolve_libcrypto)"
+_rl_nginx_v() { echo "built with OpenSSL 1.1.1w  11 Sep 2023"; }
+check "static 1.1.1w, system has 3 and 4 -> the 3 module" "libcrypto.so.3" "$(resolve_libcrypto)"
+_rl_have_so() { [ "$1" = "libcrypto.so.4" ]; }
+check "static 1.1.1w, system has only libcrypto.so.4 -> the 4 module" "libcrypto.so.4" "$(resolve_libcrypto)"
+_rl_nginx_v() { echo "built with OpenSSL 4.0.4 1 Dec 2026"; }
+_rl_have_so() { [ "$1" = "libcrypto.so.3" ]; }
+check "static 4.0.4, system has only libcrypto.so.3 -> the 3 module" "libcrypto.so.3" "$(resolve_libcrypto)"
+_rl_have_so() { [ "$1" = "libcrypto.so.4" ] || [ "$1" = "libcrypto.so.3" ]; }
+check "static 4.0.4, system has 3 and 4 -> nginx's own family" "libcrypto.so.4" "$(resolve_libcrypto)"
 # 1.0 is never traded for another family, whatever the system has.
 _rl_nginx_v() { echo "built with OpenSSL 1.0.2u  20 Dec 2019"; }
 _rl_have_so() { [ "$1" = "libcrypto.so.3" ]; }
@@ -84,6 +106,10 @@ check "LibreSSL -> falls back to system SONAME (1.1)" "libcrypto.so.1.1" "$(reso
 _rl_nginx_v() { echo "built with BoringSSL"; }
 _rl_have_so() { [ "$1" = "libcrypto.so.3" ]; }               # only 3 present
 check "BoringSSL -> system SONAME (3)" "libcrypto.so.3" "$(resolve_libcrypto)"
+_rl_have_so() { [ "$1" = "libcrypto.so.4" ]; }               # only 4 present
+check "BoringSSL -> system SONAME (4)" "libcrypto.so.4" "$(resolve_libcrypto)"
+_rl_have_so() { [ "$1" = "libcrypto.so.4" ] || [ "$1" = "libcrypto.so.3" ]; }
+check "BoringSSL, system has 3 and 4 -> 3, which has every version" "libcrypto.so.3" "$(resolve_libcrypto)"
 
 # --- case 4: everything silent -> empty (caller warns + defaults to openssl3) ---
 _rl_ldd_soname() { echo ""; }

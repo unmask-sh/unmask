@@ -61,7 +61,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.65** | Reload, where a custom rule has a rate limit or is left out | -- | -- | 0058 (SQLite) |
+| **0.1.65** | Reload, where a custom rule has a rate limit or is left out; restart on OpenSSL 4 (Ubuntu 26.10, Fedora 45) | -- | -- | 0058 (SQLite) |
 | **0.1.64** | Reload | -- | 1 new; 15 new values, optional | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
@@ -97,6 +97,11 @@ render.
   and the package output, `unmask doctor` and the admin say why.  They are
   tried again when nginx starts a day or more later, or as soon as you run that
   script.  A new branch of nginx (1.32) still needs the package that knows it.
+- **An nginx on OpenSSL 4 (Ubuntu 26.10, Fedora 45) runs with unmask.**  0.1.64
+  has no module for it and leaves such an nginx without unmask.  This package
+  has one, from nginx 1.22 on.  The update puts it in place: restart nginx
+  once.  An upgrade of the system from Ubuntu 26.04 to 26.10 with this package
+  on it needs nothing more: the module is exchanged before nginx starts.
 - **rpm, from a pre-release of 0.1.64: `dnf update 'unmask*'`.**  The module
   and the nginx snippets of those builds asked for the core's version without
   its release, so `dnf update unmask` moves the core alone from one build of

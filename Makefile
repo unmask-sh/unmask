@@ -119,7 +119,7 @@ SOURCE_DATE_EPOCH := $(shell git log -1 --pretty=%ct 2>/dev/null || echo 0)
 endif
 export SOURCE_DATE_EPOCH
 
-.PHONY: build build-all build-admin build-module build-module-multi build-module-multi-openssl11 build-module-multi-openssl10 build-module-multi-glibc212 build-module-multi-all build-demo package package-all package-rpm package-deb package-apk package-plugin-nginx package-plugin-nginx-rpm package-plugin-nginx-deb package-plugin-nginx-apk package-plugin-nginx-fat package-web-nginx release docker docker-buildx test e2e e2e-demo e2e-docker e2e-docker-down e2e-docker-socket e2e-docker-mariadb e2e-lifecycle distro-check vet fmt clean release-clean help repo repo-apk
+.PHONY: build build-all build-admin build-module build-module-multi build-module-multi-openssl4 build-module-multi-openssl11 build-module-multi-openssl10 build-module-multi-glibc212 build-module-multi-all build-demo package package-all package-rpm package-deb package-apk package-plugin-nginx package-plugin-nginx-rpm package-plugin-nginx-deb package-plugin-nginx-apk package-plugin-nginx-fat package-web-nginx release docker docker-buildx test e2e e2e-demo e2e-docker e2e-docker-down e2e-docker-socket e2e-docker-mariadb e2e-lifecycle distro-check vet fmt clean release-clean help repo repo-apk
 
 help:
 	@printf "unmask Makefile targets:\n\n"
@@ -246,24 +246,37 @@ check-nginx-releases:
 # NGINX_WITH_COMPAT=0 (the loops below); every later version builds with it.
 PLUGIN_NGINX_VERSIONS ?= 1.10.3 1.12.2 1.14.1 1.14.2 1.16.1 1.18.0 1.20.1 1.20.2 1.22.1 1.24.0 1.26.2 1.26.3 1.28.0 1.28.1 1.28.2 1.28.3 1.30.0 1.30.1 1.30.2 1.30.3 1.30.4 1.30.5 1.30.6 1.30.7 1.30.8 1.30.9
 
+# OPENSSL4_NGINX_VERSIONS: those of them that are built for OpenSSL 4 as well,
+# the releases from 1.22 on.  The ones before want PCRE 1, which no system with
+# OpenSSL 4 has.  nginx itself compiles against OpenSSL 4 from 1.30.0 on only
+# (1.28.3 stops at ngx_event_openssl.c: what nginx keeps in a plain pointer is
+# const now).  An earlier one is on such a system with an OpenSSL of its own
+# linked in, a hosting panel's say, or with a patch of the distribution's, and
+# the module file has to name the libcrypto that is there all the same.
+# Named by the branches left out, so that a release added above is in here too.
+OPENSSL4_NGINX_VERSIONS = $(filter-out 1.10.% 1.12.% 1.14.% 1.16.% 1.18.% 1.20.%,$(PLUGIN_NGINX_VERSIONS))
+
 # A cached .so is only good for the module source it was built from.  Every
 # cache dir carries tools/module-src-hash.sh's value in .src-hash, written when
 # the .so is saved; a .so whose stamp differs (or is missing) is rebuilt.  The
-# release tooling checks the same stamp before it packages a cache.
+# release tooling checks the same stamp before it packages a cache.  The
+# OpenSSL 4 modules have a stamp of their own (the script says why).
 MODULE_SRC_HASH := $(shell $(CURDIR)/tools/module-src-hash.sh)
+OPENSSL4_SRC_HASH := $(shell $(CURDIR)/tools/module-src-hash.sh openssl4)
 
 # _require_module_set: the last step of every build-module-multi* recipe, and
-# the whole of check-module-set.  $(1) = the cache dirs.  The loops below go
-# on to the next version when one fails to build, so the log shows every
-# failure of a run -- and the recipe used to end there, successful, one
-# module short; the fat plugin bundles whatever a cache holds, and shipped
-# without that nginx version.  Each cache has to hold a .so built from this
-# source for every version asked for.
+# the whole of check-module-set.  $(1) = the cache dirs, $(2) = the versions
+# each has to hold, $(3) = the stamp.  The loops below go on to the next
+# version when one fails to build, so the log shows every failure of a run --
+# and the recipe used to end there, successful, one module short; the fat
+# plugin bundles whatever a cache holds, and shipped without that nginx
+# version.  Each cache has to hold a .so built from this source for every
+# version asked for.
 define _require_module_set
 	@fail=0; for d in $(1); do \
 		missing=""; \
-		for v in $(PLUGIN_NGINX_VERSIONS); do \
-			if [ ! -f $$d/$$v/ngx_http_unmask_module.so ] || [ "$$(cat $$d/$$v/.src-hash 2>/dev/null)" != "$(MODULE_SRC_HASH)" ]; then \
+		for v in $(2); do \
+			if [ ! -f $$d/$$v/ngx_http_unmask_module.so ] || [ "$$(cat $$d/$$v/.src-hash 2>/dev/null)" != "$(3)" ]; then \
 				missing="$$missing $$v"; \
 			fi; \
 		done; \
@@ -310,7 +323,7 @@ build-module-multi:
 	@echo ""
 	@echo ">>> built modules:"
 	@ls -la $(MULTI_DIR)/*/*.so 2>/dev/null || echo "  (none)"
-	$(call _require_module_set,$(MULTI_DIR))
+	$(call _require_module_set,$(MULTI_DIR),$(PLUGIN_NGINX_VERSIONS),$(MODULE_SRC_HASH))
 
 # build-module-multi-openssl11: batch-build OpenSSL 1.1 ABI-linked plugin .so
 # via an AlmaLinux 8 docker container (targets rhel6/7/8, Debian 11, Ubuntu
@@ -367,7 +380,7 @@ build-module-multi-openssl11:
 	@echo ""
 	@echo ">>> built modules (OpenSSL 1.1):"
 	@ls -la $(MULTI_OPENSSL11_DIR)/*/*.so 2>/dev/null || echo "  (none)"
-	$(call _require_module_set,$(MULTI_OPENSSL11_DIR))
+	$(call _require_module_set,$(MULTI_OPENSSL11_DIR),$(PLUGIN_NGINX_VERSIONS),$(MODULE_SRC_HASH))
 
 # build-module-multi-openssl10: batch-build OpenSSL 1.0 ABI-linked plugin .so
 # via a CentOS 7 docker container (targets CentOS 7 / RHEL 7 / Oracle Linux 7
@@ -414,7 +427,7 @@ build-module-multi-openssl10:
 	@echo ""
 	@echo ">>> built modules (OpenSSL 1.0):"
 	@ls -la $(MULTI_OPENSSL10_DIR)/*/*.so 2>/dev/null || echo "  (none)"
-	$(call _require_module_set,$(MULTI_OPENSSL10_DIR))
+	$(call _require_module_set,$(MULTI_OPENSSL10_DIR),$(PLUGIN_NGINX_VERSIONS),$(MODULE_SRC_HASH))
 
 # build-module-multi-glibc212: batch-build glibc 2.12 + OpenSSL 1.0 ABI-linked
 # plugin .so via a CentOS 6 docker container (targets CentOS 6 / RHEL 6 hosts).
@@ -461,24 +474,72 @@ build-module-multi-glibc212:
 	@echo ""
 	@echo ">>> built modules (glibc 2.12):"
 	@ls -la $(MULTI_GLIBC212_DIR)/*/*.so 2>/dev/null || echo "  (none)"
-	$(call _require_module_set,$(MULTI_GLIBC212_DIR))
+	$(call _require_module_set,$(MULTI_GLIBC212_DIR),$(PLUGIN_NGINX_VERSIONS),$(MODULE_SRC_HASH))
 
-# build-module-multi-all: build OpenSSL 3 + 1.1 + 1.0 + glibc 2.12 ABIs (for unmask-plugin-nginx-fat).
+# build-module-multi-openssl4: batch-build OpenSSL 4 ABI-linked plugin .so via a
+# Fedora 45 docker container (targets Ubuntu 26.10, Fedora 45 and other
+# libcrypto.so.4 hosts), for the versions of OPENSSL4_NGINX_VERSIONS.
+# Output: dist/multi-modules-openssl4/<ver>/ngx_http_unmask_module.so.
+# Prereqs: docker.  The builder image is built from build-docker/openssl4/
+# on first use (or by hand: docker build -t unmask-builder-openssl4 build-docker/openssl4/).
+# Arch-suffixed like the openssl11 target: dist/multi-modules-openssl4-arm64/.
+ifeq ($(GOARCH),amd64)
+MULTI_OPENSSL4_DIR = $(DIST)/multi-modules-openssl4
+BUILDER_OPENSSL4   = unmask-builder-openssl4
+else
+MULTI_OPENSSL4_DIR = $(DIST)/multi-modules-openssl4-$(GOARCH)
+BUILDER_OPENSSL4   = unmask-builder-openssl4-$(GOARCH)
+endif
+build-module-multi-openssl4:
+	@if ! docker image inspect $(BUILDER_OPENSSL4) >/dev/null 2>&1; then \
+		echo ">>> building $(BUILDER_OPENSSL4) image first (--platform=linux/$(GOARCH))"; \
+		docker build --platform=linux/$(GOARCH) -t $(BUILDER_OPENSSL4) build-docker/openssl4/; \
+	fi
+	@echo ">>> building modules for: $(OPENSSL4_NGINX_VERSIONS) (OpenSSL 4 via Fedora 45, $(GOARCH))"
+	@mkdir -p $(MULTI_OPENSSL4_DIR)
+	@for v in $(OPENSSL4_NGINX_VERSIONS); do \
+		echo ""; \
+		echo "=== nginx $$v (OpenSSL 4) ==="; \
+		out=$(MULTI_OPENSSL4_DIR)/$$v/ngx_http_unmask_module.so; \
+		stamp=$$(dirname $$out)/.src-hash; \
+		if [ -f $$out ] && [ "$$(cat $$stamp 2>/dev/null)" = "$(OPENSSL4_SRC_HASH)" ]; then \
+			echo "  cached: $$out (module source unchanged)"; \
+			continue; \
+		fi; \
+		[ ! -f $$out ] || echo "  stale: $$out (module source changed), rebuilding"; \
+		rm -f $$out $$stamp; \
+		mkdir -p $$(dirname $$out); \
+		docker run --rm --platform=linux/$(GOARCH) -v "$$(pwd):/work" --entrypoint /bin/sh $(BUILDER_OPENSSL4) /work/build-docker/openssl4/build-one.sh $$v || { \
+			echo "!!! build failed for nginx $$v (continuing)"; \
+			continue; \
+		}; \
+		echo "$(OPENSSL4_SRC_HASH)" > $$stamp; \
+	done
+	@# Hand the root-owned bind-mount outputs back to the invoking user (see
+	@# the openssl11 target).
+	@docker run --rm --platform=linux/$(GOARCH) -v "$$(pwd):/work" --entrypoint chown $(BUILDER_OPENSSL4) -R "$$(id -u):$$(id -g)" /work/$(MULTI_OPENSSL4_DIR) 2>/dev/null || true
+	@echo ""
+	@echo ">>> built modules (OpenSSL 4):"
+	@ls -la $(MULTI_OPENSSL4_DIR)/*/*.so 2>/dev/null || echo "  (none)"
+	$(call _require_module_set,$(MULTI_OPENSSL4_DIR),$(OPENSSL4_NGINX_VERSIONS),$(OPENSSL4_SRC_HASH))
+
+# build-module-multi-all: build OpenSSL 4 + 3 + 1.1 + 1.0 + glibc 2.12 ABIs (for unmask-plugin-nginx-fat).
 .PHONY: build-module-multi-all
 ifeq ($(GOARCH),amd64)
-build-module-multi-all: build-module-multi build-module-multi-openssl11 build-module-multi-openssl10 build-module-multi-glibc212
+build-module-multi-all: build-module-multi build-module-multi-openssl4 build-module-multi-openssl11 build-module-multi-openssl10 build-module-multi-glibc212
 else
-# Non-amd64 (= arm64): ship only OpenSSL 3 + OpenSSL 1.1.  The OpenSSL 1.0
+# Non-amd64 (= arm64): ship only OpenSSL 4, 3 and 1.1.  The OpenSSL 1.0
 # (CentOS 7 / RHEL 7) and glibc-2.12 (CentOS 6) ABIs target x86-only / EOL
 # distros with no arm64 install base -- CentOS 6 never had aarch64 at all -- so
-# the arm64 fat plugin bundles just the two modern ABIs.
-build-module-multi-all: build-module-multi build-module-multi-openssl11
+# the arm64 fat plugin bundles just the three modern ABIs.
+build-module-multi-all: build-module-multi build-module-multi-openssl4 build-module-multi-openssl11
 endif
 
 ## check-module-set - every shipped nginx version has its .so in every module cache of $(GOARCH)
 # Builds nothing: reads the caches the fat plugin of $(GOARCH) is packaged
-# from (four ABIs on amd64, two on arm64) and fails unless each holds a .so
-# built from this source for every version of PLUGIN_NGINX_VERSIONS.  The
+# from (five ABIs on amd64, three on arm64) and fails unless each holds a .so
+# built from this source for every version of PLUGIN_NGINX_VERSIONS -- the
+# OpenSSL 4 one for every version of OPENSSL4_NGINX_VERSIONS.  The
 # release target asks it for both architectures before it packages -- the
 # arm64 caches are built ahead of time under qemu, where nothing else looks
 # at how many versions came out.
@@ -489,15 +550,18 @@ else
 MODULE_SET_DIRS = $(MULTI_DIR) $(MULTI_OPENSSL11_DIR)
 endif
 check-module-set:
-	$(call _require_module_set,$(MODULE_SET_DIRS))
-	@echo "check-module-set: $(GOARCH): $(words $(MODULE_SET_DIRS)) caches x $(words $(PLUGIN_NGINX_VERSIONS)) nginx versions, all built from $(MODULE_SRC_HASH)"
+	$(call _require_module_set,$(MODULE_SET_DIRS),$(PLUGIN_NGINX_VERSIONS),$(MODULE_SRC_HASH))
+	$(call _require_module_set,$(MULTI_OPENSSL4_DIR),$(OPENSSL4_NGINX_VERSIONS),$(OPENSSL4_SRC_HASH))
+	@echo "check-module-set: $(GOARCH): $(words $(MODULE_SET_DIRS)) caches x $(words $(PLUGIN_NGINX_VERSIONS)) nginx versions, all built from $(MODULE_SRC_HASH), and OpenSSL 4 x $(words $(OPENSSL4_NGINX_VERSIONS)) from $(OPENSSL4_SRC_HASH)"
 
-## module-load-test - load one container-built .so of each older ABI into an nginx of that ABI (docker)
-# After build-module-multi-all: `nginx -t` with the module, in AlmaLinux 8
-# (OpenSSL 1.1), CentOS 7 (OpenSSL 1.0) and CentOS 6 (glibc 2.12).  The
-# module-matrix workflow runs the same script after it builds each set.
+## module-load-test - load one container-built .so of each ABI into an nginx of that ABI (docker)
+# After build-module-multi-all: `nginx -t` with the module and two HTTPS
+# requests, in Fedora 45 (OpenSSL 4), AlmaLinux 8 (OpenSSL 1.1), CentOS 7
+# (OpenSSL 1.0) and CentOS 6 (glibc 2.12).  The module-matrix workflow runs
+# the same script after it builds each set.
 .PHONY: module-load-test
 module-load-test:
+	tools/module-load-test.sh openssl4 $(DIST)
 	tools/module-load-test.sh openssl11 $(DIST)
 	tools/module-load-test.sh openssl10 $(DIST)
 	tools/module-load-test.sh glibc212 $(DIST)
@@ -715,6 +779,7 @@ package-plugin-nginx-fat:
 	$(call _nfpm_yaml,plugin-nginx-fat,unmask-plugin-nginx,$(GOARCH),unmask,https://github.com/unmask-sh/unmask,$(DIST)/.tmp-pkg/nfpm-plugin-nginx-fat.$(GOARCH).yaml)
 	# 2. Append the bundled .so list to contents.
 	#    OpenSSL 3 build (dist/multi-modules/<v>/...) -> /usr/share/unmask/plugin/openssl3/
+	#    OpenSSL 4 build (dist/multi-modules-openssl4/<v>/...) -> /usr/share/unmask/plugin/openssl4/
 	#    OpenSSL 1.1 build (dist/multi-modules-openssl11/<v>/...) -> /usr/share/unmask/plugin/openssl11/
 	#    postinstall checks the host's libssl version and cp's the right one to /usr/lib/nginx/modules/.
 	@for d in $(MULTI_DIR)/*/; do \
@@ -726,6 +791,16 @@ package-plugin-nginx-fat:
 		echo "    file_info:"                                                            >> $(DIST)/.tmp-pkg/nfpm-plugin-nginx-fat.$(GOARCH).yaml; \
 		echo "      mode: 0644"                                                          >> $(DIST)/.tmp-pkg/nfpm-plugin-nginx-fat.$(GOARCH).yaml; \
 		echo "  -> bundling nginx $$v (OpenSSL 3)"; \
+	done
+	@for d in $(MULTI_OPENSSL4_DIR)/*/; do \
+		v=$$(basename "$$d"); \
+		so="$$d/ngx_http_unmask_module.so"; \
+		[ -f "$$so" ] || continue; \
+		echo "  - src: ../$$so" >> $(DIST)/.tmp-pkg/nfpm-plugin-nginx-fat.$(GOARCH).yaml; \
+		echo "    dst: /usr/share/unmask/plugin/openssl4/ngx_http_unmask_module-$$v.so" >> $(DIST)/.tmp-pkg/nfpm-plugin-nginx-fat.$(GOARCH).yaml; \
+		echo "    file_info:"                                                            >> $(DIST)/.tmp-pkg/nfpm-plugin-nginx-fat.$(GOARCH).yaml; \
+		echo "      mode: 0644"                                                          >> $(DIST)/.tmp-pkg/nfpm-plugin-nginx-fat.$(GOARCH).yaml; \
+		echo "  -> bundling nginx $$v (OpenSSL 4)"; \
 	done
 	@for d in $(MULTI_OPENSSL11_DIR)/*/; do \
 		v=$$(basename "$$d"); \
@@ -1284,10 +1359,10 @@ e2e-lifecycle:
 	$(MAKE) package-rpm package-plugin-nginx-fat package-web-nginx UNMASK_VERSION=0.1.1
 	./e2e/lifecycle/run.sh
 
-## e2e-lifecycle-modern - the same lifecycle on Ubuntu, AlmaLinux and Alpine in docker
+## e2e-lifecycle-modern - the same lifecycle on Ubuntu, AlmaLinux, Alpine and Fedora in docker
 # install / upgrade / the module fail-safe / removal through each
 # distribution's own package manager and nginx; e2e-lifecycle above is CentOS 6
-# and the direct nginx.conf edit.  Builds the three modules and unsigned
+# and the direct nginx.conf edit.  Builds the four modules and unsigned
 # packages it needs first (e2e/lifecycle/build.sh).  CI runs this on every
 # push.
 .PHONY: e2e-lifecycle-modern

@@ -20,7 +20,7 @@ this repository; the scripts here build and check the trees it publishes.
 | `fetch-nginx-src.sh`  | Fetch an nginx tarball and check it against the pinned sha256 (every module build). |
 | `module-src-hash.sh`  | The stamp on a cached module `.so`: its source, build options and recipes. |
 | `check-so-hardening.sh` | Read RELRO / BIND_NOW / the stack protector back out of a built `.so`. |
-| `module-load-test.sh` | `nginx -t` with a container-built `.so`, in a distribution of its ABI.  |
+| `module-load-test.sh` | An nginx of a distribution of the ABI, with a container-built `.so`: `nginx -t` and two HTTPS requests. |
 | `build-test-nginx.sh` | Build one nginx with the module for the tests that need a real one (`make test-nginx-accepts`). |
 | `Dockerfile.alpine`   | Image used by `make repo-apk` (apk-tools + abuild on Alpine 3.20).      |
 
