@@ -44,6 +44,18 @@ func (h *Handler) RunOverBlockMonitor(ctx context.Context) {
 // hour of the log every minute does not pay.
 const longWindowEvery = 5
 
+// longReadingFor: how long the long window's last reading stands where it
+// cannot be renewed (an hour of a log too large to read in time).  One that
+// showed visitors stuck had kept the alert out, and the pass-through open, for
+// as long as the reads after it failed.
+const longReadingFor = 3 * longWindowEvery * time.Minute
+
+// overBlockReading is a window's reading and when it was made.
+type overBlockReading struct {
+	events.StuckReport
+	at time.Time
+}
+
 // checkOverBlock performs one sample-and-transition of the breaker.  readLong
 // also reads the long window; otherwise its last reading stands.
 func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
@@ -66,23 +78,26 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 		log.Printf("over-block monitor: %v", err)
 		return
 	}
-	long, hasLong := h.overBlockLong.Load(), false
+	var long *events.StuckReport
 	if lw := cfg.LongWindowMinutesResolved(); lw > short.Minutes {
-		if readLong || long == nil {
+		last := h.overBlockLong.Load()
+		if readLong || last == nil {
 			r, err := events.StuckVisitors(qctx, h.DB, lw, false)
 			if err != nil {
 				log.Printf("over-block monitor (%dm): %v", lw, err)
 			} else {
-				long = &r
-				h.overBlockLong.Store(long)
+				last = &overBlockReading{r, time.Now()}
+				h.overBlockLong.Store(last)
 			}
 		}
-		hasLong = long != nil
+		if last != nil && time.Since(last.at) < longReadingFor {
+			long = &last.StuckReport
+		}
 	}
 
 	report := short
 	overBlocking := evalOverBlock(cfg, short)
-	if !overBlocking && hasLong && evalOverBlock(cfg, *long) {
+	if !overBlocking && long != nil && evalOverBlock(cfg, *long) {
 		overBlocking, report = true, *long
 	}
 	// The pass-through is open while the alert is out and visitors are stuck at
@@ -94,7 +109,7 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 	// with everyone else let in, three scripts an hour that fail there are all
 	// who run a challenge: they would hold it open.
 	atProof := short.AtProof()
-	if hasLong && !evalOverBlock(cfg, atProof) && evalOverBlock(cfg, long.AtProof()) {
+	if long != nil && !evalOverBlock(cfg, atProof) && evalOverBlock(cfg, long.AtProof()) {
 		atProof = long.AtProof()
 	}
 	passing := overBlocking && cfg.AutoPassthrough && evalOverBlock(cfg, atProof)
@@ -257,7 +272,7 @@ func (h *Handler) OverBlockHealth(ctx context.Context) (OverBlockHealth, error) 
 	if !evalOverBlock(cfg, r) {
 		// Tripped on the long window: show that one.
 		if lr := h.overBlockLong.Load(); lr != nil {
-			r = *lr
+			r = lr.StuckReport
 		}
 	}
 	hh.Stuck, hh.Loaders, hh.StuckPct, hh.WindowMin = r.Stuck, r.Loaders, r.StuckShare(), r.Minutes

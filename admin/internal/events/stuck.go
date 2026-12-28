@@ -13,14 +13,14 @@ import (
 
 // Visitors stuck at the challenge: what the over-block circuit breaker reads.
 //
-// A visitor who cannot get past the challenge leaves one of two marks, the two
-// shapes of the 2026-06-08 production loop:
+// A visitor who cannot get past the challenge leaves one of two marks, the
+// first of them the shape of the 2026-06-08 production loop:
 //
 //   - the pass is not honoured: the visitor passes, and the same page on the
 //     same site is challenged again moments later (a _bv nginx rejects -- the
-//     daemon and the plugin on different secrets);
-//   - the pass never comes: the challenge runs and its answer fails
-//     verification (a stale challenge script solving the old proof-of-work).
+//     daemon and the plugin on different secrets, or a stale challenge script
+//     solving the old proof-of-work);
+//   - the pass never comes: the answer to a CAPTCHA fails verification.
 //
 // Both are counted per address, against the addresses that ran the challenge
 // at all, and both from what the daemon itself saw.  The beacon handler
@@ -302,9 +302,16 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 			}
 			// A challenge served on purpose to a visitor who has passed --
 			// the reuse cap, a rate rule -- is the product deciding, not a
-			// pass that was lost.
+			// pass that was lost.  Every rule is taken for one: a pass lost
+			// at a page that only a rule asks for (a protected path, a
+			// country's row) is not seen here.
+			//
+			// And one that names no page of the site is the challenge at its
+			// own address, or a test page.  It is shown whatever pass its
+			// visitor holds: three people who tried the test pages twice
+			// raised the alert on a quiet site.
 			m := readPayloadMarks(payload)
-			if !m.unruled() {
+			if !m.unruled() || m.Path == "" {
 				continue
 			}
 			t, ok := eventTime(at)

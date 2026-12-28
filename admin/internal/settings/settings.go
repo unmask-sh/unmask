@@ -3070,12 +3070,16 @@ type JA4VerdictExtraRule struct {
 // "Operating mode" tab can drive them without dragging other tabs into shared
 // state.
 // OverBlockConfig: the over-block circuit breaker.  The daemon samples the
-// challenge funnel; when the same visitors are being re-challenged instead of
-// passing (a high serves-per-IP ratio over the window = a challenge loop, the
-// shape of the 2026-06-08 production incident that ran ~14h before anyone
-// noticed), it raises an alert and -- when AutoPassthrough is set -- temporarily
-// lets visitors through until the signal clears, capping the blast radius of any
-// challenge regression.
+// event log, and raises an alert when most of the addresses that ran the
+// challenge are stuck at it: shown it again right after they passed, the shape
+// of the 2026-06-08 production incident that ran ~14h before anyone noticed, or
+// refused at a CAPTCHA (events.StuckVisitors).  With AutoPassthrough it lets
+// visitors in meanwhile where only a proof of work is asked for.
+//
+// A pass that is lost shows at the challenge that everyone meets whom no rule
+// names -- the operating mode's, the default action of a tab -- and not at one
+// a rule asks for.  A site that challenges by its rules alone (its protected
+// paths, say) gets no alert of such a loop.
 //
 // It's a safety net, so it runs by default (alert-only) with no settings UI; the
 // operator tunes or turns it off via config only.

@@ -298,7 +298,7 @@ type Handler struct {
 	overBlockAsked atomic.Bool
 	// overBlockLong: the breaker's last reading of its long window (read
 	// every few minutes, see longWindowEvery).
-	overBlockLong atomic.Pointer[events.StuckReport]
+	overBlockLong atomic.Pointer[overBlockReading]
 	// uiLangWritten: the language last written per account (ui_lang.go).
 	uiLangWritten uiLangWrites
 	// adminSeen: an admin account has been observed in this process.  Once

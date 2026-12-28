@@ -208,6 +208,26 @@ func TestCheckOverBlockPassesThroughForAProofOfWorkAlone(t *testing.T) {
 	}
 }
 
+// The hour's reading stands for a quarter of an hour where it cannot be
+// renewed.  It stood for as long as the reads failed, and with it the alert and
+// the pass-through, though the last ten minutes showed nobody stuck.
+func TestCheckOverBlockDropsAnOldReadingOfTheHour(t *testing.T) {
+	for _, c := range []struct {
+		age  time.Duration
+		want bool
+	}{{time.Minute, true}, {longReadingFor, false}} {
+		h := newTestHandler(t)
+		h.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.AutoPassthrough = true })
+		h.overBlockLong.Store(&overBlockReading{
+			events.StuckReport{Minutes: 60, Loaders: 4, Stuck: 4, Rechallenged: 4, ProofLoaders: 4, ProofStuck: 4},
+			time.Now().Add(-c.age)})
+		h.checkOverBlock(context.Background(), false)
+		if alert, passes := h.overBlockTripped.Load(), h.overBlockPassthrough(); alert != c.want || passes != c.want {
+			t.Errorf("a reading of %v ago: alert %v, pass-through %v; want %v for both", c.age, alert, passes, c.want)
+		}
+	}
+}
+
 // The dashboard says that visitors are stuck while the alert is out, for the
 // install that sends neither mail nor webhook, and nothing of the breaker
 // otherwise.  A redesign of the page had dropped it.

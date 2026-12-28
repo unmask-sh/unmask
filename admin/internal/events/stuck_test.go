@@ -387,6 +387,27 @@ func checkTabsDefault(t *testing.T, d *db.DB) {
 	}
 }
 
+// The challenge opened at its own address, and a test page, are shown whatever
+// pass their visitor holds.  Seen again right after a pass they are no loop:
+// three people who tried the test pages twice raised the alert.
+func TestStuckVisitorsLeavesOutAPageThatNamesNoPath(t *testing.T) {
+	d := stuckLog(t)
+	ins := stuckWriter(t, d)
+	for i, path := range []string{"", "", "", "/a"} {
+		ip := fmt.Sprintf("192.0.2.%d", i+1)
+		ins(ip, "load", map[string]any{"orig_path": path, "chmode": "pow_only"}, 0)
+		ins(ip, "bv_pow_only", map[string]any{"orig_path": path, "pass_verified": 1}, 1)
+		ins(ip, "serve", map[string]any{"orig_path": path, "force_reason": "none", "ch_mode": "pow_only"}, 3)
+	}
+	r, err := StuckVisitors(context.Background(), d, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Stuck != 1 || r.AtProof().Stuck != 1 || r.Loaders != 4 || r.Passed != 4 || r.Examples[0].IP != "192.0.2.4" {
+		t.Errorf("%d stuck (%d at a proof of work) of %d, want 192.0.2.4 alone of 4: %+v", r.Stuck, r.AtProof().Stuck, r.Loaders, r.Examples)
+	}
+}
+
 // The breaker's pass-through opens the pages that ask for the proof of work
 // alone, and goes by who is stuck at those: not by who fails a CAPTCHA, nor by
 // who is shown a page again that has one behind the proof of work.
