@@ -16,9 +16,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- (2026-12-28) **With SELinux enforcing on RHEL 9 and 10, the daemon starts again after a restart.**  systemd does not start it while a regular file lies in `/run/unmask`, and unmask left one there: on MariaDB since 0.1.57, with the optional `unmask-nginx-reload.timer` since 0.1.53.  Nothing of unmask's is a file there now, and the update removes the old ones.  On an older version: `rm -f /run/unmask/.serve.lock /run/unmask/.last-nginx-reload`, then restart.
+
+- (2026-12-28) **A page's own call that only a CAPTCHA lets in names a page that ends in one.**  A script on a page of your site gets a 403 where the challenge stands, with the address of a page to send its visitor to (`challenge_url`).  For a trap, or a path of a custom rule that asks for a CAPTCHA, that page ran the check of the site's other pages, on most sites a proof of work: the visitor solved it, and the call was refused again.
+
+- (2026-12-28) **Over-block breaker: the pass-through leaves out who has to solve a CAPTCHA.**  With `auto_passthrough: true` (off unless you set it) and the alert out, a visitor at a protected path or a country's rule that asks for a CAPTCHA was handed a pass nginx does not take there, and the browser went round until it said "too many redirects".  They get the CAPTCHA now.
+
 - (2026-12-28) **The admin names all that is kept and all that goes to the AI.**  The list on Settings > Page design for a privacy notice of yours said that a page's query is not kept.  It is, and so are the referrer and the pass cookie; if you wrote a notice from that list, check it.  The AI advisor said that only the candidates go to the model.  The top of the window's rankings goes with them, ordinary visitors among it.
 
 - (2026-12-28) **A password mail without a link says where its path goes.**  An install with no public address and no allowed host mails the path alone.  The mail said to append it to the address of the admin, which opened nothing: it takes the place of everything after the host name.  An invitation also says whom to ask for the address.
+
+### Security
+
+- (2026-12-28) **A trap that ends in a CAPTCHA is not opened by a proof of work.**  A client that had solved one proof of work and passed for a browser got the site's own answer at every trap that does not deny, the SQL injection signatures among them, and no ban (since 0.1.60).  A CAPTCHA solved at the same address opens such a trap now, and nothing else does.  It is in force once nginx is reloaded.  Pages of yours that send requests a trap matches: see UPGRADING.md.
 
 ## [0.1.64-rc6] - 2026-12-27 (testing build)
 
