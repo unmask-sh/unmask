@@ -132,6 +132,14 @@ render.
   switches on Settings > Network said.  An `ipgeo.auto_fetch: true` written by
   hand beside two updates that are off fetches nothing any more:
   `unmask install-ipgeo` does.
+- **Over-block breaker: `auto_passthrough: true` leaves the pages that end in
+  a CAPTCHA alone.**  It is off unless you wrote it into `config.yml`.  It
+  opens when visitors are stuck at a proof of work, for the pages that ask for
+  nothing more, and closes about an hour after the last of them.  A page that
+  ends in a CAPTCHA is shown as ever, and clients that fail one raise the alert
+  without opening anything.  The pass it hands out counts as a solved proof of
+  work, as it did: whoever holds one is not asked for the CAPTCHA of a rate
+  limit.
 - **Webhook: a ban on a fingerprint has an empty `ip`.**  Such a ban holds from
   any address, and `ban_created` named the one it was raised for; `ja4` says
   what is banned.  In the hour's `ban_summary` it stands among the `ips` as

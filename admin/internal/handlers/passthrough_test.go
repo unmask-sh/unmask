@@ -1,22 +1,32 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/cookies"
+	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// breakerHandler: a handler whose over-block breaker is tripped with
-// auto_passthrough on -- the one state in which ServeChallenge hands out a pass
-// cookie instead of a challenge.
+// breakerHandler: a handler whose over-block breaker lets visitors through --
+// the one state in which ServeChallenge hands out a pass cookie instead of a
+// challenge.
 func breakerHandler(t *testing.T) *Handler {
 	t.Helper()
-	h := newTestHandler(t)
+	return openBreaker(newTestHandler(t))
+}
+
+// openBreaker has h's breaker tripped, with auto_passthrough on, by visitors
+// stuck at a proof of work.
+func openBreaker(h *Handler) *Handler {
 	h.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.AutoPassthrough = true })
 	h.overBlockTripped.Store(true)
+	h.overBlockPassing.Store(true)
 	return h
 }
 
@@ -112,36 +122,177 @@ func TestServeChallenge_BreakerPassthroughSendsAFormAgain(t *testing.T) {
 	}
 }
 
-// Where nothing but a CAPTCHA lets the visitor in, the page is what they get
-// while others are let through: nginx does not take the breaker's cookie there,
-// and sent the browser back until it gave up.
-func TestServeChallenge_BreakerPassthroughIsNoCaptcha(t *testing.T) {
-	h := breakerHandler(t)
-	h.updateSettingsInMemory(func(s *settings.Settings) {
-		s.Global.HeaderIntegrity, s.Global.HeaderIntegrityAction = true, settings.RateChallengeCaptchaOnly
-	})
-	for _, tc := range []struct {
-		name     string
-		mismatch string // the header check's word on the browser
-		needs    string // whether the gate asks for a CAPTCHA
-		want     int
+// A page that ends in a CAPTCHA is shown as ever while the breaker lets
+// visitors through, whatever asks for the CAPTCHA.  Where the settings ask
+// every visitor for one, nginx does not take the breaker's pass, and the
+// browser went round until it gave up; elsewhere it does, and the pass was a
+// way past the CAPTCHA.
+func TestServeChallenge_BreakerLeavesACaptchaPageAsItIs(t *testing.T) {
+	const (
+		pow, captcha = settings.RateChallengePoWOnly, settings.RateChallengeCaptchaOnly
+		both         = settings.RateChallengePoWThenCaptcha
+		visitor      = "198.51.100.7"
+	)
+	members := func(s *settings.Settings) {
+		s.Nginx.ProtectedPaths.Paths = []settings.ProtectedPath{{Path: "/members/", Mode: nginxconf.ProtectedModeCaptcha}}
+	}
+	refused := "/unmask/challenge/?_orig=%2Fmembers%2Fapi&_return=%2Fapp%2F"
+	for _, c := range []struct {
+		name   string
+		set    func(*settings.Settings)
+		visit  herdVisit
+		status int
+		chain  string // "" = let in
 	}{
-		{"a page that a proof of work opens", "0", "0", http.StatusFound},
-		{"a trap", "0", "1", http.StatusForbidden},
-		{"the header check", "1", "0", http.StatusForbidden},
+		{name: "a proof of work", status: http.StatusFound},
+		{name: "a proof of work under a protected path", status: http.StatusFound,
+			visit: herdVisit{header: map[string]string{"X-Protected-Mode": nginxconf.ProtectedModePoW}}},
+		{name: "a rate limit's proof of work", visit: herdVisit{target: "/unmask/_rl/item/1"}, status: http.StatusFound,
+			set: func(s *settings.Settings) { s.RateLimit.Default.ChallengeMode = pow }},
+		{name: "the operating mode", visit: herdVisit{header: map[string]string{"X-Unmask-Needs-Captcha": "1"}}, status: http.StatusForbidden, chain: both},
+		{name: "a protected path", visit: herdVisit{uri: "/members/", header: map[string]string{"X-Protected-Mode": nginxconf.ProtectedModeCaptcha}},
+			status: http.StatusForbidden, chain: captcha, set: members},
+		{name: "the page a refused call names, opened at its own address", visit: herdVisit{target: refused, uri: refused},
+			status: http.StatusForbidden, chain: captcha, set: members},
+		{name: "a rate limit", visit: herdVisit{target: "/unmask/_rl/item/1"}, status: http.StatusTooManyRequests, chain: both,
+			set: func(s *settings.Settings) { s.RateLimit.Default.ChallengeMode = both }},
+		{name: "a trap", visit: herdVisit{header: map[string]string{"X-Honeypot-Hit": "1"}}, status: http.StatusForbidden, chain: captcha,
+			set: func(s *settings.Settings) { s.Nginx.Honeypot.DefaultAction = captcha }},
+		{name: "the header check", visit: herdVisit{header: map[string]string{"X-Header-Mismatch": "1"}}, status: http.StatusForbidden, chain: captcha,
+			set: func(s *settings.Settings) {
+				s.Global.HeaderIntegrity, s.Global.HeaderIntegrityAction = true, captcha
+			}},
+		{name: "a herd from a cloud", visit: herdVisit{ip: herdIP(100)}, status: http.StatusForbidden, chain: both},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/unmask/challenge/?_orig=%2Fitem%3Fid%3D1", nil)
-		req.Header.Set("X-Real-IP", "203.0.113.9")
+		t.Run(c.name, func(t *testing.T) {
+			h := openBreaker(herdHandler(t, c.set))
+			counted(h.CloudHerds, herdUA, 1, 60)
+			if c.visit.ip == "" {
+				c.visit.ip = visitor
+			}
+			w := c.visit.ask(h)
+			chain := ""
+			if strings.Contains(w.Body.String(), challengeMarker) {
+				chain = injectedString(t, w.Body.String(), "/*__CHMODE__*/")
+			}
+			if w.Code != c.status || chain != c.chain || (setCookieNamed(w, "_bv") != "") != (c.chain == "") {
+				t.Errorf("status %d, chain %q, a pass: %v; want %d, %q, %v", w.Code, chain, setCookieNamed(w, "_bv") != "", c.status, c.chain, c.chain == "")
+			}
+		})
+	}
+}
+
+// Who brings the breaker's pass and is here all the same gets the page: nginx
+// took this one for nothing and would not take the next.  It handed out another
+// each time, and the browser went round.  So does who opened the page at its
+// own address, as a script does whose call was refused.  A pass for another
+// address is none here.
+func TestServeChallenge_BreakerPassthroughInVainEndsInThePage(t *testing.T) {
+	h := breakerHandler(t)
+	ask := func(ip, uri, target, bv string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("X-Real-IP", ip)
 		req.Header.Set("X-Original-Host", "shop.example.com")
-		req.Header.Set("X-Original-URI", "/item?id=1")
-		req.Header.Set("X-Header-Mismatch", tc.mismatch)
-		req.Header.Set("X-Unmask-Needs-Captcha", tc.needs)
+		req.Header.Set("X-Original-URI", uri)
+		if bv != "" {
+			req.AddCookie(&http.Cookie{Name: "_bv", Value: bv})
+		}
 		w := httptest.NewRecorder()
 		h.ServeChallenge(w, req)
-		if w.Code != tc.want {
-			t.Errorf("%s: status %d to %q, want %d", tc.name, w.Code, w.Header().Get("Location"), tc.want)
-		} else if tc.want == http.StatusForbidden && !chainEndsInCaptcha(injectedString(t, w.Body.String(), "/*__CHMODE__*/")) {
-			t.Errorf("%s: the page ends in no CAPTCHA", tc.name)
+		return w
+	}
+	const page, route, own = "/list?page=2", "/unmask/challenge/", "/unmask/challenge/?_orig=%2Fapi%2Flist&_return=%2Flist"
+	w := ask("203.0.113.9", page, route, "")
+	bv := setCookieNamed(w, "_bv")
+	if w.Code != http.StatusFound || w.Header().Get("Location") != page || bv == "" {
+		t.Fatalf("the first request: status %d to %q, pass %q; want 302 to %s with one", w.Code, w.Header().Get("Location"), bv, page)
+	}
+	for _, c := range []struct{ name, ip, uri, target string }{
+		{"back at the page", "203.0.113.9", page, route},
+		{"at the challenge's own address", "203.0.113.9", own, own},
+	} {
+		if w := ask(c.ip, c.uri, c.target, bv); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), challengeMarker) || setCookieNamed(w, "_bv") != "" {
+			t.Errorf("%s with the pass: status %d to %q, another pass %q; want the challenge page", c.name, w.Code, w.Header().Get("Location"), setCookieNamed(w, "_bv"))
+		}
+	}
+	if w := ask("203.0.113.10", page, route, bv); w.Code != http.StatusFound || setCookieNamed(w, "_bv") == "" {
+		t.Errorf("from another address: status %d, want 302 with a pass of its own", w.Code)
+	}
+
+	// Behind a web filter each request leaves by another exit, and every pass
+	// is for the last one.  The ninth gets the page, or the one after the
+	// cookie is full.
+	for _, c := range []struct{ keeps, tries int }{{0, passThroughTries}, {2, 2}} {
+		h.updateSettingsInMemory(func(s *settings.Settings) { s.Rebind.MaxEntries = c.keeps })
+		jar := ""
+		for i := 0; i < c.tries+2; i++ {
+			want := http.StatusFound
+			if i >= c.tries {
+				want = http.StatusForbidden
+			}
+			w := ask(fmt.Sprintf("198.51.100.%d", 20+i), page, route, jar)
+			if w.Code != want {
+				t.Errorf("a cookie of %d passes, request %d, each by another exit: status %d, want %d", c.keeps, i+1, w.Code, want)
+			}
+			if bv := setCookieNamed(w, "_bv"); bv != "" {
+				jar = bv
+			}
+		}
+	}
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Rebind.MaxEntries = 0 })
+	// Passes from before that, and those of another kind, are of the addresses
+	// of a visitor on the move.
+	for _, c := range []struct {
+		kind      string
+		age, want int
+	}{{"passthrough", 0, http.StatusForbidden}, {"passthrough", 60, http.StatusFound}, {"rebind", 0, http.StatusFound}} {
+		old := make([]string, passThroughTries)
+		for i := range old {
+			old[i] = fmt.Sprintf("%d.%016x.%s", time.Now().Unix()-int64(c.age), i+1, c.kind)
+		}
+		if w := ask("198.51.100.40", page, route, strings.Join(old, "~")); w.Code != c.want {
+			t.Errorf("%d passes (%s) for other addresses, %d s old: status %d, want %d", len(old), c.kind, c.age, w.Code, c.want)
+		}
+	}
+}
+
+// The breaker's pass is good at the address it was handed to.  Nobody solved
+// anything for it, and it earns no credential that would carry it to others.
+func TestIssueBVJ_NoneForTheBreakersPass(t *testing.T) {
+	h := breakerHandler(t)
+	const ip, host = "203.0.113.9", "shop.example.com"
+	for _, c := range []struct {
+		kind string
+		want bool
+	}{{"passthrough", false}, {"rebind", false}, {"pow", true}, {"captcha", true}} {
+		req := httptest.NewRequest(http.MethodPost, "https://"+host+"/unmask/api/bvj", nil)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Real-IP", ip)
+		req.Header.Set("X-Original-Host", host)
+		req.AddCookie(&http.Cookie{Name: "_bv", Value: cookies.IssueValueH(h.sigHash(), h.cfg().Secret.BVSecret, ip, host, c.kind)})
+		w := httptest.NewRecorder()
+		h.IssueBVJ(w, req)
+		if got := setCookieNamed(w, "_bvj") != ""; w.Code != http.StatusOK || got != c.want {
+			t.Errorf("a pass of kind %s: status %d, a credential %v; want 200, %v (%s)", c.kind, w.Code, got, c.want, w.Body.String())
+		}
+	}
+}
+
+// The operator looks at the page's design by ?_preview=1, or tries a test page,
+// and gets it while the breaker lets visitors through.
+func TestServeChallenge_BreakerPassthroughLeavesThePreview(t *testing.T) {
+	h := breakerHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.Server.BasePath = "/unmask" })
+	for target, serve := range map[string]http.HandlerFunc{
+		"/unmask/challenge/?_preview=1": h.ServeChallenge,
+		"/unmask/test/force-pow":        h.ForcePoW,
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("X-Real-IP", "203.0.113.11")
+		w := httptest.NewRecorder()
+		serve(w, req)
+		if w.Code == http.StatusFound || !strings.Contains(w.Body.String(), challengeMarker) {
+			t.Errorf("%s: status %d to %q, want the page", target, w.Code, w.Header().Get("Location"))
 		}
 	}
 }

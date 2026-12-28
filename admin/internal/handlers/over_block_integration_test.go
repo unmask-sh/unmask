@@ -22,17 +22,28 @@ func (m textMailer) SendAlt(to, subject, text, html string) error {
 	return nil
 }
 
-// obEvent writes one challenge event for the breaker tests.  A pass and a
-// failed answer carry the daemon's marks, as the beacon handler writes them
-// for a pass it vouched for and an answer its verify refused (the breaker
-// counts no other; over_block_beacon_test.go drives the handlers).
+// obEvent writes one event of a page that asks for the proof of work alone.
 func obEvent(t *testing.T, h *Handler, ip, phase, path, reason string, at time.Time) {
+	t.Helper()
+	obEventOf(t, h, settings.RateChallengePoWOnly, ip, phase, path, reason, at)
+}
+
+// obEventOf writes one challenge event for the breaker tests, of a page with
+// this chain.  A pass and a failed answer carry the daemon's marks, as the
+// beacon handler writes them for a pass it vouched for and an answer its
+// verify refused (the breaker counts no other; over_block_beacon_test.go
+// drives the handlers).
+func obEventOf(t *testing.T, h *Handler, chain, ip, phase, path, reason string, at time.Time) {
 	t.Helper()
 	pl := map[string]any{"orig_path": path}
 	if reason != "" {
 		pl["force_reason"] = reason
 	}
 	switch phase {
+	case "serve":
+		pl["ch_mode"] = chain
+	case "load":
+		pl["chmode"] = chain
 	case "verify_ng":
 		pl["verify_refused"] = 1
 	case "bv_pow_only", "bv_captcha_only", "bv_pow_then_captcha":
@@ -90,6 +101,109 @@ func TestCheckOverBlockTripsAndPassesThrough(t *testing.T) {
 	}
 	if h.overBlockPassthrough() {
 		t.Error("overBlockPassthrough() still true after the breaker was disabled")
+	}
+}
+
+// obLoop: a visitor of a proof-of-work page whose pass is not honoured.
+func obLoop(t *testing.T, h *Handler, ip string, at time.Time) {
+	t.Helper()
+	obEvent(t, h, ip, "load", "/a", "", at)
+	obEvent(t, h, ip, "bv_pow_only", "/a", "", at)
+	obEvent(t, h, ip, "serve", "/a", "none", at.Add(time.Second))
+}
+
+// obCaptchaFailed: a client that fails the CAPTCHA of a protected page.
+func obCaptchaFailed(t *testing.T, h *Handler, ip string, at time.Time) {
+	t.Helper()
+	obEventOf(t, h, settings.RateChallengeCaptchaOnly, ip, "serve", "/members/", "protected", at)
+	obEventOf(t, h, settings.RateChallengeCaptchaOnly, ip, "load", "/members/", "protected", at)
+	obEventOf(t, h, settings.RateChallengeCaptchaOnly, ip, "verify_ng", "/members/", "protected", at.Add(time.Second))
+}
+
+// The pass-through goes by who is stuck at a proof of work, the one challenge
+// it takes off.  Scripts that fail a CAPTCHA raise the alert where nobody else
+// ran a challenge, and that is the case exactly while it is open: they opened
+// it, and it did not close any more.
+func TestCheckOverBlockPassesThroughForAProofOfWorkAlone(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Add(-time.Minute)
+	for _, c := range []struct {
+		name          string
+		seed          func(t *testing.T, h *Handler)
+		alert, passes bool
+	}{
+		{"scripts that fail a CAPTCHA", func(t *testing.T, h *Handler) {
+			for i := 1; i <= 4; i++ {
+				obCaptchaFailed(t, h, fmt.Sprintf("192.0.2.%d", i), now)
+			}
+		}, true, false},
+		{"visitors stuck at the proof of work besides", func(t *testing.T, h *Handler) {
+			for i := 1; i <= 4; i++ {
+				obCaptchaFailed(t, h, fmt.Sprintf("192.0.2.%d", i), now)
+				obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now)
+			}
+		}, true, true},
+		{"the same, and it has been open for half an hour", func(t *testing.T, h *Handler) {
+			for i := 1; i <= 4; i++ {
+				obCaptchaFailed(t, h, fmt.Sprintf("192.0.2.%d", i), now)
+				obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now.Add(-30*time.Minute))
+			}
+		}, true, true},
+		{"the same, and it has been open for an hour", func(t *testing.T, h *Handler) {
+			for i := 1; i <= 4; i++ {
+				obCaptchaFailed(t, h, fmt.Sprintf("192.0.2.%d", i), now)
+				obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now.Add(-61*time.Minute))
+			}
+		}, true, false},
+		{"most get past the proof of work", func(t *testing.T, h *Handler) {
+			for i := 1; i <= 9; i++ {
+				obCaptchaFailed(t, h, fmt.Sprintf("192.0.2.%d", i), now)
+			}
+			for i := 1; i <= 3; i++ {
+				obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now)
+			}
+			for i := 11; i <= 14; i++ {
+				obEvent(t, h, fmt.Sprintf("203.0.113.%d", i), "load", "/a", "", now)
+				obEvent(t, h, fmt.Sprintf("203.0.113.%d", i), "bv_pow_only", "/a", "", now)
+			}
+		}, true, false},
+		{"two are stuck at the proof of work, fewer than it takes", func(t *testing.T, h *Handler) {
+			for i := 1; i <= 4; i++ {
+				obCaptchaFailed(t, h, fmt.Sprintf("192.0.2.%d", i), now)
+			}
+			for i := 1; i <= 2; i++ {
+				obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now)
+			}
+		}, true, false},
+		{"stuck at the proof of work, and the alert is not out", func(t *testing.T, h *Handler) {
+			for i := 1; i <= 3; i++ {
+				obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now)
+			}
+			for i := 1; i <= 9; i++ {
+				obEventOf(t, h, settings.RateChallengeCaptchaOnly, fmt.Sprintf("192.0.2.%d", i), "load", "/members/", "protected", now)
+			}
+		}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newTestHandler(t)
+			h.updateSettingsInMemory(func(s *settings.Settings) {
+				s.OverBlock = settings.OverBlockConfig{AutoPassthrough: true}
+			})
+			c.seed(t, h)
+			h.checkOverBlock(ctx, true)
+			if alert, passes := h.overBlockTripped.Load(), h.overBlockPassthrough(); alert != c.alert || passes != c.passes {
+				t.Fatalf("alert %v, pass-through %v; want %v, %v", alert, passes, c.alert, c.passes)
+			}
+			// Without the setting nobody is let in, from the next request on.
+			h.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.AutoPassthrough = false })
+			if h.overBlockPassthrough() {
+				t.Error("switched off, and still letting visitors in")
+			}
+			h.checkOverBlock(ctx, true)
+			if h.overBlockPassing.Load() || h.overBlockTripped.Load() != c.alert {
+				t.Errorf("switched off: pass-through %v, alert %v; want false, %v", h.overBlockPassing.Load(), h.overBlockTripped.Load(), c.alert)
+			}
+		})
 	}
 }
 

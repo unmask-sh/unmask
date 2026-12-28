@@ -17,9 +17,9 @@ import (
 // RunOverBlockMonitor samples the challenge funnel on a ticker and trips the
 // over-block circuit breaker when visitors are stuck at the challenge -- the
 // shape of the 2026-06-08 production incident, which over-blocked real users
-// for ~14h before anyone noticed.  On a trip it alerts (and, when
-// AutoPassthrough is set, flips serveBotChallenge to passthrough so visitors
-// get through); it clears and alerts again when the signal recovers.
+// for ~14h before anyone noticed.  On a trip it alerts (and, with
+// AutoPassthrough set and visitors stuck at a proof of work, has ServeChallenge
+// let them through); it clears and alerts again when the signal recovers.
 //
 // Config is read live each tick, so thresholds can be tuned (or the breaker
 // disabled) without a restart.  Blocks until ctx is cancelled.
@@ -55,6 +55,7 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 		if h.overBlockTripped.Swap(false) {
 			log.Printf("over-block breaker disabled; cleared tripped state")
 		}
+		h.overBlockPassing.Store(false)
 		return
 	}
 
@@ -83,6 +84,23 @@ func (h *Handler) checkOverBlock(ctx context.Context, readLong bool) {
 	overBlocking := evalOverBlock(cfg, short)
 	if !overBlocking && hasLong && evalOverBlock(cfg, *long) {
 		overBlocking, report = true, *long
+	}
+	// The pass-through is open while the alert is out and visitors are stuck at
+	// a proof of work, which is where it helps.  Nobody it lets in runs one, so
+	// those it opened for leave both windows, after an hour or so at the
+	// latest.  It closes then, and opens again if the next ones are stuck too.
+	//
+	// Who fails a CAPTCHA has no part in it.  Those pages stay as they are, and
+	// with everyone else let in, three scripts an hour that fail there are all
+	// who run a challenge: they would hold it open.
+	atProof := short.AtProof()
+	if hasLong && !evalOverBlock(cfg, atProof) && evalOverBlock(cfg, long.AtProof()) {
+		atProof = long.AtProof()
+	}
+	passing := overBlocking && cfg.AutoPassthrough && evalOverBlock(cfg, atProof)
+	if h.overBlockPassing.Swap(passing) != passing {
+		log.Printf("over-block pass-through %s: %d of %d addresses that ran a proof of work alone are stuck (%d%%) over %dm",
+			map[bool]string{true: "on", false: "off"}[passing], atProof.Stuck, atProof.Loaders, atProof.StuckShare(), atProof.Minutes)
 	}
 	if !h.overBlockAsked.Load() {
 		// Asked again at the next pass when the list could not be read.
@@ -200,11 +218,12 @@ func adminURL(s settings.Settings) string {
 // metacharacter.  Shared with literalHost (forgot_password.go).
 var plainHostRE = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
-// overBlockPassthrough reports whether the breaker is tripped AND configured to
-// auto-passthrough -- i.e. serveBotChallenge should let visitors through to cap
-// the blast radius of a challenge loop.  Read on the challenge hot path.
+// overBlockPassthrough reports whether the breaker lets visitors in where a
+// proof of work would be asked for (checkOverBlock), to cap the blast radius of
+// a challenge loop.  Switched off in the configuration it ends with the next
+// request.  Read on the challenge hot path.
 func (h *Handler) overBlockPassthrough() bool {
-	return h.overBlockTripped.Load() && h.snapshotSettings().OverBlock.AutoPassthrough
+	return h.overBlockPassing.Load() && h.snapshotSettings().OverBlock.AutoPassthrough
 }
 
 // OverBlockHealth is the breaker's live signal for the overview's trip banner

@@ -387,6 +387,50 @@ func checkTabsDefault(t *testing.T, d *db.DB) {
 	}
 }
 
+// The breaker's pass-through opens the pages that ask for the proof of work
+// alone, and goes by who is stuck at those: not by who fails a CAPTCHA, nor by
+// who is shown a page again that has one behind the proof of work.
+func TestStuckVisitorsTellsTheProofOfWorkAlone(t *testing.T) {
+	checkAtProof(t, stuckLog(t))
+}
+
+func checkAtProof(t *testing.T, d *db.DB) {
+	t.Helper()
+	ins := stuckWriter(t, d)
+	const proof, both, captcha = "pow_only", "pow_then_captcha", "captcha_only"
+	run := func(ip, chain string) { ins(ip, "load", map[string]any{"chmode": chain}, 0) }
+	again := func(ip, chain string) { // passed, and shown the page again
+		run(ip, chain)
+		ins(ip, "bv_"+chain, map[string]any{"pass_verified": 1}, 1)
+		ins(ip, "serve", map[string]any{"force_reason": "none", "ch_mode": chain}, 3)
+	}
+	again("192.0.2.1", proof)
+	again("192.0.2.2", proof)
+	again("192.0.2.2", proof)
+	again("2001:db8:a:b::1", proof) // one /64: one visitor
+	again("2001:db8:a:b::2", proof)
+	for i := 11; i <= 14; i++ {
+		run(fmt.Sprintf("192.0.2.%d", i), proof) // and no more was heard of them
+	}
+	again("192.0.2.21", both)
+	for i := 31; i <= 35; i++ {
+		ip := fmt.Sprintf("192.0.2.%d", i)
+		run(ip, captcha)
+		ins(ip, "verify_ng", map[string]any{"verify_refused": 1}, 2)
+	}
+	ins("192.0.2.41", "load", map[string]any{"chmode": proof, "herd": 1}, 0)
+	r, err := StuckVisitors(context.Background(), d, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Stuck != 9 || r.Rechallenged != 4 || r.VerifyFailed != 5 || r.Loaders != 13 {
+		t.Errorf("in all: %d stuck (%d re-challenged, %d refused) of %d, want 9 (4, 5) of 13", r.Stuck, r.Rechallenged, r.VerifyFailed, r.Loaders)
+	}
+	if p := r.AtProof(); p.Stuck != 3 || p.Loaders != 7 || p.StuckShare() != 42 || p.Minutes != 10 {
+		t.Errorf("at a proof of work alone: %d stuck of %d (%d%%) over %dm, want 3 of 7 (42%%) over 10m", p.Stuck, p.Loaders, p.StuckShare(), p.Minutes)
+	}
+}
+
 func checkHerdLeftOut(t *testing.T, d *db.DB) {
 	t.Helper()
 	ins := stuckWriter(t, d)

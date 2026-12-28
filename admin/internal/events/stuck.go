@@ -97,6 +97,9 @@ type StuckReport struct {
 	Stuck        int
 	Rechallenged int
 	VerifyFailed int
+	// ProofLoaders / ProofStuck: Loaders and Stuck where the challenge was the
+	// proof of work alone (AtProof).
+	ProofLoaders, ProofStuck int
 	// Passed: distinct addresses (an IPv6 one as its /64) with a pass the
 	// daemon vouched for.
 	Passed int
@@ -131,6 +134,18 @@ func (r StuckReport) StuckShare() int {
 	return r.Stuck * 100 / den
 }
 
+// AtProof is the report on the pages whose challenge is the proof of work
+// alone, the ones the breaker's pass-through opens
+// (settings.OverBlockConfig.AutoPassthrough).  Who is stuck at them was shown
+// the page again after a pass: an answer the verify refuses is a CAPTCHA's.
+func (r StuckReport) AtProof() StuckReport {
+	return StuckReport{Minutes: r.Minutes, Loaders: r.ProofLoaders, Stuck: r.ProofStuck, Rechallenged: r.ProofStuck}
+}
+
+// proofOnly is the chain of a page that asks for the proof of work and nothing
+// after it (settings.RateChallengePoWOnly).
+const proofOnly = "pow_only"
+
 // StuckVisitors reads the last `minutes` of the event log.  withVolume also
 // counts every challenge served (StuckReport.Serves / ServeIPs / Loads).
 func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) (StuckReport, error) {
@@ -150,10 +165,11 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 	           COALESCE(SUM(CASE WHEN phase = 'serve' THEN 1 ELSE 0 END), 0),
 	           COUNT(DISTINCT CASE WHEN phase = 'serve' THEN ip_address END),
 	           COALESCE(SUM(CASE WHEN phase = 'load' THEN 1 ELSE 0 END), 0),
-	           COUNT(DISTINCT CASE WHEN phase = 'load' AND `+herd+` = 0 THEN `+visitorSQL+` END)
+	           COUNT(DISTINCT CASE WHEN phase = 'load' AND `+herd+` = 0 THEN `+visitorSQL+` END),
+	           COUNT(DISTINCT CASE WHEN phase = 'load' AND `+herd+` = 0 AND `+d.JSONExtract("payload_json", "$.chmode")+` = '`+proofOnly+`' THEN `+visitorSQL+` END)
 	         FROM unmask_event
 	         WHERE phase IN (`+phases+`) AND date_created > `+since).
-		Scan(&r.Serves, &r.ServeIPs, &r.Loads, &r.Loaders)
+		Scan(&r.Serves, &r.ServeIPs, &r.Loads, &r.Loaders, &r.ProofLoaders)
 	if err != nil {
 		return r, err
 	}
@@ -263,6 +279,7 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 		}
 		mark(no.ipb, no.on.site, no.on.path).VerifyFailed++
 	}
+	atProof := map[string]bool{} // by visitorKey
 	for start := 0; start < len(passIPs); start += 200 {
 		chunk := passIPs[start:min(start+200, len(passIPs))]
 		args := make([]any, len(chunk))
@@ -297,6 +314,9 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 			for _, p := range passedAt[key{string(ipb), deref(site), m.Path}] {
 				if gap := t.Sub(p); gap >= 0 && gap <= loopGap {
 					mark(ipb, deref(site), m.Path).Rechallenged++
+					if m.Chain == proofOnly {
+						atProof[visitorKey(ipb)] = true
+					}
 					break
 				}
 			}
@@ -317,7 +337,7 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 			r.VerifyFailed++
 		}
 	}
-	r.Stuck = len(all)
+	r.Stuck, r.ProofStuck = len(all), len(atProof)
 	sort.Slice(all, func(i, j int) bool {
 		a, b := all[i].Rechallenged+all[i].VerifyFailed, all[j].Rechallenged+all[j].VerifyFailed
 		if a != b {
@@ -333,15 +353,16 @@ func StuckVisitors(ctx context.Context, d *db.DB, minutes int, withVolume bool) 
 }
 
 // payloadMarks is what the breaker reads of an event's payload: the page and
-// the reason, and the daemon's own marks on a beacon (the beacon handler
-// drops a page's claim to any before it writes the row).
+// the reason, the chain a serve names, and the daemon's own marks on a beacon
+// (the beacon handler drops a page's claim to any before it writes the row).
 type payloadMarks struct {
 	Path, Reason  string
-	ByDefault     bool // force_default: the reason is a tab's default action, no rule
-	PassVerified  bool // pass_verified: the daemon vouched for the pass
-	PassRefused   bool // pass_refused: the pass's own cookie verified for nothing
-	VerifyRefused bool // verify_refused: the daemon's verify refused this client
-	Herd          bool // herd: the visitor is one of a herd from a cloud
+	Chain         string // ch_mode: what the page served asks for
+	ByDefault     bool   // force_default: the reason is a tab's default action, no rule
+	PassVerified  bool   // pass_verified: the daemon vouched for the pass
+	PassRefused   bool   // pass_refused: the pass's own cookie verified for nothing
+	VerifyRefused bool   // verify_refused: the daemon's verify refused this client
+	Herd          bool   // herd: the visitor is one of a herd from a cloud
 }
 
 func readPayloadMarks(payload *string) payloadMarks {
@@ -351,6 +372,7 @@ func readPayloadMarks(payload *string) payloadMarks {
 	var p struct {
 		OrigPath      string `json:"orig_path"`
 		ForceReason   string `json:"force_reason"`
+		ChMode        string `json:"ch_mode"`
 		ForceDefault  any    `json:"force_default"`
 		PassVerified  any    `json:"pass_verified"`
 		PassRefused   any    `json:"pass_refused"`
@@ -358,7 +380,7 @@ func readPayloadMarks(payload *string) payloadMarks {
 		Herd          any    `json:"herd"`
 	}
 	_ = json.Unmarshal([]byte(*payload), &p)
-	return payloadMarks{Path: p.OrigPath, Reason: p.ForceReason, ByDefault: p.ForceDefault == float64(1),
+	return payloadMarks{Path: p.OrigPath, Reason: p.ForceReason, Chain: p.ChMode, ByDefault: p.ForceDefault == float64(1),
 		PassVerified: p.PassVerified == float64(1), PassRefused: p.PassRefused == float64(1),
 		VerifyRefused: p.VerifyRefused == float64(1), Herd: p.Herd == float64(1)}
 }

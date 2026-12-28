@@ -288,8 +288,11 @@ type Handler struct {
 	PrivacyPass   *privacypass.Verifier // optional, may be nil.  Privacy Pass / PAT (RFC 9577/9578) token verification.
 
 	// overBlockTripped is the over-block circuit breaker state, sampled and set
-	// by RunOverBlockMonitor (over_block.go) and read in ServeChallenge.
+	// by RunOverBlockMonitor (over_block.go): the alert is out.
 	overBlockTripped atomic.Bool
+	// overBlockPassing: its pass-through is open, set there as well and read in
+	// ServeChallenge.
+	overBlockPassing atomic.Bool
 	// overBlockAsked: the breaker has asked the notification list whether
 	// the alert was out when the daemon stopped (overBlockWasOut).
 	overBlockAsked atomic.Bool
@@ -1893,18 +1896,26 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 		[]byte(strconv.FormatInt(buildVersionStamp, 10)))
 
 	// The over-block breaker's pass-through (over_block_breaker.auto_passthrough,
-	// while tripped): short-circuit the challenge, issue a signed _bv and bounce
-	// the visitor to the original URL without showing PoW / CAPTCHA.  A cookie
-	// is the right tool HERE and nowhere else: the breaker trips on visitors
-	// stuck in a challenge loop, and only a cookie ends the loop for them.  The
-	// operator-facing pass-through switch that shared this branch is gone;
-	// monitor mode is the one switch, and it is rendered into nginx rather
-	// than handing out cookies.
+	// while visitors are stuck at a proof of work): short-circuit the challenge,
+	// issue a signed _bv and bounce the visitor to the original URL without
+	// showing it.  A cookie is the right tool HERE and nowhere else: the breaker
+	// trips on visitors stuck in a challenge loop, and only a cookie ends the
+	// loop for them.  The operator-facing pass-through switch that shared this
+	// branch is gone; monitor mode is the one switch, and it is rendered into
+	// nginx rather than handing out cookies.
 	//
-	// Not where nothing but a CAPTCHA lets the visitor in: nginx does not take
-	// this cookie there, and sent the browser back here until it gave up ("too
-	// many redirects").
-	if forceQuery == "" && !h.gateNeedsCaptchaGrade(r) && !tierNeedsCaptcha(r, *h.cfg()) && h.overBlockPassthrough() {
+	// Not where the page ends in a CAPTCHA, which is shown as ever.  Where the
+	// settings ask every visitor for one, nginx takes no other pass, and the
+	// browser went round until it gave up ("too many redirects").  Where it
+	// does take it -- a rate limit's page, a herd's -- the pass was a way past
+	// the CAPTCHA for the clients it is there for.
+	//
+	// Nor for whom such a pass gets nowhere (passThroughInVain): that visitor
+	// gets the page.  (One that keeps no cookies still goes round until the
+	// browser gives up.  No page lets it in either, and to tell it by its
+	// address would leave out others behind the same one.)
+	if forceQuery == "" && !isPreview && !chainEndsInCaptcha(chMode) && h.overBlockPassthrough() &&
+		!h.passThroughInVain(r, requestHost(r), site) {
 		// Issue a PROPERLY-SIGNED _bv so the visitor doesn't loop back through
 		// nginx's challenge redirect.  This MUST be a real HMAC-signed cookie
 		// (IssueValue, same as the post-PoW / CAPTCHA success path): the native C

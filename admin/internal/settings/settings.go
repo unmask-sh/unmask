@@ -3095,21 +3095,32 @@ type OverBlockConfig struct {
 	// ordinary day (a browser that drops cookies, a crawler without a cookie
 	// jar); a loop makes it nearly all of them.
 	StuckPercent int `yaml:"stuck_percent,omitempty"`
-	// AutoPassthrough: while tripped, also flip serveBotChallenge to passthrough
-	// (= issue a signed _bv, let visitors through).  Default false = alert only;
-	// the operator decides whether to drop protection automatically.
+	// AutoPassthrough: while visitors are stuck at a proof of work, also hand
+	// out a signed _bv in its place, to everyone whose page asks for nothing
+	// more.  Default false = alert only; the operator decides whether to drop
+	// protection automatically.  It opens by the two figures above, over the
+	// addresses at such pages alone.  It closes when neither window shows them
+	// stuck any more: an hour or so after the last one, or WindowMinutes where
+	// that is longer.
+	//
+	// A page that ends in a CAPTCHA stays as it is, and visitors stuck at one
+	// raise the alert alone.  The pass is worth a solved proof of work: it
+	// lasts as long as one, past the end of the alert, and is enough where one
+	// is, at a rate limit and a trap too.  Where nginx takes no pass of this
+	// daemon's -- the two are on different keys -- it lets nobody in.
 	//
 	// The breaker counts only what the daemon saw -- answers its verify
-	// refused, passes it vouched for, an IPv6 address as its /64 -- so a
-	// beacon a client makes up opens nothing.  What remains is what it exists
-	// to see: real refusals from enough addresses.  Whoever holds enough
-	// addresses (MinStuckIPs, and StuckPercent of those that ran the
-	// challenge in the window) can still have each of them load the page and
-	// fail the answer on purpose, and so open the breaker from outside.  On
-	// its own that is a false alarm; with AutoPassthrough it would stop the
-	// challenge for everyone, their bots included, for as long as they keep
-	// it open.  That is why handing out passes while it is open stays off by
-	// default.
+	// refused, passes it vouched for or refused, an IPv6 address as its /64 --
+	// so a beacon a client makes up opens nothing.  What remains is what it
+	// exists to see, from enough addresses.  Whoever holds enough of them
+	// (MinStuckIPs, and StuckPercent of those that ran the challenge in the
+	// window) can still have each of them load the page, report a pass that is
+	// none and ask for the page again, and so open the breaker from outside.
+	// On its own that is a false alarm; with AutoPassthrough it would stop the
+	// proof of work for everyone, their bots included, for as long as they
+	// keep it open -- for which MinStuckIPs addresses an hour are enough, there
+	// being nobody else then who runs one.  That is why handing out passes
+	// while it is open stays off by default.
 	AutoPassthrough bool `yaml:"auto_passthrough,omitempty"`
 }
 

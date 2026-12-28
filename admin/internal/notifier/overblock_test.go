@@ -55,6 +55,23 @@ func TestRenderOverBlockTripped(t *testing.T) {
 			t.Errorf("%s html fetches or runs something", c.lang)
 		}
 	}
+	// With auto_passthrough the mail says what is let in, and what is not.
+	passing := stuckReport
+	passing.AutoPassthrough = true
+	for lang, want := range map[i18n.Lang][]string{
+		i18n.LangEN: {"while visitors are stuck at a proof of work", "the CAPTCHA stays"},
+		i18n.LangJA: {"PoW だけのページが全員を通します", "CAPTCHA のままです"},
+	} {
+		_, text, _ := renderOverBlock(passing, lang, "", "")
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s, auto_passthrough: the text lacks %q:\n%s", lang, w, text)
+			}
+		}
+		if strings.Contains(text, i18n.T(lang, "mail.overblock.protection_unchanged")) {
+			t.Errorf("%s, auto_passthrough: the text says protection is unchanged", lang)
+		}
+	}
 	// Without the admin's address there is no link, and the mail says where to look.
 	_, text, html := renderOverBlock(stuckReport, i18n.LangEN, "", "")
 	if strings.Contains(text, "/admin/hunt/") || strings.Contains(html, "href=") || !strings.Contains(text, i18n.T(i18n.LangEN, "mail.overblock.check_hunt")) {

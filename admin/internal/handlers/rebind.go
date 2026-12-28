@@ -212,11 +212,15 @@ func strongerGrade(a, b string) string {
 // never passes through VerifyJSON: after setting _bv, challenge.js calls here
 // once so the solve also yields a _bvj.  Gated on a _bv that verifies for the
 // host and the CURRENT bind key, or for the neighbour of it the page went to
-// (pageWentTo), and on that entry being a real solve: a kind="rebind" entry
+// (pageWentTo), and on that entry being a real solve.  A kind="rebind" entry
 // must not seed a lineage, or every rebound hop would have a budget of its own
-// and the cap would never accumulate.  The lineage it hands out is the
-// presented pass's (mintBVJ), so asking again -- with the _bvj or without --
-// does not add to what one solve can be carried to.
+// and the cap would never accumulate; nor the over-block breaker's
+// ("passthrough"), for which nobody solved anything: it is good at the address
+// it was handed to, and the credential would carry it to others.
+//
+// The lineage it hands out is the presented pass's (mintBVJ), so asking
+// again -- with the _bvj or without -- does not add to what one solve can be
+// carried to.
 //
 // The bind key is the one the plugin verifies with (bindKeyFor: a relay's
 // range, or the relay as a whole, for a client inside one; the address for
@@ -291,6 +295,10 @@ func (h *Handler) IssueBVJ(w http.ResponseWriter, r *http.Request) {
 	}
 	if kind == "rebind" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": 0, "skip": "rebound_entry"})
+		return
+	}
+	if kind == "passthrough" {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": 0, "skip": "not_solved"})
 		return
 	}
 	// The solve's record, should the page's own beacon not arrive
@@ -642,9 +650,14 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 // Only for a request nginx routed here from a page.  Who opened the challenge
 // at its own address was refused nothing.
 func (h *Handler) handedOverInVain(r *http.Request, host, site string) bool {
-	if _, asSent := visitorOrig(r, h.basePath()); !asSent {
-		return false
-	}
+	_, asSent := visitorOrig(r, h.basePath())
+	return asSent && h.bringsPass(r, host, site, "rebind")
+}
+
+// bringsPass reports whether the request brings a _bv entry of this kind that
+// is good for this address: of those the daemon hands out by itself, a re-bound
+// one ("rebind") or one of the breaker's ("passthrough").
+func (h *Handler) bringsPass(r *http.Request, host, site, kind string) bool {
 	cfg := h.cfg()
 	ch := cfg.Challenge.Resolve(site)
 	budget := maxBVValues
@@ -658,18 +671,52 @@ func (h *Handler) handedOverInVain(r *http.Request, host, site string) bool {
 		if c.Value == "" || len(c.Value) > 1024 {
 			continue
 		}
-		var rebound []string
+		var ofKind []string
 		for _, e := range strings.Split(c.Value, "~") {
-			if strings.HasSuffix(e, ".rebind") {
-				rebound = append(rebound, e)
+			if strings.HasSuffix(e, "."+kind) {
+				ofKind = append(ofKind, e)
 			}
 		}
-		if cookies.Verify(strings.Join(rebound, "~"), cfg.Secret.BVSecret, bindKeyFor(r), host,
+		if cookies.Verify(strings.Join(ofKind, "~"), cfg.Secret.BVSecret, bindKeyFor(r), host,
 			ch.PowCookieValidSecondsResolved(), ch.CaptchaCookieValidSecondsResolved(), ch.ResolvedPowDifficulty()) {
 			return true
 		}
 	}
 	return false
+}
+
+// passThroughTries: how many of the breaker's passes a visitor is handed
+// within a minute.  With a few exits to leave by, one of them is soon come
+// back to, and its pass is good there.  With hundreds none is, and a browser
+// gives up after twenty redirects.
+const passThroughTries = 8
+
+// passThroughInVain reports whether another of the breaker's passes would get
+// this visitor nowhere.  Either the request brings one that is good for its
+// address: nginx has just refused it, being on another key than this daemon,
+// and would refuse the next.  Or it brings passThroughTries of the last minute
+// (as many as the cookie keeps, where that is fewer), each for another
+// address: behind a web filter with a pool of exits every connection leaves by
+// one of its own.  The page lets that visitor in: what they solve on it earns
+// the credential the next address is re-bound by.  (The passes are counted as
+// they stand.  Who makes them up has the page instead of a pass for it.)
+func (h *Handler) passThroughInVain(r *http.Request, host, site string) bool {
+	if h.bringsPass(r, host, site, "passthrough") {
+		return true
+	}
+	aMinuteAgo, recent := time.Now().Unix()-60, 0
+	for _, c := range r.Cookies() {
+		if c.Name != "_bv" || len(c.Value) > 1024 {
+			continue
+		}
+		for _, e := range strings.Split(c.Value, "~") {
+			at, rest, _ := strings.Cut(e, ".")
+			if issued, err := strconv.ParseInt(at, 10, 64); err == nil && issued > aMinuteAgo && strings.HasSuffix(rest, ".passthrough") {
+				recent++
+			}
+		}
+	}
+	return recent >= min(passThroughTries, h.cfg().Rebind.MaxEntriesResolved())
 }
 
 // tryRebind: the silent rebind for a page asked for.  Returns true when it
