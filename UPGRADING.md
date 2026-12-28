@@ -158,6 +158,23 @@ render.
   ahead of your own rows: a row of yours that denies did nothing under a
   preset that challenges.  To keep a path on the weaker action, switch the
   preset off or narrow the stronger row's pattern.
+- **A trap that ends in a CAPTCHA asks for one from a client with a pass too.**
+  The pass of a solved proof of work opened every trap that does not deny.  A
+  browser's request is not banned for tripping one, so that nobody is banned
+  for a link they were sent, and a scanner that passed for a browser had the
+  site's own answer every time.  A trap on `captcha_only` or
+  `pow_then_captcha` opens for a CAPTCHA solved at the same address now, and
+  for nothing else; on a protected path, that path's own mode decides, as
+  before.  This goes for every trap that is on: the group of SQL injection
+  signatures is, unless you switched it off, and the action is
+  `pow_then_captcha` where you chose none.  It does not wait for your go-ahead
+  (`upgrade_review_policy`): it is in force from the reload on.  **Look at
+  Settings > Honeypot if pages of your site send requests that a trap
+  matches**, such as a database tool with the statement in its address, or a
+  path of a group you switched on.  A visitor who has solved a proof of work
+  alone gets the CAPTCHA there, and a page's own script a 403 until its visitor
+  has solved one.  Set such a trap to `pow_only`, or name the path under
+  Settings > Bypass paths.
 - **Country and ASN filters, JA4 rows and rate limits: look these over before
   the reload.**
   - **A rate-limit row with a site** limits that site alone.  It limited every

@@ -61,7 +61,7 @@ func TestGlobalPostureDemandsItsGrade(t *testing.T) {
 		s.Global.UnknownUAAction = settings.RateChallengePoWThenCaptcha
 	})
 	for _, want := range []string{
-		`map "$unmask_ua_needs_captcha$unmask_cr_captcha$unmask_global_captcha" $unmask_ua_captcha_eff {`,
+		gradeFoldKey,
 		`map "$unmask_needs_captcha_grade:$bv_kind" $bv_pass_ok`,
 		`"1:captcha" 1`,
 		`map "$bv_pass_ok:$is_search_bot:`, // the decision map reads the graded pass
@@ -117,7 +117,7 @@ func TestGlobalPosturePoWOnlyDemandsNothing(t *testing.T) {
 	if strings.Contains(inc, `map "$unmatched_chain_action:`) {
 		t.Error("a pow_only posture must not key the gate on the posture")
 	}
-	if !strings.Contains(inc, `map "$unmask_ua_needs_captcha$unmask_cr_captcha$unmask_global_captcha" $unmask_ua_captcha_eff {`) {
+	if !strings.Contains(inc, gradeFoldKey) {
 		t.Error("the UA source must still fold the (constant) posture signal, so the key keeps one shape")
 	}
 }

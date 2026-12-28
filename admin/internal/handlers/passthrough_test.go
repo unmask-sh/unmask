@@ -112,6 +112,40 @@ func TestServeChallenge_BreakerPassthroughSendsAFormAgain(t *testing.T) {
 	}
 }
 
+// Where nothing but a CAPTCHA lets the visitor in, the page is what they get
+// while others are let through: nginx does not take the breaker's cookie there,
+// and sent the browser back until it gave up.
+func TestServeChallenge_BreakerPassthroughIsNoCaptcha(t *testing.T) {
+	h := breakerHandler(t)
+	h.updateSettingsInMemory(func(s *settings.Settings) {
+		s.Global.HeaderIntegrity, s.Global.HeaderIntegrityAction = true, settings.RateChallengeCaptchaOnly
+	})
+	for _, tc := range []struct {
+		name     string
+		mismatch string // the header check's word on the browser
+		needs    string // whether the gate asks for a CAPTCHA
+		want     int
+	}{
+		{"a page that a proof of work opens", "0", "0", http.StatusFound},
+		{"a trap", "0", "1", http.StatusForbidden},
+		{"the header check", "1", "0", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/unmask/challenge/?_orig=%2Fitem%3Fid%3D1", nil)
+		req.Header.Set("X-Real-IP", "203.0.113.9")
+		req.Header.Set("X-Original-Host", "shop.example.com")
+		req.Header.Set("X-Original-URI", "/item?id=1")
+		req.Header.Set("X-Header-Mismatch", tc.mismatch)
+		req.Header.Set("X-Unmask-Needs-Captcha", tc.needs)
+		w := httptest.NewRecorder()
+		h.ServeChallenge(w, req)
+		if w.Code != tc.want {
+			t.Errorf("%s: status %d to %q, want %d", tc.name, w.Code, w.Header().Get("Location"), tc.want)
+		} else if tc.want == http.StatusForbidden && !chainEndsInCaptcha(injectedString(t, w.Body.String(), "/*__CHMODE__*/")) {
+			t.Errorf("%s: the page ends in no CAPTCHA", tc.name)
+		}
+	}
+}
+
 // Without the breaker nothing hands out a free cookie: the operator-facing
 // pass-through switch is gone, so a plain challenge-route request is served the
 // challenge.

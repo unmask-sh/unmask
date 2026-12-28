@@ -361,9 +361,14 @@ func (r *Reader) honeypotBanAllowed(p parsed) bool {
 // TripBannable reports whether a honeypot trip may ban the client that made
 // it, from the request's Sec-Fetch-Site, Sec-Fetch-Dest, the host its
 // Referer names, whether it carried an Origin header and whether it came
-// over plain HTTP.  The trip itself is always answered as the trap says; the
-// question here is only whether the (address, fingerprint) behind it gets
-// the day-long ban.
+// over plain HTTP.  The trip itself is answered as the trap says, whatever
+// this says; the question here is only whether the (address, fingerprint)
+// behind it gets the day-long ban.
+//
+// That goes for a client with a pass as well: a trap that ends in a CAPTCHA
+// opens for a CAPTCHA's pass and for no other (http.inc, $unmask_hp_captcha).
+// It opened for a proof of work's, and a scanner that had solved one, and was
+// let off the ban here, had the site's own answer every time.
 //
 // A trap URL is a string anyone can put on a page: an <img src> on a third
 // party's site, a link in a forum post on this one.  The browser that loads

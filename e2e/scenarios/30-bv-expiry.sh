@@ -13,11 +13,13 @@ DIR="$(cd "$(dirname "$0")/.." && pwd)"
 . "$DIR/lib/assert.sh"
 
 CLIENT_IP=198.51.100.73
-PROT=/wp-login.php
+# As the curl UA, which "/" challenges with a proof of work alone (scenario 36):
+# a honeypot path asks for a CAPTCHA's pass (scenario 91).
+PROT=/
 
 # 1. an expired _bv (issued in 2001) is rejected -> challenged (403).
 expired="1000000000.pow2.1.0"
-c0=$(curl -sk -A "$UA_BROWSER" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$expired" \
+c0=$(curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$expired" \
     -o /dev/null -w '%{http_code}' "${BASE_URL}${PROT}")
 assert_eq 403 "$c0" "expired _bv (year-2001 issued) is re-challenged (403)" || exit 1
 
@@ -32,6 +34,6 @@ if [ -z "$seed" ] || [ -z "$issued" ]; then
 fi
 bv=$(python3 "$DIR/lib/powsolve.py" "$seed" "$issued" "${diff:-18}")
 [ -n "$bv" ] || { log_fail "PoW solve produced no _bv"; exit 1; }
-c1=$(curl -sk -A "$UA_BROWSER" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$bv" \
+c1=$(curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$bv" \
     -o /dev/null -w '%{http_code}' "${BASE_URL}${PROT}")
 assert_eq 200 "$c1" "a fresh solve after expiry passes (200) -- expiry recovers, not a dead-end"

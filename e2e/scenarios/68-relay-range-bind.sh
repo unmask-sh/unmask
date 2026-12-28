@@ -39,10 +39,12 @@ ck=$(mktemp)
 cleanup() { rc=$?; rm -f "$ck"; [ "$rc" -eq 0 ] && [ "${_E2E_FAILS:-0}" -gt 0 ] && exit 1; exit "$rc"; }
 trap cleanup EXIT
 
-# code <client-ip> <bv-cookie-value> -> HTTP status of a challenged path.
+# code <client-ip> <bv-cookie-value> -> HTTP status of a challenged page.  As
+# the curl UA, which "/" challenges with a proof of work alone (scenario 36): a
+# honeypot path asks for a CAPTCHA's pass (scenario 91).
 code() {
-    curl -sk -A "$UA_BROWSER" -H "X-Forwarded-For: $1" -H "Cookie: _bv=$2" \
-        -o /dev/null -w '%{http_code}' "${BASE_URL}/wp-login.php"
+    curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $1" -H "Cookie: _bv=$2" \
+        -o /dev/null -w '%{http_code}' "${BASE_URL}/"
 }
 
 # 1. Solve the math CAPTCHA from IP-A (scenario 04's flow).

@@ -500,7 +500,7 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	// So does the rule on herds from a cloud (cloud_herd.go), of which the gate
 	// knows nothing: a proof of work solved at one of a herd's addresses, or
 	// before it was found, would open the others, one after another.
-	if ua := r.Header.Get("User-Agent"); gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *cfg) ||
+	if ua := r.Header.Get("User-Agent"); h.gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *cfg) ||
 		!gradeSatisfies(claims.Kind) && (uaRequiresCaptchaGrade(ua, *cfg) || postureNeedsCaptchaGrade(ua, *cfg) || h.cloudHerd(r, site, false)) {
 		return refuse("grade", claims.Lineage, claims.ASN, 0)
 	}

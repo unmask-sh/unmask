@@ -1319,6 +1319,13 @@ type renderData struct {
 	HoneypotDenyAll      bool
 	HoneypotDenyPatterns []string
 	HoneypotDenyPerHost  bool
+	// The same of the traps whose chain ends in a CAPTCHA, the source of
+	// $unmask_needs_captcha_grade among them ($unmask_hp_captcha).
+	// HoneypotCaptchaAll: every trap that does not deny does.
+	HoneypotCaptchaActive   bool
+	HoneypotCaptchaAll      bool
+	HoneypotCaptchaPatterns []string
+	HoneypotCaptchaPerHost  bool
 	// CaptchaGradeJA4Patterns: the subset of JA4 verdict rows (preset + extra)
 	// whose resolved chain ends in a CAPTCHA -- the by-fingerprint source of
 	// $unmask_needs_captcha_grade, sibling of HardDenyJA4Patterns above.  Only
@@ -1346,7 +1353,7 @@ type renderData struct {
 	// CommunityBansDeny: the community-feed action is "deny", so a hit is a
 	// hard block ($unmask_axis_deny) rather than a challenge.
 	CommunityBansDeny bool
-	// GradeCheckedPass: ANY of the three grade sources above is live, so the
+	// GradeCheckedPass: ANY of the grade sources above is live, so the
 	// grade maps must be emitted and $final_challenge must consult
 	// $bv_pass_ok instead of the plain $bv_any_valid.  One field rather than an
 	// or-chain in the template: every source added to the chain and missed in
@@ -2486,8 +2493,10 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	hpAdd := func(r HoneypotPathRule) {
 		key := r.Site + "|" + r.Pattern
 		if i, ok := hpSeen[key]; ok {
-			// The same pattern twice, of which one denies: that one decides.
+			// The same pattern twice, of which one denies, or ends in a
+			// CAPTCHA: that one decides.
 			hpRules[i].Deny = hpRules[i].Deny || r.Deny
+			hpRules[i].Captcha = hpRules[i].Captcha || r.Captcha
 			return
 		}
 		hpSeen[key] = len(hpRules)
@@ -2495,7 +2504,10 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	}
 	// A deny that refuses at the gate: not while it waits for the review.
 	refuses := func(chain string) bool { return chain == settings.RateChallengeDeny && !DenyWaits(s.Nginx) }
-	hpDenies := func(raw string) bool { return refuses(EffectiveHoneypotChain(raw, s)) }
+	hpRule := func(pattern, site, raw string) HoneypotPathRule {
+		chain := EffectiveHoneypotChain(raw, s)
+		return HoneypotPathRule{Pattern: pattern, Site: site, Deny: refuses(chain), Captcha: actionEndsInCaptcha(chain)}
+	}
 	disabledHP := toSet(s.Nginx.Honeypot.DisabledPresets)
 	enabledHP := toSet(s.Nginx.Honeypot.EnabledPresets)
 	for _, g := range HoneypotPresetGroups {
@@ -2513,7 +2525,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 			continue
 		}
 		for _, p := range g.Patterns {
-			hpAdd(HoneypotPathRule{Pattern: p, Deny: hpDenies(s.Nginx.Honeypot.PresetAction[g.ID])})
+			hpAdd(hpRule(p, "", s.Nginx.Honeypot.PresetAction[g.ID]))
 		}
 	}
 	for _, u := range s.Nginx.Honeypot.URLs {
@@ -2528,7 +2540,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		// with a warning (dropUnkeyableSites), never widened to every host --
 		// trimSpaceAndQuotes turned a quoted one into "" (global).
 		site := strings.TrimSpace(u.Site)
-		hpAdd(HoneypotPathRule{Pattern: p, Site: site, Deny: hpDenies(u.Action)})
+		hpAdd(hpRule(p, site, u.Action))
 	}
 	sort.Slice(hpRules, func(i, j int) bool {
 		if hpRules[i].Site != hpRules[j].Site {
@@ -2544,18 +2556,31 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	d.HoneypotPatterns = hp
 	d.HoneypotPatternsGlobal, d.HoneypotPatternsPerHost = splitHoneypotPathsForRender(hpRules)
 
-	// What refuses at the gate (GateDenyActive).
-	d.HoneypotDenyAll = len(hpRules) > 0
+	// What refuses at the gate (GateDenyActive), and what asks for a CAPTCHA
+	// pass (GradeCheckedPass).
+	d.HoneypotDenyAll, d.HoneypotCaptchaAll = len(hpRules) > 0, len(hpRules) > 0
 	for _, r := range hpRules {
 		d.HoneypotDenyActive = d.HoneypotDenyActive || r.Deny
 		d.HoneypotDenyAll = d.HoneypotDenyAll && r.Deny
+		d.HoneypotCaptchaActive = d.HoneypotCaptchaActive || r.Captcha
+		d.HoneypotCaptchaAll = d.HoneypotCaptchaAll && (r.Captcha || r.Deny)
 	}
 	if d.HoneypotDenyActive && !d.HoneypotDenyAll {
-		d.HoneypotDenyPatterns = honeypotDenyPatterns(hpRules, "")
+		denies := func(r HoneypotPathRule) bool { return r.Deny }
+		d.HoneypotDenyPatterns = honeypotPatternsOf(hpRules, "", denies)
 		for i := range d.HoneypotPatternsPerHost {
 			h := &d.HoneypotPatternsPerHost[i]
-			h.DenyPatterns = honeypotDenyPatterns(hpRules, h.Host)
+			h.DenyPatterns = honeypotPatternsOf(hpRules, h.Host, denies)
 			d.HoneypotDenyPerHost = d.HoneypotDenyPerHost || h.DenyPatterns != nil
+		}
+	}
+	if d.HoneypotCaptchaActive && !d.HoneypotCaptchaAll {
+		captcha := func(r HoneypotPathRule) bool { return r.Captcha }
+		d.HoneypotCaptchaPatterns = honeypotPatternsOf(hpRules, "", captcha)
+		for i := range d.HoneypotPatternsPerHost {
+			h := &d.HoneypotPatternsPerHost[i]
+			h.CaptchaPatterns = honeypotPatternsOf(hpRules, h.Host, captcha)
+			d.HoneypotCaptchaPerHost = d.HoneypotCaptchaPerHost || h.CaptchaPatterns != nil
 		}
 	}
 	d.PostureDeny = refuses(d.KnownBrowserAction) || refuses(d.UnknownUAAction)
@@ -3220,7 +3245,7 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	d.GlobalNeedsCaptchaGrade = actionEndsInCaptcha(d.KnownBrowserAction) || actionEndsInCaptcha(d.UnknownUAAction)
 	d.GradeCheckedPass = len(d.CaptchaGradeUAPatterns) > 0 ||
 		len(d.CaptchaGradeJA4Patterns) > 0 ||
-		d.ProtectedNeedsCaptchaGrade || d.CommunityBansNeedsCaptchaGrade || d.GlobalNeedsCaptchaGrade ||
+		d.ProtectedNeedsCaptchaGrade || d.CommunityBansNeedsCaptchaGrade || d.GlobalNeedsCaptchaGrade || d.HoneypotCaptchaActive ||
 		actionEndsInCaptcha(d.GeoDefaultAction) || actionEndsInCaptcha(d.AsnDefaultAction)
 	for _, r := range d.GeoRules {
 		d.GradeCheckedPass = d.GradeCheckedPass || actionEndsInCaptcha(r.Action)

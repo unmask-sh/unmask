@@ -641,8 +641,9 @@ map $unmask_bv_kind $bv_any_valid     { default 1;  ""        0; }
 # -----------------------------------------------------------------------------
 # Grade requirement: which pass cookie counts, for a request whose rule ends in
 # a CAPTCHA -- its UA is on a captcha chain, it hit a protected path whose mode
-# ends in a CAPTCHA (captcha / pow_then_captcha), or the site's posture (the
-# Operating-mode bucket) ends in one and is what decided the request
+# ends in a CAPTCHA (captcha / pow_then_captcha), it tripped a honeypot whose
+# action does, or the site's posture (the Operating-mode bucket) ends in one and
+# is what decided the request
 # -----------------------------------------------------------------------------
 # For those UAs, holding SOME valid cookie is not the question the rule asked.
 # Clearing a captcha chain issues a CAPTCHA-grade cookie -- its proof-of-work
@@ -691,8 +692,8 @@ map $http_user_agent $unmask_ua_needs_captcha {
 # a country / network / custom rule ($is_net_challenge -> $unmask_geo_captcha
 # / $unmask_asn_captcha / $unmask_cr_captcha), a bot-verdict fingerprint
 # ($ja4_hit_flag -> $unmask_ja4_captcha: the serve hands out the verdict's
-# chain whichever row fired) and a honeypot trip ($serve_bot_challenge, which
-# demands no grade).  Demanding the posture's grade on one of those would
+# chain whichever row fired) and a honeypot trip ($serve_bot_challenge ->
+# $unmask_hp_captcha).  Demanding the posture's grade on one of those would
 # refuse a pass the axis's own chain mints -- pow_only on a protected path,
 # say -- and the visitor would be handed that same screen forever.
 {{- if .GlobalNeedsCaptchaGrade }}
@@ -710,16 +711,68 @@ map "$unmatched_chain_action:$unmask_cb_challenge:$is_net_challenge:$protected_m
 # Neither bucket's chain ends in a CAPTCHA: the posture demands nothing.
 map "" $unmask_global_captcha { default 0; }
 {{- end }}
-# A custom rule ending in a CAPTCHA demands the same grade, and so does the
-# global posture where it decided the request; both join the UA source here
-# so the grade key below keeps its shape.
-map "$unmask_ua_needs_captcha$unmask_cr_captcha$unmask_global_captcha" $unmask_ua_captcha_eff {
+{{- if .HoneypotCaptchaActive }}
+# A honeypot trip, where the trap's action ends in a CAPTCHA.  The trap was the
+# one rule with a CAPTCHA behind it that asked for no grade: the site answered a
+# client with a proof-of-work pass at every trap.  The ban does not make up for
+# it.  A request that says a browser sent it is not banned, for a page can make a
+# visitor's browser send it (nginxlog.TripBannable) -- and any client can say so.
+# So one proof of work and two headers took a scanner past every trap, with an
+# SQL injection in the query of a real page.
+#
+# Asked of a request a trap has caught and of no other, and not on a protected
+# path, whose own mode is the one that applies there (a trap that denies stands
+# back for it as well).  One rule that ends in a CAPTCHA is enough, whatever
+# other trap the URL matches: the client writes it, and the strongest of the
+# rules decides what the page shows (ResolveHoneypotRule).  A trap set to
+# pow_only asks for nothing more than it hands out.
+map "$serve_bot_challenge:$protected_mode" $unmask_hp_captcha {
+    default 0;
+    "1:"    {{ if .HoneypotCaptchaAll }}1{{ else if .HoneypotCaptchaPerHost }}$unmask_hp_captcha_rule{{ else }}$unmask_hp_captcha_global{{ end }};
+}
+{{- if not .HoneypotCaptchaAll }}
+map $request_uri $unmask_hp_captcha_global {
+    default 0;
+{{- range .HoneypotCaptchaPatterns }}
+    "~*{{ rx . }}" 1;
+{{- end }}
+}
+{{- if .HoneypotCaptchaPerHost }}
+{{- range .HoneypotPatternsPerHost }}
+{{- if .CaptchaPatterns }}
+map $request_uri $unmask_hp_captcha_host_{{ .VarName }} {
+    default 0;
+{{- range .CaptchaPatterns }}
+    "~*{{ rx . }}" 1;
+{{- end }}
+}
+{{- end }}
+{{- end }}
+map $host $unmask_hp_captcha_rule {
+    default $unmask_hp_captcha_global;
+{{- range .HoneypotPatternsPerHost }}
+{{- if .CaptchaPatterns }}
+    "{{ .Host }}" $unmask_hp_captcha_host_{{ .VarName }};
+{{- end }}
+{{- end }}
+}
+{{- end }}
+{{- end }}
+{{- else }}
+# No trap's action ends in a CAPTCHA: a trip demands nothing.
+map "" $unmask_hp_captcha { default 0; }
+{{- end }}
+# A custom rule ending in a CAPTCHA demands the same grade, and so do a
+# honeypot trip and the global posture where it decided the request; they join
+# the UA source here so the grade key below keeps its shape.
+map "$unmask_ua_needs_captcha$unmask_cr_captcha$unmask_global_captcha$unmask_hp_captcha" $unmask_ua_captcha_eff {
     default 0;
     "~1"    1;
 }
 # Fold the independent sources of a CAPTCHA-grade requirement into one
 # signal: the UA is on a captcha chain ($unmask_ua_needs_captcha -- a custom
-# rule and the global posture ride the same field, $unmask_ua_captcha_eff), OR
+# rule, a honeypot trip and the global posture ride the same field,
+# $unmask_ua_captcha_eff), OR
 # the URI hit a protected path whose mode ends in a CAPTCHA ($protected_mode =
 # captcha | pow_then_captcha), OR the client is on the community feed under an
 # action that ends in a CAPTCHA ($unmask_cb_captcha).  "pow" and "" (no match)

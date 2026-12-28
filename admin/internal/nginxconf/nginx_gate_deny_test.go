@@ -107,7 +107,7 @@ func TestNginxRefusesWhatTheGateDenies(t *testing.T) {
 				{what: "a row that denies, a pass", target: "/trap-hard", ua: browser, pass: true, want: refused("honeypot", "/trap-hard")},
 				{what: "a preset that denies, a pass", target: "/blog/xmlrpc.php", ua: browser, pass: true, want: refused("honeypot", "/blog/xmlrpc.php")},
 				{what: "a row on the tab's action, no pass", target: "/both/a", ua: browser, want: challenge},
-				{what: "a row on the tab's action, a pass", target: "/both/a", ua: browser, pass: true, want: site},
+				{what: "a row on the tab's action, a pass that is no CAPTCHA's", target: "/both/a", ua: browser, pass: true, want: challenge},
 				// One rule that denies is enough, as it is in the daemon: a row
 				// that challenges stands before it, or the client's query
 				// matches one, or a preset has the path as well.

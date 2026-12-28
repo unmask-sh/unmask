@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/cookies"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -74,19 +75,21 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 	)
 	// The two servers of the configuration share the zones and the ban list,
 	// so each has addresses of its own: 10.1.1.x and 10.1.2.x.  Those from .1
-	// to .5, and .8, have a pass, good for ten visits: with protect.inc in the
-	// server block a refused one counts as well.
+	// to .5, and .8, have a proof of work's pass, good for ten visits: with
+	// protect.inc in the server block a refused one counts as well.  .9 has a
+	// CAPTCHA's.
 	addrIn := func(server, n int) string { return fmt.Sprintf("10.1.%d.%d", server, n) }
 	passes := map[string]string{}
 	for server := 1; server <= 2; server++ {
 		for _, n := range []int{1, 2, 3, 4, 5, 8} {
 			passes[addrIn(server, n)] = mintPowPass(t, secret, addrIn(server, n), host, time.Now().Unix())
 		}
+		passes[addrIn(server, 9)] = cookies.IssueValueAt(secret, addrIn(server, 9), host, "captcha", time.Now().Unix())
 	}
 
 	type visit struct {
 		what     string
-		from     int // the last number of the address; with a pass from 1 to 5, and 8
+		from     int // the last number of the address; with a pass from 1 to 5, 8 and 9
 		path, ua string
 		times    int    // the visit under test is the last of these; the ones before it are let in
 		answer   string // what the body says answered: SITE, or the daemon's CHALLENGE
@@ -105,7 +108,7 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "a pass, on a bypass path", from: 3, path: "/static/a.png", answer: "SITE", kind: "pow", fc: "0", bp: "1"},
 		{what: "a bypass path", from: 20, path: "/static/a.png", answer: "SITE", fc: "0", bp: "1"},
 		{what: "a browser the Operating mode lets through", from: 21, path: "/page", ua: browser, answer: "SITE", fc: "0", bp: "0"},
-		{what: "a trap, a pass", from: 3, path: "/trap-zz/a", answer: "SITE", kind: "pow", fc: "0", bp: "0"}, // the ban it earns comes after
+		{what: "a trap, a CAPTCHA's pass", from: 9, path: "/trap-zz/a", answer: "SITE", kind: "captcha", fc: "0", bp: "0"}, // the ban it earns comes after
 		// Stopped with a pass in hand.
 		{what: "a ban that denies, a pass", from: 1, path: "/shop", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "a ban that challenges, a pass", from: 2, path: "/shop", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
@@ -114,6 +117,7 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "a trap that denies, a pass", from: 8, path: "/trap-no/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an old browser, which the tier denies, a pass", from: 8, path: "/shop", ua: old, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "a path that asks for a CAPTCHA, a proof-of-work pass", from: 3, path: "/members/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
+		{what: "a trap that asks for a CAPTCHA, a proof-of-work pass", from: 8, path: "/trap-zz/a", answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "the reuse cap of a pass", from: 4, path: "/page", times: 12, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
 		{what: "a rate limit that denies, a pass", from: 5, path: "/capped/x", times: 3, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0", counted: true},
 		// Stopped without one, where the judgement does not say so either.
@@ -138,6 +142,7 @@ func TestNginxLogsWhatUnmaskStopped(t *testing.T) {
 		{what: "an image, a ban that challenges", from: 2, path: "/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an image, a ban that denies", from: 1, path: "/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an image, a trap", from: 23, path: "/trap-zz/a.png", image: true, answer: "CHALLENGE", fc: "1", bp: "0"},
+		{what: "an image, a trap that asks for a CAPTCHA, a proof-of-work pass", from: 8, path: "/trap-zz/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an image, a denied User-Agent", from: 3, path: "/a.png", ua: "DenyBot/1.0", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an image, a trap that denies", from: 8, path: "/trap-no/a.png", image: true, answer: "CHALLENGE", kind: "pow", fc: "1", bp: "0"},
 		{what: "an image, an old browser", from: 20, path: "/a.png", ua: old, image: true, answer: "CHALLENGE", fc: "1", bp: "0"},

@@ -90,8 +90,27 @@ func requestNeedsCaptchaGrade(ua, uri, site string, cfg settings.Settings) bool 
 // Callers only ever raise a requirement on it: a client that sends its own on
 // a direct hit can only make its own screen harder (server.inc overwrites it
 // on everything nginx proxies).
-func gateNeedsCaptchaGrade(r *http.Request) bool {
-	return strings.TrimSpace(r.Header.Get("X-Unmask-Needs-Captcha")) == "1"
+//
+// Of a page that a refused call named, the refusal says it (callNeedsCaptcha).
+func (h *Handler) gateNeedsCaptchaGrade(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("X-Unmask-Needs-Captcha")) == "1" || h.callNeedsCaptcha(r)
+}
+
+// needArg, in the challenge_url of a refused call, says that nothing but a
+// CAPTCHA lets the call in: _need=captcha.
+//
+// What asks for it there can be the call's address -- a trap, a path of a
+// custom rule -- and the page has an address of its own, which has the call's
+// in its query, escaped and cut short.  No rule matched it, and the page ran
+// what the site runs anywhere.  Where that is a proof of work alone, the
+// visitor solved it, the page called again, and was refused again, for good.
+const needArg = "_need"
+
+// callNeedsCaptcha reports whether this page is the one such a call named.
+// Only at the challenge's own address: on a page's, the query is the page's.
+func (h *Handler) callNeedsCaptcha(r *http.Request) bool {
+	return unmaskEndpoint(strings.TrimSpace(r.Header.Get("X-Original-URI")), h.basePath()) &&
+		r.URL.Query().Get(needArg) == "captcha"
 }
 
 // tierNeedsCaptcha reports whether one of the tiers that judge the browser

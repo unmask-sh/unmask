@@ -269,7 +269,7 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// (gateNeedsCaptchaGrade): its country and network maps hand a default
 	// to addresses the daemon's lookups place under no rule.
 	if chMode != settings.RateChallengeDeny && !chainEndsInCaptcha(chMode) {
-		if gateNeedsCaptchaGrade(r) || requestNeedsCaptchaGrade(r.Header.Get("User-Agent"), protectedOrigURI(r, h.basePath()),
+		if h.gateNeedsCaptchaGrade(r) || requestNeedsCaptchaGrade(r.Header.Get("User-Agent"), protectedOrigURI(r, h.basePath()),
 			siteFromRequest(r), h.snapshotSettings()) {
 			chMode = settings.RateChallengePoWThenCaptcha
 		}

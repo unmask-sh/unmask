@@ -2816,6 +2816,8 @@ type HoneypotConfig struct {
 	// challenge (= chMode used by challenge.html JS).  Empty = the install's
 	// default chain (RateLimit.Default.ResolvedChallengeMode), which is where
 	// the native serve starts; Settings.HoneypotDefaultChain resolves it.
+	// Where the chain ends in a CAPTCHA, so must the pass that opens the trap
+	// (nginxconf, HoneypotCaptchaActive).
 	DefaultAction string `yaml:"default_action,omitempty"`
 	// PresetAction: per-preset action override (preset ID → mode).
 	// Path-level resolution (= which preset was tripped) is wired up in a

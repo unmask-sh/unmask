@@ -34,9 +34,11 @@ bv=$(python3 "$DIR/lib/powsolve.py" "$seed" "$issued" "${diff:-18}")
 [ -n "$bv" ] || { log_fail "PoW solve produced no _bv"; exit 1; }
 log "solved _bv=$bv"
 
-# 3. Request a challenged path with the solved _bv.  The native plugin must
+# 3. Request a challenged page with the solved _bv.  The native plugin must
 #    recompute the same seed (BV secret + this IP + host + issued) and accept
 #    the PoW -> 200.  A seed desync (the production bug) would re-challenge -> 403.
-code=$(curl -sk -A "$UA_BROWSER" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$bv" \
-    -o /dev/null -w '%{http_code}' "${BASE_URL}/wp-login.php")
-assert_eq 200 "$code" "GET /wp-login.php with a solved seed-bound PoW _bv returns 200"
+#    As the curl UA, which "/" challenges with a proof of work alone (scenario
+#    36): a honeypot path asks for a CAPTCHA's pass (scenario 91).
+code=$(curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$bv" \
+    -o /dev/null -w '%{http_code}' "${BASE_URL}/")
+assert_eq 200 "$code" "GET / with a solved seed-bound PoW _bv returns 200"

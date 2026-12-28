@@ -160,7 +160,8 @@ t0=$(date +%s.%N)
 dc exec -T unmask /usr/local/bin/unmask db-vacuum -config "$CFG" > "$WORK/vacuum.out" 2>&1 &
 VAC=$!
 sleep 1
-# A visitor who meets the challenge during the run, solves it and passes.
+# A visitor who meets the challenge during the run, solves it and passes: as
+# the curl UA, which "/" challenges with a proof of work alone (scenario 36).
 CLIENT_IP=198.51.100.164
 ch=$(curl -sk --max-time 8 -A "$UA_BROWSER" -H "X-Forwarded-For: $CLIENT_IP" "${BASE_URL}/unmask/challenge/")
 seed=$(printf '%s' "$ch" | grep -oE '__POW_SEED__\*/"[0-9a-f]+' | grep -oE '[0-9a-f]{40}' | head -1)
@@ -169,8 +170,8 @@ diff=$(printf '%s' "$ch" | grep -oE '__POW_DIFFICULTY__\*/[0-9]+' | grep -oE '[0
 pow_code=000
 if [ -n "$seed" ] && [ -n "$issued" ]; then
     bv=$(python3 "$DIR/lib/powsolve.py" "$seed" "$issued" "${diff:-18}")
-    [ -n "$bv" ] && pow_code=$(curl -sk --max-time 8 -A "$UA_BROWSER" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$bv" \
-        -o /dev/null -w '%{http_code}' "${BASE_URL}/wp-login.php")
+    [ -n "$bv" ] && pow_code=$(curl -sk --max-time 8 -A "$UA_CURL" -H "X-Forwarded-For: $CLIENT_IP" -H "Cookie: _bv=$bv" \
+        -o /dev/null -w '%{http_code}' "${BASE_URL}/")
 fi
 during="no"; kill -0 "$VAC" 2>/dev/null && during="yes"
 wait "$VAC"; vac_rc=$?

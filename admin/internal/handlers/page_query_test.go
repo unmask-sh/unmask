@@ -177,6 +177,79 @@ func TestTheChallengeURLLeadsBackToThePage(t *testing.T) {
 	}
 }
 
+// A call that nothing but a CAPTCHA lets in names a page that ends in one.
+// nginx asks for the CAPTCHA by the call's own address, a trap's or one of a
+// custom rule's.  The page behind challenge_url is asked for at another and ran
+// the site's proof of work: the visitor solved it, the page called again and
+// was refused again, for good.
+func TestTheChallengeURLAsksForWhatTheCallNeeds(t *testing.T) {
+	h := passHandler(t)
+	s := h.snapshotSettings()
+	s.Global.KnownBrowserAction, s.Global.UnknownUAAction = settings.RateChallengePoWOnly, settings.RateChallengePoWOnly
+	s.Global.HeaderIntegrity, s.Global.HeaderIntegrityAction = true, settings.RateChallengeCaptchaOnly
+	s.Nginx.Honeypot.URLs = []settings.HoneypotURL{{Path: "/api/export", Action: settings.RateChallengeCaptchaOnly}}
+	h.SetSettings(s)
+	// open is the chain of the page at an address of the challenge's own, or of
+	// one it is served in place of ("" where the visitor was handed on).
+	open := func(target, original string, roaming bool) string {
+		t.Helper()
+		r := asked(http.MethodGet, target, original, "document")
+		r.Header.Set("X-Unmask-Needs-Captcha", "0")
+		if roaming {
+			withRoamingPass(r, "linneed00000000000000000")
+		}
+		w := httptest.NewRecorder()
+		h.ServeChallengeOrJSON(w, r)
+		if w.Header().Get("X-Unmask-Mode") == "rebind" {
+			return ""
+		}
+		return injectedString(t, w.Body.String(), "/*__CHMODE__*/")
+	}
+	trap := map[string]string{"X-Honeypot-Hit": "1", "X-Unmask-Needs-Captcha": "1"}
+	var needs string
+	for _, c := range []struct {
+		what, call string
+		nginx      map[string]string // what it says of the call
+		captcha    bool
+	}{
+		{"a trap", "/api/export", trap, true},
+		{"a trap whose match is behind the cut", "/api/items?q=" + strings.Repeat("a", 250) + "&id=1+union+select+1", trap, true},
+		{"a path of a custom rule", "/api/items", map[string]string{"X-Unmask-Rule-Action": "captcha_only", "X-Unmask-Needs-Captcha": "1"}, true},
+		{"a check of the browser", "/api/items", map[string]string{"X-Header-Mismatch": "1", "X-Unmask-Needs-Captcha": "0"}, true},
+		{"a call that a proof of work lets in", "/api/items", map[string]string{"X-Unmask-Needs-Captcha": "0"}, false},
+	} {
+		r := asked(http.MethodGet, "/unmask/challenge/", c.call, "empty")
+		for k, v := range c.nginx {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeChallengeOrJSON(w, r)
+		var out struct {
+			ChallengeURL string `json:"challenge_url"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.ChallengeURL == "" {
+			t.Fatalf("%s: a fetch got no JSON (%d, %v): %.200s", c.what, w.Code, err, w.Body.String())
+		}
+		if chain := open(out.ChallengeURL, out.ChallengeURL, false); chainEndsInCaptcha(chain) != c.captcha {
+			t.Errorf("%s: %s runs %q, want a CAPTCHA at the end: %v", c.what, out.ChallengeURL, chain, c.captcha)
+		}
+		if c.captcha {
+			needs = out.ChallengeURL
+		}
+	}
+
+	// Nor is a pass of another address handed over there: the call takes none
+	// that was.
+	if chain := open(needs, needs, true); !chainEndsInCaptcha(chain) {
+		t.Errorf("%s, opened from a new address: %q, want the CAPTCHA (\"\": handed over)", needs, chain)
+	}
+	// A page with an argument of that name is a page like any other.
+	const page = "/list?_need=captcha"
+	if chain := open("/unmask/challenge/?_orig="+url.QueryEscape(page)+"&_need=captcha", page, false); chain != settings.RateChallengePoWOnly {
+		t.Errorf("%s: the challenge runs %q, as its own argument says, want %q", page, chain, settings.RateChallengePoWOnly)
+	}
+}
+
 // Chromium sends a WebSocket handshake with no Sec-Fetch-* header and no
 // Accept, and nginx does not pass its Upgrade on.  It was answered as a page:
 // a hand-over spent on an answer whose cookies the browser drops, and with no

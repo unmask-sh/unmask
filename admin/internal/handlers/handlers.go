@@ -1003,10 +1003,14 @@ func (h *Handler) serveChallengeJSON(w http.ResponseWriter, r *http.Request) {
 	// handler with `{site}` in the URL anyway.  _return is the page the call
 	// was made from, where a pass takes the visitor back to: _orig is the
 	// call's own address, which is no page to load, and without the other
-	// everyone ended on the site's top page.
+	// everyone ended on the site's top page.  needArg has the page end in a
+	// CAPTCHA where the call takes nothing less.
 	chURL, back := "/unmask/challenge/", url.Values{}
 	if origPath != "" {
 		back.Set("_orig", origPath)
+	}
+	if h.gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *h.cfg()) {
+		back.Set(needArg, "captcha")
 	}
 	if page, ok := sentFromThisHost(r, h.basePath()); ok && page != "" {
 		back.Set("_return", page)
@@ -1860,7 +1864,11 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// operator-facing pass-through switch that shared this branch is gone;
 	// monitor mode is the one switch, and it is rendered into nginx rather
 	// than handing out cookies.
-	if forceQuery == "" && h.overBlockPassthrough() {
+	//
+	// Not where nothing but a CAPTCHA lets the visitor in: nginx does not take
+	// this cookie there, and sent the browser back here until it gave up ("too
+	// many redirects").
+	if forceQuery == "" && !h.gateNeedsCaptchaGrade(r) && !tierNeedsCaptcha(r, *h.cfg()) && h.overBlockPassthrough() {
 		// Issue a PROPERLY-SIGNED _bv so the visitor doesn't loop back through
 		// nginx's challenge redirect.  This MUST be a real HMAC-signed cookie
 		// (IssueValue, same as the post-PoW / CAPTCHA success path): the native C

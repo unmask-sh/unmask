@@ -27,10 +27,12 @@ solve_bv() {
     python3 "$DIR/lib/powsolve.py" "$seed" "$issued" "${diff:-18}"
 }
 
-# code <client-ip> <bv-cookie-value> -> HTTP status of a challenged path.
+# code <client-ip> <bv-cookie-value> -> HTTP status of a challenged page.  As
+# the curl UA, which "/" challenges with a proof of work alone (scenario 36): a
+# honeypot path asks for a CAPTCHA's pass (scenario 91).
 code() {
-    curl -sk -A "$UA_BROWSER" -H "X-Forwarded-For: $1" -H "Cookie: _bv=$2" \
-        -o /dev/null -w '%{http_code}' "${BASE_URL}/wp-login.php"
+    curl -sk -A "$UA_CURL" -H "X-Forwarded-For: $1" -H "Cookie: _bv=$2" \
+        -o /dev/null -w '%{http_code}' "${BASE_URL}/"
 }
 
 # 1. Solve on IP-A; the single-entry _bv passes from IP-A.
