@@ -5,6 +5,7 @@
 //	unmask serve          # start the HTTP server (FastAPI-style)
 //	unmask migrate        # create the schema / apply pending schema updates
 //	unmask config-init    # emit a config.yml with a random secret
+//	unmask config-show    # print the settings, passwords and keys masked
 //	unmask version
 //
 // Every sub-command can override the config with -config <path>.
@@ -124,6 +125,8 @@ func main() {
 		err = cmdMigrate(args)
 	case "config-init":
 		err = cmdConfigInit(args)
+	case "config-show":
+		err = cmdConfigShow(args)
 	case "update-crawler-list":
 		err = cmdUpdateCrawlerList(args)
 	case "review-crawler-list":
@@ -192,6 +195,7 @@ usage:
   unmask serve [-config PATH] [-supervise]
   unmask migrate [-config PATH] [-status] [-notice] [-startup] [-by NAME] [-skip-space-check]
   unmask config-init [-out PATH]
+  unmask config-show [-config PATH] [KEY ...]
   unmask update-crawler-list [-out PATH]
   unmask review-crawler-list [-url URL]
   unmask update-iprange [-out DIR] [-url URL | -file PATH]
