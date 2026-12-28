@@ -1411,7 +1411,6 @@ var dict = map[Lang]map[string]string{
 		"kpi.reject":  "challenge 表示",
 
 		// dashboard 内 card 共通 (= h2 / src-badge / 0-row toggle / table header / etc).
-		"dashboard.overblock.autopass_on":    "自動全通過に切替えました (信号が戻るまで challenge を一時停止)",
 		"dashboard.card.funnel":              "challenge ファネル",
 		"dashboard.card.rate_limit":          "レート制限ヒット",
 		"dashboard.rate_limit.desc":          "1 IP あたりのリクエスト頻度が閾値を超えたリクエストの集計。<br><br><strong>挙動</strong>: PoW を省略して <strong>CAPTCHA を直接表示</strong>する (人間確認を強制)。<br><strong>計数除外</strong>: 有効な通過 cookie を持つ client / bypass IP / 公開 IP 帯で確かめた crawler / ホワイトパスは数えない。<br><br><strong>訪問者視点</strong>: 連打や自動アクセスを続けると突然 CAPTCHA 画面が出る。<br><br>閾値・対象 path・zone は <strong>設定 &gt; rate-limit</strong> で調整できる。",
@@ -4964,7 +4963,6 @@ var dict = map[Lang]map[string]string{
 		"kpi.pow":     "PoW passed",
 		"kpi.reject":  "challenge shown",
 
-		"dashboard.overblock.autopass_on":    "Switched to pass-through (challenges paused until the signal recovers)",
 		"dashboard.card.funnel":              "Challenge funnel",
 		"dashboard.card.rate_limit":          "Rate-limit hits",
 		"dashboard.rate_limit.desc":          "Requests that exceeded the per-IP request-rate threshold.<br><br><strong>Behavior</strong>: PoW is skipped and a <strong>CAPTCHA is shown directly</strong> (forced human check).<br><strong>Not counted</strong>: clients with a valid pass cookie, bypass IPs, crawlers verified by their published ranges, and bypass paths.<br><br><strong>Visitor perspective</strong>: a CAPTCHA suddenly appears after sustained rapid requests.<br><br>Tune thresholds, target paths, and zones under <strong>Settings &gt; Rate limit</strong>.",

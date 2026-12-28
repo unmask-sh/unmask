@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/unmask-sh/unmask/admin/internal/events"
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -205,6 +206,45 @@ func TestCheckOverBlockPassesThroughForAProofOfWorkAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The dashboard says that visitors are stuck while the alert is out, for the
+// install that sends neither mail nor webhook, and nothing of the breaker
+// otherwise.  A redesign of the page had dropped it.
+func TestOverviewShowsTheOverBlockAlarm(t *testing.T) {
+	h := withAllTables(t, newTestHandler(t))
+	const banner = `id="over-block"`
+	both := func(want bool, texts ...string) {
+		t.Helper()
+		for _, q := range []string{"", "?partial=day", "?range=7d"} {
+			body := renderOverviewQuery(t, h, q)
+			if strings.Contains(body, banner) != want {
+				t.Errorf("overview%s: the alarm shown: %v, want %v", q, !want, want)
+			}
+			for _, s := range texts {
+				if !strings.Contains(body, s) {
+					t.Errorf("overview%s lacks %q", q, s)
+				}
+			}
+		}
+	}
+	both(false)
+	now := time.Now().UTC().Add(-time.Minute)
+	for i := 1; i <= 4; i++ {
+		obLoop(t, h, fmt.Sprintf("203.0.113.%d", i), now)
+	}
+	obEvent(t, h, "203.0.113.9", "load", "/a", "", now)
+	h.checkOverBlock(context.Background(), true)
+	passing := i18n.T(i18n.LangEN, "mail.overblock.protection_passthrough")
+	both(true, i18n.T(i18n.LangEN, "mail.overblock.title_tripped"), "4 of the 5 addresses that ran the challenge could not get through (80%)", "/admin/hunt/?range=1h")
+	if strings.Contains(renderOverviewQuery(t, h, ""), passing) {
+		t.Error("the alarm speaks of a pass-through that is not configured")
+	}
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.AutoPassthrough = true })
+	both(true, passing)
+	h.updateSettingsInMemory(func(s *settings.Settings) { s.OverBlock.Disabled = true })
+	h.checkOverBlock(context.Background(), true)
+	both(false)
 }
 
 // TestCheckOverBlockQuietOnScannerTraffic: what set off the old breaker

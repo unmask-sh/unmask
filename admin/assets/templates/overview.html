@@ -346,6 +346,16 @@ img.flag{width:.875rem;height:.66rem;vertical-align:-.05em;margin-right:.25em;bo
 {{- /* Host filtering is unified into the shared host_picker in the top bar (old host-filter-bar removed). */ -}}
 
 {{ define "overview_day" }}
+{{/* The over-block breaker's alert, while it is out: on an ordinary day there
+     is nothing to see of it.  Many installs send neither mail nor webhook,
+     and this is where they learn of visitors stuck at the challenge. */}}
+{{ with .OverBlock }}{{ if .Tripped }}
+<div role="alert" id="over-block" style="margin:0 0 1rem;padding:.7rem 1rem;border:1px solid #dc2626;background:#fef2f2;border-radius:.4rem;color:#991b1b;line-height:1.5">⚠ <strong>{{ t $.Lang "mail.overblock.title_tripped" }}</strong>
+  {{ if .Stuck }}<div>{{ tf $.Lang "mail.overblock.summary_tripped" .WindowMin .Stuck .Loaders .StuckPct }}</div>{{ end }}
+  {{ if .AutoPass }}<div>{{ t $.Lang "mail.overblock.protection_passthrough" }}</div>{{ end }}
+  <a href="{{ $.BasePath }}/admin/hunt/?range=1h" style="color:inherit;font-weight:600">{{ t $.Lang "mail.overblock.hunt_link" }} →</a>
+</div>
+{{ end }}{{ end }}
 {{ if .DayHeld }}
 <div role="status" id="day-held" style="margin:0 0 1rem;padding:.7rem 1rem;border:1px solid #93c5fd;background:#eff6ff;border-radius:.4rem;color:#1e3a8a;line-height:1.5">⏳ {{ t .Lang "overview.day.held" }}</div>
 {{ else if not .KPIKnown }}
