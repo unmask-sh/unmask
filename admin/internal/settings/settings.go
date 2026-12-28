@@ -1703,6 +1703,9 @@ type CustomCondition struct {
 	Kind   string   `yaml:"kind"`           // ip / ja4 / country / asn / ua / path / host
 	Values []string `yaml:"values"`         // addresses or CIDRs; fingerprints (a trailing * matches a prefix); country codes; AS numbers; regexes (ua, path); host names
 	Memo   string   `yaml:"memo,omitempty"` // the operator's note on this line
+	// Unknown: what else a config.yml has on the line.  The rule is not applied
+	// (Readable), and a save writes the key back.
+	Unknown map[string]any `yaml:",inline"`
 }
 
 // The condition kinds, in the order the tab lists them.

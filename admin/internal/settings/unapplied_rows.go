@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -24,7 +25,8 @@ import (
 // them is enough, so the rule matches no more than it says -- and named in
 // left.  A line of its own is not left out: all of them have to hold, and what
 // remained matched more than the rule says.  "path ^/api/ and method DELETE"
-// with a deny answered 403 to all of /api/.
+// with a deny answered 403 to all of /api/.  Nor is a key of a line that is
+// none of ours (UnknownKey).
 //
 // What the page refuses for its own form's sake is no reason to drop a rule: a
 // long name, a list of patterns longer than the page's field takes.  Nor is a
@@ -50,6 +52,9 @@ func (r CustomRule) Readable() (read CustomRule, left []string, err error) {
 	conds := make([]CustomCondition, len(r.Conditions))
 	for i, c := range r.Conditions {
 		line := fmt.Sprintf("condition %d (%s)", i+1, c.Kind)
+		if err := c.UnknownKey(); err != nil {
+			return r, nil, fmt.Errorf("%s: %w", line, err)
+		}
 		c.Kind, c.Memo = strings.ToLower(strings.TrimSpace(c.Kind)), strings.TrimSpace(c.Memo)
 		if !IsValidCustomConditionKind(c.Kind) {
 			return r, nil, fmt.Errorf("%s: %w", line, errCustomConditionKind(c.Kind))
@@ -95,6 +100,22 @@ func (r CustomRule) Readable() (read CustomRule, left []string, err error) {
 	return r, left, nil
 }
 
+// UnknownKey names what the line has in a config.yml beside its kind, its
+// values and its note, or is nil.  Such a key was dropped, and what was left of
+// the line could be the opposite of what it says: with "not: true" beside
+// "country: JP" a deny was for Japan.  And the next save of any page took it
+// out of the file.
+//
+// The rule's own keys are another matter, and the warning Load logs is enough
+// there: whom a rule is for is in its lines, and a version gone back to must
+// not lose every rule to a date or a name a later one wrote beside them.
+func (c CustomCondition) UnknownKey() error {
+	if len(c.Unknown) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%q is not one of kind, values, memo", slices.Min(slices.Collect(maps.Keys(c.Unknown))))
+}
+
 // joinRegexes is one expression for any of several, which is what a line of
 // several regexes means: the page has one field a line and a comma in it is
 // part of the pattern, so a saved page turned "^/a" and "^/b" into the one
@@ -129,7 +150,18 @@ func readCustomRules(rules []CustomRule) {
 			if id != "" && !taken[id] {
 				_, _ = io.WriteString(h, id)
 			} else {
-				fmt.Fprintf(h, "%q %q %d %q %+v", r.Label, r.Action, r.RatePerMin, r.RateAction, r.Conditions)
+				// These fields of a line, and as they were printed when the
+				// first ids were made: a rule keeps its name in the log.
+				type line struct {
+					Kind   string
+					Values []string
+					Memo   string
+				}
+				lines := make([]line, len(r.Conditions))
+				for j, c := range r.Conditions {
+					lines[j] = line{c.Kind, c.Values, c.Memo}
+				}
+				fmt.Fprintf(h, "%q %q %d %q %+v", r.Label, r.Action, r.RatePerMin, r.RateAction, lines)
 			}
 			made := "cr" + strconv.FormatUint(h.Sum64(), 36)
 			id = made

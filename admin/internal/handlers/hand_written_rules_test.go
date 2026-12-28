@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"html"
 	"net/http"
 	"strings"
@@ -61,6 +62,37 @@ func TestTheTabSaysThatARuleIsNotApplied(t *testing.T) {
 	code, got, _ := inPagePost(t, h.AdminSettingsSave, "/unmask/admin/settings/save?section=custom-rules", urlEncoded, tabForm(t, h, "custom-rules", "custom-rules", untouched).Encode())
 	if to, _ := got["to"].(string); code == http.StatusOK && strings.Contains(to, "saved=1") {
 		t.Errorf("the tab saved the rule it could not show: %v", got)
+	}
+}
+
+// TestTheTabDoesNotSaveARuleWithoutAKeyOfTheFile: "not: true" on a line of a
+// rule has no field on its card.  Posted without it by the next save of the
+// tab, the rule was one that can be read, and applied to the opposite of what
+// the file says.
+func TestTheTabDoesNotSaveARuleWithoutAKeyOfTheFile(t *testing.T) {
+	japan := []settings.CustomCondition{{Kind: "country", Values: []string{"JP"}}}
+	notJapan := []settings.CustomCondition{{Kind: "country", Values: []string{"JP"}, Unknown: map[string]any{"not": true}}}
+	h := networkTabHandler(t, func(s *settings.Settings) {
+		s.Nginx.CustomRules = []settings.CustomRule{
+			{ID: "cr1", Label: "abroad", Enabled: true, Action: "deny", CreatedAt: 1700000000, Conditions: notJapan},
+			{ID: "cr2", Enabled: true, Action: "deny", CreatedAt: 1700000000, Conditions: []settings.CustomCondition{{Kind: "ip", Values: []string{"192.0.2.1"}}}},
+		}
+	})
+	const why = `condition 1 (country): "not" is not one of kind, values, memo`
+	if page := html.UnescapeString(draftPage(t, h, "custom-rules", nil)); strings.Count(page, why) != 1 {
+		t.Errorf("the page says %d times why the rule is not applied, want once", strings.Count(page, why))
+	}
+	code, got, _ := inPagePost(t, h.AdminSettingsSave, "/unmask/admin/settings/save?section=custom-rules", urlEncoded, tabForm(t, h, "custom-rules", "custom-rules", untouched).Encode())
+	if said := fmt.Sprint(got); code == http.StatusOK && strings.Contains(said, "saved=1") || !strings.Contains(said, "rule 1 (abroad)") || !strings.Contains(said, why) {
+		t.Errorf("the save answers %d %v, want a refusal that names the rule and the key", code, got)
+	}
+	if rules := h.snapshotSettings().Nginx.CustomRules; len(rules) != 2 || rules[0].Conditions[0].Unknown["not"] != true {
+		t.Errorf("the rules after the refused save: %+v", rules)
+	}
+	// Nor is it the same rule as one for Japan, which the ask page would call
+	// on the list already.
+	if dup := customRuleWithConditions(h.snapshotSettings().Nginx.CustomRules, japan); dup != "" {
+		t.Errorf("a rule for Japan is said to be on the list as %q", dup)
 	}
 }
 

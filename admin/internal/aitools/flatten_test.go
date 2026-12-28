@@ -1,6 +1,7 @@
 package aitools
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,5 +129,24 @@ func TestFlattenConfigRedactsWebhookURLsAndCredentialValues(t *testing.T) {
 	}
 	if !found {
 		t.Error("\"webhook url\" did not find notifications.url")
+	}
+}
+
+// A key nobody knows on a line of a custom rule goes by the name it has in the
+// file: the line's own, with nothing of how the settings hold it.
+func TestFlattenConfigNamesAnInlineKeyAsTheFileDoes(t *testing.T) {
+	var s settings.Settings
+	s.Nginx.CustomRules = []settings.CustomRule{{ID: "r1", Conditions: []settings.CustomCondition{
+		{Kind: "country", Values: []string{"JP"}, Unknown: map[string]any{"not": true}},
+	}}}
+	var got []string
+	for _, k := range flattenConfig(s) {
+		if strings.HasPrefix(k.Key, "nginx.custom_rules[0].conditions[0].") {
+			got = append(got, k.Key+"="+k.Value)
+		}
+	}
+	const at = "nginx.custom_rules[0].conditions[0]."
+	if want := []string{at + "kind=country", at + "memo=", at + "not=true", at + "values=JP"}; !slices.Equal(got, want) {
+		t.Errorf("a condition line reads %v, want %v", got, want)
 	}
 }

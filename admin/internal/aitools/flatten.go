@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -62,13 +63,14 @@ func flattenInto(v reflect.Value, prefix string, out *[]configKey, depth int) {
 			if !f.IsExported() {
 				continue
 			}
-			tag := f.Tag.Get("yaml")
-			name := strings.Split(tag, ",")[0]
+			tag := strings.Split(f.Tag.Get("yaml"), ",")
+			name := tag[0]
 			if name == "-" {
 				continue
 			}
 			if name == "" {
-				if f.Anonymous {
+				// An inline field's keys are the struct's own in the file.
+				if f.Anonymous || slices.Contains(tag, "inline") {
 					flattenInto(v.Field(i), prefix, out, depth+1)
 					continue
 				}

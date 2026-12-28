@@ -280,6 +280,13 @@ func applyCustomRulesForm(dst *[]settings.CustomRule, r *http.Request) error {
 			return refuse(fmt.Errorf("duplicate id %s", rule.ID))
 		}
 		seen[rule.ID] = true
+		// A key of the config file the card has no field for: saved without
+		// it, the line could say the opposite, and the rule would be applied.
+		for j, c := range prev[rule.ID].Conditions {
+			if err := c.UnknownKey(); err != nil {
+				return refuse(fmt.Errorf("condition %d (%s): %w: take it out of config.yml, or delete the rule here", j+1, c.Kind, err))
+			}
+		}
 		if err := settings.NormalizeCustomRule(&rule); err != nil {
 			return refuse(err)
 		}
@@ -362,11 +369,15 @@ func customRuleIndexOf(rules []settings.CustomRule, id string) int {
 }
 
 // customRuleIndexWithConditions is the position of the first rule whose
-// conditions are the same as conds (customRuleWithConditions), or -1.
+// conditions are the same as conds (customRuleWithConditions), or -1.  One with
+// a key nobody knows on a line (UnknownKey) is the same as no other.
 func customRuleIndexWithConditions(rules []settings.CustomRule, conds []settings.CustomCondition) int {
 	sig := func(cs []settings.CustomCondition) string {
 		var lines []string
 		for _, c := range cs {
+			if c.UnknownKey() != nil {
+				return ""
+			}
 			vals := make([]string, 0, len(c.Values))
 			for _, v := range c.Values {
 				vals = append(vals, strings.ToLower(strings.TrimSpace(v)))
@@ -379,7 +390,7 @@ func customRuleIndexWithConditions(rules []settings.CustomRule, conds []settings
 	}
 	want := sig(conds)
 	for i, r := range rules {
-		if len(r.Conditions) > 0 && sig(r.Conditions) == want {
+		if len(r.Conditions) > 0 && want != "" && sig(r.Conditions) == want {
 			return i
 		}
 	}

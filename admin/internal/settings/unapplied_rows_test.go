@@ -2,6 +2,8 @@ package settings
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -150,6 +152,47 @@ func TestACustomRuleThatCannotBeReadIsNotApplied(t *testing.T) {
 	}
 	if len(said) != 5 {
 		t.Errorf("%d lines, want 5: %q", len(said), said)
+	}
+}
+
+// TestALineWithAKeyNobodyKnowsIsNoCondition: "not: true" on a line of a rule
+// was dropped with a line in the log, and the rule applied to the opposite of
+// what it says: a deny for every country but Japan was one for Japan.  The key
+// stays in the file, where a save of any page took it out.
+func TestALineWithAKeyNobodyKnowsIsNoCondition(t *testing.T) {
+	s := fromYAML(t, `nginx:
+  custom_rules:
+    - {id: cr1, label: abroad, enabled: true, action: deny, conditions: [{kind: path, values: ["^/api/"]}, {kind: country, values: [JP], not: true, also: [1]}]}
+    - {id: cr2, enabled: true, action: deny, conditions: [{kind: country, values: [FR], memo: a note}], note: a rule's own key is no part of whom it is for}
+    - {label: no id, enabled: true, action: deny, conditions: [{kind: path, values: ["^/secret-area"]}, {kind: country, values: [CN, FR], memo: abroad}]}
+`)
+	path := filepath.Join(t.TempDir(), "config.yml")
+	if err := Save(s, path); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]Settings{"as written": s, "after a save": fromYAML(t, string(saved))} {
+		var ids, said []string
+		for _, r := range s.Nginx.EnabledCustomRules() {
+			ids = append(ids, r.ID)
+		}
+		// The last is the id 0.1.64 makes of the rule without one: the access
+		// log names the rule by it, before and after an update.
+		if want := []string{"cr2", "cr3dt2sk9v7re6n"}; !reflect.DeepEqual(ids, want) {
+			t.Errorf("%s: applied are %v, want %v", name, ids, want)
+		}
+		for _, is := range s.PatternIssues() {
+			said = append(said, is.String())
+		}
+		if want := []string{`nginx.custom_rules[0] (abroad): condition 2 (country): "also" is not one of kind, values, memo; the rule is not applied`}; !reflect.DeepEqual(said, want) {
+			t.Errorf("%s: said is %q, want %q", name, said, want)
+		}
+		if got := s.Nginx.CustomRules[0].Conditions[1].Unknown; !reflect.DeepEqual(got, map[string]any{"not": true, "also": []any{1}}) {
+			t.Errorf("%s: the line keeps %v", name, got)
+		}
 	}
 }
 

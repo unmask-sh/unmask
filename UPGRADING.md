@@ -61,7 +61,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.65** | Reload, where a custom rule has a rate limit | -- | -- | 0058 (SQLite) |
+| **0.1.65** | Reload, where a custom rule has a rate limit or is left out | -- | -- | 0058 (SQLite) |
 | **0.1.64** | Reload | -- | 1 new; 15 new values, optional | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
@@ -98,6 +98,14 @@ render.
   such a rule a limit of its own where you want one.  On a path that is let
   through without a check, what a rule answers does nothing, and one that has
   only an answer leaves the limits below it as they are.
+- **A custom rule with a key on a condition line that unmask does not know is
+  not applied.**  This is about rules written into `config.yml` by hand.  A
+  `not: true` beside `kind: country` was dropped with a line in the log, and a
+  deny for every country but one was a deny for that one.  The whole rule is
+  left out now, and its card under Settings > Custom rules, `unmask doctor` and
+  the log name the key.  nginx: reload once, if you have such a rule; it is
+  applied until then.  There is no "not" for a condition: write the rule the
+  other way round.  A note of your own goes into `memo`.
 - **Mails for a password reset or a new account may lose their link.**  Where
   Settings > Network has no public address for the admin, and the hostnames it
   allows are patterns only, the mail gives the path
