@@ -219,6 +219,7 @@ func TestBreakerPassthroughNamesALongAddressInTheBody(t *testing.T) {
 func TestThePrivacyPassOfferIsNotMadeForAHostTooLongToBeOne(t *testing.T) {
 	h := newTestHandler(t)
 	h.updateSettingsInMemory(func(s *settings.Settings) {
+		s.Nginx.RateComposeMode = "always"
 		s.Nginx.AdvancedEnabled = true
 		s.Nginx.PrivacyPass.Enabled = true
 		s.Nginx.PrivacyPass.EnabledIssuerPresets = []string{"cloudflare", "fastly", "cloudflare-prod"}

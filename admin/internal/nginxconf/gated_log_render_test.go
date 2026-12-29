@@ -63,10 +63,7 @@ func TestGatedLogRender(t *testing.T) {
 // decision protect.inc enforces ($final_challenge_eff), not the judgement
 // before the veto.
 func TestGatedLogRenderVetoPass(t *testing.T) {
-	httpInc, _, _ := renderIncs(t, func(s *settings.Settings) {
-		s.Nginx.AdvancedEnabled = true // master gate: WebBotAuthActive() needs both
-		s.Nginx.WebBotAuth.Enabled = true
-	})
+	httpInc, _, _ := renderIncs(t, withCredentials)
 	if !strings.Contains(httpInc, "    \"1::1\"  1;\n    \"1::\"   $final_challenge_eff;\n") {
 		t.Error("with Web Bot Auth on, fc= does not log the decision protect.inc enforces")
 	}

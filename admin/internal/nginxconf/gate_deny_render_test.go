@@ -227,22 +227,19 @@ func TestEveryTrapDeniesWithoutASecondList(t *testing.T) {
 	}
 }
 
-// A signature (Web Bot Auth) is asked about before a refusal as before a
-// challenge, and clears both.  Nothing there may be read once and kept: the
-// answer comes in the middle of the request.
+// A signature the daemon has verified (Web Bot Auth) clears a refusal as it
+// does a challenge.  Nothing there may be read once and kept: the answer comes
+// in the middle of the request.
 func TestAVerifiedAgentIsNotRefused(t *testing.T) {
 	for _, monitor := range []bool{false, true} {
 		httpInc, _, _ := renderIncs(t, func(s *settings.Settings) {
 			s.Global.UnknownUAAction = settings.RateChallengeDeny
-			s.Nginx.AdvancedEnabled = true
-			s.Nginx.WebBotAuth.Enabled = true
+			withCredentials(s)
+			s.Nginx.PrivacyPass.Enabled = false
 			if monitor {
 				s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
 			}
 		})
-		if _, rows := renderedMap(t, httpInc, "$unmask_signed_gate"); len(rows) != 2 || rows[0].value != "$unmask_detour_due" {
-			t.Errorf("a signed request is asked about on %v", rows)
-		}
 		observe := "0"
 		if monitor {
 			observe = "$unmask_observe"

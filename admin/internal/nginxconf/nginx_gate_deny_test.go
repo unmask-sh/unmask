@@ -252,63 +252,43 @@ func TestNginxMeetsItsOwnRequestsAsTheChallengeDoes(t *testing.T) {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxLetsASignedAgentPastADeny(t *testing.T) {
-	bin, mod, flows := nginxFlows(t)
-	if nginxCode.Load() < 1_011_007 {
-		// See TestNginxVerifiesAnUploadOfAnySize.
-		t.Log("nginx before 1.11.7 takes neither a signature nor a token")
+	bin, mod, ok := credentialNginx(t)
+	if !ok {
 		return
 	}
-	const (
-		good  = "Signature-Input: sig1=();tag=\"good\"\r\nSignature: sig1=:AA==:\r\n"
-		bad   = "Signature-Input: sig1=();tag=\"bad\"\r\nSignature: sig1=:AA==:\r\n"
-		token = "Authorization: PrivateToken token=good\r\n"
-		deny  = "403 DAEMON /unmask/_deny/page refusal=posture"
-	)
-	cookie := "Cookie: _bv=" + mintPowPass(t, "0123456789abcdef0123456789abcdef", "127.0.0.1", "test.local", time.Now().Unix()) + "\r\n"
-	for _, flow := range flows {
-		t.Run("rate_compose_mode="+flow, func(t *testing.T) {
-			d := newNamedDaemon(t)
-			second := freePorts(t, 1)[0]
-			port, _ := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: "+flow+"\n"+
-				"  advanced_enabled: true\n  web_bot_auth:\n    enabled: true\n  privacy_pass:\n    enabled: true\n"+
-				"global:\n  known_browser_action: pow_only\n  unknown_ua_action: deny\n", twoGateSite(second), d.port())
-			for server, at := range []int{port, second} {
-				for _, v := range []struct{ what, hdr, want string }{
-					{"verified", good, "200 SITE"},
-					{"verified, and a pass", good + cookie, "200 SITE"},
-					{"not verified", bad, deny},
-					{"not verified, and a pass", bad + cookie, deny},
-					{"a token", token, deny},
-					{"none", "", deny},
-				} {
-					if got := askNamed(t, at, "", "/page?x=1", "", "", "SomeAgent/1.0", v.hdr); !strings.HasPrefix(got, v.want) {
-						t.Errorf("protect.inc in %s, %s: answered %q, want %q", []string{"a location", "the server block"}[server], v.what, got, v.want)
-					}
-				}
+	const deny = "403 DAEMON /unmask/_deny/page refusal=posture"
+	cookie := aPass(t, "127.0.0.1")
+	d := newNamedDaemon(t)
+	second := freePorts(t, 1)[0]
+	port, _ := nginxBeforeDaemon(t, bin, mod, credentialsOn+
+		"global:\n  known_browser_action: pow_only\n  unknown_ua_action: deny\n", twoGateSite(second), d.port())
+	for server, at := range []int{port, second} {
+		for _, v := range []struct{ what, hdr, want string }{
+			{"verified", goodSignature, "200 SITE GET /page x=1"},
+			{"verified, and a pass", goodSignature + cookie, "200 SITE GET /page x=1"},
+			{"verified, and a token", goodSignature + badToken, "200 SITE GET /page x=1"},
+			{"not verified", badSignature, deny},
+			{"not verified, and a pass", badSignature + cookie, deny},
+			{"not verified, and a token", badSignature + goodToken, deny},
+			{"a token", goodToken, deny},
+			{"none", "", deny},
+		} {
+			if got := askNamed(t, at, "", "/page?x=1", "", "", "SomeAgent/1.0", v.hdr); !strings.HasPrefix(got, v.want) {
+				t.Errorf("protect.inc in %s, %s: answered %q, want %q", []string{"a location", "the server block"}[server], v.what, got, v.want)
 			}
-		})
+		}
 	}
 }
 
 // namedDaemon stands in for the admin daemon and answers with what it was
-// asked for: the address, and what nginx says of a refusal.  At the address the
-// detours ask it vouches for what says "good".
+// asked for: the address, and what nginx says of a refusal.  With a request that
+// carries a good credential it sends nginx on (vouch).
 type namedDaemon struct{ *httptest.Server }
 
 func newNamedDaemon(t *testing.T) namedDaemon {
 	t.Helper()
 	d := namedDaemon{httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/unmask/api/check" {
-			switch {
-			case strings.Contains(r.Header.Get("Signature-Input"), "good"):
-				w.Header().Set("X-Unmask-Action", "pass")
-				w.Header().Set("X-Unmask-Reason", "signed_agent:test")
-			case strings.HasSuffix(r.Header.Get("Authorization"), "good"):
-				w.Header().Set("X-Unmask-Action", "pass")
-				w.Header().Set("X-Unmask-Reason", "privacy_pass:test")
-			default:
-				w.WriteHeader(http.StatusUnauthorized)
-			}
+		if vouch(w, r) {
 			return
 		}
 		w.WriteHeader(http.StatusForbidden)

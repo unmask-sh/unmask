@@ -1335,7 +1335,7 @@ type Nginx struct {
 	// growing set of AI agents), so they stay hidden in the UI and inert until
 	// an operator opts in.  Off by default.  When off, WebBotAuthActive /
 	// PrivacyPassActive are false regardless of the per-feature Enabled flags,
-	// so neither the nginx detours nor the credential check act on them --
+	// so neither nginx nor the daemon looks at a signature or a token --
 	// "off" means off, not just hidden.
 	AdvancedEnabled bool              `yaml:"advanced_enabled,omitempty"`
 	WebBotAuth      WebBotAuthConfig  `yaml:"web_bot_auth,omitempty"`
@@ -1344,7 +1344,7 @@ type Nginx struct {
 
 // WebBotAuthActive reports whether Web Bot Auth signature verification should
 // run: the advanced master switch AND the feature's own enable flag.  The
-// nginx render + the credential check both gate on this, so flipping
+// nginx render and the daemon's check both gate on this, so flipping
 // AdvancedEnabled off disables the feature everywhere without touching the
 // per-feature config (which is preserved for when it is re-enabled).
 func (n Nginx) WebBotAuthActive() bool { return n.AdvancedEnabled && n.WebBotAuth.Enabled }
@@ -1357,10 +1357,10 @@ func (n Nginx) PrivacyPassActive() bool { return n.AdvancedEnabled && n.PrivacyP
 // WebBotAuthConfig: Web Bot Auth (= RFC 9421 HTTP Message Signatures
 // applied to bot traffic, draft-meunier-web-bot-auth-architecture).
 //
-// When Enabled, the credential check (/api/check, which the module's detour
-// asks) verifies any incoming Signature / Signature-Input / Signature-Agent
-// header chain.  A valid signature with the "web-bot-auth" tag passes the
-// request instead of the challenge flow.
+// When Enabled, the daemon verifies the Signature / Signature-Input /
+// Signature-Agent headers of a request that nginx's gate has sent to it, for
+// the challenge or a refusal.  A valid signature with the "web-bot-auth" tag
+// has nginx pass the request on to the site instead.
 //
 // AllowedOperators is an allowlist of agent URL hosts (e.g. "openai.com").
 // An empty list is fail-closed -- no signed agent passes (see
@@ -1442,11 +1442,11 @@ var WebBotAuthOperatorPresets = []OperatorPreset{
 }
 
 // PrivacyPassConfig: Privacy Pass / Private Access Token acceptance (RFC 9577
-// HTTP authentication scheme + RFC 9578 issuance).  When Enabled, the
-// credential check (/api/check, which the module's detour asks) verifies an
-// incoming "Authorization: PrivateToken" header against the configured trusted
-// issuers; a valid, origin-bound token passes the request, so an attested real
-// client (e.g. an Apple device presenting a Private Access Token) skips the
+// HTTP authentication scheme + RFC 9578 issuance).  When Enabled, the daemon
+// verifies the "Authorization: PrivateToken" header of a request that nginx's
+// gate has sent to the challenge, against the configured trusted issuers; a
+// valid, origin-bound token passes the request, so an attested real client
+// (e.g. an Apple device presenting a Private Access Token) skips the
 // challenge.  Requests without a PrivateToken Authorization header are
 // unaffected.
 //

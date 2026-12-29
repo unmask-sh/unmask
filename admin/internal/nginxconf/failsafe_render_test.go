@@ -196,8 +196,6 @@ func TestDegradedRenderLeavesTheModuleOut(t *testing.T) {
 			`if ($unmask_ban_action_effective = "deny")`,
 			`if ($unmask_banned_effective = "1")`,
 			`if ($unmask_deny_now = "1")`,
-			`if ($unmask_signed_gate = "1")`,
-			`if ($unmask_pat_gate = "1")`,
 		} {
 			if strings.Contains(inc, bad) {
 				t.Errorf("degraded server.inc still enforces: %q", bad)
@@ -242,11 +240,9 @@ func TestDegradedRenderDefinesEveryVariable(t *testing.T) {
 			withLogAndBans(s)
 			s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
 		},
-		"signed_agents": func(s *settings.Settings) {
+		"credentials": func(s *settings.Settings) {
 			withLogAndBans(s)
-			s.Nginx.AdvancedEnabled = true
-			s.Nginx.WebBotAuth.Enabled = true
-			s.Nginx.PrivacyPass.Enabled = true
+			withCredentials(s)
 		},
 		"deny_rules_and_redirect": func(s *settings.Settings) {
 			withLogAndBans(s)

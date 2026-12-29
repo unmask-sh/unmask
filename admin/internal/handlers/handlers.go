@@ -762,6 +762,11 @@ func stripOrKeepCredit(body []byte, show bool) []byte {
 // HTML challenge UX, while API clients get a JSON 403 with a challenge_url
 // they can redirect the user to.
 func (h *Handler) ServeChallengeOrJSON(w http.ResponseWriter, r *http.Request) {
+	// A signature or a token nginx asks about, and that verifies: the request
+	// goes on to the site (credential_check.go).
+	if h.vouch(w, r) {
+		return
+	}
 	// A "deny"-mode rate-limit zone is a HARD CAP: over the limit it returns a
 	// 429 deny, NOT a challenge.  The native rate-limit hit arrives here as
 	// /unmask/_rl<orig URI>; resolve the matched zone from that URI and
@@ -1323,6 +1328,11 @@ func (h *Handler) axisDenyReason(r *http.Request, ja4, verdict string) (reason, 
 // same JSON form for non-navigations, no escape hatch.  A ban is the one axis
 // that always worked this way; this makes the rest of them mean it too.
 func (h *Handler) ServeAxisDeny(w http.ResponseWriter, r *http.Request) {
+	// A verified signature lifts what the gate refuses.  nginx asks about none
+	// for the rules that deny for the whole server.
+	if h.vouch(w, r) {
+		return
+	}
 	ja4 := strings.TrimSpace(r.Header.Get("X-Client-JA4"))
 	origPath := ""
 	if p := r.URL.RequestURI(); strings.HasPrefix(p, h.basePath()+"/_deny") {
@@ -2266,8 +2276,10 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// the privacy_pass veto axis) without ever seeing the PoW page; non-PAT
 	// clients ignore the unknown auth scheme and render the page as before.
 	// Bound to requestHost(r): the same host source the verifier recomputes the
-	// challenge digest from, so the minted token verifies.
-	if nx := h.cfg().Nginx; nx.PrivacyPassActive() {
+	// challenge digest from, so the minted token verifies.  Only where nginx
+	// can ask about the token it gets: elsewhere the one a client goes and
+	// mints would be looked at by nobody.
+	if nx := h.cfg().Nginx; nx.PrivacyPassActive() && nginxconf.CredentialsOff(*h.cfg()) == "" {
 		if wwwAuth := privacypass.BuildChallengeHeader(nx.PrivacyPass.IssuerConfigs(), requestHost(r)); wwwAuth != "" {
 			w.Header().Set("WWW-Authenticate", wwwAuth)
 			status = http.StatusUnauthorized

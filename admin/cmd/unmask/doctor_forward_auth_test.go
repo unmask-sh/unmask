@@ -30,8 +30,9 @@ auth_request /_unmask/check;
 auth_request_set $unmask_chmode $upstream_http_x_unmask_chmode;
 `
 
-// moduleDump is an `nginx -T` of a module install with the Web Bot Auth and
-// Privacy Pass detours rendered, and forward-auth lines left in comments.
+// moduleDump is an `nginx -T` of a module install with Web Bot Auth and Privacy
+// Pass on, as 0.1.64 and before rendered them (nginx keeps that until it is
+// reloaded), and forward-auth lines left in comments.
 const moduleDump = `# configuration file /etc/nginx/conf.d/site.conf:
 server {
     include /var/lib/unmask/nginx/server.inc;
@@ -324,8 +325,8 @@ func TestDoctorWarnsOfTheApachePackageLeftBehind(t *testing.T) {
 	}
 }
 
-// An install of the module hears nothing: its Web Bot Auth and Privacy Pass
-// detours are auth_requests too, and forward-auth lines in comments are not
+// An install of the module hears nothing: it has used auth_request itself, for
+// Web Bot Auth and Privacy Pass, and forward-auth lines in comments are not
 // loaded.  Nor does a host whose configuration could not be read.
 func TestDoctorSaysNothingOfForwardAuthToAModuleInstall(t *testing.T) {
 	noApache(t)
@@ -340,8 +341,8 @@ func TestDoctorSaysNothingOfForwardAuthToAModuleInstall(t *testing.T) {
 // The detection against what shipped: the packaged protect.inc and server.inc
 // (0.1.62's, still on disk where dpkg kept them) and the snippet's own example
 // wire the line it looks for, the snippet as shipped (its example commented
-// out) and the module's templates -- the detours included -- do not.  The
-// packaged files left the tree with 0.1.63; their lines are kept here.
+// out) and the module's templates do not.  The packaged files left the tree
+// with 0.1.63; their lines are kept here.
 func TestForwardAuthFilesAgainstTheShippedFiles(t *testing.T) {
 	read := func(parts ...string) string {
 		t.Helper()
@@ -382,8 +383,5 @@ func TestForwardAuthFilesAgainstTheShippedFiles(t *testing.T) {
 		if got := forwardAuthFiles(as(tmpl, read("admin", "internal", "nginxconf", "templates", tmpl))); len(got) != 0 {
 			t.Errorf("the module's %s is taken for forward-auth", tmpl)
 		}
-	}
-	if !strings.Contains(read("admin", "internal", "nginxconf", "templates", "server.inc.tmpl"), "auth_request /_unmask/_signed_verify;") {
-		t.Error("the module's detour no longer reads `auth_request /_unmask/_signed_verify;`: check that forwardAuthFiles still tells it from forward-auth")
 	}
 }

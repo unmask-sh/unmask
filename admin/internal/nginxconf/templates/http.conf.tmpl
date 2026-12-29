@@ -2271,141 +2271,147 @@ map $uri $unmask_uri_is_onward {
 {{- end }}
 {{ if or .WebBotAuthEnabled .PrivacyPassEnabled }}
 # -----------------------------------------------------------------------------
-# Veto-pass verification plumbing (Web Bot Auth + Privacy Pass)
+# Verified credentials (Web Bot Auth + Privacy Pass)
 # -----------------------------------------------------------------------------
-# A request carrying a verifiable credential — an RFC 9421 Signature-Input, or
-# an RFC 9577 "Authorization: PrivateToken" — detours through server.inc, where
-# an auth_request asks the admin daemon to verify it; the daemon's
-# X-Unmask-Action rides back and the request re-enters the normal flow.  All
-# maps are `volatile`: each is re-evaluated per (sub)request URI / state instead
-# of being cached at first touch — the auth_request SUBREQUEST re-runs
-# server-scope rewrites with the client's headers, so a cached gate value would
-# re-route the verify subrequest away from the daemon (= the pre-v0.1.2 bug
-# where the daemon was never reached).
-
-# $unmask_uri_is_unmask: "1" for unmask's own mounts.  Keeps the detour gates
-# from firing on (a) a verify subrequest itself (/_unmask/...), and (b)
-# challenge-page / admin traffic (/unmask/...).
-map $uri $unmask_uri_is_unmask {
-    volatile;
-    ~^/_unmask/  1;
-    ~^/unmask/   1;
-    default      0;
-}
-
-# $unmask_asked: "now" while the daemon is asked about a credential, "1" from
-# then on, and no second detour after that.  A page that a site hands to a
-# script by an internal redirect (try_files, index) comes through the server
-# block again, and a token is good for one question: asked a second time, the
-# daemon refused it as a replay.  Only the empty default is here and below;
-# `set` overrides it for the request.
-map $remote_addr $unmask_asked {
-    default "";
-}
-# $unmask_is_question: "1" in the subrequest the daemon is asked by, and in
-# nothing else.  The address alone does not tell: a visitor can ask for it too.
-map "$unmask_asked:$uri" $unmask_is_question {
-    volatile;
-    default                         0;
-    "now:/_unmask/_signed_verify"   1;
-    "now:/_unmask/_pat_verify"      1;
-}
-# $unmask_server_gate: "1" when protect.inc stands in the server block and "0"
-# when it does not, as that subrequest finds out: it comes through the server
-# block as well.  A detour leaves the server block before protect.inc has had
-# its turn, and comes back to a location, not to the server; server.inc then
-# does protect.inc's part on the way back ("unmask_detour_gate").  Empty, the
-# daemon was not asked: something of the site's own refused the request first.
-# protect.inc may then stand in the server block, and is taken to.
-map $remote_addr $unmask_server_gate {
-    default "";
-}
-{{ end }}
-{{ if .WebBotAuthEnabled }}
-# $unmask_signed_gate: detour ONLY a signed request that is about to be
-# challenged.  A signed request that would pass anyway (bypass path / search
-# bot / valid _bv / plain content) stays on the fast native path with zero
-# subrequest overhead — and keeps working even when the admin daemon is down.
-# Ban enforcement stays terminal: the ban if-blocks in server.inc run before
-# this gate and short-circuit the rewrite phase.
+# A request can carry something the admin daemon can verify: an RFC 9421
+# signature (Signature-Input), or an RFC 9577 token ("Authorization:
+# PrivateToken").  nginx verifies neither, and reads nothing into the header
+# being there.  The request goes through the site's configuration and the gate
+# as any other does.  Only where the gate sends it to the daemon, for the
+# challenge or a refusal, is the daemon told what to look at ($unmask_credential,
+# the X-Unmask-Credential of server.inc):
 #
-# $final_challenge is reached through the map VALUE, not folded into the key.
-# nginx builds a key eagerly -- every variable in it, on every request -- and
-# resolves only the matched entry's value.  With it in the key, every request to
-# the vhost evaluated the whole decision chain (JA4 fingerprint included) just
-# to answer a question only a SIGNED request can answer yes to.  On a location
-# that does not include protect.inc -- a static asset, an upload endpoint --
-# nothing else builds those variables, so turning this feature on cost the
-# vhost 13x: measured 56k -> 3.9k req/s.  Through the value, only a signed
-# request off the unmask mount pays.  Identical truth table either way.
-map "$unmask_has_signed_agent:$unmask_uri_is_unmask:$unmask_asked" $unmask_signed_gate {
-    volatile;
-    "1:0:"   {{ if .GateDenyActive }}$unmask_detour_due{{ else }}$final_challenge{{ end }};
-    default  0;
-}
-{{- if .GateDenyActive }}
-# About to be refused counts as about to be challenged: the signature is what
-# lets the agent through ($unmask_refused), and a pass in hand, which makes
-# $final_challenge 0, does not.
-map "$final_challenge:$unmask_refusal" $unmask_detour_due {
-    default 1;
-    "0:"    0;
-}
-{{- end }}
+#   - nothing verifies: the daemon answers with the challenge or the refusal,
+#     the one it gives a request without a credential.  A made-up signature or
+#     token changes nothing on the way there, so it gets nobody past anything.
+#   - one verifies: the daemon sends nginx on to @unmask_vouched_signed or
+#     @unmask_vouched_token (X-Accel-Redirect), which notes it in
+#     $unmask_vouched and has the request start over where it came in
+#     ($unmask_round_path).  It meets the site's own rules and locations a
+#     second time, and this time the gate lets it through.
+#
+# Until 0.1.64 the daemon was asked ahead of all this, by a detour out of the
+# server block, for whatever carried the header; and the way back led to a
+# location, past the rules a site writes in its server block.
+#
+# It takes the compose flow, where the gate acts in the access phase: nginx has
+# looked for the location by then, and refused what is `internal`.
+#
+# The maps are `volatile`: they are read again after what they are made from
+# has changed, within one request.
 
-# $unmask_signed_verified: "1" iff the daemon verified the signature AND the
-# operator is allowlisted: X-Unmask-Action "pass" for the reason
-# "signed_agent:<operator>".  The detour asks the whole forward-auth check,
-# which also answers "pass" for a pass cookie or a request no axis of its
-# own flags -- reasons that say nothing of the signature, and that know
-# nothing of the axes only this configuration judges (custom rules, the
-# header-integrity and UA-TLS tiers).  Any other answer (challenge / block /
-# unreachable) leaves it 0, and the native judgement stands.
-map "$unmask_signed_action:$unmask_signed_reason" $unmask_signed_verified {
-    volatile;
-    "~^pass:signed_agent:"  1;
-    default                 0;
+# $unmask_vouched: "signed" or "token" once the daemon has vouched for the
+# request.  From then on it is not asked again: a token is good for one
+# question, and a second one is refused as a replay.  This and the maps of the
+# same form below are the empty defaults; `set` in server.inc overrides them
+# for the request, and the value survives an internal redirect.
+map $remote_addr $unmask_vouched {
+    default "";
 }
-{{ end }}
-{{ if .PrivacyPassEnabled }}
-# Privacy Pass / PAT (RFC 9577/9578) — same shape as the signed-agent plumbing.
-# $unmask_has_pat detects an "Authorization: PrivateToken" request with a pure
-# header match (no plugin var needed): the loop guards are $unmask_uri_is_unmask
-# (the verify subrequest lives on /_unmask/) and $unmask_asked.
+
+# Where the request came into the server block, as server.inc has it at its top
+# ($uri and $args), for the way back.  nginx goes through the block once more
+# for every internal redirect (an index file, a try_files or error_page URI),
+# and the latest of those rounds is the one kept: the gate that stopped the
+# request is in it.  $unmask_round_later is empty in the first round.
+map $remote_addr $unmask_round_path {
+    default "";
+}
+map $remote_addr $unmask_round_args {
+    default "";
+}
+map $remote_addr $unmask_round_later {
+    default "";
+}
+# $unmask_round_starts: 1 where a round of the site's own begins.  Not on the
+# way to one of unmask's addresses, and not in a subrequest (a site's
+# auth_request or mirror), which comes through the block with the variables of
+# the request it is for: its $request_length is 0.
+map "$request_length:$uri" $unmask_round_starts {
+    volatile;
+    default                       1;
+    "~^0:"                        0;
+    "~^[0-9]+:/unmask(?:/|\z)"    0;
+}
+# $unmask_rejoin: "1" from @unmask_vouched_* until server.inc has put the
+# request back where the round began ($unmask_rejoining, for that request and
+# not for a subrequest).
+map $remote_addr $unmask_rejoin {
+    default "";
+}
+map "$request_length:$unmask_rejoin" $unmask_rejoining {
+    volatile;
+    default                 0;
+    "~^[1-9][0-9]*:1\z"     1;
+}
+
+{{- if .PrivacyPassEnabled }}
+
+# $unmask_has_pat: an "Authorization: PrivateToken" request.  (The module says
+# as much of a signature, $unmask_has_signed_agent.)
 map $http_authorization $unmask_has_pat {
     volatile;
     ~*^PrivateToken  1;
     default          0;
 }
+{{- end }}
 
-# $unmask_pat_gate: detour ONLY a PrivateToken request about to be challenged.
-# $final_challenge through the map value, not the key -- see the Web Bot Auth
-# gate above for the measurement.
-map "$unmask_has_pat:$unmask_uri_is_unmask:$unmask_asked" $unmask_pat_gate {
+# $unmask_credential_held: what the request carries, of the kinds turned on.
+map "{{ if .WebBotAuthEnabled }}$unmask_has_signed_agent{{ else }}0{{ end }}:{{ if .PrivacyPassEnabled }}$unmask_has_pat{{ else }}0{{ end }}" $unmask_credential_held {
     volatile;
-    "1:0:"   $final_challenge;
-    default  0;
+    default "";
+    "1:0"   signed;
+    "0:1"   token;
+    "1:1"   "signed,token";
+}
+{{- if and .WebBotAuthEnabled .GateDenyActive }}
+# What lifts a refusal at the gate ($unmask_refused_noted, protect.inc): a
+# signature.  A token does not, it stands for a pass, and the refusals stand
+# ahead of the pass ($unmask_refused).
+map "$unmask_has_signed_agent:$unmask_refused_noted" $unmask_credential_lifts {
+    volatile;
+    default "";
+    "~^1:."  signed;
+}
+{{- end }}
+
+# $unmask_credential: what the daemon is asked to verify, and "" for nothing.
+# It is asked where a gate has sent the request: $unmask_co_armed holds a "1"
+# once one has seen it, for the challenge, and a refusal has its name noted.
+# So not for a visitor who asks for one of these addresses itself, nor for one
+# who is banned or denied for the whole server; and not over a rate limit
+# (/unmask/_rl), which holds for a verified request too.  Nor for a request
+# that never came through server.inc on its way to the gate, since there is no
+# way back for it.
+map "$unmask_vouched:$unmask_co_armed:$uri" $unmask_credential_due {
+    volatile;
+    default                               "";
+    "~^:0*1[01]*:/unmask/challenge/\z"    $unmask_credential_held;
+{{- if and .WebBotAuthEnabled .GateDenyActive }}
+    "~^:[01]*:/unmask/_deny/"             $unmask_credential_lifts;
+{{- end }}
+}
+map $unmask_round_path $unmask_credential {
+    volatile;
+    default $unmask_credential_due;
+    ""      "";
 }
 
-# $unmask_pat_verified: "1" iff the daemon verified the token against a trusted
-# issuer: X-Unmask-Action "pass" for the reason "privacy_pass:<issuer>".  The
-# detour asks the whole forward-auth check, whose "pass" for a pass cookie or
-# for a request nothing it judges flagged says nothing of the token.  Any
-# other answer leaves it 0, and the native judgement stands.
-map "$unmask_pat_action:$unmask_pat_reason" $unmask_pat_verified {
+{{- if .WebBotAuthEnabled }}
+
+# $unmask_signed_verified: 1 for a request whose signature the daemon verified,
+# made by an operator on the allowlist.
+map $unmask_vouched $unmask_signed_verified {
     volatile;
-    "~^pass:privacy_pass:"  1;
-    default                 0;
+    default 0;
+    signed  1;
 }
-{{ end }}
-{{ if or .WebBotAuthEnabled .PrivacyPassEnabled }}
-# $unmask_verified: "1" iff ANY enabled veto-pass feature's daemon verify
-# passed.  A disabled feature contributes a literal "0" so the key shape stays
-# stable regardless of which features are on.
-map "{{ if .WebBotAuthEnabled }}$unmask_signed_verified{{ else }}0{{ end }}:{{ if .PrivacyPassEnabled }}$unmask_pat_verified{{ else }}0{{ end }}" $unmask_verified {
+{{- end }}
+# $unmask_verified: 1 for a request the daemon vouched for, by either kind.
+map $unmask_vouched $unmask_verified {
     volatile;
-    "0:0"    0;
-    default  1;
+    default 1;
+    ""      0;
 }
 
 # $final_challenge_eff: the challenge decision protect.inc actually enforces.
@@ -2424,9 +2430,9 @@ map "$final_challenge:$unmask_verified" $final_challenge_eff {
 # mode is rendered -- the decision above for a site the operator is not
 # watching, 0 for one they are.  The log's fc= keeps the decision without it
 # ($unmask_fc_log), so the dashboard still counts what would have fired.
-# volatile only with the veto-pass detours, which set $unmask_verified
-# mid-request; without them nothing changes the source within a request, and
-# nginx before 1.11.7 (the supported range starts at 1.10.3) refuses the word.
+# volatile only with Web Bot Auth or Privacy Pass, whose $unmask_verified
+# changes within a request; without them nothing does, and nginx before 1.11.7
+# (the supported range starts at 1.10.3) refuses the word.
 {{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
 map "$final_challenge_eff:$unmask_observe" $unmask_enforce {
     volatile;

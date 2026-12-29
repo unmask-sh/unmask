@@ -83,21 +83,11 @@ func TestConfPath(t *testing.T) {
 	if !WithoutHTTPCache() {
 		t.Error("--without-http-cache is not seen")
 	}
-	if WithoutModule("http_access_module") {
-		t.Error("a module nginx has unless told otherwise reads as missing")
-	}
-	versionOutput = func() (string, bool) {
-		return "configure arguments: --prefix=/opt/nginx --without-http_access_module --with-compat", true
-	}
-	resetProbe()
-	if !WithoutModule("http_access_module") || WithoutModule("http_auth_basic_module") {
-		t.Error("--without-http_access_module is not read as that module alone")
-	}
 
 	// No nginx to ask: the distributions' path, as before there was a probe.
 	versionOutput = func() (string, bool) { return "", false }
 	resetProbe()
-	if got := ConfPath(""); got != Packaged || SelfBuilt("") || WithoutHTTPCache() || WithoutModule("http_access_module") {
+	if got := ConfPath(""); got != Packaged || SelfBuilt("") || WithoutHTTPCache() {
 		t.Errorf("no nginx: %q", got)
 	}
 }

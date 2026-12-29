@@ -1051,7 +1051,8 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		// tabs.  Off => their nav links + top-page shortcuts are hidden and the
 		// features are inert (see settings.Nginx.WebBotAuthActive/PrivacyPassActive).
 		"AdvancedEnabled":    cur.AdvancedEnabled,
-		"DetoursNeedNginx":   detoursNeedNginx(),
+		"CredentialsOff":     nginxconf.CredentialsOff(h.SnapshotSettings()),
+		"CredentialsNginx":   nginxconf.CredentialsNginx,
 		"WebBotAuth":         cur.WebBotAuth,
 		"WebBotAuthPresets":  wbaPresets,
 		"WebBotAuthCustom":   wbaCustom,
@@ -7760,15 +7761,6 @@ func (h *Handler) IPRangeSyncStatus() IPRangeSyncInfo {
 		info.LastSyncedAt = t.Unix()
 	}
 	return info
-}
-
-// detoursNeedNginx is the nginx version the Web Bot Auth and Privacy Pass tabs
-// name on a host whose nginx is older, "" elsewhere.
-func detoursNeedNginx() string {
-	if nginxconf.DetoursReadable() {
-		return ""
-	}
-	return nginxconf.DetoursNginx
 }
 
 // applyWebBotAuthForm: receive the web-bot-auth tab form.

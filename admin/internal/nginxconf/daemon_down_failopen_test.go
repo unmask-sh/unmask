@@ -17,9 +17,7 @@ import (
 // location, the replay named location, and the gate suppression that keeps
 // the replay from looping back into the dead proxy.
 func TestDaemonDownFailOpenRendered(t *testing.T) {
-	server := renderWBA(t, false, "server.inc")
-	protect := renderWBA(t, false, "protect.inc")
-	httpInc := renderWBA(t, false, "http.inc")
+	httpInc, server, protect := renderIncs(t, nil)
 
 	t.Run("server_inc_scaffolding", func(t *testing.T) {
 		for _, want := range []string{

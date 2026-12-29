@@ -1707,9 +1707,9 @@ func buildRouter(s settings.Settings, h *handlers.Handler) *http.ServeMux {
 	mux.HandleFunc("POST "+base+"/admin/api/playground/eval",
 		h.AuthMiddleware(h.AdminPlaygroundEval))
 
-	// The credential check the nginx module's Web Bot Auth / Privacy Pass
-	// detour asks (credential_check.go).  No auth (nginx's subrequest).
-	// Supports both GET / POST.
+	// The credential check an nginx asks by a subrequest while it runs a
+	// configuration of 0.1.64 or older with Web Bot Auth or Privacy Pass on
+	// (credential_check.go).  No auth.  Supports both GET / POST.
 	//
 	// It was forward-auth mode's decision endpoint as well.  That mode was
 	// removed in 0.1.62, and the path answers a configuration left behind

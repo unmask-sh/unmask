@@ -52,22 +52,6 @@ func SetNginxVersion(ver string) {
 	}
 }
 
-// DetoursNginx is the first nginx whose map takes "volatile", which the two
-// credential detours (Web Bot Auth, Privacy Pass) cannot do without: the
-// verification runs in a subrequest, and its gates have to be read anew there.
-const (
-	DetoursNginx     = "1.11.7"
-	detoursNginxCode = 1_011_007
-)
-
-// DetoursReadable reports whether the host's nginx can read the detours.  An
-// older one refused the whole configuration for them, so for it they are not
-// rendered.  A process that found no nginx to ask renders them.
-func DetoursReadable() bool {
-	code := nginxCode.Load()
-	return code == 0 || code >= detoursNginxCode
-}
-
 // cookieFlagsNginxCode is the first nginx with proxy_cookie_flags, 1.19.3.  An
 // older one has no such line of the site's to turn off, and one nobody could
 // ask is not given a directive it may not know.
@@ -237,6 +221,41 @@ func ComposeCapable(s settings.Settings) bool {
 	default: // "auto"
 		return DryRunSupported()
 	}
+}
+
+// CredentialsNginx is the first nginx Web Bot Auth and Privacy Pass work with:
+// the compose flow's.
+const CredentialsNginx = composeMinNginxVersion
+
+// Why nothing of Web Bot Auth and Privacy Pass is in what nginx reads
+// (CredentialsOff).
+const (
+	CredentialsOldNginx     = "old_nginx"     // this nginx is older than CredentialsNginx
+	CredentialsComposeNever = "compose_never" // nginx.rate_compose_mode says "never"
+	CredentialsNginxUnknown = "nginx_unknown" // no nginx found to ask its version
+)
+
+// CredentialsOff says why the daemon cannot be asked to verify a signature or
+// a token on this host, and "" where it can: it takes the compose flow.  There
+// the gate acts in nginx's access phase, so a request it stops has been through
+// the site's own rules and has a location, and one the daemon vouches for can
+// be sent through them again (http.inc, "Verified credentials").  The classic
+// flow's gate is a rewrite.  In the server block it comes ahead of the rules
+// below it and of the search for a location, and a verified request sent back
+// would be the first to meet either -- with an `internal` location open to
+// it, which it is not to a visitor.
+func CredentialsOff(s settings.Settings) string {
+	if ComposeCapable(s) {
+		return ""
+	}
+	mode, _ := normalizeComposeMode(s.Nginx.RateComposeMode)
+	switch code := nginxCode.Load(); {
+	case code != 0 && code < composeMinNginxCode:
+		return CredentialsOldNginx
+	case mode == "never":
+		return CredentialsComposeNever
+	}
+	return CredentialsNginxUnknown
 }
 
 // HasDenyRateZone reports whether the default zone or any RENDERED named zone

@@ -13,11 +13,6 @@ import (
 // there.  What nginx makes of it is TestNginxChallengesAnUploadOfAnySize's
 // to say, against a real nginx.
 func TestAnUploadOverTheDaemonsLimitIsAskedAboutWithoutItsBody(t *testing.T) {
-	signed := func(s *settings.Settings) {
-		s.Nginx.AdvancedEnabled = true
-		s.Nginx.WebBotAuth.Enabled = true
-		s.Nginx.PrivacyPass.Enabled = true
-	}
 	for _, c := range []struct {
 		name, mode string
 		degraded   bool
@@ -25,8 +20,7 @@ func TestAnUploadOverTheDaemonsLimitIsAskedAboutWithoutItsBody(t *testing.T) {
 	}{
 		{name: "classic", mode: "never"},
 		{name: "compose", mode: "always"},
-		{name: "classic, signed agents", mode: "never", mutate: signed},
-		{name: "compose, signed agents", mode: "always", mutate: signed},
+		{name: "compose, with credentials", mode: "always", mutate: withCredentials},
 		{name: "classic, without the module", mode: "never", degraded: true},
 		{name: "compose, without the module", mode: "always", degraded: true},
 	} {
@@ -75,23 +69,6 @@ func TestAnUploadOverTheDaemonsLimitIsAskedAboutWithoutItsBody(t *testing.T) {
 			// HTTP/3 body to a size, and nginx would take all of it.
 			if h3 := strings.Contains(block, "if ($server_protocol = \"HTTP/3.0\") {\n        return 413;"); h3 == (c.mode == "always") {
 				t.Errorf("@unmask_big_body keeps the 413 for HTTP/3: %v", h3)
-			}
-			// The detours leave the size to the location the request goes
-			// on to, and the errors after them to that location too.
-			for _, loc := range []string{"location ^~ /_unmask/_signed_route/ {", "location ^~ /_unmask/_pat_route/ {", "location = /_unmask/_signed_verify {", "location = /_unmask/_pat_verify {"} {
-				if c.mutate == nil {
-					if strings.Contains(server, loc) {
-						t.Errorf("%s without a signed agent to verify", loc)
-					}
-					continue
-				}
-				block := locationBlock(t, server, loc)
-				if !strings.Contains(block, "    client_max_body_size 0;\n") {
-					t.Errorf("%s holds the request to the server block's body limit", loc)
-				}
-				if strings.Contains(loc, "_route/") && !strings.Contains(block, "    recursive_error_pages on;\n") {
-					t.Errorf("%s uses up the request's one error_page", loc)
-				}
 			}
 		})
 	}

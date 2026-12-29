@@ -136,7 +136,7 @@ func cmdDoctor(args []string) error {
 		nginxconf.SetDryRunSupported(dryOK)
 		nginxconf.SetNginxVersion(ngxVer)
 	}
-	checkDetoursNginx(s, ngxVer, addWarn)
+	checkCredentials(s, ngxVer, addWarn)
 	switch diag := nginxconf.DiagnoseComposeMode(s, ngxVer, ngxDetected, dryOK); diag.Level {
 	case nginxconf.ComposeDiagError:
 		addErr(diag.Label, diag.Message)
@@ -1511,6 +1511,8 @@ func checkNginxProtectScope(conf nginxConfig, s settings.Settings, addOK, addWar
 	warnNumberedCaptures(conf.text, addWarn)
 	// And servers whose sign-on is one of two ways in.
 	warnSignOnOrAddress(conf.text, addWarn)
+	// And error pages that do not go with a verified request.
+	warnErrorPages(conf.text, addWarn)
 }
 
 // nginxErrLine returns the first emerg/error line of `nginx -t` output, falling

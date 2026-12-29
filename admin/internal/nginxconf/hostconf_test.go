@@ -165,9 +165,7 @@ func TestInertHTTPIncHoldsNoMap(t *testing.T) {
 		"everything": func(s *settings.Settings) {
 			withLogAndBans(s)
 			everyPresetOn(s)
-			s.Nginx.AdvancedEnabled = true
-			s.Nginx.WebBotAuth.Enabled = true
-			s.Nginx.PrivacyPass.Enabled = true
+			withCredentials(s)
 			s.Nginx.TrustedLBPresets = []string{"gcp"}
 			s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
 			s.CommunityBans.SubscribeMode = settings.SubscribeFetchApply

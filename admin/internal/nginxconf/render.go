@@ -1431,10 +1431,6 @@ type renderData struct {
 	// ProxyCache: the host's nginx has its HTTP cache, which server.inc turns
 	// off in unmask's own locations.  One built without it refuses the line.
 	ProxyCache bool
-	// AccessModule, AuthBasicModule and LimitConnModule: the host's nginx knows
-	// allow, auth_basic and limit_conn, which the detour's locations answer for
-	// themselves (server.inc).  One built without them refuses the lines.
-	AccessModule, AuthBasicModule, LimitConnModule bool
 	// CookieFlags: the host's nginx has proxy_cookie_flags, which server.inc
 	// turns off next to the site's other words on cookies.
 	CookieFlags bool
@@ -1571,26 +1567,15 @@ type renderData struct {
 	// nginx.conf does not already declare one (a duplicate is a fatal error).
 	EmitVariablesHash bool
 
-	// WebBotAuthEnabled mirrors settings.Nginx.WebBotAuthActive() (= the advanced
-	// master switch AND WebBotAuth.Enabled), on an nginx that can read the
-	// detour (DetoursReadable).  The signed-agent
-	// branch in server.inc (= the RFC 9421 / Web Bot Auth detect + auth_request
-	// + try_files machinery) is rendered ONLY when this is true.  With WBA
-	// disabled (the default) the whole branch is omitted, so a request that
-	// merely carries a Signature-Input header is never re-routed through the
-	// signed-route: it stays on the normal native flow and a proxied path like
-	// /rss/ is served by its own location instead of the signed-route's
-	// try_files (which =404s a proxied URI that has no file on disk).
-	WebBotAuthEnabled bool
-
-	// PrivacyPassEnabled mirrors settings.Nginx.PrivacyPassActive() (= the
-	// advanced master switch AND PrivacyPass.Enabled), under the same
-	// condition.  The PAT
-	// detour/verify machinery in server.inc + the gate maps in http.inc are
-	// rendered ONLY when this is true.  With it disabled the whole branch is
-	// omitted, so a request carrying an "Authorization: PrivateToken" stays on
-	// the normal native flow (the admin still emits the WWW-Authenticate
-	// challenge from ServeChallenge, but no native pre-content verify happens).
+	// WebBotAuthEnabled: nginx asks the daemon about the signature of a request
+	// a gate stopped (settings.Nginx.WebBotAuthActive(), the advanced master
+	// switch AND WebBotAuth.Enabled).  PrivacyPassEnabled: about its token
+	// (PrivacyPassActive()).  What they take of nginx is in CredentialsOff, and
+	// neither is on while the module is not loaded (Degraded).  With one off
+	// nothing of it is rendered, and the header it is about means nothing to
+	// nginx.  (The daemon goes on asking for a token on its challenge page as
+	// long as the setting is on.)
+	WebBotAuthEnabled  bool
 	PrivacyPassEnabled bool
 
 	// mapHashWarning: non-empty when the host nginx.conf already declares a
@@ -2353,8 +2338,9 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 		AIServices:            aiagents.Services,
 		LBIPRanges:            effectiveLBs(s.Nginx.TrustedLBPresets, s.Nginx.TrustedLBExtra),
 		TrustedLBRealIP:       realIPEmission(s),
-		WebBotAuthEnabled:     s.Nginx.WebBotAuthActive() && DetoursReadable(),
-		PrivacyPassEnabled:    s.Nginx.PrivacyPassActive() && DetoursReadable(),
+	}
+	if CredentialsOff(s) == "" && !d.Degraded {
+		d.WebBotAuthEnabled, d.PrivacyPassEnabled = s.Nginx.WebBotAuthActive(), s.Nginx.PrivacyPassActive()
 	}
 	d.RealIPFrom, d.RealIPHeader = realIPTrust(d.LBIPRanges)
 	d.PowValidHosts, d.CaptchaValidHosts = passWindowHosts(s)
@@ -2804,9 +2790,6 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	// gap is surfaced as a startup / doctor warning, HasDenyRateZone && !capable).
 	d.ComposeMode = ComposeCapable(s)
 	d.ProxyCache = !nginxpath.WithoutHTTPCache()
-	d.AccessModule = !nginxpath.WithoutModule("http_access_module")
-	d.AuthBasicModule = !nginxpath.WithoutModule("http_auth_basic_module")
-	d.LimitConnModule = !nginxpath.WithoutModule("http_limit_conn_module")
 	d.CookieFlags = nginxCode.Load() >= cookieFlagsNginxCode
 	d.AuthRequest = withAuthRequest()
 	d.DaemonDownTest = DaemonDownTest(s)

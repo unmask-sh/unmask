@@ -99,18 +99,6 @@ limit_req zone={{ .Name }}_captcha burst={{ .CaptchaBurst }} nodelay;
 limit_req zone={{ .Name }}_pass burst={{ .PassBurst }} nodelay;
 {{- end }}
 {{- end }}
-{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
-# In the server block, this file is read for nginx's question about a signature
-# or a token as well (server.inc's detours ask the daemon by a subrequest).
-# That one is not a visitor's: refused or challenged here, it never reached the
-# daemon, and the request it was for went on as if nobody had sent it.  What it
-# tells is where this file stands ($unmask_server_gate in http.inc).  In a
-# location this never matches.
-if ($unmask_is_question) {
-    set $unmask_server_gate 1;
-    break;
-}
-{{- end }}
 {{- if .GateDenyActive }}
 # Refused outright: "deny" as the action of the Operating mode, of a trap or of
 # the stale-browser tier ($unmask_refused in http.inc).  Ahead of the pass
@@ -159,9 +147,9 @@ set $unmask_gate "${unmask_gate_shut}:${unmask_failopen}";
 # access log still carries the decision ($unmask_fc_log), so it is counted.
 set $unmask_gate "${unmask_enforce}:${unmask_failopen}";
 {{ else if or .WebBotAuthEnabled .PrivacyPassEnabled }}
-# Veto-pass: $final_challenge_eff = $final_challenge minus a daemon-verified
-# signed agent (Web Bot Auth) or PrivateToken (Privacy Pass), via the detours in
-# server.inc.  For traffic with no such credential the two variables are equal.
+# $final_challenge_eff = $final_challenge minus a request whose signature (Web
+# Bot Auth) or token (Privacy Pass) the daemon has verified (http.inc, "Verified
+# credentials").  For any other request the two variables are equal.
 set $unmask_gate "${final_challenge_eff}:${unmask_failopen}";
 {{ else }}
 set $unmask_gate "${final_challenge}:${unmask_failopen}";

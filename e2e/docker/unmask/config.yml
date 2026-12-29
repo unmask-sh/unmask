@@ -187,10 +187,10 @@ nginx:
         - 172.16.0.0/12
         - 192.168.0.0/16
   # Advanced features master switch.  WebBotAuthActive() / PrivacyPassActive()
-  # both AND-gate on this, so the signed-route maps in http.inc (and the
-  # $unmask_signed_gate / $final_challenge_eff vars the /__vars debug endpoint
-  # in nginx.conf dumps) only render when it is on.  The WBA scenario needs
-  # those vars defined, so the suite opts in here.
+  # both AND-gate on this, so the maps of a verified credential in http.inc
+  # ($unmask_vouched / $final_challenge_eff among them, which the /__unmask_debug
+  # endpoint in nginx.conf dumps) only render when it is on, and with the
+  # compose flow pinned above.  Scenario 34 needs them, so the suite opts in.
   advanced_enabled: true
   # Scenario 34: Web Bot Auth (RFC 9421).  The fake operator's JWK directory
   # is served by the nginx container at https://nginx:9444/ (= a compose

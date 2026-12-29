@@ -10,9 +10,10 @@ import (
 // Monitor mode's $unmask_enforce map was volatile on every install, and
 // nginx before 1.11.7 -- the supported range starts at 1.10.3 -- does not
 // know the word: turning monitor mode on (a setup wizard choice) made such
-// an nginx refuse the configuration.  Only the veto-pass detours change the
-// map's source within a request, so it is volatile with them alone.
-func TestMonitorEnforceVolatileOnlyWithTheDetours(t *testing.T) {
+// an nginx refuse the configuration.  Only a credential the daemon verifies
+// changes the map's source within a request, so it is volatile with Web Bot
+// Auth or Privacy Pass alone.
+func TestMonitorEnforceVolatileOnlyWithCredentials(t *testing.T) {
 	enforceMap := func(httpInc string) string {
 		i := strings.Index(httpInc, `$unmask_enforce {`)
 		if i < 0 {
@@ -25,14 +26,13 @@ func TestMonitorEnforceVolatileOnlyWithTheDetours(t *testing.T) {
 		s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
 	})
 	if m := enforceMap(plain); strings.Contains(m, "volatile") {
-		t.Errorf("monitor mode without the detours is volatile:\n%s", m)
+		t.Errorf("monitor mode without credentials is volatile:\n%s", m)
 	}
-	detours, _, _ := renderIncs(t, func(s *settings.Settings) {
+	verified, _, _ := renderIncs(t, func(s *settings.Settings) {
 		s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
-		s.Nginx.AdvancedEnabled = true
-		s.Nginx.WebBotAuth.Enabled = true
+		withCredentials(s)
 	})
-	if m := enforceMap(detours); !strings.Contains(m, "volatile;") || !strings.Contains(detours, `map "$final_challenge_eff:$unmask_observe" $unmask_enforce {`) {
-		t.Errorf("monitor mode with the detours is not volatile on the detour's decision:\n%s", m)
+	if m := enforceMap(verified); !strings.Contains(m, "volatile;") || !strings.Contains(verified, `map "$final_challenge_eff:$unmask_observe" $unmask_enforce {`) {
+		t.Errorf("monitor mode with credentials is not volatile on the decision after them:\n%s", m)
 	}
 }

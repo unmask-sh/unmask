@@ -179,31 +179,3 @@ func TestHardDenyDispatchesAheadOfTheCookie(t *testing.T) {
 		t.Error("the deny signal is not masked off on /unmask/*; the rewrite loops")
 	}
 }
-
-// The credential check verifies a credential and nothing else -- it knows no
-// deny rule and no ban beyond the module's X-Banned -- so a client with a
-// valid signature or token whose UA is denied, or who is banned, is stopped
-// only because server.inc dispatches the ban and $unmask_deny_now before the
-// Web Bot Auth and Privacy Pass gates.  Below them, the credential would win.
-func TestBanAndDenyComeBeforeTheCredentialDetours(t *testing.T) {
-	sv, err := os.ReadFile("../nginxconf/templates/server.inc.tmpl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	native := string(sv)
-	wba := strings.Index(native, "$unmask_signed_gate = ")
-	pat := strings.Index(native, "$unmask_pat_gate = ")
-	if wba < 0 || pat < 0 {
-		t.Fatal("server.inc no longer dispatches the credential detours")
-	}
-	for _, gate := range []string{"$unmask_ban_action_effective = ", "$unmask_banned_effective = ", "$unmask_deny_now = "} {
-		at := strings.Index(native, gate)
-		if at < 0 {
-			t.Errorf("server.inc no longer dispatches %q", gate)
-			continue
-		}
-		if at > wba || at > pat {
-			t.Errorf("%q is dispatched after a credential detour: a banned or denied client with a valid credential would pass", gate)
-		}
-	}
-}

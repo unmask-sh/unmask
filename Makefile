@@ -1253,8 +1253,7 @@ test-mariadb-env:
 # an AI's crawler was handed a page or something else, and which AI's answer a
 # person came from (TestNginxLogsWhatAnAIReadAndWhomItSent), an upload the
 # site takes has to come to the daemon whatever its size, for the challenge
-# (TestNginxChallengesAnUploadOfAnySize) as for the check of a signature or a
-# token (TestNginxVerifiesAnUploadOfAnySize), a rate zone has to take a
+# (TestNginxChallengesAnUploadOfAnySize), a rate zone has to take a
 # reload that changes what it counts by, which `nginx -t` passes and the
 # reload refuses (TestNginxReloadsAZoneThatCountsSomethingElse), a Cloudflare
 # Worker must not choose the address nginx takes for the visitor's
@@ -1269,12 +1268,12 @@ test-mariadb-env:
 # (TestNginxRefusesWhatTheGateDenies), an agent whose signature the daemon
 # verifies excepted (TestNginxLetsASignedAgentPastADeny), and nginx's own
 # subrequests as far as the challenge leaves them alone
-# (TestNginxMeetsItsOwnRequestsAsTheChallengeDoes); and a request that
-# was detoured to have its signature or token checked has to be judged by the
-# answer, protect.inc in the server block too
-# (TestNginxJudgesADetouredRequestAtAServerWideGate), whatever the site asks
-# itself there (TestNginxAsksAboutASignatureWhateverTheSiteAsksItself,
-# TestNginxHoldsASignedRequestToALimitOfTheSite).
+# (TestNginxMeetsItsOwnRequestsAsTheChallengeDoes); and a request with a
+# signature or a token has to go the way of any other until the gate stops it,
+# to be asked about there, once, and let through on the daemon's word alone
+# (TestNginxAsksAboutACredentialAtTheGate), with its body
+# (TestNginxHandsOnAVerifiedUploadWhole), and past no rule and no limit, the
+# site's or unmask's (TestNginxHoldsACredentialTo...).
 # And an nginx newer than the package is tried with the module built for the
 # release before it: the nginx here has to pass that with its own module
 # (internal/moduletrial, TestNginxWorksWithTheModule), or every host with a new

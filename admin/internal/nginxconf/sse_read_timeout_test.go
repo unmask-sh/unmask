@@ -18,7 +18,7 @@ import (
 // symptom is invisible in every test environment -- e2e nginx has no vhost
 // timeout to inherit -- and was only ever seen on a production vhost.
 func TestAdminLocationOutlivesVhostReadTimeout(t *testing.T) {
-	server := renderWBA(t, false, "server.inc")
+	server := renderServerInc(t, nil)
 	i := strings.Index(server, "proxy_buffering    off;")
 	if i < 0 {
 		t.Fatal("the admin proxy location no longer disables buffering; SSE cannot stream through a buffered proxy")

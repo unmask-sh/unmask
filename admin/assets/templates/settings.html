@@ -24,6 +24,8 @@
      never title -- a hover tooltip on an icon button is exactly what
      feedback_icon_tooltips rules out.  Reorder omits up/down for lists whose
      order is not even organisational. */}}
+{{/* Web Bot Auth and Privacy Pass: why nothing of the page is in what nginx reads. */}}
+{{ define "credentialsOff" }}{{ if eq .CredentialsOff "old_nginx" }}<div class="banner warn">{{ tf .Lang "settings.credentials_off.old_nginx" .CredentialsNginx }}</div>{{ else if eq .CredentialsOff "compose_never" }}<div class="banner warn">{{ safeHTML (t .Lang "settings.credentials_off.compose_never") }}</div>{{ else if .CredentialsOff }}<div class="banner warn">{{ safeHTML (tf .Lang "settings.credentials_off.nginx_unknown" .CredentialsNginx) }}</div>{{ end }}{{ end }}
 {{ define "ruleButtons" }}
 {{- if .Reorder }}<button type="button" class="rule-up" aria-label="{{ t .Lang "settings.ua.move_up" }}">↑</button>
 <button type="button" class="rule-down" aria-label="{{ t .Lang "settings.ua.move_down" }}">↓</button>
@@ -1624,7 +1626,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 <form method="post" action="{{ .BasePath }}/admin/settings/save?section=web-bot-auth"><input type="hidden" name="_base" value="{{ $.SettingsBase }}">
   <div class="bcd-card">
     <h2>{{ t .Lang "settings.web_bot_auth.title" }}</h2>
-    {{ if .DetoursNeedNginx }}<div class="banner warn">{{ tf .Lang "settings.detours_old_nginx" .DetoursNeedNginx }}</div>{{ end }}
+    {{ template "credentialsOff" . }}
 
     <div class="form-row">
       <label class="ck">
@@ -1694,7 +1696,7 @@ h1 .meta{font-size:.85rem;color:#64748b;font-weight:normal;margin-left:.5rem}
 <form method="post" action="{{ .BasePath }}/admin/settings/save?section=privacy-pass"><input type="hidden" name="_base" value="{{ $.SettingsBase }}">
   <div class="bcd-card">
     <h2>{{ t .Lang "settings.privacy_pass.title" }}</h2>
-    {{ if .DetoursNeedNginx }}<div class="banner warn">{{ tf .Lang "settings.detours_old_nginx" .DetoursNeedNginx }}</div>{{ end }}
+    {{ template "credentialsOff" . }}
 
     <div class="form-row">
       <label class="ck">

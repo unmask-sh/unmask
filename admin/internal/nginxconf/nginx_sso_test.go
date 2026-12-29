@@ -2,6 +2,7 @@ package nginxconf
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,6 +47,19 @@ func TestNginxServesTheChallengeOnASiteWithSingleSignOn(t *testing.T) {
 	if status, body := ask(siteVisitor, "/page"); status != "403" || strings.Contains(body, "DAEMON") {
 		t.Errorf("the sign-on or an address, at server level: %s %.80q; the challenge is served, and doctor (warnSignOnOrAddress) says it is not", status, body)
 	}
+}
+
+// asBuilt renders for the nginx at bin until the test is over: with
+// auth_request in it, or without.
+func asBuilt(t *testing.T, bin string) {
+	t.Helper()
+	out, err := exec.Command(bin, "-V").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s -V: %v\n%s", bin, err, out)
+	}
+	was, has := withAuthRequest, strings.Contains(string(out), "--with-http_auth_request_module")
+	withAuthRequest = func() bool { return has }
+	t.Cleanup(func() { withAuthRequest = was })
 }
 
 // TestNginxAnswersAheadOfTheSignOn: two more locations of unmask's own are

@@ -251,14 +251,10 @@ func TestNginxAnswersForUnmaskFromNoCacheOfTheSites(t *testing.T) {
 }
 
 // Every location of server.inc that asks the daemon turns the site's cache
-// off, the two that have a signature or a token verified included: an answer
-// of the site's for the same URL is no verdict, and the verdict no page.
+// off: an answer of the site's for the same URL is not the daemon's, and with
+// Web Bot Auth or Privacy Pass on the daemon's may be a word to nginx alone.
 func TestEveryDaemonLocationTurnsTheSitesCacheOff(t *testing.T) {
-	srv := renderServerInc(t, func(s *settings.Settings) {
-		s.Nginx.AdvancedEnabled = true
-		s.Nginx.WebBotAuth.Enabled = true
-		s.Nginx.PrivacyPass.Enabled = true
-	})
+	srv := renderServerInc(t, withCredentials)
 	asks := 0
 	for _, block := range strings.Split(srv, "\n}") {
 		if !strings.Contains(block, "proxy_pass http://unmask_daemon") && !strings.Contains(block, "proxy_pass         http://unmask_daemon") {
@@ -269,15 +265,14 @@ func TestEveryDaemonLocationTurnsTheSitesCacheOff(t *testing.T) {
 			t.Errorf("a location asks the daemon with the site's cache in between:\n%s", block)
 		}
 	}
-	if asks < 4 {
-		t.Errorf("%d locations ask the daemon, want the admin's, the catch-all and the two verifications", asks)
+	if asks != 4 {
+		t.Errorf("%d locations ask the daemon, want the admin's, the ban's, the catch-all and the one for large uploads", asks)
 	}
 }
 
 // An nginx built without its cache (--without-http-cache) knows no
 // proxy_cache, and refused the whole configuration for the line that turns it
-// off.  So with the three modules of a site's own rules that the detour's
-// locations answer for themselves.
+// off.
 func TestNoDirectiveOfAModuleNginxIsWithout(t *testing.T) {
 	var s settings.Settings
 	s.Nginx.OutputDir = t.TempDir()
@@ -289,10 +284,7 @@ func TestNoDirectiveOfAModuleNginxIsWithout(t *testing.T) {
 		t.Fatal(err)
 	}
 	for directive, has := range map[string]*bool{
-		"proxy_cache":              &d.ProxyCache,
-		"\n    allow all;":         &d.AccessModule,
-		"\n    auth_basic off;":    &d.AuthBasicModule,
-		"\n    limit_conn_status ": &d.LimitConnModule,
+		"proxy_cache": &d.ProxyCache,
 	} {
 		for _, *has = range []bool{false, true} {
 			srv, err := renderToString("templates/server.inc.tmpl", d)

@@ -29,16 +29,16 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/webbotauth"
 )
 
-// The credential check's contract with the nginx module's detour
-// (server.inc.tmpl: /_unmask/_signed_route, /_unmask/_pat_route): every call
-// is answered 200 with X-Unmask-Action: pass, and the reason is
-// signed_agent:<operator> or privacy_pass:<issuer> -- the two reasons the
-// maps in http.conf.tmpl let skip the challenge -- only for a credential
-// that verifies.
+// The credential check's contract with the configuration of 0.1.64 and before,
+// which an nginx runs until it is reloaded after the update (its detours:
+// /_unmask/_signed_route, /_unmask/_pat_route): every call is answered 200 with
+// X-Unmask-Action: pass, and the reason is signed_agent:<operator> or
+// privacy_pass:<issuer> -- the two reasons that let a request skip the
+// challenge -- only for a credential that verifies.
 
 const checkHost = "shop.example.com"
 
-// detourRequest: a call as the module's detour makes it, X-Banned included.
+// detourRequest: a call as that detour makes it, X-Banned included.
 func detourRequest(uri string) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, "/unmask/api/check", nil)
 	r.Host = "unmask_daemon"
@@ -442,7 +442,7 @@ func TestCredentialCheckAnswersAForwardAuthCallAndRaisesTheNotice(t *testing.T) 
 		t.Error("the notice is still up a day after the last forward-auth call")
 	}
 
-	// The module's detour is not forward-auth.
+	// The detour is not forward-auth.
 	if res, body := runCredentialCheck(h, detourRequest("/")); res.StatusCode == http.StatusOK {
 		wantPass(t, res, body, credentialUnverified)
 	}

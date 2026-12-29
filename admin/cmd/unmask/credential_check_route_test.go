@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// The credential check (the nginx module's Web Bot Auth / Privacy Pass
-// detour) has one path.  It was forward-auth mode's decision endpoint, which
+// The credential check (how nginx had a Web Bot Auth signature or a Privacy
+// Pass token verified until 0.1.64, and still does until it is reloaded after
+// the update) has one path.  It was forward-auth mode's decision endpoint, which
 // acted on the X-Original-* headers of its caller, so the fronts kept
 // visitors off it by naming that path; /api/{site}/check was a second one,
 // which every front proxied through with the visitor's own headers.

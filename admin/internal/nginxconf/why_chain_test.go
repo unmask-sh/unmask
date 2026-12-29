@@ -121,7 +121,7 @@ func TestWhyChainMirrorsTheChain(t *testing.T) {
 // TestWhyLogNamesWhatAnswered: the access log's why= is composed where the
 // line is written -- unmask's own answers read "", and the rows after them
 // name the gates' ways through.  The variables a row reads exist only in the
-// renders that set them (monitor mode, the signed-agent detours).
+// renders that set them (monitor mode, Web Bot Auth).
 func TestWhyLogNamesWhatAnswered(t *testing.T) {
 	type c struct {
 		mutate func(*settings.Settings)
@@ -134,8 +134,8 @@ func TestWhyLogNamesWhatAnswered(t *testing.T) {
 			s.Challenge.Default.ObserveOnly = settings.BoolPtr(true)
 		}, "$unmask_why_chain", "$unmask_why_judged"},
 		"web bot auth": {func(s *settings.Settings) {
-			s.Nginx.AdvancedEnabled = true
-			s.Nginx.WebBotAuth.Enabled = true
+			withCredentials(s)
+			s.Nginx.PrivacyPass.Enabled = false
 		}, "$unmask_why_passed", "$unmask_why_ahead"},
 	} {
 		inc := renderHTTPInc(t, tc.mutate)

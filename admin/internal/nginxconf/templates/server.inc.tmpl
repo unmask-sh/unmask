@@ -38,10 +38,10 @@
 {{- if and .Degraded (not .Inert) }}
 #
 # unmask: NATIVE FAIL-SAFE ACTIVE -- the nginx module is not loaded, protection
-# is off; run 'unmask doctor'.  Rendered without the ban, deny and signed-agent
-# gates (they act on what only the module computes); the access log, the
-# /unmask/ proxy to the admin daemon and its header hygiene stay, so the admin
-# UI is reachable and reports what happened.  See the banner in http.inc.
+# is off; run 'unmask doctor'.  Rendered without the ban and deny gates (they
+# act on what only the module computes); the access log, the /unmask/ proxy to
+# the admin daemon and its header hygiene stay, so the admin UI is reachable
+# and reports what happened.  See the banner in http.inc.
 {{- end }}
 {{- if .Inert }}
 #
@@ -60,6 +60,27 @@
 access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_log_keep;
 {{- else }}
 # nginx_log.socket_path is empty in config.yml → delivery to admin disabled.
+{{- end }}
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+
+# Where this request comes into the server block, kept for a credential the
+# daemon verifies (http.inc, "Verified credentials"): ahead of everything else
+# here, so that what follows does the same the second time.
+#
+# On that second time the address is put back first.  nginx was sent to it by a
+# path and a query in one string, which a "?" in the path itself ("/what%3F")
+# cuts short; and a rewrite the site has above this include has by now been
+# applied twice.
+if ($unmask_rejoining) {
+    set $unmask_rejoin "";
+    set $args $unmask_round_args;
+    rewrite ^ $unmask_round_path;
+}
+if ($unmask_round_starts) {
+    set $unmask_round_later $unmask_first_path; # still "" in the first round
+    set $unmask_round_path  $uri;
+    set $unmask_round_args  $args;
+}
 {{- end }}
 
 # Daemon-down fail-open scaffolding (consumed by @unmask_daemon_down below
@@ -215,217 +236,22 @@ if ($unmask_refused_onward) {
 # ban list is not loaded, and nothing here may answer for it.
 {{- end }}
 
-{{ if and (or .WebBotAuthEnabled .PrivacyPassEnabled) (not .Degraded) }}
-# The daemon is being asked about a signature or a token ($unmask_is_question,
-# http.inc): protect.inc, if it stands in this server block, makes this a "1".
-if ($unmask_is_question) {
-    set $unmask_server_gate 0;
+{{ if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+# The daemon has verified the request's signature (Web Bot Auth) or its token
+# (Privacy Pass), and sends it here by X-Accel-Redirect from ^~ /unmask/ below.
+# Nothing else leads here.
+location @unmask_vouched_signed {
+    set $unmask_vouched signed;
+    {{- template "unmask_vouched" . }}
+}
+location @unmask_vouched_token {
+    set $unmask_vouched token;
+    {{- template "unmask_vouched" . }}
+}
+location @unmask_rejoin {
+    {{- template "unmask_rejoin" . }}
 }
 {{ end }}
-{{ if .WebBotAuthEnabled }}
-# Web Bot Auth (RFC 9421 HTTP Message Signatures).  The native plugin only
-# DETECTS the Signature-Input header ($unmask_has_signed_agent); the
-# cryptographic verification lives in the admin daemon (= pure-Go ed25519 +
-# JWK directory cache), consulted via the auth_request below.
-#
-# $unmask_signed_gate (http.inc) fires only for a signed MAIN request that is
-# about to be challenged ($final_challenge=1) or refused at the gate, and is
-# not already on an unmask mount.  Everything else — unsigned traffic, signed
-# traffic on a bypass path or with a valid _bv — stays on the fast native path
-# with zero subrequest overhead.  The ban if-blocks above run first, so a
-# banned client never reaches this gate.  The re-entry below begins at the
-# location search and does not come through here, so it cannot loop; an internal
-# redirect of the site's own does, and is not asked about again ($unmask_asked).
-#
-# The detour carries $uri, the path nginx has normalized and decoded, and the
-# query stays in $args where it is.  It carried $request_uri, the line as the
-# client sent it, and @unmask_signed_continue re-entered location matching at
-# that: a request for "/static/../secret.html" with any Signature-Input at all
-# came back as the literal "/static/../secret.html", matched the unprotected
-# /static/ location and was served the protected file with no pass; and a
-# verified agent asking for "/page?x=1" or "/caf%C3%A9" came back with the
-# query, or the escapes, inside $uri, which no location and no file matches.
-{{- if not .Degraded }}
-if ($unmask_signed_gate = "1") {
-    rewrite ^ /_unmask/_signed_route$uri last;
-}
-{{- end }}
-
-# Verification detour.  The auth_request consults admin /_unmask/check; its
-# X-Unmask-Action and X-Unmask-Reason answers are captured into
-# $unmask_signed_action and $unmask_signed_reason.  EVERY
-# outcome then converges on @unmask_signed_continue, which re-enters the
-# original URI on the normal native flow:
-#   - verified + operator allowed  -> action "pass", reason
-#                                     "signed_agent:..." -> protect.inc's
-#     $final_challenge_eff sees $unmask_signed_verified=1 and skips the
-#     challenge (= the signed agent reaches the site's own content/proxy
-#     locations -- never served off this location's filesystem, which is
-#     what 404'd proxy sites before v0.1.2).
-#   - bad signature / not allowlisted -> 401/403       -> action stays unset
-#     or non-pass -> the normal challenge applies.
-#   - "pass" for any other reason (a pass cookie, nothing the check judges
-#     flagged) -> not verified -> the native judgement applies, the CAPTCHA
-#     grade and the axes only this configuration judges included.
-#   - daemon down / erroring          -> 500, which is what auth_request makes
-#     of every answer but a 2xx, a 401 and a 403 -> same degradation: normal
-#     challenge, no raw 5xx leaks to the agent.
-# try_files always misses the sentinel and lands in the named location — it
-# is the post-access way to re-enter; it never serves content.
-location ^~ /_unmask/_signed_route/ {
-    internal;
-    {{- template "unmask_detour_site_rules" . }}
-    # nginx follows one error_page per request unless the location it begins
-    # in says otherwise, and a signature that did not verify leaves by the one
-    # below: the challenge that follows would be without its own -- the way on
-    # for a large upload, the fail-open for a daemon that is down.
-    recursive_error_pages on;
-    auth_request /_unmask/_signed_verify;
-    auth_request_set $unmask_signed_action $upstream_http_x_unmask_action;
-    auth_request_set $unmask_signed_reason $upstream_http_x_unmask_reason;
-    error_page 401 403 500 = @unmask_signed_continue;
-    try_files /__unmask_signed_continue__ @unmask_signed_continue;
-}
-
-# Strip the detour prefix and re-enter location matching at the original URI.
-# $unmask_signed_action (auth_request_set above) survives the internal
-# redirect, so protect.inc / http.inc maps can see the daemon's verdict.
-location @unmask_signed_continue {
-    rewrite ^/_unmask/_signed_route(/.*)$ $1;
-    {{- template "unmask_detour_gate" . }}
-}
-
-# Subrequest target for /_unmask/_signed_route's auth_request.  Pumps the
-# call into the admin daemon's /unmask/api/check endpoint (= the same
-# forward-auth handler Apache uses).  Body is dropped to keep the
-# subrequest cheap.
-# The plugin reports $unmask_has_signed_agent=0 for subrequests and
-# $unmask_uri_is_unmask=1 for this URI, so the signed-route gate cannot
-# hijack this subrequest away from the proxy (both guards are sufficient
-# alone; pre-v0.1.2 the unguarded gate did exactly that and the daemon was
-# never consulted).
-location = /_unmask/_signed_verify {
-    internal;
-{{- if .ProxyCache }}
-    proxy_cache off; # the site's own, inherited: see unmask_daemon_proxy
-{{- end }}
-    # nginx holds the subrequest to a limit too, by the length of the main
-    # request's body, though none of it is sent.
-    client_max_body_size 0;
-    proxy_pass http://unmask_daemon/unmask/api/check;
-    proxy_pass_request_body off;
-    proxy_set_header Content-Length "";
-    proxy_set_header X-Original-URI    $request_uri;
-    proxy_set_header X-Original-IP     $remote_addr;
-    proxy_set_header X-Original-UA     $http_user_agent;
-    proxy_set_header X-Original-Host   $host;
-    proxy_set_header X-Original-Method $request_method;
-    # Verdict headers: feed the plugin-gated values (not client-supplied) and
-    # strip the conn-peer, so a client can't spoof / suppress the JA4 through this
-    # verify detour (same handling as unmask_daemon_proxy).
-    proxy_set_header X-Client-JA4       $effective_ja4;
-    proxy_set_header X-JA4-Verdict      $ja4_verdict;
-    proxy_set_header X-JA4-Action       $ja4_action;
-    proxy_set_header X-Honeypot-Hit     $serve_bot_challenge;
-    proxy_set_header X-Protected-Mode   $protected_mode;
-    proxy_set_header X-Banned           $unmask_banned;
-    proxy_set_header X-Unmask-Site      "";
-    proxy_set_header X-Unmask-Conn-Peer "";
-    # Nor may a client say which configuration nginx runs (unmask_daemon_proxy).
-    proxy_set_header X-Unmask-Local-Port "";
-    proxy_set_header X-Unmask-Render     "";
-    # Forward the signature headers so the admin-side Verifier can do the
-    # actual RFC 9421 check.  Names are case-insensitive on the wire.
-    proxy_set_header Signature         $http_signature;
-    proxy_set_header Signature-Input   $http_signature_input;
-    proxy_set_header Signature-Agent   $http_signature_agent;
-}
-{{ end }}
-
-{{ if .PrivacyPassEnabled }}
-# Privacy Pass / PAT (RFC 9577/9578).  Same detour shape as Web Bot Auth: the
-# native plugin computes nothing here — $unmask_has_pat is a pure header match
-# (http.inc) and the cryptographic check lives in the admin daemon (= pure-Go
-# RSASSA-PSS token verify against the trusted issuer keys), consulted via the
-# auth_request below.  $unmask_pat_gate fires only for a PrivateToken MAIN
-# request about to be challenged and not already on an unmask mount; the ban
-# if-blocks above run first, so a banned client never reaches this gate.
-# The detour carries $uri and not $request_uri, as Web Bot Auth's does and
-# for the same reason.
-{{- if not .Degraded }}
-if ($unmask_pat_gate = "1") {
-    rewrite ^ /_unmask/_pat_route$uri last;
-}
-{{- end }}
-
-# Verification detour.  auth_request consults admin /_unmask/check; its
-# X-Unmask-Action and X-Unmask-Reason answers are captured into
-# $unmask_pat_action and $unmask_pat_reason.  Every outcome
-# converges on @unmask_pat_continue, which re-enters the original URI:
-#   - verified token from a trusted issuer -> action "pass", reason
-#     "privacy_pass:..." -> protect.inc's
-#     $final_challenge_eff sees $unmask_pat_verified=1 and skips the challenge.
-#   - invalid / untrusted / no issuer match -> 401/403 -> normal challenge.
-#   - "pass" for any other reason -> not verified -> the native judgement.
-#   - daemon down / erroring -> 500 -> normal challenge, no raw 5xx to the client.
-location ^~ /_unmask/_pat_route/ {
-    internal;
-    {{- template "unmask_detour_site_rules" . }}
-    # For the reason Web Bot Auth's detour gives.
-    recursive_error_pages on;
-    auth_request /_unmask/_pat_verify;
-    auth_request_set $unmask_pat_action $upstream_http_x_unmask_action;
-    auth_request_set $unmask_pat_reason $upstream_http_x_unmask_reason;
-    error_page 401 403 500 = @unmask_pat_continue;
-    try_files /__unmask_pat_continue__ @unmask_pat_continue;
-}
-
-# Strip the detour prefix and re-enter location matching at the original URI.
-# $unmask_pat_action (auth_request_set above) survives the internal redirect,
-# so protect.inc / http.inc maps can see the daemon's verdict.
-location @unmask_pat_continue {
-    rewrite ^/_unmask/_pat_route(/.*)$ $1;
-    {{- template "unmask_detour_gate" . }}
-}
-
-# Subrequest target for /_unmask/_pat_route's auth_request.  Pumps the call into
-# the admin daemon's /unmask/api/check endpoint (= the same forward-auth handler
-# the privacy_pass axis runs in).  Body is dropped to keep the subrequest cheap.
-# $unmask_uri_is_unmask=1 for this URI keeps the pat gate from hijacking it.
-location = /_unmask/_pat_verify {
-    internal;
-{{- if .ProxyCache }}
-    proxy_cache off; # the site's own, inherited: see unmask_daemon_proxy
-{{- end }}
-    client_max_body_size 0;
-    proxy_pass http://unmask_daemon/unmask/api/check;
-    proxy_pass_request_body off;
-    proxy_set_header Content-Length "";
-    proxy_set_header X-Original-URI    $request_uri;
-    proxy_set_header X-Original-IP     $remote_addr;
-    proxy_set_header X-Original-UA     $http_user_agent;
-    proxy_set_header X-Original-Host   $host;
-    proxy_set_header X-Original-Method $request_method;
-    # Verdict headers: feed the plugin-gated values (not client-supplied) and
-    # strip the conn-peer, so a client can't spoof / suppress the JA4 through this
-    # verify detour (same handling as unmask_daemon_proxy).
-    proxy_set_header X-Client-JA4       $effective_ja4;
-    proxy_set_header X-JA4-Verdict      $ja4_verdict;
-    proxy_set_header X-JA4-Action       $ja4_action;
-    proxy_set_header X-Honeypot-Hit     $serve_bot_challenge;
-    proxy_set_header X-Protected-Mode   $protected_mode;
-    proxy_set_header X-Banned           $unmask_banned;
-    proxy_set_header X-Unmask-Site      "";
-    proxy_set_header X-Unmask-Conn-Peer "";
-    # Nor may a client say which configuration nginx runs (unmask_daemon_proxy).
-    proxy_set_header X-Unmask-Local-Port "";
-    proxy_set_header X-Unmask-Render     "";
-    # Forward the PrivateToken so the admin verifies it; X-Original-Host binds
-    # the origin the token must be scoped to (same host the challenge emitted).
-    proxy_set_header Authorization     $http_authorization;
-}
-{{ end }}
-
 # @unmask_rate_challenge: target of `error_page 429 = @unmask_rate_challenge;`
 # in protect.inc.  Rewrites a rate-limit hit into /unmask/_rl<orig URI> which
 # admin serves as a challenge page (= "you're going too fast, prove you're
@@ -467,79 +293,38 @@ location @unmask_rate_challenge {
 # define, so there is one source copy (no separate .inc file) yet each location
 # carries the identical proxy / header set (incl. the X-Original-* spoof strip).
 {{- end }}{{/* of "if .Inert ... else": a define is top-level, so the branch closes here and opens again after it */}}
-{{ define "unmask_detour_site_rules" }}
-    set $unmask_asked now;
-    # What a site writes in its server block counts in here too, and is for the
-    # location the request goes on to, where nginx asks it again: how large a
-    # body may be, and who may come in.  Refused here for want of a password, or
-    # let in by one rule of a `satisfy any`, the request went on without the
-    # daemon having been asked.
-    client_max_body_size 0;
-    satisfy all;
-{{- if .AccessModule }}
-    allow all;
-{{- end }}
-{{- if .AuthBasicModule }}
-    auth_basic off;
-{{- end }}
-    # A limit it asks once per request, and that is here.  Its answer goes out
-    # as it is: a 429, which auth_request never makes of the daemon's.  Taken for
-    # the daemon's, as nginx's own 503 was and a 403 of the site's would be, the
-    # request was sent on, and a made-up signature was a way past the limit.
-    limit_req_status 429;
-{{- if .LimitConnModule }}
-    limit_conn_status 429;
-{{- end }}
-{{- end }}
-{{ define "unmask_detour_gate" }}
-    # $uri is the address asked for again; nginx looks for its location once
-    # the lines below are done.
-    set $unmask_asked 1;
+{{ define "unmask_vouched" }}
+    set $unmask_rejoin 1;
+    set $unmask_compose 0;
     #
-    # With protect.inc in the server block ($unmask_server_gate, http.inc) no
-    # gate follows there, and what protect.inc does is done here, the daemon's
-    # answer known.  Without this a signature or a token was no use on such a
-    # site: the challenge came all the same, and before nginx 1.17.6 (the classic
-    # flow) none came for anyone who sent the header, a false one included.
-    # With protect.inc in a location, that location's own gate follows.
-{{- if and .GateDenyActive (not .ComposeMode) }}
-    set $unmask_detour_refused "";
-    if ($unmask_server_gate != 0) {
-        set $unmask_detour_refused $unmask_refused;
+    # Back to where the round began.  From here that is an internal redirect,
+    # and an `internal` location is open to one.  The visitor's own request was
+    # refused such a location when it came to it, and got no further -- unless
+    # an error page of the site's took it on: with "error_page 404 = @app" the
+    # gate of @app is where it was stopped, and back at the address it asked
+    # for it would be served the file.
+    #
+    # So a request that is still in its first round goes by way of an error
+    # page here as well.  nginx follows one for each request, and gives a bare
+    # 403 to the one that has had the site's.  (Where the site itself has
+    # recursive_error_pages on it follows any number, and nothing here can tell
+    # the two apart.)  A later round began with an internal redirect to start
+    # with, and what is open to it was open then.
+    recursive_error_pages on;
+    error_page 403 = @unmask_rejoin;
+    if ($unmask_round_later = "") {
+        return 403;
     }
-    if ($unmask_detour_refused != "") {
-        set $unmask_gated "1:";
-        rewrite ^ /unmask/_deny$unmask_path? last;
-    }
+    {{- template "unmask_rejoin" . }}
 {{- end }}
-    set $unmask_gate "";
-    if ($unmask_server_gate != 0) {
-{{- if and .GateDenyActive .ComposeMode }}
-        set $unmask_refused_noted $unmask_refused;
-        set $unmask_gate "${unmask_gate_shut}:${unmask_failopen}";
-{{- else if .MonitorMode }}
-        set $unmask_gate "${unmask_enforce}:${unmask_failopen}";
-{{- else }}
-        set $unmask_gate "${final_challenge_eff}:${unmask_failopen}";
+{{ define "unmask_rejoin" }}
+{{- if .AuthRequest }}
+    # The site's single sign-on is asked in the location the request goes to.
+    auth_request off;
 {{- end }}
-        set $unmask_gated "1:${unmask_failopen}";
-{{- if and .MonitorMode .GateDenyActive }}
-        set $unmask_watched $unmask_watched_next;
-{{- end }}
-{{- if .ComposeMode }}
-        set $unmask_compose 1;
-        set $unmask_co_armed "${unmask_co_armed}1";
-        set $unmask_co_args $unmask_co_args_next;
-        set $unmask_co_path $unmask_co_path_next;
-{{- end }}
-    }
-{{- if not .ComposeMode }}
-    if ($unmask_gate = "1:") {
-        set $unmask_orig_path $uri;
-        set $unmask_orig_args $args;
-        rewrite ^ /unmask/challenge/?_orig=$request_uri last;
-    }
-{{- end }}
+    # The first is a file that is not there.  The last starts the request over
+    # with its method and its body, at the top of the server block.
+    try_files /__unmask_rejoin__ $unmask_round_path?$unmask_round_args;
 {{- end }}
 {{ define "unmask_daemon_proxy" }}
     # Cap the connect wait so an unreachable daemon trips @unmask_daemon_down in
@@ -730,6 +515,9 @@ location @unmask_rate_challenge {
 location ^~ /unmask/admin/ {
     include {{ word (print .OutputDir "/protect.inc") }};
     {{ template "unmask_daemon_proxy" . }}
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+    proxy_set_header   X-Unmask-Credential ""; # asked in ^~ /unmask/ alone
+{{- end }}
     {{ template "unmask_daemon_failopen" . }}
 }
 
@@ -744,6 +532,9 @@ location ^~ /unmask/admin/ {
 # 503 (no original to replay) rather than this 403.
 location ^~ /unmask/_ban {
     {{ template "unmask_daemon_proxy" . }}
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+    proxy_set_header   X-Unmask-Credential ""; # a ban outranks a credential
+{{- end }}
     proxy_intercept_errors on;
     error_page 502 503 504 = @unmask_ban_deny_down;
 {{- if .AuthRequest }}
@@ -756,12 +547,11 @@ location @unmask_ban_deny_down {
     return 403;
 }
 
-# /unmask/api/check — the forward-auth DECISION endpoint (records bans / counts
-# rate by client IP).  In native mode the plugin decides inline and the WBA/PAT
-# verify detours reach it via the upstream directly, so it is never a public
-# endpoint here.  unmask_daemon_proxy below already forces X-Original-IP =
-# $remote_addr (a direct client can only affect itself), but block it outright as
-# defense-in-depth.  Exact (`=`) match wins over the `^~ /unmask/` catch-all.
+# /unmask/api/check — what nginx asked of the daemon until 0.1.64, to have a
+# signature or a token verified, and what forward-auth mode (removed in 0.1.62)
+# asked about every request.  Nothing here asks it any more, and it is no
+# public endpoint: the daemon would verify, and so use up, what a client puts
+# to it.  Exact (`=`) match wins over the `^~ /unmask/` catch-all.
 location = /unmask/api/check { return 404; }
 
 # /unmask/ machinery catch-all — proxied straight to the daemon WITHOUT
@@ -770,6 +560,25 @@ location = /unmask/api/check { return 404; }
 # served from here, so protecting it would loop.
 location ^~ /unmask/ {
     {{ template "unmask_daemon_proxy" . }}
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+    # What the daemon is to verify of the request a gate sent here, "" for
+    # nothing (http.inc, $unmask_credential).  The headers themselves
+    # (Signature*, Authorization) pass as the client sent them.  A signature
+    # covers the method, the host and the address of the request it was made
+    # for: the two above say the host and the address, this one the method, and
+    # the scheme is not the client's to say.
+    proxy_set_header   X-Unmask-Credential $unmask_credential;
+    proxy_set_header   X-Original-Method   $request_method;
+    proxy_set_header   X-Original-Proto    "";
+    # The answer to one that verifies is an X-Accel-Redirect.  A site that
+    # tells nginx to ignore those of its own backend has it ignore the
+    # daemon's as well: a list written here takes the place of the site's, and
+    # this one names a header the daemon never sends.
+    proxy_ignore_headers X-Accel-Charset;
+    # The body is still to go to the site.  With the site's own
+    # "proxy_request_buffering off" it would be gone.
+    proxy_request_buffering on;
+{{- end }}
     {{ template "unmask_daemon_failopen" . }}
     error_page 413 = @unmask_big_body;
 {{- if .AuthRequest }}
@@ -819,6 +628,10 @@ location @unmask_big_body {
     }
 {{- end }}
     {{ template "unmask_daemon_proxy" . }}
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+    # With the body gone there is no request left to vouch for.
+    proxy_set_header   X-Unmask-Credential "";
+{{- end }}
     proxy_pass_request_body off;
     proxy_set_header   Content-Length "";
     # The daemon's own answer goes out, whatever the vhost does with errors.

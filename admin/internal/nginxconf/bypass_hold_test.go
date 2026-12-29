@@ -414,11 +414,7 @@ func TestBypassListInUse(t *testing.T) {
 // that it does not say: a header a location does not name goes through as the
 // client sent it.
 func TestEveryDaemonLocationOverwritesTheRenderItNames(t *testing.T) {
-	srv := renderServerInc(t, func(s *settings.Settings) {
-		s.Nginx.AdvancedEnabled = true
-		s.Nginx.WebBotAuth.Enabled = true
-		s.Nginx.PrivacyPass.Enabled = true
-	})
+	srv := renderServerInc(t, withCredentials)
 	asks := 0
 	for _, block := range strings.Split(withoutComments(srv), "\n}") {
 		if !strings.Contains(strings.Join(strings.Fields(block), " "), "proxy_pass http://unmask_daemon") {
@@ -431,7 +427,7 @@ func TestEveryDaemonLocationOverwritesTheRenderItNames(t *testing.T) {
 			}
 		}
 	}
-	if asks < 4 {
-		t.Errorf("%d locations ask the daemon, want the admin's, the catch-all and the two verifications", asks)
+	if asks != 4 {
+		t.Errorf("%d locations ask the daemon, want the admin's, the ban's, the catch-all and the one for large uploads", asks)
 	}
 }

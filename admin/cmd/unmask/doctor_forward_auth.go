@@ -15,9 +15,8 @@ import (
 )
 
 // forwardAuthRemovedIn is the release that removed forward-auth.  Its
-// endpoint stays only for the module's credential detours and answers pass
-// to everything else: a web server still wired the old way lets every
-// request through.
+// endpoint stays, and answers pass to it: a web server still wired the old
+// way lets every request through.
 const forwardAuthRemovedIn = "0.1.62"
 
 // forwardAuthFilesRemovedIn is the release that stopped shipping what
@@ -39,9 +38,10 @@ var pathGone = func(p string) bool {
 // forward-auth snippet the main package shipped under
 // /usr/share/unmask/snippets/, outside a comment.  The include counts on its
 // own because the file it names may be gone with the package, and the line
-// is then all that is left to find.  The module's own detours for Web Bot
-// Auth and Privacy Pass are auth_requests too, to /_unmask/_signed_verify
-// and /_unmask/_pat_verify: they are not forward-auth, and do not match.
+// is then all that is left to find.  Until 0.1.64 the module's own server.inc
+// asked about Web Bot Auth and Privacy Pass by auth_requests too, to
+// /_unmask/_signed_verify and /_unmask/_pat_verify: one rendered then is not
+// forward-auth, and does not match.
 func forwardAuthFiles(dump string) []string {
 	names, bodies := dumpFiles(dump)
 	var out []string

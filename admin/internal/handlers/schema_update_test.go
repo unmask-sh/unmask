@@ -1017,7 +1017,8 @@ func TestChallengeServesWhileTheWriteLockIsHeld(t *testing.T) {
 		t.Error("no _bv cookie: a visitor who passes during the update would be challenged again")
 	}
 
-	// The credential check, as the module's detour asks it.
+	// The credential check, as an nginx asks it that still runs the
+	// configuration of 0.1.64.
 	within("the credential check", func() int {
 		r := req(http.MethodGet, "/unmask/api/check", "")
 		r.RemoteAddr = "127.0.0.1:5555"

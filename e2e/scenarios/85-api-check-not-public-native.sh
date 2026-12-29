@@ -2,10 +2,9 @@
 # 85: on the nginx-module path a client cannot reach the daemon's
 # /unmask/api/check; server.inc answers it 404 itself.
 #
-# The endpoint is the Web Bot Auth / Privacy Pass verifier behind the
-# module's detours: nginx asks it from an internal location
-# (/_unmask/_signed_verify, /_unmask/_pat_verify) and reads the answer's
-# headers.  Nothing about it is for a client, so `location =
+# The endpoint is how nginx had a Web Bot Auth signature or a Privacy Pass
+# token verified until 0.1.64, and an nginx that has not been reloaded since
+# asks it still.  Nothing about it is for a client, so `location =
 # /unmask/api/check { return 404; }` keeps it off the public /unmask/ proxy,
 # whatever headers the request carries.
 #

@@ -94,59 +94,6 @@ func TestNginxChallengesAnUploadOfAnySize(t *testing.T) {
 	}
 }
 
-// TestNginxVerifiesAnUploadOfAnySize: the same upload with a signature (Web
-// Bot Auth) or a token (Privacy Pass), which nginx takes to the daemon ahead
-// of the challenge, by a detour through two locations of unmask's own.  The
-// server block's limit -- 1 MB unless the site says otherwise -- applies to
-// neither: what is verified reaches the site, whose own limit is the one
-// that counts, and what is not meets the challenge like any other upload --
-// or, with the daemon down, reaches the site like any other form.
-//
-// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
-// `make test-nginx-accepts` sets both.
-func TestNginxVerifiesAnUploadOfAnySize(t *testing.T) {
-	bin, mod, flows := nginxFlows(t)
-	if nginxCode.Load() < 1_011_007 {
-		// The maps of both features are volatile, a word nginx learned in
-		// 1.11.7: an older one loads a configuration with neither.
-		t.Log("nginx before 1.11.7 takes neither a signature nor a token")
-		return
-	}
-	const large = 5 << 20
-	for _, mode := range flows {
-		for _, c := range []struct{ what, good, bad string }{
-			{"a signature", "Signature-Input: sig1=();tag=\"good\"\r\nSignature: sig1=:AA==:\r\n", "Signature-Input: sig1=();tag=\"bad\"\r\nSignature: sig1=:AA==:\r\n"},
-			{"a token", "Authorization: PrivateToken token=good\r\n", "Authorization: PrivateToken token=bad\r\n"},
-		} {
-			t.Run("rate_compose_mode="+mode+"/"+c.what, func(t *testing.T) {
-				d := newAskedDaemon(t)
-				port, _ := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: "+mode+"\n"+
-					"  advanced_enabled: true\n  web_bot_auth:\n    enabled: true\n  privacy_pass:\n    enabled: true\n",
-					uploadLocations, d.port())
-				const check = "GET /unmask/api/check for "
-				for _, r := range []struct{ what, target, hdr, answer, asked string }{
-					{"verified", "/photos/up?x=1", c.good, "200 SITE POST /photos/up x=1", check + "/photos/up?x=1, 0 bytes"},
-					{"verified, and over the site's own limit", "/notes/up", c.good, "413 ", check + "/notes/up, 0 bytes"},
-					{"not verified", "/photos/up?x=1", c.bad, "403 CHALLENGE",
-						check + "/photos/up?x=1, 0 bytes; POST /unmask/challenge/ for /photos/up?x=1, 0 bytes"},
-				} {
-					if got := sendUpload(t, port, r.target, large, r.hdr, false); !strings.HasPrefix(got, r.answer) {
-						t.Errorf("%s: answered %.60q, want %q", r.what, got, r.answer)
-					}
-					if asked := d.take(); asked != r.asked {
-						t.Errorf("%s: the daemon was asked %q, want %q", r.what, asked, r.asked)
-					}
-				}
-				d.Close()
-				const want = "200 SITE POST /photos/up x=1"
-				if got := sendUpload(t, port, "/photos/up?x=1", 1<<10, c.good, false); !strings.HasPrefix(got, want) {
-					t.Errorf("a small one with the daemon down: answered %.60q, want %q", got, want)
-				}
-			})
-		}
-	}
-}
-
 // uploadLocations: what the site takes, beside the "/" every test has.
 const uploadLocations = `
         location /photos/ { client_max_body_size 50m; include DIR/protect.inc; try_files /__no_such_file__ @site; }
@@ -174,6 +121,7 @@ func nginxFlows(t *testing.T) (bin, mod string, flows []string) {
 	was := nginxCode.Load()
 	SetNginxVersion(version)
 	t.Cleanup(func() { nginxCode.Store(was) })
+	asBuilt(t, bin)
 	flows = []string{"never"}
 	if composeOK {
 		flows = append(flows, "always")
@@ -182,8 +130,8 @@ func nginxFlows(t *testing.T) (bin, mod string, flows []string) {
 }
 
 // askedDaemon stands in for the admin daemon: it writes down every request,
-// refuses a visitor the way a challenge does, and at the address the
-// detours ask vouches for what says "good".
+// refuses a visitor the way a challenge does, and sends nginx on with one that
+// carries a good credential (vouch).
 type askedDaemon struct {
 	*httptest.Server
 	mu    sync.Mutex
@@ -196,22 +144,15 @@ func newAskedDaemon(t *testing.T) *askedDaemon {
 	d.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n, _ := io.Copy(io.Discard, r.Body)
 		d.mu.Lock()
-		d.asked = append(d.asked, fmt.Sprintf("%s %s for %s, %d bytes", r.Method, r.URL.Path, r.Header.Get("X-Original-URI"), n))
+		asked := fmt.Sprintf("%s %s for %s, %d bytes", r.Method, r.URL.Path, r.Header.Get("X-Original-URI"), n)
+		if kinds := r.Header.Get("X-Unmask-Credential"); kinds != "" {
+			asked += ", " + kinds + "?"
+		}
+		d.asked = append(d.asked, asked)
 		d.mu.Unlock()
-		if r.URL.Path != "/unmask/api/check" {
+		if !vouch(w, r) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = io.WriteString(w, "CHALLENGE\n")
-			return
-		}
-		switch {
-		case strings.Contains(r.Header.Get("Signature-Input"), "good"):
-			w.Header().Set("X-Unmask-Action", "pass")
-			w.Header().Set("X-Unmask-Reason", "signed_agent:test")
-		case strings.HasSuffix(r.Header.Get("Authorization"), "good"):
-			w.Header().Set("X-Unmask-Action", "pass")
-			w.Header().Set("X-Unmask-Reason", "privacy_pass:test")
-		default:
-			w.WriteHeader(http.StatusUnauthorized)
 		}
 	}))
 	t.Cleanup(d.Close)

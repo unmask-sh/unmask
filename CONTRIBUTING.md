@@ -87,10 +87,11 @@ workflow in CI (every nginx version the plugin ships).
   handlers package can take longer than go test's default ten minutes on a
   slow machine).
 - forward-auth mode was removed in 0.1.62: `/unmask/api/check` keeps only the
-  Web Bot Auth and Privacy Pass verification the module's detour calls, and
-  lets every forward-auth request (nginx `auth_request`, Apache `mod_lua`)
-  through unchecked.  Wire a feature into the nginx module path (the
-  `nginxconf` templates and the module).
+  Web Bot Auth and Privacy Pass verification that an nginx asks for while it
+  still runs the configuration of 0.1.64 or before, and lets every
+  forward-auth request (nginx `auth_request`, Apache `mod_lua`) through
+  unchecked.  Wire a feature into the nginx module path (the `nginxconf`
+  templates and the module).
 
 ## Release gate
 

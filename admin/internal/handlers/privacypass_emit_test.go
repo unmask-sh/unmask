@@ -66,7 +66,8 @@ func TestServeChallenge_PrivacyPassEmission(t *testing.T) {
 
 	// PAT on with a usable issuer: 401 + a PrivateToken challenge for the host.
 	s := *h.cfg()
-	s.Nginx.AdvancedEnabled = true // master gate: emission also AND-gates on this
+	s.Nginx.RateComposeMode = "always" // the flow in which nginx asks about a token
+	s.Nginx.AdvancedEnabled = true     // master gate: emission also AND-gates on this
 	s.Nginx.PrivacyPass = settings.PrivacyPassConfig{
 		Enabled: true,
 		Issuers: []settings.PrivacyPassIssuer{{Name: "issuer.example", Key: rsassaPSSSPKIForTest(t)}},
