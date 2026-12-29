@@ -69,7 +69,14 @@ func startDirectoryServer(t *testing.T, body string, hits *int32) string {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "application/http-message-signatures-directory")
+		// As strict as an operator may be.  The name is written out here: it is
+		// the standard's, not ours.
+		const served = "application/http-message-signatures-directory+json"
+		w.Header().Set("Content-Type", served)
+		if r.Header.Get("Accept") != served {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)

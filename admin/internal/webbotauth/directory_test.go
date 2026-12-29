@@ -8,10 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // operatorSite is an operator whose directory changes while a test goes on, and
@@ -320,4 +324,36 @@ func TestDirectoryAnswerDoesNotEndWithTheRequest(t *testing.T) {
 		t.Errorf("the request that asked: %s", res.Reason)
 	}
 	o.want("the next one", key, "", 1)
+}
+
+// TestLive_OperatorDirectories asks every operator the page offers for its
+// directory, as the daemon does, and wants a key in it that a signature can be
+// checked with.  Looked at with curl, which takes any type of answer, one had
+// seemed good that refused the daemon.  Network-guarded (UNMASK_LIVE=1) so it
+// never runs in CI / offline.
+func TestLive_OperatorDirectories(t *testing.T) {
+	if os.Getenv("UNMASK_LIVE") == "" {
+		t.Skip("set UNMASK_LIVE=1 to run the network directory fetch")
+	}
+	for _, p := range settings.WebBotAuthOperatorPresets {
+		keys, err := New().fetchDirectory(t.Context(), &url.URL{Scheme: "https", Host: p.Host, Path: WellKnownPath})
+		if err != nil {
+			t.Errorf("%s: %v", p.Host, err)
+			continue
+		}
+		usable := 0
+		for _, k := range keys {
+			id := jwkThumbprintEd25519(k.X)
+			if k.Kty == "RSA" {
+				id = jwkThumbprintRSA(k.N, k.E)
+			}
+			if _, ok := findKeyByID(keys, id, time.Now()); ok {
+				usable++
+			}
+		}
+		if usable == 0 {
+			t.Errorf("%s: none of its %d keys can be used", p.Host, len(keys))
+		}
+		t.Logf("%s: %d of %d keys can be used", p.Host, usable, len(keys))
+	}
 }

@@ -92,6 +92,10 @@ const MaxDirectoryBytes = 256 * 1024
 // WellKnownPath: per draft-meunier-http-message-signatures-directory-05.
 const WellKnownPath = "/.well-known/http-message-signatures-directory"
 
+// directoryType is what a directory is served as, and asked for.  An operator
+// may refuse a request for anything else (www.klaviyo.com answers it 406).
+const directoryType = "application/http-message-signatures-directory+json"
+
 // Result: outcome of one Verify call.  OK==false carries a human-readable
 // Reason so the event log can show why a candidate signature was rejected
 // (= useful when an operator misconfigures their directory).
@@ -1011,7 +1015,7 @@ func (v *Verifier) fetchDirectory(ctx context.Context, u *url.URL) ([]directoryK
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/http-message-signatures-directory")
+	req.Header.Set("Accept", directoryType)
 
 	resp, err := v.httpClient().Do(req) //nolint:gosec
 	if err != nil {
