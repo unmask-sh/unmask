@@ -1511,7 +1511,7 @@ func checkNginxProtectScope(conf nginxConfig, s settings.Settings, addOK, addWar
 	warnNumberedCaptures(conf.text, addWarn)
 	// And servers whose sign-on is one of two ways in.
 	warnSignOnOrAddress(conf.text, addWarn)
-	// And error pages that do not go with a verified request.
+	// And error pages that do not go with a request sent back from the challenge.
 	warnErrorPages(conf.text, addWarn)
 }
 

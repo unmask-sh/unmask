@@ -6,14 +6,18 @@ import (
 	"testing"
 )
 
-// Two ways of writing error pages do not go with Web Bot Auth and Privacy Pass:
-// one opens an `internal` location to a verified request, the other answers it
-// 403.  Each is named with its place and the line that puts it right.  (What
-// nginx does with them, and with that line: nginxconf,
-// TestNginxHoldsACredentialToTheRulesOfTheSite.)
-func TestDoctorNamesTheErrorPagesAVerifiedRequestMeets(t *testing.T) {
+// Two ways of writing error pages do not go with a request that comes back from
+// the challenge -- because the daemon is down, or because it has verified a
+// signature or a token (Web Bot Auth, Privacy Pass).  One opens an `internal`
+// location to it, the other answers it 502 or 403.  Each is named with its place
+// and the line that puts it right, and the two features only where they are on.
+// (What nginx does with them, and with that line: nginxconf,
+// TestNginxHoldsACredentialToTheRulesOfTheSite and
+// TestNginxLetsThroughToAGateFurtherOnWhileTheDaemonIsDown.)
+func TestDoctorNamesTheErrorPagesARequestComesBackTo(t *testing.T) {
 	const (
-		on    = "location @unmask_vouched_token { set $unmask_vouched token; recursive_error_pages on; error_page 403 = @unmask_rejoin; }"
+		down  = "location @unmask_daemon_down { set $unmask_failopen 1; try_files /__unmask_rejoin__ $unmask_round_path?$unmask_round_args; }"
+		on    = down + " location @unmask_vouched_token { set $unmask_vouched token; recursive_error_pages on; error_page 403 = @unmask_rejoin; }"
 		site  = "/etc/nginx/conf.d/site.conf:"
 		files = "location /files/ { internal; root /srv; }"
 		app   = "location @app { proxy_pass http://127.0.0.1:3000; }"
@@ -37,28 +41,41 @@ func TestDoctorNamesTheErrorPagesAVerifiedRequestMeets(t *testing.T) {
 		{"recursive in the location, as the line says", siteDump("server { " + on + " location / { root /srv/www; error_page 404 = @app; recursive_error_pages on; } " + gated + " }"), nil, nil},
 		{"the challenge ahead of it as well", siteDump("server { " + on + " location / { GATE; root /srv/www; error_page 404 = @app; } " + gated + " }"), nil, nil},
 		{"the challenge at server level", siteDump("server { " + on + " GATE; location / { root /srv/www; error_page 404 = @app; } " + app + " }"), nil, nil},
-		{"both features off", siteDump("server { recursive_error_pages on; GATE; error_page 404 = @app; " + files + app + " }"), nil, nil},
+		{"the challenge after try_files", siteDump("server { " + on + " location / { root /srv/www; try_files $uri @app; } " + gated + " }"), nil, nil},
+		{"a server without unmask", siteDump("server { recursive_error_pages on; GATE; error_page 404 = @app; " + files + app + " }"), nil, nil},
 		{"no dump", "", nil, nil},
 	} {
-		opened, refused := errorPagesMet(c.dump)
-		if !slices.Equal(opened, c.opened) || !slices.Equal(refused, c.refused) {
-			t.Errorf("%s: opened %q, refused %q; want %q and %q", c.name, opened, refused, c.opened, c.refused)
-		}
-		var said []string
-		warnErrorPages(c.dump, func(_, m string) { said = append(said, m) })
-		want := map[string]string{}
-		for _, at := range c.opened {
-			want[at] = "`recursive_error_pages off;`"
-		}
-		for _, at := range c.refused {
-			want[at] = "`recursive_error_pages on;`"
-		}
-		if len(said) != len(want) {
-			t.Errorf("%s: doctor says %q", c.name, said)
-		}
-		for at, line := range want {
-			if !slices.ContainsFunc(said, func(m string) bool { return strings.Contains(m, at) && strings.Contains(m, line) }) {
-				t.Errorf("%s: doctor says %q, want %s with %s", c.name, said, at, line)
+		for _, features := range []bool{true, false} {
+			dump := c.dump
+			if !features {
+				dump = strings.ReplaceAll(dump, on, down)
+			}
+			opened, refused, vouched := errorPagesMet(dump)
+			if !slices.Equal(opened, c.opened) || !slices.Equal(refused, c.refused) {
+				t.Errorf("%s: opened %q, refused %q; want %q and %q", c.name, opened, refused, c.opened, c.refused)
+			}
+			if want := strings.Contains(dump, "@unmask_vouched_"); vouched != want {
+				t.Errorf("%s: vouched %v, want %v", c.name, vouched, want)
+			}
+			var said []string
+			warnErrorPages(dump, func(_, m string) { said = append(said, m) })
+			want := map[string]string{}
+			for _, at := range c.opened {
+				want[at] = "`recursive_error_pages off;`"
+			}
+			for _, at := range c.refused {
+				want[at] = "`recursive_error_pages on;`"
+			}
+			if len(said) != len(want) {
+				t.Errorf("%s: doctor says %q", c.name, said)
+			}
+			for at, line := range want {
+				if !slices.ContainsFunc(said, func(m string) bool {
+					return strings.Contains(m, at) && strings.Contains(m, line) && strings.Contains(m, "while the unmask daemon is down") &&
+						strings.Contains(m, "Web Bot Auth") == features
+				}) {
+					t.Errorf("%s, the features on: %v: doctor says %q, want %s with %s", c.name, features, said, at, line)
+				}
 			}
 		}
 	}

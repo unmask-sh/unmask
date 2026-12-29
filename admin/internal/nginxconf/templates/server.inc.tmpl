@@ -774,6 +774,17 @@ location @unmask_daemon_down {
     set $unmask_round_args $unmask_back_args;
     set $unmask_round_path $unmask_back_path;
     set $unmask_rejoin 1;
+    # What the gate has left behind holds for the location it stands in.  The
+    # way back may lead through one that has none ("location / { try_files $uri
+    # @app; }", with protect.inc in @app), and there the module would send the
+    # request to the dead daemon once more.
+    #
+    # An `internal` location is open to a request on its way back, though the
+    # visitor's own was refused it.  One that was comes to the module's gate by
+    # an error page of the site's, and nginx follows one for a request: that one
+    # has ended in nginx's 502, and is not here.  With recursive_error_pages on
+    # it is; doctor names such a location.
+    set $unmask_compose 0;
     {{- template "unmask_rejoin" . }}
 }
 # Path-scoped rate-limit zones (settings.RateLimit.Zones rows with

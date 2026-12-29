@@ -109,6 +109,14 @@ render.
   a sign-in asked for by a rewrite.  Now it starts over at the top of the server
   block.  And where `protect.inc` stands above `server.inc`, a banned or denied
   client was let through as well; it is turned away now.  nginx: reload once.
+- **While the daemon is down, a site with `protect.inc` behind its `try_files`
+  is served.**  With `location / { try_files $uri @app; }` and `protect.inc` in
+  `@app`, a visitor without a pass got nginx's 502 then, where nginx is 1.17.6
+  or later: the request came back to a location that has no `protect.inc` and
+  was sent to the daemon once more.  It gets the page now.  nginx: the same
+  reload.  Two ways of writing `error_page` do not go with a request that comes
+  back like this; `unmask doctor` names them, with the line that puts each
+  right.
 - **rpm, from a pre-release of 0.1.64: `dnf update 'unmask*'`.**  The module
   and the nginx snippets of those builds asked for the core's version without
   its release, so `dnf update unmask` moves the core alone from one build of
