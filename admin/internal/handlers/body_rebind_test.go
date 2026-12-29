@@ -137,12 +137,11 @@ func TestBodyRebind(t *testing.T) {
 	}
 
 	// A forced reason keeps its challenge even with a good _bvj: a trap, a
-	// ban, a protected path, a custom rule, the rate path, an off-site _orig.
+	// ban, a protected path, the rate path, an off-site _orig.
 	for name, hdr := range map[string]map[string]string{
 		"honeypot":  {"X-Honeypot-Hit": "1"},
 		"banned":    {"X-Banned": "1"},
 		"protected": {"X-Protected-Mode": "captcha"},
-		"rule":      {"X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": "pow_only"},
 		"bot":       {"X-JA4-Action": "bot"},
 	} {
 		_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", true, hdr)
@@ -153,11 +152,35 @@ func TestBodyRebind(t *testing.T) {
 			t.Errorf("%s: a forced challenge is served as before, not on the way back to a form", name)
 		}
 	}
-	// nginx names a rule that only watches, or limits a rate, as well -- with
-	// no action.  Nothing is asked of the visitor for it.
-	_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", true, map[string]string{"X-Unmask-Rule": "r1"})
-	if rr.Code != http.StatusTemporaryRedirect || newBV(rr) == "" {
-		t.Errorf("under a rule that watches: status %d, want the form sent on with its new pass", rr.Code)
+	// A custom rule is no such reason.  Under one that asks for the proof of
+	// work the pass handed over is what it asks for -- a page of the same visitor
+	// is sent on there -- and under one that only watches, or limits a rate
+	// (nginx names it too, with no action), nothing is asked.
+	for name, hdr := range map[string]map[string]string{
+		"watches":                    {"X-Unmask-Rule": "r1"},
+		"asks for the proof of work": {"X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": "pow_only"},
+	} {
+		_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", true, hdr)
+		if rr.Code != http.StatusTemporaryRedirect || newBV(rr) == "" {
+			t.Errorf("under a rule that %s: status %d, want the post sent on with its new pass", name, rr.Code)
+		}
+	}
+	// Under one that ends in a CAPTCHA (nginx says so) it takes one solved here,
+	// and without a credential a form has no other way under any of them: the
+	// page, and from there back to the form, as without a rule.
+	for _, c := range []struct {
+		action, needs string
+		held          bool
+	}{{"captcha_only", "1", true}, {"pow_then_captcha", "1", true}, {"pow_only", "0", false}} {
+		_, rr = post("https://example.com/unmask/challenge/?_orig=%2Forder%2Fcheck", c.held, map[string]string{
+			"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Referer": "https://example.com/order/form",
+			"X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": c.action, "X-Unmask-Needs-Captcha": c.needs})
+		if rr.Code != http.StatusForbidden || newBV(rr) != "" {
+			t.Errorf("under a rule of %s: status %d, _bv %q; want its page and no pass", c.action, rr.Code, newBV(rr))
+		}
+		if !strings.Contains(rr.Body.String(), formBackOn) {
+			t.Errorf("under a rule of %s: the page does not go back to the form", c.action)
+		}
 	}
 	_, rr = post("https://example.com/unmask/_rl/order/check", true, nav)
 	if rr.Code == http.StatusTemporaryRedirect || rr.Code == http.StatusSeeOther {

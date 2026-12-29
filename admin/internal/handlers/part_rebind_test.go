@@ -98,6 +98,8 @@ func TestThePartsOfAnOpenPageAreHandedOver(t *testing.T) {
 		// nginx names a rule that watches or limits a rate, with no action: the
 		// request is under it, and nothing is asked of the visitor for it.
 		"watched fetch": {"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": ""},
+		// A rule that asks for the proof of work: the pass handed over is one.
+		"picture under a rule": {"X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": "pow_only"},
 	} {
 		uri := "/part/" + strings.ReplaceAll(name, " ", "-") + "?a=1&b=%E3%81%82"
 		w := httptest.NewRecorder()
@@ -338,7 +340,7 @@ func TestAPartThatIsNotHandedOver(t *testing.T) {
 		"honeypot":  {"X-Honeypot-Hit": "1"},
 		"banned":    {"X-Banned": "1"},
 		"protected": {"X-Protected-Mode": "captcha"},
-		"rule":      {"X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": "pow_only"},
+		"rule":      {"X-Unmask-Rule": "r1", "X-Unmask-Rule-Action": "captcha_only", "X-Unmask-Needs-Captcha": "1"},
 		"bot":       {"X-JA4-Action": "bot"},
 	} {
 		refused(name, h, partOf("/a.png", ip, lineage, hdr))

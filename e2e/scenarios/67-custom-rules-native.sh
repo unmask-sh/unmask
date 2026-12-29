@@ -108,10 +108,13 @@ solve_captcha() {
         "${BASE_URL}/unmask/api/verify"
     awk '$6 == "_bv" {print $7}' "$WORK/jar"
 }
-# ask_with <path> <client ip> <ua> <cookies>: status and Location of the answer.
+# ask_with <path> <client ip> <ua> <cookies> [curl option]...: status and
+# Location of the answer.
 ask_with() {
-    curl -sk -A "$3" -H "X-Forwarded-For: $2" -H "Cookie: $4" -o "$WORK/body" -c "$WORK/jar" \
-        -w '%{http_code} %{redirect_url}' --max-time 10 "${BASE_URL}$1"
+    local path="$1" ip="$2" ua="$3" cookies="$4"
+    shift 4
+    curl -sk -A "$ua" -H "X-Forwarded-For: $ip" -H "Cookie: $cookies" -o "$WORK/body" -c "$WORK/jar" \
+        -w '%{http_code} %{redirect_url}' --max-time 10 "$@" "${BASE_URL}$path"
 }
 nginx_emerg_count() {
     docker compose -f "$COMPOSE" exec -T nginx sh -c 'grep -c "\[emerg\]" /var/log/nginx/error.log 2>/dev/null || true' | tr -d '\r'
@@ -271,9 +274,22 @@ code=$(ask_with /cr-e2e/other/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj")
 assert_eq "403 pow_then_captcha" "${code% } $(injected CHMODE)" "from another address, where the posture decides: its CAPTCHA" || fails=$((fails+1))
 code=$(ask_with /cr-e2e/order/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj")
 assert_eq "307 ${BASE_URL}/cr-e2e/order/x" "$code" "from another address, under the PoW rule: sent on without a page" || fails=$((fails+1))
+# A form posted from the open page goes the same way, and so does what that page
+# asks for: a picture was refused under a rule.
+code=$(ask_with /cr-e2e/order/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj" \
+    --data n=1 -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate')
+assert_eq "307 ${BASE_URL}/cr-e2e/order/x" "$code" "from another address, under the PoW rule: a form is sent on as well" || fails=$((fails+1))
+code=$(ask_with /cr-e2e/order/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj" \
+    -H 'Sec-Fetch-Dest: image' -H 'Sec-Fetch-Mode: no-cors')
+assert_eq "307 ${BASE_URL}/cr-e2e/order/x" "$code" "from another address, under the PoW rule: and a picture of the page" || fails=$((fails+1))
 bv=$(awk '$6 == "_bv" {print $7}' "$WORK/jar")
 code=$(ask_with /cr-e2e/order/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj")
 assert_eq "200 " "$code" "from another address, under the PoW rule: the pass handed over opens the page" || fails=$((fails+1))
+# A form that meets the challenge under a rule: the page leads back to it, with
+# what was typed.  It led on to the form's address.
+code=$(ask_with /cr-e2e/order/x "$IP_TO" "$UA_NO_BROWSER" "" \
+    --data n=1 -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' -e "${BASE_URL}/cr-e2e/order/form")
+assert_eq "403 1" "${code% } $(sed -n 's,.*form_back: /\*__FORM_BACK__\*/\([01]\).*,\1,p' "$WORK/body")" "under the PoW rule: a form without a pass gets the page that leads back to it" || fails=$((fails+1))
 
 # Disabled: not rendered, so not answered.
 code=$(get /cr-e2e/off/x "$IP")

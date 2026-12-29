@@ -795,10 +795,16 @@ func partMayRoam(r *http.Request) bool {
 // the reasons the head of ServeChallenge names before it tries the page's
 // rebind -- a JA4 bot verdict, a trap, a ban, a protected path (the header,
 // or the rule resolved from the original URI), a community-list hit, the rate
-// path, the reuse cap, a test or preview -- and, on top, a custom rule that
-// challenges: each of those is a challenge meant for this visitor, not
-// roaming.  (nginx names a rule that only watches or limits a rate too, with no
-// action.  Nothing is asked of the visitor for it.)
+// path, the reuse cap, a test or preview: each of those is a challenge meant
+// for this visitor, not roaming.
+//
+// A custom rule is none of them, as it is none for a page.  It was, here.
+// Under a rule that asks for the proof of work alone, the visitor whose address
+// had changed was sent on to the next page without a word, and what the open
+// page asked for was refused.  And a form that met the challenge under any rule
+// got a page that led on to the form's address, and not back to the form
+// (withFormBack).  Where the rule ends in a CAPTCHA nginx says that nothing else
+// will do, and rebind goes by that for a page and for the rest.
 func (h *Handler) rebindInPlaceEligible(r *http.Request, site string) bool {
 	if strings.Contains(r.URL.Path, "/_rl/") || strings.Contains(r.URL.Path, "/admin/test/") {
 		return false
@@ -812,9 +818,6 @@ func (h *Handler) rebindInPlaceEligible(r *http.Request, site string) bool {
 	}
 	switch strings.TrimSpace(r.Header.Get("X-Protected-Mode")) {
 	case nginxconf.ProtectedModePoW, nginxconf.ProtectedModeCaptcha, nginxconf.ProtectedModePoWThenCaptcha:
-		return false
-	}
-	if strings.TrimSpace(r.Header.Get("X-Unmask-Rule-Action")) != "" {
 		return false
 	}
 	cfg := h.cfg()
