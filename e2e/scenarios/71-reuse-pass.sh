@@ -162,7 +162,7 @@ fi
 http_inc=$(dc exec -T unmask cat "$OUT_DIR/http.inc" 2>/dev/null)
 assert_in "zone=unmask_reuse_pass:10m rate=9r/m" "$http_inc" \
     "the per-pass tier is on by default (500 every 60 minutes = nine a minute)"
-assert_in 'map "$unmask_bv_id:$is_bypass_ip:$is_bypass_path" $rate_limit_key_pass {' "$http_inc" \
+assert_in 'map "$unmask_bv_id:$unmask_uncounted:$is_bypass_path" $rate_limit_key_pass {' "$http_inc" \
     "its key is the pass the plugin names"
 
 # --- 1. the smallest budget (captcha_only) ----------------------------------

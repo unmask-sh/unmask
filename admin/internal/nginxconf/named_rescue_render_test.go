@@ -26,10 +26,10 @@ func TestNamedRescueRender(t *testing.T) {
 		// ... and only the global posture is cleared
 		`"~^0:1:"                          0;`,
 		// the rate limits count it like anyone
-		`map "$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key {`,
-		`map "$is_bypass_ip:$is_bypass_path" $rate_limit_key_deny {`,
+		`map "$bv_any_valid:$unmask_uncounted:$is_bypass_path" $rate_limit_key {`,
+		`map "$unmask_uncounted:$is_bypass_path" $rate_limit_key_deny {`,
 		// its own budget, per address
-		`map "$is_search_bot:$bv_any_valid:$is_bypass_ip:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {`,
+		`map "$is_search_bot:$bv_any_valid:$unmask_uncounted:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {`,
 		`limit_req_zone $unmask_named_rate_key zone=unmask_named_rate:10m rate=30r/m;`,
 		// the log carries the claim ...
 		` sb=$is_search_bot sfs=$unmask_sfs_log sfd=$unmask_sfd_log rh=$unmask_ref_host bv=$unmask_bv_log bvid=$unmask_bv_id mo=$unmask_module_id mc=$unmask_module_caps why=$unmask_why_log lp=$unmask_lp_log st=$status bx=$unmask_bypassed og=$unmask_origin_log rq=$unmask_rq_log ai=$unmask_ai_log pa=$unmask_part_log ua=$unmask_ua_log'`,

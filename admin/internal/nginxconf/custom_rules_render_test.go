@@ -81,7 +81,7 @@ func TestCustomRulesRender(t *testing.T) {
 		"map $unmask_country $unmask_cr_2_c2 {\n    default 0;\n    \"CN\" 1;\n}",
 		"map $unmask_cr_asn $unmask_cr_2_c3 {\n    default 0;\n    \"AS4134\" 1;\n}",
 		"map $is_bypass_path $unmask_cr_rate_id {\n    default $unmask_cr_id;\n    \"1\"     \"\";\n}",
-		"map \"$is_bypass_ip:$unmask_cr_rate_id\" $crrate_2_key {\n    default \"\";\n    \"0:cr2\" $unmask_client_net;\n}",
+		"map \"$unmask_uncounted:$unmask_cr_rate_id\" $crrate_2_key {\n    default \"\";\n    \"0:cr2\" $unmask_client_net;\n}",
 		"limit_req_zone $crrate_2_key zone=crrate_2:10m rate=30r/m;",
 		"map \"$unmask_cr_3_c1:$unmask_cr_3_c2\" $unmask_cr_3 {",
 		"map $unmask_cr_3 $unmask_cr_3_pick {\n    default $unmask_cr_4_pick;",

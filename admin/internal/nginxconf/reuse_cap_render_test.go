@@ -23,7 +23,7 @@ func TestReuseCapRender(t *testing.T) {
 		// Every pass but a solved CAPTCHA is counted: that CAPTCHA is the
 		// cap's way out for a person behind a busy address.
 		`map $unmask_bv_kind $bv_reuse_counted { default 1;  ""  0;  "captcha" 0; }`,
-		`map "$bv_reuse_counted:$is_bypass_ip:$is_bypass_path" $rate_limit_key_reuse {`,
+		`map "$bv_reuse_counted:$unmask_uncounted:$is_bypass_path" $rate_limit_key_reuse {`,
 		`"~^1:"      $unmask_client_net;`,
 		// The seed, 10,000 a day, is 6.9 a minute: nginx counts whole
 		// requests a minute.
@@ -31,7 +31,7 @@ func TestReuseCapRender(t *testing.T) {
 		// One pass at a time: the plugin's identity for the pass that
 		// verified is the key, 16 hex digits, "" (no key) otherwise.  The
 		// seed, 500 every 60 minutes, is 8.3 a minute.
-		`map "$unmask_bv_id:$is_bypass_ip:$is_bypass_path" $rate_limit_key_pass {`,
+		`map "$unmask_bv_id:$unmask_uncounted:$is_bypass_path" $rate_limit_key_pass {`,
 		`"~^(?<bv_pass_v>[0-9a-f]{16}):"  $bv_pass_v;`,
 		`limit_req_zone $rate_limit_key_pass zone=unmask_reuse_pass:10m rate=9r/m;`,
 	} {

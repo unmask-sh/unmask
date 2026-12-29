@@ -2428,7 +2428,20 @@ map "$final_challenge:$unmask_observe" $unmask_enforce {
 #   kind is a bypass IP, and a name is free to claim.)
 #   - is_bypass_ip=1   bypass IP (trusted crawler official IP range / internal LB)
 #   - is_bypass_path=1 bypass path (e.g. /static/)
+#   - unmask's own pages, files and API
 #
+# $unmask_uncounted: 1 for a request that none of the limits below counts,
+# whatever it counts by: one from a bypass IP, and one for unmask's own pages,
+# files and API.  With protect.inc in the server block the limits hold in
+# /unmask/ as well, and before nginx 1.17.6 they reject by themselves: a visitor
+# over one got the CAPTCHA page, and a 429 for the page's script.  The admin UI
+# is counted; its login has a limit of its own.
+map "$is_bypass_ip:$uri" $unmask_uncounted {
+    default                         0;
+    "~^1:"                          1;
+    "~^0:/unmask/(?!admin(?:/|$))"  1;
+}
+
 # $unmask_client_ja4: the client's network and its fingerprint as one value,
 # for a limit counted by both.  Joined here, in a key: as a map's own value the
 # two are read as the name of one variable before nginx 1.11.0, and it refused
@@ -2439,7 +2452,7 @@ map "$unmask_client_net$effective_ja4" $unmask_client_ja4 {
 }
 {{- if $.MonitorMode }}
 # Monitor mode leads the key: a watched site's request is not counted.
-map "$unmask_observe:$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key {
+map "$unmask_observe:$bv_any_valid:$unmask_uncounted:$is_bypass_path" $rate_limit_key {
     default       {{ .RateLimitKeyExpr }};
     "~^1:"        "";
     "~^.:1:"      "";
@@ -2447,7 +2460,7 @@ map "$unmask_observe:$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_ke
     "~^.:.:.:1$"  "";
 }
 {{- else }}
-map "$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key {
+map "$bv_any_valid:$unmask_uncounted:$is_bypass_path" $rate_limit_key {
     default     {{ .RateLimitKeyExpr }};
     "~^1:"      "";
     "~^.:1:"    "";
@@ -2463,14 +2476,14 @@ map "$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key {
 # anyone (its vendor-verified kind rides $is_bypass_ip).  nginx only evaluates this map when a
 # deny-mode path zone references it via its conditional key (below).
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:$is_bypass_path" $rate_limit_key_deny {
+map "$unmask_observe:$unmask_uncounted:$is_bypass_path" $rate_limit_key_deny {
     default     {{ .RateLimitKeyExpr }};
     "~^1:"      "";
     "~^.:1:"    "";
     "~^.:.:1$"  "";
 }
 {{- else }}
-map "$is_bypass_ip:$is_bypass_path" $rate_limit_key_deny {
+map "$unmask_uncounted:$is_bypass_path" $rate_limit_key_deny {
     default    {{ .RateLimitKeyExpr }};
     "~^1:"     "";
     "~^.:1$"   "";
@@ -2486,14 +2499,14 @@ map "$is_bypass_ip:$is_bypass_path" $rate_limit_key_deny {
 {{- range .RateKeyVariants }}
 {{- if .Deny }}
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:$is_bypass_path" $rate_limit_key_deny_{{ .Suffix }} {
+map "$unmask_observe:$unmask_uncounted:$is_bypass_path" $rate_limit_key_deny_{{ .Suffix }} {
     default     {{ .Expr }};
     "~^1:"      "";
     "~^.:1:"    "";
     "~^.:.:1$"  "";
 }
 {{- else }}
-map "$is_bypass_ip:$is_bypass_path" $rate_limit_key_deny_{{ .Suffix }} {
+map "$unmask_uncounted:$is_bypass_path" $rate_limit_key_deny_{{ .Suffix }} {
     default    {{ .Expr }};
     "~^1:"     "";
     "~^.:1$"   "";
@@ -2501,7 +2514,7 @@ map "$is_bypass_ip:$is_bypass_path" $rate_limit_key_deny_{{ .Suffix }} {
 {{- end }}
 {{- else }}
 {{- if $.MonitorMode }}
-map "$unmask_observe:$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key_{{ .Suffix }} {
+map "$unmask_observe:$bv_any_valid:$unmask_uncounted:$is_bypass_path" $rate_limit_key_{{ .Suffix }} {
     default       {{ .Expr }};
     "~^1:"        "";
     "~^.:1:"      "";
@@ -2509,7 +2522,7 @@ map "$unmask_observe:$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_ke
     "~^.:.:.:1$"  "";
 }
 {{- else }}
-map "$bv_any_valid:$is_bypass_ip:$is_bypass_path" $rate_limit_key_{{ .Suffix }} {
+map "$bv_any_valid:$unmask_uncounted:$is_bypass_path" $rate_limit_key_{{ .Suffix }} {
     default     {{ .Expr }};
     "~^1:"      "";
     "~^.:1:"    "";
@@ -2636,7 +2649,7 @@ limit_req_zone {{ .KeyVar }} zone={{ .Name }}:{{ .Size }} rate={{ .RequestsPerMi
 # "captcha".
 map $unmask_bv_kind $bv_reuse_counted { default 1;  ""  0;  "captcha" 0; }
 {{- if $.MonitorMode }}
-map "$unmask_observe:$bv_reuse_counted:$is_bypass_ip:$is_bypass_path" $rate_limit_key_reuse {
+map "$unmask_observe:$bv_reuse_counted:$unmask_uncounted:$is_bypass_path" $rate_limit_key_reuse {
     default       "";
     "~^1:"        "";
     "~^.:.:1:"    "";
@@ -2644,7 +2657,7 @@ map "$unmask_observe:$bv_reuse_counted:$is_bypass_ip:$is_bypass_path" $rate_limi
     "~^0:1:"      {{ .KeyExpr }};
 }
 {{- else }}
-map "$bv_reuse_counted:$is_bypass_ip:$is_bypass_path" $rate_limit_key_reuse {
+map "$bv_reuse_counted:$unmask_uncounted:$is_bypass_path" $rate_limit_key_reuse {
     default     "";
     "~^.:1:"    "";
     "~^.:.:1$"  "";
@@ -2661,7 +2674,7 @@ limit_req_zone $rate_limit_key_reuse zone={{ .Name }}:10m rate={{ .RequestsPerMi
 # the daemon serves the reuse cap's answer (its holder has a pass).
 map $unmask_bv_kind $bv_reuse_captcha { default 0;  "captcha" 1; }
 {{- if $.MonitorMode }}
-map "$unmask_observe:$bv_reuse_captcha:$is_bypass_ip:$is_bypass_path" $rate_limit_key_reuse_captcha {
+map "$unmask_observe:$bv_reuse_captcha:$unmask_uncounted:$is_bypass_path" $rate_limit_key_reuse_captcha {
     default       "";
     "~^1:"        "";
     "~^.:.:1:"    "";
@@ -2669,7 +2682,7 @@ map "$unmask_observe:$bv_reuse_captcha:$is_bypass_ip:$is_bypass_path" $rate_limi
     "~^0:1:"      {{ .KeyExpr }};
 }
 {{- else }}
-map "$bv_reuse_captcha:$is_bypass_ip:$is_bypass_path" $rate_limit_key_reuse_captcha {
+map "$bv_reuse_captcha:$unmask_uncounted:$is_bypass_path" $rate_limit_key_reuse_captcha {
     default     "";
     "~^.:1:"    "";
     "~^.:.:1$"  "";
@@ -2696,7 +2709,7 @@ limit_req_zone $rate_limit_key_reuse_captcha zone={{ .Name }}_captcha:10m rate={
 # zones above count every one of them, which is what keeps a client from
 # minting its way round this one, however short its window.
 {{- if $.MonitorMode }}
-map "$unmask_observe:$unmask_bv_id:$is_bypass_ip:$is_bypass_path" $rate_limit_key_pass {
+map "$unmask_observe:$unmask_bv_id:$unmask_uncounted:$is_bypass_path" $rate_limit_key_pass {
     default                            "";
     "~^1:"                             "";
     "~^.:[^:]*:1:"                     "";
@@ -2704,7 +2717,7 @@ map "$unmask_observe:$unmask_bv_id:$is_bypass_ip:$is_bypass_path" $rate_limit_ke
     "~^0:(?<bv_pass_v>[0-9a-f]{16}):"  $bv_pass_v;
 }
 {{- else }}
-map "$unmask_bv_id:$is_bypass_ip:$is_bypass_path" $rate_limit_key_pass {
+map "$unmask_bv_id:$unmask_uncounted:$is_bypass_path" $rate_limit_key_pass {
     default                          "";
     "~^[^:]*:1:"                     "";
     "~^[^:]*:.:1$"                   "";
@@ -2726,12 +2739,12 @@ limit_req_zone $rate_limit_key_pass zone={{ .Name }}_pass:10m rate={{ .PassReque
 # drains.  protect.inc applies the zone next to the others.  A verified
 # link-preview fetcher is not on the name alone, so it is not budgeted here.
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_search_bot:$bv_any_valid:$is_bypass_ip:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {
+map "$unmask_observe:$is_search_bot:$bv_any_valid:$unmask_uncounted:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {
     default       "";
     "0:1:0:0:0:0" {{ .KeyExpr }};
 }
 {{- else }}
-map "$is_search_bot:$bv_any_valid:$is_bypass_ip:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {
+map "$is_search_bot:$bv_any_valid:$unmask_uncounted:$is_bypass_path:$unmask_preview_verified" $unmask_named_rate_key {
     default     "";
     "1:0:0:0:0" {{ .KeyExpr }};
 }
@@ -2755,12 +2768,12 @@ geo $remote_addr {{ .RawVar }} {
     default "";
 {{ .GeoBody }}}
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:$is_bypass_path:$is_asn_exempt_path" {{ .KeyVar }} {
+map "$unmask_observe:$unmask_uncounted:$is_bypass_path:$is_asn_exempt_path" {{ .KeyVar }} {
     default   "";
     "0:0:0:0" {{ .RawVar }};
 }
 {{- else }}
-map "$is_bypass_ip:$is_bypass_path:$is_asn_exempt_path" {{ .KeyVar }} {
+map "$unmask_uncounted:$is_bypass_path:$is_asn_exempt_path" {{ .KeyVar }} {
     default "";
     "0:0:0" {{ .RawVar }};
 }
@@ -2779,12 +2792,12 @@ limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}
 {{- end }}
 {{- range .GeoRateZones }}
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:$is_bypass_path:$is_geo_exempt_path:$unmask_country" {{ .KeyVar }} {
+map "$unmask_observe:$unmask_uncounted:$is_bypass_path:$is_geo_exempt_path:$unmask_country" {{ .KeyVar }} {
     default    "";
     "0:0:0:0:{{ .Country }}" "{{ .Country }}";
 }
 {{- else }}
-map "$is_bypass_ip:$is_bypass_path:$is_geo_exempt_path:$unmask_country" {{ .KeyVar }} {
+map "$unmask_uncounted:$is_bypass_path:$is_geo_exempt_path:$unmask_country" {{ .KeyVar }} {
     default    "";
     "0:0:0:{{ .Country }}" "{{ .Country }}";
 }
@@ -2802,12 +2815,12 @@ limit_req_zone {{ .KeyVar }} zone={{ .ZoneName }}:10m rate={{ .RequestsPerMin }}
 {{- end }}
 {{- range .CustomRuleRateZones }}
 {{- if $.MonitorMode }}
-map "$unmask_observe:$is_bypass_ip:$unmask_cr_rate_id" {{ .KeyVar }} {
+map "$unmask_observe:$unmask_uncounted:$unmask_cr_rate_id" {{ .KeyVar }} {
     default "";
     "0:0:{{ nq .ID }}" $unmask_client_net;
 }
 {{- else }}
-map "$is_bypass_ip:$unmask_cr_rate_id" {{ .KeyVar }} {
+map "$unmask_uncounted:$unmask_cr_rate_id" {{ .KeyVar }} {
     default "";
     "0:{{ nq .ID }}" $unmask_client_net;
 }

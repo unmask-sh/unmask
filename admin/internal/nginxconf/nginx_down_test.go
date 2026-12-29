@@ -254,3 +254,86 @@ func TestNginxTakesAClientOverALimitToTheRatePage(t *testing.T) {
 		})
 	}
 }
+
+// TestNginxCountsNoneOfUnmasksOwnPages: no limit counts a request for unmask's
+// own pages, files and API, whatever the limit counts by.  With protect.inc in
+// the server block the limits hold there as well, and an nginx that has
+// limit_req reject by itself gave a visitor over one the CAPTCHA page, and 429
+// for the page's script and for the answer; a banned or a denied client got it
+// in place of the page that says so.
+//
+// The admin UI is counted.
+//
+// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
+// `make test-nginx-accepts` sets both.
+func TestNginxCountsNoneOfUnmasksOwnPages(t *testing.T) {
+	bin, mod, flows := nginxFlows(t)
+	ban := filepath.Join(t.TempDir(), "banned.txt")
+	if err := os.WriteFile(ban, []byte("127.0.0.2||manual|deny\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	limits := map[string]string{
+		"the default":     "rate_limit:\n  default: {requests_per_min: 1, burst: 2}\n",
+		"one that denies": "rate_limit:\n  zones: [{name: all, requests_per_min: 1, burst: 2, challenge_mode: deny}]\n",
+		"one of a path":   "rate_limit:\n  zones: [{name: some, requests_per_min: 1, burst: 2, path_patterns: ['^/']}]\n",
+		"a rule's":        "",
+		"a pass's own":    "rate_limit:\n  reuse: {pass_requests: 2, pass_minutes: 60}\n",
+		"an address's":    "rate_limit:\n  reuse: {per_day: 1440, burst: 2}\n",
+	}
+	for name, limit := range limits {
+		for _, flow := range flows {
+			t.Run(name+", rate_compose_mode="+flow, func(t *testing.T) {
+				t.Parallel()
+				rule := ""
+				if name == "a rule's" {
+					rule = "  custom_rules: [{id: craaa1, enabled: true, action: monitor, rate_per_min: 1, conditions: [{kind: ip, values: ['127.0.0.0/8']}]}]\n"
+				}
+				whole := freePorts(t, 1)[0]
+				port, _ := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: "+flow+"\n"+rule+
+					"  honeypot: {ban_file_path: "+ban+"}\n  challenge_targets: {extra: ['contains:DeniedBot'], extra_action: [deny]}\n"+limit+
+					"global: {known_browser_action: pow_only, unknown_ua_action: pow_only}\n", fmt.Sprintf(`    }
+    server {
+        listen 127.0.0.1:%d;
+        server_name test.local;
+        include DIR/server.inc; include DIR/protect.inc;
+        location / { try_files /__no_such_file__ @site; }
+        location @site { return 200 "SITE $uri"; }
+`, whole), newNamedDaemon(t).port())
+				for at, p := range []int{port, whole} {
+					where, from := []string{"a location", "the server block"}[at], []string{"127.0.0.7", "127.0.0.8"}[at]
+					pass := ""
+					if strings.HasPrefix(name, "a pass") || strings.HasPrefix(name, "an address") {
+						pass = aPass(t, from)
+					}
+					for _, c := range []struct{ what, method, target, from, ua, want string }{
+						{"the page's script", "GET", "/unmask/static/challenge.js", from, "SomeAgent/1", "403 DAEMON /unmask/static/challenge.js"},
+						{"the visitor's answer", "POST", "/unmask/api/pow-verify", from, "SomeAgent/1", "403 DAEMON /unmask/api/pow-verify"},
+						{"a banned client", "GET", "/page", "127.0.0.2", "SomeAgent/1", "403 DAEMON /unmask/_ban"},
+						{"a denied client", "GET", "/page", "127.0.0.9", "DeniedBot/1", "403 DAEMON /unmask/_deny"},
+					} {
+						for n := range 5 {
+							if got := askNamed(t, p, c.method, c.target, c.from, "", c.ua, pass); !strings.HasPrefix(got, c.want) {
+								t.Errorf("protect.inc in %s, %s: request %d answered %q, want %q", where, c.what, n+1, got, c.want)
+								break
+							}
+						}
+					}
+					// None of them was counted: the visitor's first page is
+					// answered as a first page is, and the limit is there.
+					for _, target := range []string{"/page", "/unmask/admin/"} {
+						var got []string
+						for range 5 {
+							got = append(got, askNamed(t, p, "", target, from+map[string]string{"/page": "", "/unmask/admin/": "0"}[target], "", "SomeAgent/1", pass))
+						}
+						if pass != "" && target != "/page" {
+							continue // a pass is good for one address
+						}
+						if over := "DAEMON /unmask/_rl" + target; strings.Contains(got[0], over) || !strings.Contains(got[4], over) {
+							t.Errorf("protect.inc in %s: five requests for %s answered\n%q", where, target, got)
+						}
+					}
+				}
+			})
+		}
+	}
+}

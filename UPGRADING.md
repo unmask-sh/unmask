@@ -136,6 +136,11 @@ render.
     (`auth_request`, SSI) is let through: the visitor's own is the one checked.
   - While the daemon is down, a client over a limit gets a 502, where it got a
     429.
+- **No rate limit counts the requests for unmask's own pages.**  With
+  `protect.inc` in the server block, the challenge page's script and its calls
+  used up the visitor's limit as well, and before nginx 1.17.6 a visitor over a
+  limit got the CAPTCHA page without its script.  The admin UI is counted as
+  before.  nginx: reload once.
 - **rpm, from a pre-release of 0.1.64: `dnf update 'unmask*'`.**  The module
   and the nginx snippets of those builds asked for the core's version without
   its release, so `dnf update unmask` moves the core alone from one build of
