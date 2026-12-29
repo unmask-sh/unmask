@@ -270,9 +270,10 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// render, and can place an address otherwise than the daemon does today.
 	//
 	// So does the CAPTCHA of a tier that judges the browser (tierNeedsCaptcha),
-	// which that word does not cover.  A custom rule's proof of work took the
-	// place of the tier's screen, and nginx went on asking for the tier's
-	// CAPTCHA: whoever the rule was meant to spare one had no way in.
+	// which that word does not cover while nginx runs with a configuration of
+	// before it did.  A custom rule's proof of work took the place of the tier's
+	// screen, and nginx went on asking for the tier's CAPTCHA: whoever the rule
+	// was meant to spare one had no way in.
 	if chMode != settings.RateChallengeDeny && !chainEndsInCaptcha(chMode) {
 		if h.gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *h.cfg()) || requestNeedsCaptchaGrade(r.Header.Get("User-Agent"),
 			protectedOrigURI(r, h.basePath()), siteFromRequest(r), h.snapshotSettings()) {

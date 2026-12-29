@@ -1195,6 +1195,11 @@ type renderData struct {
 	StaleBrowserCaptchaGrade    bool
 	HeaderIntegrityCaptchaGrade bool
 	UATLSCaptchaGrade           bool
+	// TierAsksCaptcha: one of the three is on with a screen that ends in a
+	// CAPTCHA.  It asks for that CAPTCHA in its own key, beside the grade maps
+	// (GradeCheckedPass), so the word the daemon is given takes both together
+	// from a map of its own ($unmask_gate_captcha).
+	TierAsksCaptcha bool
 	// UATLSReverse: the opt-in reverse check (settings.ua_tls_reverse_check)
 	// joins the tier's key.
 	UATLSReverse bool
@@ -2411,6 +2416,9 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	d.StaleBrowserCaptchaGrade = actionEndsInCaptcha(s.Global.StaleBrowserResolvedAction())
 	d.HeaderIntegrityCaptchaGrade = actionEndsInCaptcha(s.Global.HeaderIntegrityResolvedAction())
 	d.UATLSCaptchaGrade = actionEndsInCaptcha(s.Global.UATLSResolvedAction())
+	d.TierAsksCaptcha = d.StaleBrowserEnabled && d.StaleBrowserCaptchaGrade ||
+		d.HeaderIntegrityEnabled && d.HeaderIntegrityCaptchaGrade ||
+		d.UATLSEnabled && d.UATLSCaptchaGrade
 	d.ChromiumJA4C = strings.Join(ChromiumJA4C, "|")
 
 	// Monitor mode: rendered only while some site is in it, so the usual

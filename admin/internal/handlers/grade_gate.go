@@ -73,8 +73,10 @@ func requestNeedsCaptchaGrade(ua, uri, site string, cfg settings.Settings) bool 
 }
 
 // gateNeedsCaptchaGrade reports what nginx's own gate decided: server.inc
-// forwards http.inc's $unmask_needs_captcha_grade as X-Unmask-Needs-Captcha
-// on every request it proxies here, the challenge's included.
+// forwards http.inc's $unmask_gate_captcha -- $unmask_needs_captcha_grade, and
+// the tiers that judge the browser (tierNeedsCaptcha) -- as
+// X-Unmask-Needs-Captcha on every request it proxies here, the challenge's
+// included.
 //
 // The daemon's own answer (requestNeedsCaptchaGrade, postureNeedsCaptchaGrade,
 // netChallengeReason) is worked out again from the settings and the databases
@@ -112,10 +114,12 @@ func (h *Handler) callNeedsCaptcha(r *http.Request) bool {
 
 // tierNeedsCaptcha reports whether one of the tiers that judge the browser
 // itself fires for a request nginx challenged -- a stale one, the header
-// check, the UA-TLS check -- with a screen that ends in a CAPTCHA.  nginx asks
-// for that CAPTCHA in the tier and not in $unmask_needs_captcha_grade, so the
-// header gateNeedsCaptchaGrade reads does not say it, and takes nothing for it
-// but one solved at this address ($bv_captcha_valid).
+// check, the UA-TLS check -- with a screen that ends in a CAPTCHA.  nginx takes
+// nothing for it but one solved at this address ($bv_captcha_valid), and says so
+// in the header gateNeedsCaptchaGrade reads.  An nginx that has run since before
+// the tiers were in that header does not: an update brings the daemon, and the
+// configuration waits for whoever reloads nginx.  So the daemon's own reading
+// stands beside it.
 //
 // Of the header check, what nginx says and not the daemon's own reading
 // (headerAxisFiresForServe): this decides whether the visitor is asked at all.

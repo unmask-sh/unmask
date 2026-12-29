@@ -26,6 +26,8 @@ func trapsAlone(s *settings.Settings) {
 	s.Nginx.JA4Verdicts.DefaultAction = settings.RateChallengePoWOnly
 	s.Nginx.ChallengeTargets.DefaultAction = settings.RateChallengePoWOnly
 	s.CommunityBans.Action = settings.RateChallengePoWOnly
+	// No source of the grade, but one of what the daemon is told of it.
+	s.Global.UATLSConsistencyDisabled = true
 }
 
 func TestATrapThatEndsInACaptchaAsksForTheGrade(t *testing.T) {

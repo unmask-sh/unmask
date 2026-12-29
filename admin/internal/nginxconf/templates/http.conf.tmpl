@@ -2065,6 +2065,28 @@ map "{{ if .HeaderIntegrityEnabled }}$fc_after_header{{ else if .StaleBrowserEna
     "~^0:[a-z]+:0:0:0:0$" 1;   # a contradiction + no exemption + would-pass -> challenge
 }
 {{- end }}
+{{- if .TierAsksCaptcha }}
+
+# -----------------------------------------------------------------------------
+# $unmask_gate_captcha -- what the daemon is told the request has to bring
+# -----------------------------------------------------------------------------
+# 1 where nothing but a CAPTCHA lets the request in (server.inc hands it over as
+# X-Unmask-Needs-Captcha), so that the page ends in one.  The rules that name a
+# request ask through $unmask_needs_captcha_grade; the tiers above ask on their
+# own, in the last field of their keys, and it says nothing of them.  The daemon
+# worked theirs out from its settings, which is right as long as nginx runs with
+# the same.  Between a save and the reload it does not: a tier turned off, or
+# down to a proof of work, still asked for its CAPTCHA here, the page was the
+# new settings' proof of work, its pass was refused, and whoever the tier names
+# got that page again and again until somebody reloaded nginx.
+# Key: the rules' demand : search_bot : bypass_ip : bypass_path : the tiers whose
+# screen ends in a CAPTCHA, one after another ("0" or empty where one is silent).
+map "{{ if .GradeCheckedPass }}$unmask_needs_captcha_grade{{ else }}0{{ end }}:$is_search_bot:$is_bypass_ip:$is_bypass_path:{{ if and .StaleBrowserEnabled .StaleBrowserCaptchaGrade }}$unmask_stale_browser{{ end }}{{ if and .HeaderIntegrityEnabled .HeaderIntegrityCaptchaGrade }}$unmask_header_mismatch{{ end }}{{ if and .UATLSEnabled .UATLSCaptchaGrade }}$unmask_ua_tls_mismatch{{ end }}" $unmask_gate_captcha {
+    default              0;
+    "~^1:"               1;   # a rule asks for one
+    "~^0:0:0:0:0*[1a-z]" 1;   # a tier does, and no exemption keeps it out
+}
+{{- end }}
 {{- if .GateDenyActive }}
 
 # -----------------------------------------------------------------------------

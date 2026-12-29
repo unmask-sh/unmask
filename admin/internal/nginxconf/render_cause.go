@@ -445,6 +445,7 @@ func BlockLabelKey(key string) string {
 		{"unmask_bv_", "cookies"},
 		{"bv_", "cookies"},
 		{"unmask_needs_captcha_grade", "cookies"},
+		{"unmask_gate_captcha", "cookies"},
 		{"unmask_chmode", "chain"},
 	} {
 		if strings.HasPrefix(v, r.prefix) {

@@ -89,6 +89,7 @@ func TestBlockLabelKey(t *testing.T) {
 		{"map $unmask_stale_deny", "refusals"},
 		{"map $unmask_watched_next", "observe"},
 		{"map $protected_mode", "protected"},
+		{"map $unmask_gate_captcha", "cookies"},
 		{"limit_req_zone unmask_default", "rate_zones"},
 		{"log_format unmask_minimal", "log_format"},
 		{"unmask_bv_secret", "secret"},
