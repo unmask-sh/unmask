@@ -1426,13 +1426,14 @@ type OperatorPreset struct {
 // AllowedOperators; AllowedOperators stays the single source of truth.
 //
 // Host is the Signature-Agent value (the directory host).  Every entry below
-// was confirmed by fetching its /.well-known/http-message-signatures-directory
-// (2026-06-24); operators not yet endpoint-confirmed are left out so a checkbox
-// never silently fails to match.  Cloudflare curates the canonical registry at
+// gave the daemon's own request a key it can use (2026-12-30; run
+// TestLive_OperatorDirectories with UNMASK_LIVE=1 to ask them again).  An
+// operator that does not is left out, so a checkbox never silently fails to
+// match: shopify.com redirects the request, which the standard says not to
+// follow.  Cloudflare curates the canonical registry at
 // assets.radar.cloudflare.com/bots/signature-agent-registry.txt.
 var WebBotAuthOperatorPresets = []OperatorPreset{
 	{Host: "chatgpt.com", Label: "OpenAI ChatGPT", Since: "v0.1"},
-	{Host: "shopify.com", Label: "Shopify", Since: "v0.1"},
 	{Host: "www.browserbase.com", Label: "Browserbase", Since: "v0.1"},
 	{Host: "you.com", Label: "You.com", Since: "v0.1"},
 	{Host: "api.anchorbrowser.io", Label: "Anchor Browser", Since: "v0.1"},
