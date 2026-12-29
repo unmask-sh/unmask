@@ -1575,8 +1575,8 @@ type renderData struct {
 	// (PrivacyPassActive()).  What they take of nginx is in CredentialsOff, and
 	// neither is on while the module is not loaded (Degraded).  With one off
 	// nothing of it is rendered, and the header it is about means nothing to
-	// nginx.  (The daemon goes on asking for a token on its challenge page as
-	// long as the setting is on.)
+	// nginx.  (The daemon asks for a token on its challenge page wherever the
+	// setting is on and nginx is new enough, the module loaded or not.)
 	WebBotAuthEnabled  bool
 	PrivacyPassEnabled bool
 

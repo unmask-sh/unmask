@@ -31,7 +31,7 @@ by their published IP ranges wherever the vendor publishes them.
 - **Community Bans** — An anonymous ban list shared across installs, scored in five confidence tiers. Pulling it is on by default and enforced as a challenge (a block only if you choose one), and it can be switched off; sending your own reports is opt-in. The hub keeps reporting installs' addresses only as per-day salted hashes, scrubbed after 30 days.
 - **Built-in admin UI** — Dashboard, bot hunt, abuse signals and settings. argon2id password hashes, CSRF protection and a per-address login rate limit.
 - **Two ways to deploy** — The native nginx dynamic module, or the gateway container: nginx with the module in front of any HTTP server (Apache, Node, anything).
-- **Web Bot Auth and Privacy Pass (opt-in)** — Signed AI agents (RFC 9421 HTTP Message Signatures) and attested clients (Privacy Pass, RFC 9577/9578) pass without a challenge. Off by default behind an Advanced switch.
+- **Web Bot Auth and Privacy Pass (opt-in)** — Signed AI agents (RFC 9421 HTTP Message Signatures) and attested clients (Privacy Pass, RFC 9577/9578) pass without a challenge. Off by default behind an Advanced switch; needs nginx 1.11.7 or later.
 
 ## Install
 

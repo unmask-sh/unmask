@@ -102,6 +102,23 @@ render.
   has one, from nginx 1.22 on.  The update puts it in place: restart nginx
   once.  An upgrade of the system from Ubuntu 26.04 to 26.10 with this package
   on it needs nothing more: the module is exchanged before nginx starts.
+- **Web Bot Auth and Privacy Pass let nobody past a rule of the site's own.**
+  This is about an install with either on; both are off by default.  A request
+  with a signature or a token, a made-up one included, used to leave the server
+  block to be verified and to come back to a location: the rules you have in the
+  server block below `server.inc` were not asked about it, and an `internal`
+  location was open to it.  It goes through your configuration as any other
+  request does now, and once verified a second time.  nginx: reload once.
+  Three things to know:
+  - They need nginx 1.11.7 or later.  On an older one (CentOS 6 comes with
+    1.10), and where the daemon finds no nginx on its host to ask the version
+    of, neither is in force after the upgrade: signed agents and attested
+    devices get the challenge.  The settings pages and `unmask doctor` say so.
+    In the second case `nginx.rate_compose_mode: always` in `config.yml` says
+    that yours is 1.17.6 or later.
+  - On a site in monitor mode nothing is verified, and a signed request counts
+    among those that would have got the challenge.
+  - An upload over 4 MB is not verified: it gets the challenge.
 - **While the daemon is down, your server block's own rules hold.**  A request
   that would have been challenged is let through to the site then.  It went to
   its location straight away, past whatever stands in the server block itself:
@@ -125,7 +142,6 @@ render.
   from 1.17.6 on.  nginx: reload once.
   - A rate limit with `deny` turns a client away before it is challenged, and a
     visitor without a pass counts towards the limits.
-  - Web Bot Auth and Privacy Pass work from nginx 1.11.7 on.
   - While the daemon is down, your `internal` locations stay closed as well.
   - **What your configuration answers by itself goes out unchecked:** a
     `return`, or a redirect, in a location that includes `protect.inc` or in the
