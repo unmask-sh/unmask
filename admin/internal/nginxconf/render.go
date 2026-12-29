@@ -7,7 +7,8 @@
 //     @unmask_rate_challenge + `location ^~ /unmask/` proxy
 //     to admin.  Restricting which Host gets the admin UI is
 //     done at the HTTP layer by settings.Nginx.AdminAllowedHosts.
-//   - protect.inc    location/server scope: limit_req + final_challenge rewrite
+//   - protect.inc    location/server scope: limit_req + the gate, by which the module
+//     sends a request to the challenge
 //
 // The forward-auth-mode static snippets (= /etc/unmask/forward-auth/{server,protect}.inc)
 // are placed by the unmask-web-nginx package (= this code does not touch them).
@@ -211,7 +212,7 @@ func renderFor(s settings.Settings, outDir, version string, cause RenderCause, c
 	if err := stage("server.inc", "templates/server.inc.tmpl", 0o644); err != nil {
 		return err
 	}
-	// location/server scope: protection trigger (= rate-limit + final_challenge rewrite).
+	// location/server scope: protection trigger (= rate limits + the challenge gate).
 	if err := stage("protect.inc", "templates/protect.inc.tmpl", 0o644); err != nil {
 		return err
 	}
@@ -1421,13 +1422,14 @@ type renderData struct {
 	DefaultRateZoneBurst int
 	// ComposeMode: true when the host nginx supports limit_req_dry_run (>= 1.17.6),
 	// resolved by ComposeCapable (nginx.rate_compose_mode override + the startup
-	// probe).  Switches protect.inc to the unified flow -- limit_req runs in
-	// dry-run and the plugin's ACCESS-phase handler composes the rate + captcha
-	// decision, so a deny zone can win over the protected captcha (which the
-	// REWRITE-phase gate would otherwise pre-empt).  Off -> the classic
-	// error_page-429 + rewrite flow (the only valid flow on nginx < 1.17.1, where
-	// limit_req_dry_run would fail `nginx -t`).
+	// probe).  It decides who takes a request over a limit out: the module's
+	// ACCESS-phase handler, by what a dry run of limit_req counted, or, off,
+	// limit_req itself with an error_page for its 429 (the only way on nginx
+	// < 1.17.1, where limit_req_dry_run would fail `nginx -t`).  Either is ahead
+	// of the challenge, which is the handler's in both.
 	ComposeMode bool
+	// VolatileMaps: the host's nginx knows `volatile` in a map (VolatileMaps).
+	VolatileMaps bool
 	// ProxyCache: the host's nginx has its HTTP cache, which server.inc turns
 	// off in unmask's own locations.  One built without it refuses the line.
 	ProxyCache bool
@@ -2780,15 +2782,10 @@ func buildRenderData(s settings.Settings, outDir, version string) (renderData, e
 	})
 	d.DefaultRateZoneName = defaultName
 	d.DefaultRateZoneBurst = defaultBurst
-	// Compose vs classic is decided by the host nginx's limit_req_dry_run support
-	// (>= 1.17.6), NOT by whether a deny zone exists.  Compose is the unified flow
-	// (the plugin's ACCESS handler composes rate + challenge, so a deny zone wins
-	// over a protected-path challenge that the classic REWRITE-phase gate would
-	// pre-empt), but its `limit_req_dry_run` fails `nginx -t` on older nginx --
-	// so older nginx always renders classic.  A deny zone on classic still
-	// hard-blocks un-challenged traffic; it just can't preempt a challenge (that
-	// gap is surfaced as a startup / doctor warning, HasDenyRateZone && !capable).
+	// Decided by the host nginx's limit_req_dry_run support (>= 1.17.6): the
+	// directive fails `nginx -t` on an older one.
 	d.ComposeMode = ComposeCapable(s)
+	d.VolatileMaps = VolatileMaps(s)
 	d.ProxyCache = !nginxpath.WithoutHTTPCache()
 	d.CookieFlags = nginxCode.Load() >= cookieFlagsNginxCode
 	d.AuthRequest = withAuthRequest()

@@ -213,8 +213,7 @@ func TestNginxRefusesWhatTheGateDenies(t *testing.T) {
 // TestNginxMeetsItsOwnRequestsAsTheChallengeDoes: a location without the gate
 // may ask another one, with it, on a visitor's behalf (the site's own
 // auth_request, an SSI include).  A refusal goes as far as the challenge does,
-// which leaves such a subrequest alone in compose mode, and in the classic flow
-// does not.
+// which leaves such a subrequest alone.
 //
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
@@ -226,7 +225,6 @@ func TestNginxMeetsItsOwnRequestsAsTheChallengeDoes(t *testing.T) {
 			{"  honeypot:\n    urls:\n      - path: \"trap-zz\"\n        action: %s\n" +
 				"global:\n  unknown_ua_action: deny\n  header_integrity: false\n  stale_browser_challenge: false\n", "/api/trap-zz"},
 		} {
-			want := map[string]string{"always": "200 SITE", "never": "403 "}[flow]
 			for _, action := range []string{"pow_only", "deny"} {
 				d := newNamedDaemon(t)
 				port, _ := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: "+flow+"\n"+fmt.Sprintf(c.rule, action), `
@@ -234,8 +232,8 @@ func TestNginxMeetsItsOwnRequestsAsTheChallengeDoes(t *testing.T) {
         location = /who { include DIR/protect.inc; try_files /__no_such_file__ @known; }
         location @known { return 204; }
 `, d.port())
-				if got := askNamed(t, port, "", c.target, "", "", "SomeTool/1.0", ""); !strings.HasPrefix(got, want) {
-					t.Errorf("rate_compose_mode=%s, %s: %s answered %.40q, want %q", flow, action, c.target, got, want)
+				if got := askNamed(t, port, "", c.target, "", "", "SomeTool/1.0", ""); !strings.HasPrefix(got, "200 SITE") {
+					t.Errorf("rate_compose_mode=%s, %s: %s answered %.40q, want the site", flow, action, c.target, got)
 				}
 				d.Close()
 			}
@@ -252,15 +250,15 @@ func TestNginxMeetsItsOwnRequestsAsTheChallengeDoes(t *testing.T) {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxLetsASignedAgentPastADeny(t *testing.T) {
-	bin, mod, ok := credentialNginx(t)
-	if !ok {
+	bin, mod, on := credentialNginx(t)
+	if on == "" {
 		return
 	}
 	const deny = "403 DAEMON /unmask/_deny/page refusal=posture"
 	cookie := aPass(t, "127.0.0.1")
 	d := newNamedDaemon(t)
 	second := freePorts(t, 1)[0]
-	port, _ := nginxBeforeDaemon(t, bin, mod, credentialsOn+
+	port, _ := nginxBeforeDaemon(t, bin, mod, on+
 		"global:\n  known_browser_action: pow_only\n  unknown_ua_action: deny\n", twoGateSite(second), d.port())
 	for server, at := range []int{port, second} {
 		for _, v := range []struct{ what, hdr, want string }{

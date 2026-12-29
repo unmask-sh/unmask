@@ -2,12 +2,10 @@
 // Against a real running admin (real templates + the zone-row JS), verifies:
 //   - the window column is gone from both tables (only the forward-auth mode,
 //     removed in 0.1.62, counted with it; the nginx module counts per minute),
-//     and the header, a new row and its warning row agree on the zones
-//     table's column count,
+//     and the header and a new row agree on the zones table's column count,
 //   - a zone added from the template and confirmed renders its values in view
-//     mode (the row JS runs without a page error),
-//   - a zone whose mode is deny says that the challenge comes first here (run.sh
-//     renders the flow in which it does), whatever its paths; no other does,
+//     mode (the row JS runs without a page error), reads as switched off when it
+//     is, and moves up and down,
 //   - saving keeps the zone, and the saved banner speaks of the nginx reload
 //     and the gateway container -- not of forward-auth,
 //   - the zone can be removed again (the test leaves the config as it found it).
@@ -59,21 +57,18 @@ async function save(page) {
   const shape = await page.evaluate(() => {
     const tpl = document.getElementById('rl-zone-row-tpl');
     const tplRow = tpl && tpl.content.querySelector('tr.zone-row');
-    const tplWarn = tpl && tpl.content.querySelector('tr.zone-warn-row td');
     return {
       windowInputs: document.querySelectorAll('[name$="_window"]').length,
       zvWindow: document.querySelectorAll('.zv-window').length,
       axisCols: document.querySelectorAll('#axis-table thead th').length,
       zoneCols: document.querySelectorAll('#zones-table thead th').length,
       tplCells: tplRow ? tplRow.children.length : -1,
-      warnSpan: tplWarn ? Number(tplWarn.getAttribute('colspan')) : -1,
     };
   });
   ok(shape.windowInputs === 0, `${shape.windowInputs} window input(s) still on the tab`);
   ok(shape.zvWindow === 0, `${shape.zvWindow} window cell(s) still in the zones table`);
   ok(shape.axisCols === 4, `axis table has ${shape.axisCols} columns, want 4 (axis / r/min / burst / mode)`);
   ok(shape.zoneCols === shape.tplCells, `zones header has ${shape.zoneCols} columns, a new row ${shape.tplCells} cells`);
-  ok(shape.warnSpan === shape.zoneCols, `a zone's warning row spans ${shape.warnSpan} of ${shape.zoneCols} columns`);
 
   // ---- add a zone, confirm it ----
   await page.evaluate(() => window.rlAddZone());
@@ -96,28 +91,30 @@ async function save(page) {
   ok(view.name === ZONE && view.rpm === '7' && view.burst === '2',
     `the confirmed row shows name=${view.name} rpm=${view.rpm} burst=${view.burst}`);
 
-  // ---- a deny that comes after the challenge ----
-  const warned = await page.evaluate((name) => {
-    const tr = Array.from(document.querySelectorAll('#zones-tbody tr.zone-row'))
-      .find((r) => r.querySelector('[name$="_name"]').value === name);
-    const mode = tr.querySelector('[name$="_chmode"]'), paths = tr.querySelector('[name$="_paths"]'), on = tr.querySelector('.z-on');
-    const shown = () => getComputedStyle(tr.nextElementSibling).display !== 'none';
-    const change = (el) => el.dispatchEvent(new Event('change', { bubbles: true }));
-    const out = {};
-    const at = (key, m, p, enabled) => {
-      mode.value = m; paths.value = p; on.checked = enabled;
-      change(mode); out[key] = shown();
-    };
-    at('inherit', '', '^/ui-zone/', true);
-    at('deny', 'deny', '^/ui-zone/', true);
-    at('denyEverywhere', 'deny', '', true);
-    at('denyOff', 'deny', '^/ui-zone/', false);
-    at('pow', 'pow_only', '^/ui-zone/', true);
-    at('back', '', '^/ui-zone/', true);
+  // ---- switched off and on, and moved past another ----
+  const moved = await page.evaluate((name) => {
+    window.rlAddZone();
+    const rows = () => Array.from(document.querySelectorAll('#zones-tbody > tr'));
+    const tr = rows().find((r) => r.querySelector('[name$="_name"]').value === name);
+    const other = rows()[rows().length - 1];
+    const on = tr.querySelector('.z-on');
+    const flip = () => { on.click(); return tr.classList.contains('zone-off'); };
+    const place = () => rows().indexOf(tr) - rows().indexOf(other);
+    const names = () => rows().every((r, i) => r.querySelector('[name$="_name"]').name === 'zone_' + i + '_name');
+    const out = { off: flip(), on: flip(), start: place() };
+    tr.querySelector('.z-down').click();
+    out.down = place(); out.downNames = names();
+    tr.querySelector('.z-down').click(); // the last one stays where it is
+    out.last = place();
+    tr.querySelector('.z-up').click();
+    out.up = place(); out.upNames = names();
+    other.querySelector('.z-ops-edit .z-del').click();
+    out.left = rows().length; out.leftNames = names();
     return out;
   }, ZONE);
-  ok(warned.deny && warned.denyEverywhere, `a deny zone does not say that the challenge comes first: ${JSON.stringify(warned)}`);
-  ok(!warned.inherit && !warned.denyOff && !warned.pow && !warned.back, `the warning shows without a deny in force: ${JSON.stringify(warned)}`);
+  ok(moved.off && !moved.on, `a zone switched off and on again: ${JSON.stringify(moved)}`);
+  ok(moved.start === -1 && moved.down === 1 && moved.last === 1 && moved.up === -1 && moved.left === 1 &&
+    moved.downNames && moved.upNames && moved.leftNames, `a zone moved down and up: ${JSON.stringify(moved)}`);
 
   // ---- save: the zone stays, the banner is the module's ----
   await save(page);

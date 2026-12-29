@@ -21,19 +21,11 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 	httpInc, server, protect := renderIncs(t, nil)
 
 	t.Run("server_inc_scaffolding", func(t *testing.T) {
-		for _, want := range []string{
-			`set $unmask_orig_path "";`,
-			`set $unmask_orig_args "";`,
-		} {
-			if !strings.Contains(server, want) {
-				t.Errorf("server.inc missing init %q", want)
-			}
-		}
 		// What only server.inc sets has its empty default in http.inc as
 		// well: a request can meet a gate before server.inc's lines, and a
 		// map of http.inc that names a variable nobody defines has nginx
 		// refuse the configuration where no server block includes server.inc.
-		for _, name := range []string{"$unmask_orig_path", "$unmask_orig_args", "$unmask_round_path", "$unmask_round_args", "$unmask_rejoin"} {
+		for _, name := range []string{"$unmask_round_path", "$unmask_round_args", "$unmask_rejoin"} {
 			if !strings.Contains(httpInc, "map $remote_addr "+name+" {\n    default \"\";\n}") {
 				t.Errorf("http.inc must give %s its empty default as a map", name)
 			}
@@ -75,8 +67,8 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 		// 503 is not one of them: nginx answers it for a limit_req or
 		// limit_conn of the site's own, which a location inherits from the
 		// server -- and on this list it replayed the page, unchallenged, to a
-		// client over the site's limit (the classic flow rewrites into
-		// /unmask/ ahead of the phase that counts).
+		// client over the site's limit (until 0.1.64 the classic flow went
+		// into /unmask/ ahead of the phase that counts).
 		for _, line := range strings.Split(server, "\n") {
 			if strings.Contains(line, "= @unmask_daemon_down;") && strings.Contains(line, "503") {
 				t.Errorf("a 503 is taken for a daemon that is down: %s", strings.TrimSpace(line))
@@ -248,16 +240,11 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 		}
 	})
 
-	t.Run("gate_saves_orig_and_suppresses_replay", func(t *testing.T) {
-		for _, want := range []string{
-			`set $unmask_gate "${final_challenge}:${unmask_failopen}";`,
-			`if ($unmask_gate = "1:") {`,
-			"set $unmask_orig_path $uri;",
-			"set $unmask_orig_args $args;",
-		} {
-			if !strings.Contains(protect, want) {
-				t.Errorf("protect.inc missing gate piece %q", want)
-			}
+	t.Run("the_gate_lets_the_replay_through", func(t *testing.T) {
+		// The module goes by $unmask_gate being "1:" and nothing else, so a
+		// mark behind the colon opens it.
+		if want := `set $unmask_gate "${final_challenge}:${unmask_failopen}";`; !strings.Contains(protect, want) {
+			t.Errorf("protect.inc lacks %q", want)
 		}
 	})
 }

@@ -17,7 +17,7 @@ func TestNginxPassesTheOperatorsOwnRowThroughABundledGroup(t *testing.T) {
 	for _, action := range []string{"pow_then_captcha", "deny"} {
 		ask := startSite(t, "nginx:\n  search_bots:\n    extra: [partner-sync, \"contains:old-tool\"]\n    extra_disabled: [false, false]\n"+
 			"  challenge_targets:\n    default_action: "+action+"\n    extra: [\"partner-sync/0\\\\.\"]\n", "",
-			"        location / { include DIR/protect.inc; return 200 SITE; }\n")
+			"        location / { include DIR/protect.inc; try_files /none @site; }\n        location @site { return 200 SITE; }\n")
 		for ua, want := range map[string]string{
 			"partner-sync/1.2 python-requests/2.31.0": "SITE",
 			"old-tool Go-http-client/1.1":             "SITE",

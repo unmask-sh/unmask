@@ -156,10 +156,6 @@ nginx_log:
   socket_path: $WORK/log.sock
 nginx:
   output_dir: $WORK/nginx-out
-  # The flow an nginx older than 1.17.6 gets, whatever nginx this machine has:
-  # the one in which a challenge comes before a rate limit's deny, and the
-  # rate-limit tab says so (rate-limit-zones.test.js).
-  rate_compose_mode: never
   # The host's nginx.conf is not this instance's.  Left at the default, a
   # machine that runs unmask for real hands the daemon its own: the daemon
   # reads which module that nginx loads, and takes every line a spec feeds

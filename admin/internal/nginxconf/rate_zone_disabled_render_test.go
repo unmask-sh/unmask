@@ -24,22 +24,3 @@ func TestDisabledZoneIsNotRendered(t *testing.T) {
 		t.Error("the enabled zone is missing from the render")
 	}
 }
-
-// The deny/protected-paths compose warning is about what actually runs, so a
-// disabled deny zone must not raise it -- otherwise an operator switches the
-// zone off and the warning stays, describing a constraint that no longer holds.
-func TestDisabledDenyZoneDoesNotTriggerComposeWarning(t *testing.T) {
-	var s settings.Settings
-	s.RateLimit.Default.ChallengeMode = settings.RateChallengePoWOnly
-	s.RateLimit.Zones = []settings.RateZone{
-		{Name: "deny_zone", PathPatterns: []string{"/api/"}, RequestsPerMin: 5,
-			ChallengeMode: settings.RateChallengeDeny, Disabled: true},
-	}
-	if HasDenyRateZone(s) {
-		t.Error("a disabled deny zone still reports as a deny zone")
-	}
-	s.RateLimit.Zones[0].Disabled = false
-	if !HasDenyRateZone(s) {
-		t.Error("an enabled deny zone should report as one")
-	}
-}

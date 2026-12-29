@@ -32,9 +32,7 @@ func TestNoGateDenyRendersNoRefusal(t *testing.T) {
 }
 
 // Each of the three refuses at the gate and only there: server.inc runs for the
-// locations a site keeps without one as well.  In the classic flow protect.inc
-// refuses by itself, ahead of the challenge's gate and of what arms the replay
-// for a daemon that is down; in compose mode by way of the module.
+// locations a site keeps without one as well.
 func TestAGateDenyRefusesAtTheGate(t *testing.T) {
 	for name, set := range map[string]func(*settings.Settings){
 		"a known browser's bucket": func(s *settings.Settings) { s.Global.KnownBrowserAction = settings.RateChallengeDeny },
@@ -64,34 +62,38 @@ func TestAGateDenyRefusesAtTheGate(t *testing.T) {
 				// name to the daemon.
 				said := strings.Count(body, "X-Unmask-Refusal $unmask_refused_said;")
 				const out = "rewrite ^ /unmask/_deny$unmask_path? last;"
-				if mode == "never" {
-					refuse := strings.Index(gate, `if ($unmask_refused != "") {`)
-					if refuse < 0 || !strings.Contains(gate, out) {
-						t.Fatalf("protect.inc does not refuse:\n%s", gate)
-					}
-					for _, later := range []string{"set $unmask_gate ", "set $unmask_compose 1;", "set $unmask_co_armed", "/unmask/challenge/"} {
-						if at := strings.Index(gate, later); at >= 0 && at < refuse {
-							t.Errorf("protect.inc has %q ahead of the refusal", later)
-						}
-					}
-				} else {
-					// The module takes the request out, which it does not do to
-					// a subrequest: protect.inc notes the refusal and shuts the
-					// gate, and server.inc sends what was noted on.
-					noted := strings.Index(gate, "set $unmask_refused_noted $unmask_refused;")
-					shut := strings.Index(gate, `set $unmask_gate "${unmask_gate_shut}:${unmask_failopen}";`)
-					if noted < 0 || shut < noted || strings.Contains(gate, "if ($unmask_refus") {
-						t.Fatalf("protect.inc does not refuse:\n%s", gate)
-					}
-					_, onward, _ := strings.Cut(body, "if ($unmask_refused_onward) {")
-					onward, _, _ = strings.Cut(onward, "}")
-					if !strings.Contains(onward, out) || !strings.Contains(onward, "set $unmask_compose 0;") {
-						t.Errorf("server.inc does not send a refused request on:\n%s", onward)
-					}
-					said++
+				// The module takes the request out, which it does not do to a
+				// subrequest: protect.inc notes the refusal and shuts the gate,
+				// and server.inc sends what was noted on.
+				noted := strings.Index(gate, "set $unmask_refused_noted $unmask_refused;")
+				shut := strings.Index(gate, `set $unmask_gate "${unmask_gate_shut}:${unmask_failopen}";`)
+				if noted < 0 || shut < noted || strings.Contains(gate, "if ($unmask_refus") {
+					t.Fatalf("protect.inc does not refuse:\n%s", gate)
+				}
+				_, onward, _ := strings.Cut(body, "if ($unmask_refused_onward) {")
+				onward, _, _ = strings.Cut(onward, "}")
+				if !strings.Contains(onward, out) || !strings.Contains(onward, "set $unmask_compose 0;") {
+					t.Errorf("server.inc does not send a refused request on:\n%s", onward)
+				}
+				said++
+				// It knows the request by what protect.inc noted, on the way
+				// to the challenge's address: by a map that is read again, or
+				// where nginx has none by two lines of its own.
+				if mode == "always" {
 					if source, _ := renderedMap(t, httpInc, "$unmask_refused_onward"); !strings.Contains(source, "$unmask_refused_noted") {
 						t.Errorf("$unmask_refused_onward reads %s, want what protect.inc noted", source)
 					}
+				} else {
+					said += 3
+					if !strings.Contains(body, "set $unmask_refused_onward \"\";\nif ($uri = \"/unmask/challenge/\") {\n    set $unmask_refused_onward $unmask_refused_noted;\n}\nif ($unmask_refused_onward) {") {
+						t.Error("server.inc does not take up what protect.inc noted")
+					}
+				}
+				// Over a limit as well, where limit_req itself takes the
+				// request to the rate page.
+				said++
+				if rate := locationBlock(t, body, "location @unmask_rate_challenge {"); !strings.Contains(rate, "if ($unmask_refused_noted) {\n        set $unmask_compose 0;\n        set $unmask_co_armed \"\";\n        "+out) {
+					t.Errorf("a refused request over a limit is not refused:\n%s", rate)
 				}
 				if strings.Count(body, "$unmask_refus") != said {
 					t.Error("server.inc, which runs for every location, asks for the refusal")

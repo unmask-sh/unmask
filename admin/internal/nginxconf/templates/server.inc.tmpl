@@ -65,22 +65,25 @@ access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_lo
 # Where this request comes into the server block, kept for the way back from
 # one of unmask's addresses (http.inc, $unmask_round_path).  nginx runs this
 # phase again on every internal redirect (an index file, a try_files URI
-# fallback, an error_page URI, the plugin's compose-mode redirect into
-# /unmask/): each is a round.  Ahead of everything else here, so that what
-# follows does the same the second time.
+# fallback, an error_page URI, the module's redirect into /unmask/): each is a
+# round.  Ahead of everything else here, so that what follows does the same the
+# second time.
 #
 # $unmask_round: "1" where a round of the request's own begins, "11" where that
 # is the way back.
-{{- if .ComposeMode }}
+{{- if .VolatileMaps }}
 # Empty on the way to one of unmask's addresses, and in a subrequest (http.inc,
 # $unmask_round_now).
 set $unmask_round $unmask_round_now;
 {{- else }}
-# Empty in a subrequest (a site's auth_request, mirror or SSI include), which
-# comes through here with the variables of the request it is for: its
-# $request_length is 0.  (The gates of this nginx send a request to unmask's
-# addresses with a `rewrite ... last`, and that does not come through here.)
+# Empty on the way to the challenge, the one address of unmask's the gate sends
+# a request to through here, and in a subrequest (a site's auth_request, mirror
+# or SSI include): that has the variables of the request it is for, and its
+# $request_length is 0.
 set $unmask_round "1$unmask_rejoin";
+if ($uri = "/unmask/challenge/") {
+    set $unmask_round "";
+}
 if ($request_length = 0) {
     set $unmask_round "";
 }
@@ -98,16 +101,11 @@ if ($unmask_round = "11") {
     set $args $unmask_round_args;
     rewrite ^ $unmask_round_path;
 }
-# $unmask_orig_path and $unmask_orig_args are the address a gate stopped: the
-# classic gates save it right before their `rewrite ... last`, compose mode
-# recovers it in @unmask_daemon_down.  Empty for a direct /unmask/* request.
 #
 # $unmask_failopen ("1" once @unmask_daemon_down replays a request) is not
 # cleared here: a replayed directory URL lost it on the hop to its index file,
 # was gated again and sent back to the dead daemon -- a raw 502.
 if ($unmask_round = "1") {
-    set $unmask_orig_path "";
-    set $unmask_orig_args "";
 {{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
     set $unmask_round_later $unmask_first_path; # still "" in the first round
 {{- end }}
@@ -238,10 +236,18 @@ if ($unmask_deny_now = "watch") {
 }
 {{- end }}
 {{- end }}
-{{- if and .GateDenyActive .ComposeMode }}
+{{- if .GateDenyActive }}
 # Refused at the gate ($unmask_refused_noted, protect.inc), and on its way to
 # the challenge's address: to the refusal instead, by the path it arrived with.
+# ($uri may be the script a site hands every URL to, and the query that
+# script's.  The daemon has the address in full in X-Original-URI.)
 # The gate has had its say, and with the daemon down nothing is replayed.
+{{- if not .VolatileMaps }}
+set $unmask_refused_onward "";
+if ($uri = "/unmask/challenge/") {
+    set $unmask_refused_onward $unmask_refused_noted;
+}
+{{- end }}
 if ($unmask_refused_onward) {
     set $unmask_compose 0;
     set $unmask_co_armed "";
@@ -274,15 +280,21 @@ location @unmask_rejoin {
 # admin serves as a challenge page (= "you're going too fast, prove you're
 # human").
 location @unmask_rate_challenge {
-    # Replayed requests (= $unmask_failopen set by @unmask_daemon_down) can
-    # trip limit_req a second time; the challenge endpoint is down, so answer
-    # a plain 429 instead of looping back into the dead proxy.
+    # A replayed request ($unmask_failopen, set by @unmask_daemon_down) that a
+    # limit rejects: the daemon is down, so answer a plain 429 instead of
+    # looping back into the dead proxy.
     if ($unmask_failopen = "1") {
         add_header Retry-After "10" always;
         return 429 "rate limited\n";
     }
-    set $unmask_orig_path $uri;
-    set $unmask_orig_args $args;
+{{- if .GateDenyActive }}
+    # Refused at the gate, and over a limit as well: refused.
+    if ($unmask_refused_noted) {
+        set $unmask_compose 0;
+        set $unmask_co_armed "";
+        rewrite ^ /unmask/_deny$unmask_path? last;
+    }
+{{- end }}
     # By $uri, the path nginx normalized, with the query left in $args -- as
     # the module's redirect names it in compose mode, and as the ban's and the
     # deny's rewrites above do.  It carried $request_uri: the daemon read the
@@ -517,11 +529,11 @@ location @unmask_rate_challenge {
     # 502 and 504, and not 503: nginx answers 503 for no unreachable upstream.
     # What it does answer 503 for is a limit of the site's own -- a limit_req
     # or limit_conn written at server scope is inherited by this location --
-    # and 503 was on this list: in the classic flow, where the challenge is a
-    # rewrite into /unmask/ ahead of the phase that counts, a client over the
-    # site's limit was refused here, the refusal was taken for a daemon that
-    # is down, and the page it had asked for was replayed to it with no
-    # challenge.  The site's 503 is the site's answer, and goes out as it is.
+    # and 503 was on this list: where the challenge was a rewrite into
+    # /unmask/, ahead of the phase that counts, a client over the site's limit
+    # was refused here, the refusal was taken for a daemon that is down, and
+    # the page it had asked for was replayed to it with no challenge.  The
+    # site's 503 is the site's answer, and goes out as it is.
     proxy_intercept_errors off;
     error_page 502 504 = @unmask_daemon_down;
     # nginx follows one error_page for a request, and the line above is one: the
@@ -637,23 +649,9 @@ location ^~ /unmask/ {
 # Nothing is replayed from here when the daemon is down: the body is gone, and
 # the site would be sent the form without it.  The answer is nginx's 502.
 location @unmask_big_body {
-{{- if .ComposeMode }}
-    if ($unmask_orig_path = "") {
-        set $unmask_orig_path $unmask_orig_arg_path;
-    }
-{{- end }}
     if ($unmask_orig_path = "") {
         return 413;
     }
-{{- if not .ComposeMode }}
-    # HTTP/3 keeps the 413: nginx does not drop the rest of such a body, as it
-    # does over HTTP/1 and 2, but takes all of it to disk before it asks the
-    # daemon, and a gate at server level has let no location say how much that
-    # may be.
-    if ($server_protocol = "HTTP/3.0") {
-        return 413;
-    }
-{{- end }}
     {{ template "unmask_daemon_proxy" . }}
 {{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
     # With the body gone there is no request left to vouch for.
@@ -743,21 +741,11 @@ location @unmask_daemon_down {
         return 503 "unmask admin temporarily unavailable\n";
     }
     set $unmask_failopen "1";
-{{- if .ComposeMode }}
-    # Compose mode cleared $unmask_orig_path: the ACCESS-phase internal_redirect
-    # restarted the phase engine, re-running this file's SERVER_REWRITE reset
-    # (the classic gates use `rewrite ... last`, which skips SERVER_REWRITE, so
-    # their save survives -- compose's does not).  Take the original protect.inc
-    # kept for this in variables nothing resets -- the first protected pass's
-    # $uri and $args, for the challenge and the rate route alike -- through
-    # http.inc's maps.  The maps are gated on $unmask_co_armed, which only a
+    # Replay only what a gate has stopped, and only originals OUTSIDE /unmask/.
+    # $unmask_orig_path (http.inc) goes by $unmask_co_armed, which only a
     # protected pass through protect.inc arms, so a banned client's crafted
     # _orig / a direct /unmask/_rl hit cannot smuggle a replay target past the
-    # ban -- they leave $unmask_orig_path empty and get the 503 below.
-    set $unmask_orig_path $unmask_orig_arg_path;
-    set $unmask_orig_args $unmask_orig_arg_args;
-{{- end }}
-    # Replay only originals OUTSIDE /unmask/.  An empty original means a
+    # ban: it is empty for them.  An empty original means a
     # direct /unmask/* hit, and a saved /unmask/* original (= the challenge
     # gate also covers the admin UI surface when protect.inc sits at server
     # scope) would bounce straight back into the dead proxy.

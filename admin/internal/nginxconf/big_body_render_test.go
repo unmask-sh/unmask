@@ -57,23 +57,11 @@ func TestAnUploadOverTheDaemonsLimitIsAskedAboutWithoutItsBody(t *testing.T) {
 				!strings.Contains(server, "location @unmask_no_answer {\n    return 502;\n}") {
 				t.Errorf("@unmask_big_body leaves its 502 to the site's error_page:\n%s", block)
 			}
-			// Only for a request with an original outside: read where this
-			// flow keeps it, and a 413 for one that has none.
+			// Only for a request with an original outside: a 413 for one that
+			// has none.
 			refuse := "    if ($unmask_orig_path = \"\") {\n        return 413;\n    }\n"
 			if !strings.Contains(block, refuse) {
 				t.Errorf("@unmask_big_body must refuse a request no gate sent there:\n%s", block)
-			}
-			at := strings.Index(block, "        set $unmask_orig_path $unmask_orig_arg_path;\n")
-			if compose := c.mode == "always"; compose != (at >= 0) {
-				t.Errorf("@unmask_big_body reads the original of the compose flow: %v, want %v", at >= 0, compose)
-			}
-			if at > strings.Index(block, refuse) {
-				t.Error("@unmask_big_body refuses before it has read the original")
-			}
-			// Where a gate at server level sent it, no location has held an
-			// HTTP/3 body to a size, and nginx would take all of it.
-			if h3 := strings.Contains(block, "if ($server_protocol = \"HTTP/3.0\") {\n        return 413;"); h3 == (c.mode == "always") {
-				t.Errorf("@unmask_big_body keeps the 413 for HTTP/3: %v", h3)
 			}
 		})
 	}

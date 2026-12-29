@@ -49,11 +49,8 @@
 {{- else }}
 
 # rate-limit.  The zone itself is declared via `limit_req_zone` in http.inc
-# (http {} scope).  The over-limit trigger differs by mode (see below):
-# classic  = limit_req_status 429 + error_page -> @unmask_rate_challenge;
-# compose  = limit_req_dry_run + the plugin's ACCESS handler composes the
-#            rate + captcha decision (emitted when the host nginx supports it,
-#            i.e. >= 1.17.6; select with nginx.rate_compose_mode).
+# (http {} scope).  What takes a request over a limit out differs by nginx (see
+# the end of this file).
 limit_req zone={{ .DefaultRateZoneName }} burst={{ .DefaultRateZoneBurst }} nodelay;
 {{- range .RatePlainZones }}
 # All-paths {{ .Label }} "{{ .ZoneName }}": counts everywhere protect.inc is
@@ -102,23 +99,12 @@ limit_req zone={{ .Name }}_pass burst={{ .PassBurst }} nodelay;
 {{- if .GateDenyActive }}
 # Refused outright: "deny" as the action of the Operating mode, of a trap or of
 # the stale-browser tier ($unmask_refused in http.inc).  Ahead of the pass
-# cookie and of the challenge, and of everything below that arms them: with the
-# daemon down the request is not replayed, and stays refused.
-{{- if .ComposeMode }}
+# cookie and of the challenge: with the daemon down the request is not replayed,
+# and stays refused.
 #
 # The module takes the request out, by $unmask_gate below as it does for the
 # challenge, and server.inc sends what is noted here on to the refusal.
 set $unmask_refused_noted $unmask_refused;
-{{- else }}
-#
-# By $unmask_path, the path the request arrived with: $uri may be the script a
-# site hands every URL to by now, and the query that script's.  (The daemon has
-# the address in full in X-Original-URI.)
-if ($unmask_refused != "") {
-    set $unmask_gated "1:";
-    rewrite ^ /unmask/_deny$unmask_path? last;
-}
-{{- end }}
 {{- if .MonitorMode }}
 # A site in monitor mode refuses nobody, and its log counts the request as one
 # going live would stop.  Not an `if`: one that matches inside a location takes
@@ -136,9 +122,8 @@ set $unmask_watched $unmask_watched_next;
 # @unmask_daemon_down): when the daemon is down the original request is
 # replayed through this location, and the "1:" match below intentionally
 # misses ("1:1"), so the replay reaches the real content instead of looping
-# back into the dead challenge endpoint.  $unmask_orig_path / _args feed
-# that replay.
-{{ if and .GateDenyActive .ComposeMode }}
+# back into the dead challenge endpoint.
+{{ if .GateDenyActive }}
 # $unmask_gate_shut (http.inc): the challenge decision, or a refusal.
 set $unmask_gate "${unmask_gate_shut}:${unmask_failopen}";
 {{ else if .MonitorMode }}
@@ -155,29 +140,37 @@ set $unmask_gate "${final_challenge_eff}:${unmask_failopen}";
 set $unmask_gate "${final_challenge}:${unmask_failopen}";
 {{ end }}
 # The access log counts a challenge only for a request a gate saw (http.inc,
-# $unmask_gated): set here, ahead of any rewrite below, which ends this phase.
+# $unmask_gated): set here, ahead of any rewrite of the site's own below this
+# file, which ends this phase.
 set $unmask_gated "1:${unmask_failopen}";
 {{ if .ComposeMode }}
-# Compose mode (host nginx >= 1.17.6): the limit_req directives above run in
-# DRY-RUN (count, never reject), and the unmask plugin's ACCESS-phase handler
-# composes the rate + captcha decision -- so a deny zone wins over the captcha,
-# which the REWRITE-phase rewrite (classic branch below) would otherwise
-# pre-empt.  The handler reads $unmask_gate + limit_req's status and
-# internal-redirects to /unmask/_rl<uri> (over the cap; the daemon resolves deny
-# vs challenge from the matched zone) or /unmask/challenge/ (captcha needed),
-# else lets the request pass.  Hence no error_page-429 trigger and no rewrite
-# gate in this variant.  Emitted whenever the host nginx supports limit_req_dry_run
-# + the limit_req_status field the handler reads (>= 1.17.6; nginx.rate_compose_mode
-# overrides) -- older nginx keeps the classic flow.
+# The limit_req directives above run in DRY-RUN here (count, never reject): the
+# gate below reads what they counted, and takes a request over a limit to
+# /unmask/_rl<uri>, where the daemon resolves deny vs challenge from the matched
+# zone.
 limit_req_dry_run on;
+{{ else }}
+# This nginx is older than 1.17.6 (or unmask found none to ask its version, or
+# nginx.rate_compose_mode is "never"): the gate below cannot read what the
+# limit_req directives above counted.  They reject by themselves, ahead of it,
+# and @unmask_rate_challenge takes the request to /unmask/_rl<uri>, where the
+# daemon resolves deny vs challenge from the matched zone.
+limit_req_status 429;
+error_page 429 = @unmask_rate_challenge;
+{{ end }}
+# The gate is the unmask module's, in nginx's ACCESS phase: past the site's own
+# rewrites and refusals, past the search for the location (an `internal` one is
+# closed to a visitor there), and past the limits, so that a deny zone wins over
+# the challenge.  It reads $unmask_gate, and sends a request to
+# /unmask/challenge/ or lets it pass.  Until 0.1.64 an nginx older than 1.17.6
+# had a rewrite here in its place, ahead of all of those.
 set $unmask_compose 1;
-# Machinery bypass (= v0.1.1, compose counterpart of the classic `break`).  At
-# SERVER scope the compose gate would otherwise fire for /unmask/ machinery
-# (challenge.js / verify) and loop humans.  The plugin's ratedeny handler
-# declines when $unmask_compose != "1" (see ngx_http_unmask_module.c), so clear
-# the flag for /unmask/ machinery — but NOT /unmask/admin/, which server.inc
-# protects via its own `location ^~ /unmask/admin/ { include protect.inc; }` and
-# must keep composing.  The negative-lookahead keeps admin OUT of the bypass.
+# Machinery bypass (= v0.1.1).  At SERVER scope the gate would otherwise fire
+# for /unmask/ machinery (challenge.js / verify) and loop humans.  The module's
+# handler declines when $unmask_compose != "1" (see ngx_http_unmask_module.c), so
+# clear the flag for /unmask/ machinery — but NOT for /unmask/admin/, which
+# server.inc protects via its own `location ^~ /unmask/admin/ { include
+# protect.inc; }`.  The negative-lookahead keeps admin OUT of the bypass.
 # No-op under location scope (non-admin /unmask/* is served by its own location).
 if ($uri ~ "^/unmask/(?!admin(/|$))") {
     set $unmask_compose 0;
@@ -193,35 +186,8 @@ if ($uri ~ "^/unmask/(?!admin(/|$))") {
 set $unmask_co_armed "${unmask_co_armed}${unmask_compose}";
 # Fail-open replay: keep this pass's $uri and $args for @unmask_daemon_down,
 # unless a protected pass of this request has kept them already (http.inc's
-# _next maps).  Not in $unmask_orig_path / _args, which the classic branch
-# saves: the ACCESS-phase handler redirects via ngx_http_internal_redirect,
-# which restarts the phase engine at SERVER_REWRITE -- re-running server.inc's
-# `set $unmask_orig_path ""` -- and these two are reset by nothing.  The args
-# first: both maps tell the first pass by the path being still empty.
+# _next maps).  The args first: both maps tell the first pass by the path being
+# still empty.
 set $unmask_co_args $unmask_co_args_next;
 set $unmask_co_path $unmask_co_path_next;
-{{ else }}
-limit_req_status 429;
-error_page 429 = @unmask_rate_challenge;
-# Machinery bypass (= v0.1.1).  If protect.inc is included at SERVER scope (the
-# "whole site" install example) rather than inside a location {}, the rewrite
-# below also fires for /unmask/* — including /unmask/api/verify and
-# /unmask/static/challenge.js — so the challenge can never complete and every
-# human loops (bots still 403, so it looks "working" to the operator; hit on
-# unmask.sh 2026-07-02).  `break` stops the rewrite-phase directives for the
-# machinery paths, letting server.inc's `location ^~ /unmask/` serve them.
-# EXCEPT /unmask/admin/, which is a protected surface: server.inc includes this
-# same protect.inc inside `location ^~ /unmask/admin/`, so admin must still be
-# challenged (the negative-lookahead keeps admin OUT of the bypass).  In the
-# normal location-scope use, /unmask/* (non-admin) is served by its own location
-# so this never matches there — a harmless no-op.
-if ($uri ~ "^/unmask/(?!admin(/|$))") {
-    break;
-}
-if ($unmask_gate = "1:") {
-    set $unmask_orig_path $uri;
-    set $unmask_orig_args $args;
-    rewrite ^ /unmask/challenge/?_orig=$request_uri last;
-}
-{{ end }}
 {{- end }}

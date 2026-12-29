@@ -28,9 +28,9 @@ var credentialWords = []string{
 }
 
 // Off is off: with either feature off by itself or by the advanced switch, on
-// an nginx whose gate is a rewrite (CredentialsOff), and with the module not
-// loaded, nothing about a credential is rendered.  A request that carries one
-// is a request like any other.
+// an nginx that cannot do it (CredentialsOff), and with the module not loaded,
+// nothing about a credential is rendered.  A request that carries one is a
+// request like any other.
 func TestNothingAboutACredentialWhereNobodyIsAsked(t *testing.T) {
 	for name, c := range map[string]struct {
 		nginx    string
@@ -39,8 +39,7 @@ func TestNothingAboutACredentialWhereNobodyIsAsked(t *testing.T) {
 	}{
 		"both off":                          {nginx: "1.30.9", mutate: func(s *settings.Settings) { s.Nginx.AdvancedEnabled = true }},
 		"the advanced features off":         {nginx: "1.30.9", mutate: func(s *settings.Settings) { s.Nginx.AdvancedEnabled = false }},
-		"an nginx before 1.17.6":            {nginx: "1.17.5", mutate: func(s *settings.Settings) { s.Nginx.RateComposeMode = "auto" }},
-		"rate_compose_mode never":           {nginx: "1.30.9", mutate: func(s *settings.Settings) { s.Nginx.RateComposeMode = "never" }},
+		"an nginx before 1.11.7":            {nginx: "1.11.6", mutate: func(s *settings.Settings) { s.Nginx.RateComposeMode = "auto" }},
 		"no nginx to ask":                   {mutate: func(s *settings.Settings) { s.Nginx.RateComposeMode = "" }},
 		"the module not loaded":             {nginx: "1.30.9", degraded: true},
 		"the module not loaded, everything": {nginx: "1.30.9", degraded: true, mutate: everyGateDeny},

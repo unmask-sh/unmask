@@ -2238,15 +2238,14 @@ map $unmask_refused $unmask_refused_said {
     default $unmask_refused;
     ""      no;
 }
-{{- if .ComposeMode }}
-# In compose mode the module takes the request out, and only a visitor's: the
-# subrequests nginx makes for a page (a site's own auth_request, an SSI
-# include) have no access phase, and are not challenged either.
-# $unmask_gate_shut is what it is told by $unmask_gate (protect.inc), a refusal
-# or a challenge.  Either way it sends the request to the challenge's address,
-# or over a limit to the rate page's; $unmask_refused_noted is the refusal's
-# name, kept in protect.inc, and by $unmask_refused_onward server.inc knows the
-# request again when it comes through on that way.
+# The module takes the request out, and only a visitor's: the subrequests nginx
+# makes for a page (a site's own auth_request, an SSI include) have no access
+# phase, and are not challenged either.  $unmask_gate_shut is what it is told by
+# $unmask_gate (protect.inc), a refusal or a challenge.  Either way it sends the
+# request to the challenge's address, or over a limit to the rate page's;
+# $unmask_refused_noted is the refusal's name, kept in protect.inc, and by
+# $unmask_refused_onward server.inc knows the request again when it comes
+# through on that way.
 map "$unmask_refused:{{ if .MonitorMode }}$unmask_enforce{{ else if or .WebBotAuthEnabled .PrivacyPassEnabled }}$final_challenge_eff{{ else }}$final_challenge{{ end }}" $unmask_gate_shut {
 {{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
     volatile;
@@ -2257,6 +2256,7 @@ map "$unmask_refused:{{ if .MonitorMode }}$unmask_enforce{{ else if or .WebBotAu
 map "" $unmask_refused_noted {
     default "";
 }
+{{- if .VolatileMaps }}
 map $unmask_refused_noted $unmask_refused_onward {
     volatile;
     default $unmask_uri_is_onward;
@@ -2294,8 +2294,8 @@ map $uri $unmask_uri_is_onward {
 # server block, for whatever carried the header; and the way back led to a
 # location, past the rules a site writes in its server block.
 #
-# It takes the compose flow, where the gate acts in the access phase: nginx has
-# looked for the location by then, and refused what is `internal`.
+# The gate acts in the access phase: nginx has looked for the location by then,
+# and refused what is `internal`.
 #
 # The maps are `volatile`: they are read again after what they are made from
 # has changed, within one request.
@@ -2820,16 +2820,10 @@ map $args $rl_hit {
     default "0";
     "~_rl=1" "1";
 }
-{{ if .ComposeMode }}
-# Compose-mode fail-open recovery maps (host nginx >= 1.17.6).  In compose mode the
-# plugin's ACCESS-phase handler does the challenge / rate redirect via
-# ngx_http_internal_redirect, which restarts the phase engine at SERVER_REWRITE --
-# re-running server.inc's `set $unmask_orig_path ""`, clearing the
-# saved original before @unmask_daemon_down's fail-open replay can read it.  (The
-# classic `rewrite ... last` jumps to FIND_CONFIG, skipping SERVER_REWRITE, so it
-# survives there.)  So protect.inc's compose branch keeps the original in two
-# variables server.inc never resets, $unmask_co_path and $unmask_co_args: the
-# $uri and $args of the first protected pass, which @unmask_daemon_down replays.
+
+# $unmask_orig_path, $unmask_orig_args: the address a gate stopped, for the
+# fail-open of @unmask_daemon_down.  protect.inc keeps it in $unmask_co_path and
+# $unmask_co_args, the $uri and $args of the first protected pass.
 #   - $uri is the path nginx has decoded, the form a rewrite needs: nginx does
 #     not decode what a rewrite produces.  The path of $request_uri, which the
 #     recovery read before, is the raw one: "/%E3%81%82" was replayed as a
@@ -2845,12 +2839,16 @@ map $args $rl_hit {
 #     saved.  The _next maps are volatile so that each pass reads what the one
 #     before it left, and they tell the first pass by $unmask_co_path being
 #     still empty -- which is why protect.inc sets the args before the path.
+{{- if not .VolatileMaps }}
+#     (This nginx is older than 1.11.7, or unmask found none to ask, and a map
+#     is not volatile here: the first pass's answer is the one it keeps.)
+{{- end }}
 #
-# SECURITY: gated on $unmask_co_armed holding a "1".  protect.inc's compose
-# branch appends its $unmask_compose there on every pass it runs: "1" on a
-# protected URI, "0" on /unmask/ machinery.  A `set` value outlives the internal
-# redirect, so the "1" of the pass the handler redirected from is still there
-# in @unmask_daemon_down.  A server-scope BAN rewrite (-> /unmask/challenge/,
+# SECURITY: gated on $unmask_co_armed holding a "1".  protect.inc appends its
+# $unmask_compose there on every pass it runs: "1" on a protected URI, "0" on
+# /unmask/ machinery.  A `set` value outlives the internal redirect, so the "1"
+# of the pass the handler redirected from is still there in
+# @unmask_daemon_down.  A server-scope BAN rewrite (-> /unmask/challenge/,
 # preserving the client's raw args) runs in server.inc: its `last` ends the phase
 # before protect.inc's lines, and where protect.inc stands above server.inc the
 # ban clears what those have set.  A direct /unmask/_rl or /unmask/challenge/
@@ -2876,24 +2874,27 @@ map $remote_addr $unmask_co_args {
     default "";
 }
 map "$unmask_co_path:$unmask_compose" $unmask_co_path_next {
+{{- if .VolatileMaps }}
     volatile;
+{{- end }}
     ":1"    $uri;                   # the first protected pass: its own path
     default $unmask_co_path;        # any later pass: what the first one kept
 }
 map "$unmask_co_path:$unmask_compose" $unmask_co_args_next {
+{{- if .VolatileMaps }}
     volatile;
+{{- end }}
     ":1"    $args;
     default $unmask_co_args;
 }
-map $unmask_co_armed $unmask_orig_arg_path {
+map $unmask_co_armed $unmask_orig_path {
     default "";
     "~1" $unmask_co_path;           # expose the original only after a protected pass
 }
-map $unmask_co_armed $unmask_orig_arg_args {
+map $unmask_co_armed $unmask_orig_args {
     default "";
     "~1" $unmask_co_args;
 }
-{{ end }}
 
 # -----------------------------------------------------------------------------
 # $unmask_site: the site key the native module binds the _bv cookie to.  Kept
@@ -2987,7 +2988,7 @@ map $remote_addr $unmask_round_args {
 map $remote_addr $unmask_rejoin {
     default "";
 }
-{{- if .ComposeMode }}
+{{- if .VolatileMaps }}
 # $unmask_round_now, for server.inc's $unmask_round: "1" where a round of the
 # request's own begins, "11" where that is the way back.  Empty on the way to one
 # of unmask's addresses, and in a subrequest (a site's auth_request, mirror or
@@ -3004,13 +3005,7 @@ map "$request_length:$unmask_rejoin:$uri" $unmask_round_now {
 # $unmask_back_path, $unmask_back_args: where @unmask_daemon_down sends the
 # request.  A rewrite of the site's above server.inc can take the request to a
 # location before server.inc has kept anything; then it is the address the gate
-# saw ($unmask_orig_path, set by the classic gates and by @unmask_daemon_down).
-map $remote_addr $unmask_orig_path {
-    default "";
-}
-map $remote_addr $unmask_orig_args {
-    default "";
-}
+# saw.
 map $unmask_round_path $unmask_back_path {
     default $unmask_round_path;
     ""      $unmask_orig_path;

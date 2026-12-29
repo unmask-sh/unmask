@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // The credentials of the tests: what the daemon standing in for the admin's
@@ -19,19 +21,19 @@ const (
 
 // credentialsOn is the config.yml, from inside its nginx: section on, with Web
 // Bot Auth and Privacy Pass turned on.
-const credentialsOn = "  rate_compose_mode: always\n" +
-	"  advanced_enabled: true\n  web_bot_auth:\n    enabled: true\n  privacy_pass:\n    enabled: true\n"
+const credentialsOn = "  advanced_enabled: true\n  web_bot_auth:\n    enabled: true\n  privacy_pass:\n    enabled: true\n"
 
-// credentialNginx is nginxFlows for the two features: ok is false on an nginx
-// before 1.17.6, which is given nothing of them (CredentialsOff).
-func credentialNginx(t *testing.T) (bin, mod string, ok bool) {
+// credentialNginx is nginxFlows for the two features: on is credentialsOn with
+// the flow this nginx has by itself, and "" on an nginx before 1.11.7, which is
+// given nothing of them (CredentialsOff).
+func credentialNginx(t *testing.T) (bin, mod, on string) {
 	t.Helper()
 	bin, mod, flows := nginxFlows(t)
-	if !slices.Contains(flows, "always") {
-		t.Log("nginx before 1.17.6 is given nothing of Web Bot Auth and Privacy Pass")
-		return bin, mod, false
+	if !VolatileMaps(settings.Settings{}) {
+		t.Log("nginx before 1.11.7 is given nothing of Web Bot Auth and Privacy Pass")
+		return bin, mod, ""
 	}
-	return bin, mod, true
+	return bin, mod, "  rate_compose_mode: " + flows[len(flows)-1] + "\n" + credentialsOn
 }
 
 // vouch answers a question about a credential as the daemon does

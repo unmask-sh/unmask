@@ -129,8 +129,8 @@ func cmdDoctor(args []string) error {
 		addWarn("upgrade review", fmt.Sprintf("%d tightening change(s) of an upgrade held pending review (without effect until acknowledged): %s — run `unmask upgrade-review` to list and apply them", len(held), heldIDs(held)))
 	}
 
-	// Probe nginx so the render dry-run below (and the daemon) resolve the same
-	// rate-compose flow, and flag when a deny zone can't compose on this nginx.
+	// Probe nginx so the render dry-run below resolves the same rate-compose flow
+	// as the daemon, and flag a rate_compose_mode this nginx cannot do.
 	dryOK, ngxVer, ngxDetected := nginxconf.DetectDryRunSupport()
 	if ngxDetected {
 		nginxconf.SetDryRunSupported(dryOK)

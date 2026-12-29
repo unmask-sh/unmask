@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
 // madeUpQuestion is what a client writes itself where nginx asks the daemon
@@ -391,7 +393,7 @@ func TestNginxTakesACredentialForWhatItIs(t *testing.T) {
 			"refuses":    "global: {known_browser_action: pow_only, unknown_ua_action: deny}\n",
 		} {
 			t.Run("rate_compose_mode="+flow+", unmask "+gate, func(t *testing.T) {
-				d := newVouchingDaemon(t, flow == "always")
+				d := newVouchingDaemon(t, VolatileMaps(settings.Settings{}))
 				backend, seen := newSeenSite(t)
 				ports, dir := credentialServers(t, bin, mod, "  rate_compose_mode: "+flow+"\n"+always+global, backend, d.port())
 				c := &credentialAsk{seen: seen, daemon: d}
@@ -399,12 +401,10 @@ func TestNginxTakesACredentialForWhatItIs(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// The classic flow has the gate in the rewrite phase, ahead of
-				// what the site's own configuration says: no credential is
-				// taken there.
+				// Not on an nginx before 1.11.7 (CredentialsNginx).
 				offered := bytes.Contains(serverInc, []byte("@unmask_vouched_signed"))
-				if offered != (flow == "always") {
-					t.Fatalf("server.inc takes a credential: %v, want %v", offered, flow == "always")
+				if offered != VolatileMaps(settings.Settings{}) {
+					t.Fatalf("server.inc takes a credential: %v", offered)
 				}
 				cases := append(credentialCases("GET"), credentialCases("POST", "no rule of its own", "what a site says of its own backend", "a copy of every request")...)
 				cases = append(cases, credentialCases("HEAD", "rules below both")...)

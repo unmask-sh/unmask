@@ -25,6 +25,13 @@ DIR="$(cd "$(dirname "$0")/.." && pwd)"
 . "$DIR/lib/env.sh"
 . "$DIR/lib/assert.sh"
 
+# By the config, not by what the daemon rendered: a render that leaves the
+# feature out by mistake is what this scenario is here to find.
+if grep -qE '^  rate_compose_mode: +never' "$DIR/docker/unmask/config.yml"; then
+    log_skip "rate_compose_mode: never -- the daemon finds no nginx to ask the version of, and leaves Web Bot Auth out"
+    exit 0
+fi
+
 WBA="$DIR/docker/wba"
 SIGN_ARGS=(-seed "$WBA/signer-ed25519.seed" -kid "$(cat "$WBA/signer.kid")"
            -authority localhost -agent "https://nginx:9444/")

@@ -55,9 +55,8 @@ func TestRedirectExemptDefaults(t *testing.T) {
 // health checker's user-agent walked past both to the ordinary challenge.
 // So: no `break` anywhere in server.inc, the flag initialised before the
 // first exemption reads it, and the ban gates after the redirect as before
-// (TestHTTPSRedirectEmittedBeforeGates pins that order).  The fail-open
-// scaffolding (`set $unmask_orig_path ""` / `$unmask_orig_args`) stays
-// ahead of the block, so nothing reads it uninitialized.
+// (TestHTTPSRedirectEmittedBeforeGates pins that order).  Where the request
+// came in is kept ahead of the block, exempt or not.
 func TestRedirectExemptGatesStillRun(t *testing.T) {
 	got := renderServerInc(t, func(s *settings.Settings) {
 		s.Nginx.HTTPSRedirect = true
@@ -73,9 +72,9 @@ func TestRedirectExemptGatesStillRun(t *testing.T) {
 	if first < 0 || init < 0 || init > first {
 		t.Fatalf("the flag must be initialised before the first exemption sets it (init=%d first=%d):\n%s", init, first, got)
 	}
-	for _, want := range []string{`set $unmask_orig_path "";`, `set $unmask_orig_args "";`} {
+	for _, want := range []string{"set $unmask_round_path $uri;", "set $unmask_round_args $args;"} {
 		if i := strings.Index(got, want); i < 0 || i > first {
-			t.Errorf("fail-open scaffolding %q must precede the exemptions (i=%d first=%d)", want, i, first)
+			t.Errorf("%q must precede the exemptions (i=%d first=%d)", want, i, first)
 		}
 	}
 	redir := strings.Index(got, "return 301 https://")

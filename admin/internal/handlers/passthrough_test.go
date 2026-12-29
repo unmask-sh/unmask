@@ -69,8 +69,8 @@ func TestServeChallenge_BreakerPassthroughIssuesVerifiableBV(t *testing.T) {
 }
 
 // The visitor the breaker lets through goes back to the page they asked for.
-// Every dispatcher carries it as _orig (protect.inc's rewrite, the apache
-// snippet); this branch read "orig" and sent everyone to /.
+// The module's redirect carries it as _orig; this branch read "orig" and sent
+// everyone to /.
 func TestServeChallenge_BreakerPassthroughReturnsToOrig(t *testing.T) {
 	h := breakerHandler(t)
 

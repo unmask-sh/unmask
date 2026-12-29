@@ -356,8 +356,9 @@ func cmdServe(args []string) error {
 	}
 
 	// Probe the host nginx once so Render picks the rate composition flow: nginx
-	// >= 1.17.6 → compose (a deny zone wins over a protected-path challenge),
-	// older → classic (limit_req_dry_run / the limit_req_status field would fail).
+	// >= 1.17.6 → compose (limit_req in dry-run, and the module acts on what it
+	// counted), older → classic (limit_req rejects by itself: limit_req_dry_run /
+	// the limit_req_status field would fail there).
 	// Cached process-wide; Render never execs nginx itself (it runs on the
 	// settings-save path).  nginx.rate_compose_mode overrides; "auto" (default)
 	// uses this probe, resolving to classic when nginx isn't detectable (safe

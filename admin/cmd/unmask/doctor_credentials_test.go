@@ -8,10 +8,9 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
-// Web Bot Auth and Privacy Pass are not rendered where nginx's gate is a
-// rewrite: before 1.17.6, with nginx.rate_compose_mode "never", and where
-// there is no nginx to ask.  doctor names the ones that are turned on and do
-// nothing, and what to do about it.
+// Web Bot Auth and Privacy Pass are not rendered for an nginx before 1.11.7,
+// and where there is no nginx to ask.  doctor names the ones that are turned on
+// and do nothing, and what to do about it.
 func TestDoctorNamesTheChecksThatAreNotInForce(t *testing.T) {
 	was := nginxconf.DryRunSupported()
 	t.Cleanup(func() {
@@ -24,11 +23,13 @@ func TestDoctorNamesTheChecksThatAreNotInForce(t *testing.T) {
 		title, says   string
 	}{
 		{"1.10.3", "", true, true, true, "Web Bot Auth, Privacy Pass", "this host runs 1.10.3"},
-		{"1.17.5", "auto", true, false, true, "Privacy Pass", "this host runs 1.17.5"},
+		{"1.11.6", "auto", true, false, true, "Privacy Pass", "this host runs 1.11.6"},
+		{"1.11.6", "never", true, true, false, "Web Bot Auth", "this host runs 1.11.6"},
+		{"1.11.7", "auto", true, true, true, "", ""},
+		{"1.14.1", "never", true, true, true, "", ""},
 		{"1.17.6", "auto", true, true, true, "", ""},
 		{"1.30.9", "", true, true, true, "", ""},
-		{"1.30.9", "never", true, true, false, "Web Bot Auth", "nginx.rate_compose_mode: never"},
-		{"1.14.1", "never", true, true, false, "Web Bot Auth", "this host runs 1.14.1"}, // "auto" would not do there either
+		{"1.30.9", "never", true, true, true, "", ""},
 		{"", "", true, true, true, "Web Bot Auth, Privacy Pass", "nginx.rate_compose_mode: always"},
 		{"", "always", true, true, true, "", ""},
 		{"1.10.3", "", true, false, false, "", ""},

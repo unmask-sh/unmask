@@ -16,17 +16,13 @@ import (
 // there, and what comes back has to be judged by the site as the request itself
 // would have been.
 //
-// Two cases are not.  Where the gate stands behind the site's own error page,
-// the 502 goes out as it is: nginx follows one error_page for a request, and
-// that was it.  And where the challenge is a rewrite (nginx older than 1.17.6,
-// or rate_compose_mode: never) a gate in the server block stops the request
-// before nginx has looked at its location, so that an "internal" one is open to
-// what comes back from there.
+// One case is not.  Where the gate stands behind the site's own error page, the
+// 502 goes out as it is: nginx follows one error_page for a request, and that
+// was it.
 //
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxServesTheSiteItselfWhileTheDaemonIsDown(t *testing.T) {
-	internalTargets := []string{"/inner/a", "/files/index.html", "/missing", "/sso", "/unmask/../inner/a", "/unmask%2F..%2Finner/a"}
 	bin, mod, flows := nginxFlows(t)
 	was := withAuthRequest
 	withAuthRequest = func() bool { return true }
@@ -48,9 +44,6 @@ func TestNginxServesTheSiteItselfWhileTheDaemonIsDown(t *testing.T) {
 				if name := credentialSites[k.site].name; k.target == "/own/a" &&
 					(name == "a password for the site, none for a part" || name == "closed to the address, open in a part") {
 					return nil // what closes the site closes unmask's addresses, before the daemon is asked
-				}
-				if flow == "never" && k.place == 1 && slices.Contains(internalTargets, k.target) {
-					return nil
 				}
 				plain, _ := c.send(ports[k.site][0], k.method, k.target, "")
 				got, _ := c.send(ports[k.site][k.place], k.method, k.target, "")
@@ -156,8 +149,7 @@ func TestNginxLetsThroughToAGateFurtherOnWhileTheDaemonIsDown(t *testing.T) {
 // denied one and one refused at the gate get no page, wherever protect.inc
 // stands -- above server.inc's line too, where the gate has seen the request
 // before the ban has.  With the daemon up each gets the page it is due, there
-// as well: the daemon is asked by the address of that page.  (Where the gate is
-// a rewrite it comes first there, and it is the challenge's.)
+// as well: the daemon is asked by the address of that page.
 //
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
@@ -203,12 +195,59 @@ func TestNginxStillStopsThemWhileTheDaemonIsDown(t *testing.T) {
 							want = "403 <html>" // nginx's own: this ban needs no daemon
 						case down:
 							want = "503 "
-						case flow == "never" && at == 2 && c.target == "/page":
-							want = "403 DAEMON /unmask/challenge/"
 						}
 						if got := askNamed(t, p, "", c.target, c.from, "", c.ua, ""); !strings.HasPrefix(got, want) {
 							t.Errorf("protect.inc in %s, the daemon down: %v, %s: answered %q, want %q", where, down, c.what, got, want)
 						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestNginxTakesAClientOverALimitToTheRatePage: a client over a limit gets the
+// rate page's address, whichever of the two takes it there, the module or
+// limit_req with an error_page: ahead of the challenge it would get as well, and
+// with the path it asked for.  With the daemon down there is no page to give.
+// Where the module took it there it is let through like any other, and where
+// limit_req did it gets nginx's 502: nginx follows one error_page for a request,
+// and that was it.
+//
+// Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
+// `make test-nginx-accepts` sets both.
+func TestNginxTakesAClientOverALimitToTheRatePage(t *testing.T) {
+	bin, mod, flows := nginxFlows(t)
+	for _, flow := range flows {
+		t.Run("rate_compose_mode="+flow, func(t *testing.T) {
+			whole := freePorts(t, 1)[0]
+			d := newNamedDaemon(t)
+			port, _ := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: "+flow+"\n"+
+				"rate_limit:\n  default: {requests_per_min: 1, burst: 2}\n"+
+				"global: {known_browser_action: pow_only, unknown_ua_action: pow_only}\n", fmt.Sprintf(`    }
+    server {
+        listen 127.0.0.1:%d;
+        server_name test.local;
+        include DIR/server.inc; include DIR/protect.inc;
+        location / { try_files /__no_such_file__ @site; }
+        location @site { return 200 "SITE $uri"; }
+`, whole), d.port())
+			for at, p := range []int{port, whole} {
+				where, from := []string{"a location", "the server block"}[at], []string{"127.0.0.5", "127.0.0.6"}[at]
+				var got []string
+				for range 5 {
+					got = append(got, askNamed(t, p, "", "/a%20page?q=1", from, "", "SomeAgent/1", ""))
+				}
+				if first, last := got[0], got[4]; !strings.Contains(first, "/unmask/challenge/") || !strings.Contains(last, "/unmask/_rl/a%20page?q=1") {
+					t.Errorf("protect.inc in %s: five requests of one client answered\n%q", where, got)
+				}
+			}
+			d.Close()
+			want := map[string]string{"always": "200 SITE", "never": "502 <html>"}[flow]
+			for at, p := range []int{port, whole} {
+				for range 5 {
+					if got := askNamed(t, p, "", "/a%20page?q=1", []string{"127.0.0.5", "127.0.0.6"}[at], "", "SomeAgent/1", ""); !strings.HasPrefix(got, want) {
+						t.Errorf("the daemon down, protect.inc in %s: a client over the limit got %q, want %q", []string{"a location", "the server block"}[at], got, want)
 					}
 				}
 			}

@@ -117,6 +117,25 @@ render.
   reload.  Two ways of writing `error_page` do not go with a request that comes
   back like this; `unmask doctor` names them, with the line that puts each
   right.
+- **On an nginx before 1.17.6 a visitor is checked where a newer nginx checks
+  one.**  (RHEL 8's own 1.14 and CentOS 6's 1.10; also
+  `nginx.rate_compose_mode: never`, and a daemon that finds no nginx on its host
+  to ask the version of.)  There the check was a rewrite, ahead of whatever your
+  own configuration says.  It comes after that now, by the module, as it has
+  from 1.17.6 on.  nginx: reload once.
+  - A rate limit with `deny` turns a client away before it is challenged, and a
+    visitor without a pass counts towards the limits.
+  - Web Bot Auth and Privacy Pass work from nginx 1.11.7 on.
+  - While the daemon is down, your `internal` locations stay closed as well.
+  - **What your configuration answers by itself goes out unchecked:** a
+    `return`, or a redirect, in a location that includes `protect.inc` or in the
+    server block.  A file and an application are behind the check as before.
+    Look for a `return 200` that says something not meant for everybody.
+  - An `internal` location answers a visitor without a pass with 404, where it
+    showed the challenge.  A request nginx makes itself for a page
+    (`auth_request`, SSI) is let through: the visitor's own is the one checked.
+  - While the daemon is down, a client over a limit gets a 502, where it got a
+    429.
 - **rpm, from a pre-release of 0.1.64: `dnf update 'unmask*'`.**  The module
   and the nginx snippets of those builds asked for the core's version without
   its release, so `dnf update unmask` moves the core alone from one build of

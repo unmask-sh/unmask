@@ -31,12 +31,9 @@ func checkCredentials(s settings.Settings, ngxVer string, addWarn func(t, m stri
 	case nginxconf.CredentialsOldNginx:
 		msg += "it needs nginx " + nginxconf.CredentialsNginx + " or later, and this host runs " + ngxVer +
 			". Update nginx and restart unmask to use it, or turn it off."
-	case nginxconf.CredentialsComposeNever:
-		msg += "config.yml says nginx.rate_compose_mode: never, and it does not work that way. " +
-			"Set that to auto and restart unmask to use it, or turn it off."
 	default:
 		msg += "it needs nginx " + nginxconf.CredentialsNginx + " or later, and unmask found no nginx on this host to ask its version. " +
-			"If yours is " + nginxconf.CredentialsNginx + " or later, set nginx.rate_compose_mode: always in config.yml and restart unmask to use it, or turn it off."
+			"If yours is 1.17.6 or later, set nginx.rate_compose_mode: always in config.yml and restart unmask to use it, or turn it off."
 	}
 	addWarn(strings.Join(on, ", "), msg)
 }

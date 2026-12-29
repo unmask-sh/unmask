@@ -1468,20 +1468,19 @@ func unmaskEndpoint(uri, basePath string) bool {
 // served in place of, and where a re-bound pass or a visitor the breaker lets
 // through is sent back to.  X-Original-URI comes first.  server.inc's proxy
 // sets it from $request_uri, the request line's URI as the client sent it,
-// which no internal redirect changes: when nginx
-// routed the request here from a page (protect.inc's rewrite, the module's
-// redirect, a ban's rewrite, the rate route), it names that page byte for
-// byte.  On a direct hit it names this request itself or one of unmask's own
-// endpoints, and the _orig arg is read instead: a link the challenge page
-// built, a proxy that sets no such header.
+// which no internal redirect changes: when nginx routed the request here from a
+// page (the module's redirect, a ban's rewrite, the rate route), it names that
+// page byte for byte.  On a direct hit it names this request itself or one of
+// unmask's own endpoints, and the _orig arg is read instead: a link the
+// challenge page built, a proxy that sets no such header.
 //
-// _orig used to come first, and both of nginx's writers garble it.  The
-// classic rewrite puts $request_uri there unescaped and nginx appends the
-// request's own args after it, so a '&' in the query ended the value
-// ("/s?a=1" for "/s?a=1&b=2"); the module escaped '&' ';' '+' but not '%',
-// so a "%26" the visitor sent read back as '&'.  The URI comes as sent:
-// visitorOrigPath is the form for display, arrivedPath the path the
-// protected-path rules match.
+// _orig used to come first, and both of nginx's writers garbled it.  The
+// rewrite that was the gate of an nginx before 1.17.6 until 0.1.64 put
+// $request_uri there unescaped and nginx appended the request's own args after
+// it, so a '&' in the query ended the value ("/s?a=1" for "/s?a=1&b=2"); the
+// module escaped '&' ';' '+' but not '%', so a "%26" the visitor sent read back
+// as '&'.  The URI comes as sent: visitorOrigPath is the form for display,
+// arrivedPath the path the protected-path rules match.
 func visitorOrigURI(r *http.Request, basePath string) string {
 	uri, _ := visitorOrig(r, basePath)
 	return uri

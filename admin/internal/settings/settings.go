@@ -1030,18 +1030,17 @@ type Nginx struct {
 	//   "always"    — force compose (needs nginx 1.17.6+: limit_req_dry_run AND
 	//                 the r->main->limit_req_status field the plugin reads;
 	//                 `nginx -t` fails on older nginx).
-	//   "never"     — force classic (deny zones can't preempt a challenge).
-	// Compose lets a deny zone win over a protected-path challenge; classic's
-	// REWRITE-phase gate pre-empts limit_req, so deny only hard-blocks
-	// un-challenged traffic there.  See nginxconf.ComposeCapable.  Bootstrap-only
-	// (an nginx-environment fact, not per-request policy).
+	//   "never"     — force classic.
+	// Compose runs limit_req dry and has the module act on what it counted; in
+	// classic limit_req rejects by itself, and an error_page takes the request
+	// to the same address.  See nginxconf.ComposeCapable.  Bootstrap-only (an
+	// nginx-environment fact, not per-request policy).
 	//
 	// Split deployments where the admin binary and nginx run in SEPARATE
 	// containers/hosts should set this explicitly: "auto" probes the LOCAL nginx,
 	// so an admin box with no nginx resolves to classic even when the real nginx
-	// (elsewhere) supports compose.  serve / doctor / render-nginx warn when a
-	// deny zone is configured but the resolved flow is classic (see
-	// nginxconf.DiagnoseComposeMode).
+	// (elsewhere) supports compose, and what needs a newer nginx is left out
+	// (nginxconf.CredentialsOff).
 	RateComposeMode string `yaml:"rate_compose_mode,omitempty"`
 
 	// SeenVersion: admin version at the last time the user saved the settings page.

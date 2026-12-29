@@ -955,12 +955,7 @@ func (h *Handler) settingsViewData(w http.ResponseWriter, r *http.Request, tab s
 		// the chain it will run.
 		"JA4DefaultActionLabel":      h.snapshotSettings().JA4DefaultChain(),
 		"HoneypotDefaultActionLabel": h.snapshotSettings().HoneypotDefaultChain(),
-		// Whether a challenge comes before a rate limit's deny here: the
-		// classic flow is rendered (nginx older than 1.17.6, or as
-		// rate_compose_mode says), where the challenge is a rewrite and
-		// limit_req is not asked.  The rate-limit tab says so at every limit
-		// whose mode is deny; doctor's own warning goes by the same.
-		"RLChallengeFirst":   !nginxconf.ComposeCapable(h.snapshotSettings()),
+		// The country and ASN axes: exempt paths, and the databases they go by.
 		"GeoExemptRows":      bypassPathRows(cur.Geo.ExemptPaths), // country-axis exempt paths (RSS etc.)
 		"AsnExemptRows":      bypassPathRows(cur.Asn.ExemptPaths), // ASN-axis exempt paths (RSS etc.)
 		"IPGeoASNLoaded":     h.IPGeo != nil && h.IPGeo.ASNLoaded(),

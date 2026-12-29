@@ -2,13 +2,13 @@
 # 48: protect.inc at SERVER scope must not break the /unmask/ machinery.
 #
 # If protect.inc is included directly in server { } (the "whole site" install
-# example) instead of inside a location { }, its rewrite-phase challenge gate
-# also fires for /unmask/* — so /unmask/api/verify and /unmask/static/challenge.js
-# get rewritten into the challenge and every human loops forever (bots still 403,
-# so it looks "working" to the operator).  This is the self-DoS that hit
-# unmask.sh on 2026-07-02.  The fix adds `if ($uri ~ "^/unmask/") { break; }`
-# (classic) / `set $unmask_compose 0` (compose) so the machinery reaches its own
-# `location ^~ /unmask/`.  The site body must still be challenged.
+# example) instead of inside a location { }, its challenge gate also fires for
+# /unmask/* — so /unmask/api/verify and /unmask/static/challenge.js get sent to
+# the challenge and every human loops forever (bots still 403, so it looks
+# "working" to the operator).  This is the self-DoS that hit unmask.sh on
+# 2026-07-02.  protect.inc's `set $unmask_compose 0` for /unmask/ lets the
+# machinery reach its own `location ^~ /unmask/`.  The site body must still be
+# challenged.
 #
 # vhost: SRV_SCOPE_URL (= :8444), protect.inc at server scope.  See
 # e2e/docker/nginx/nginx.conf.

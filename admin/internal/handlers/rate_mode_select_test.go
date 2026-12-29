@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -48,33 +47,15 @@ func TestRateLimitModeIsASelectWithTheProseInThePopover(t *testing.T) {
 	if !strings.Contains(body, `id="rl-mode-help"`) {
 		t.Error("the mode popover template is missing")
 	}
-	if !strings.Contains(body, `id="rl-deny-warn"`) {
-		t.Error("the deny warning element is missing")
-	}
-	// The warning renders resolved (not as a raw key), and only the deny
-	// selection reveals it -- the element ships hidden.
-	if strings.Contains(body, "settings.rate_limit.mode_deny_late_warn") {
+	if strings.Contains(body, "settings.rate_limit.") {
 		t.Error("raw i18n key leaked into the render")
-	}
-	warn := body[strings.Index(body, `id="rl-deny-warn"`):]
-	if end := strings.Index(warn, "</div>"); end > 0 {
-		warn = warn[:end]
-	}
-	if !strings.Contains(warn, "display:none") {
-		t.Error("the deny warning should start hidden; it appears when deny is selected")
-	}
-	if !strings.Contains(warn, "1.17.6") {
-		t.Error("the deny warning does not say from which nginx on the deny comes first")
 	}
 }
 
-// Zone rows render view-first with per-row edit / reorder controls, each with
-// its (hidden) warning, and the reference prose lives in the zones-heading
-// popover rather than as an always-on paragraph under the default-mode
-// control.  Whether a warning is due is the flow that is rendered: the page
-// warned by comparing the paths of a zone and the protected ones as text, and
-// missed a zone written as its own help says (^/api/) and one without paths.
-func TestZoneRowsRenderViewFirstWithReorderAndWarning(t *testing.T) {
+// Zone rows render view-first with per-row edit / reorder controls, and the
+// reference prose lives in the zones-heading popover rather than as an
+// always-on paragraph under the default-mode control.
+func TestZoneRowsRenderViewFirstWithReorder(t *testing.T) {
 	var base settings.Settings
 	base.Server.BasePath = "/unmask"
 	base.Nginx.ProtectedPaths.EnabledPresets = []string{"unmask"}
@@ -104,36 +85,11 @@ func TestZoneRowsRenderViewFirstWithReorderAndWarning(t *testing.T) {
 			t.Errorf("zone row is missing %q", want)
 		}
 	}
-	// The warning is a full-width row of its own (it used to live inside the
-	// narrow paths cell), paired right after the zone row.
-	after := body[strings.Index(body, `class="zone-row"`):]
-	if i := strings.Index(after, "</tr>"); i > 0 {
-		after = after[i:]
-	}
-	if !strings.Contains(after[:400], `class="zone-warn-row"`) || !strings.Contains(after[:400], `colspan="9"`) {
-		t.Error("the zone's warning row (full-width, colspan=9) is not paired after the zone row")
-	}
-	for mode, first := range map[string]string{"never": "true", "always": "false"} {
-		s := base
-		s.Nginx.RateComposeMode = mode
-		h.SetSettings(s)
-		rr := httptest.NewRecorder()
-		h.AdminSettingsIndex(rr, req)
-		if !regexp.MustCompile(`RL_CHALLENGE_FIRST = *` + first + ` *;`).MatchString(rr.Body.String()) {
-			t.Errorf("rate_compose_mode %s: the page does not say that the challenge comes first: %s", mode, first)
-		}
-	}
 	if !strings.Contains(body, `id="rl-zones-help"`) {
 		t.Error("the zones-heading popover is missing")
 	}
 	if !strings.Contains(body, `id="rl-zone-row-tpl"`) {
 		t.Error("the add-row template is missing")
-	}
-	// The four-mode prose block stopped being an always-on paragraph -- the
-	// constraint text renders inside popover templates and the per-row /
-	// default warnings only.
-	if got := strings.Count(body, "1.17.6"); got < 2 {
-		t.Errorf("the constraint text should reach both the popover and the warnings, found %d occurrences", got)
 	}
 }
 

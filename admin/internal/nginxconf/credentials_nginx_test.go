@@ -20,23 +20,22 @@ func asNginx(t *testing.T, ver string) {
 	SetDryRunSupported(nginxCode.Load() >= composeMinNginxCode)
 }
 
-// Web Bot Auth and Privacy Pass take the flow in which nginx has settled where
-// a request goes before the gate acts, and maps that are read again within one
-// request.  nginx has the one since 1.17.6 and the other since 1.11.7: an older
-// one refused the whole configuration with either feature turned on, or had a
-// way past its own rules.
-func TestCredentialsTakeTheComposeFlow(t *testing.T) {
+// Web Bot Auth and Privacy Pass take maps that are read again within one
+// request.  nginx has them since 1.11.7: an older one refused the whole
+// configuration with either feature turned on.
+func TestCredentialsTakeVolatileMaps(t *testing.T) {
 	for _, c := range []struct{ nginx, mode, off string }{
 		{"1.10.3", "", CredentialsOldNginx},
-		{"1.11.7", "auto", CredentialsOldNginx},
-		{"1.14.1", "never", CredentialsOldNginx},
-		{"1.17.5", "", CredentialsOldNginx},
+		{"1.11.6", "auto", CredentialsOldNginx},
+		{"1.11.6", "never", CredentialsOldNginx},
+		{"1.11.7", "auto", ""},
+		{"1.14.1", "never", ""},
 		{"1.17.6", "", ""},
 		{"1.30.9", "auto", ""},
 		{"1.30.9", "always", ""},
-		{"1.30.9", "never", CredentialsComposeNever},
+		{"1.30.9", "never", ""},
 		{"", "", CredentialsNginxUnknown},
-		{"", "never", CredentialsComposeNever},
+		{"", "never", CredentialsNginxUnknown},
 		{"", "always", ""},
 	} {
 		asNginx(t, c.nginx)

@@ -35,8 +35,8 @@ func aPass(t *testing.T, from string) string {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxAsksAboutACredentialAtTheGate(t *testing.T) {
-	bin, mod, ok := credentialNginx(t)
-	if !ok {
+	bin, mod, on := credentialNginx(t)
+	if on == "" {
 		return
 	}
 	const (
@@ -49,7 +49,7 @@ func TestNginxAsksAboutACredentialAtTheGate(t *testing.T) {
 	cookie := aPass(t, "127.0.0.1")
 	d := newAskedDaemon(t)
 	second := freePorts(t, 1)[0]
-	port, dir := nginxBeforeDaemon(t, bin, mod, credentialsOn, twoGateSite(second), d.port())
+	port, dir := nginxBeforeDaemon(t, bin, mod, on, twoGateSite(second), d.port())
 	for server, at := range []int{port, second} {
 		where := []string{"a location", "the server block"}[server]
 		for _, v := range []struct{ what, hdr, want, asked string }{
@@ -114,17 +114,19 @@ func TestNginxAsksAboutACredentialAtTheGate(t *testing.T) {
 	}
 }
 
-// TestNginxTakesNoNoticeOfACredentialInTheClassicFlow: where the gate is a
-// rewrite nginx is given nothing of the two features (CredentialsOff), and a
-// request that carries a signature or a token is a request without a pass.
+// TestNginxTakesNoNoticeOfACredentialItIsToldNothingOf: where the daemon found no
+// nginx to ask its version, what it renders has nothing of the two features
+// (CredentialsOff), and a request that carries a signature or a token is a
+// request without a pass.
 //
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
-func TestNginxTakesNoNoticeOfACredentialInTheClassicFlow(t *testing.T) {
+func TestNginxTakesNoNoticeOfACredentialItIsToldNothingOf(t *testing.T) {
 	bin, mod, _ := nginxFlows(t)
+	nginxCode.Store(0) // nginxFlows puts it back
 	d := newAskedDaemon(t)
 	second := freePorts(t, 1)[0]
-	port, _ := nginxBeforeDaemon(t, bin, mod, strings.Replace(credentialsOn, "always", "never", 1), twoGateSite(second), d.port())
+	port, _ := nginxBeforeDaemon(t, bin, mod, "  rate_compose_mode: never\n"+credentialsOn, twoGateSite(second), d.port())
 	for _, at := range []int{port, second} {
 		for _, hdr := range []string{goodSignature, badSignature, goodToken, badToken, ""} {
 			if got := askNamed(t, at, "", "/page?x=1", "", "", "SomeAgent/1.0", hdr); got != "403 CHALLENGE" {
@@ -149,8 +151,8 @@ func TestNginxTakesNoNoticeOfACredentialInTheClassicFlow(t *testing.T) {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxHoldsACredentialToTheRulesOfTheSite(t *testing.T) {
-	bin, mod, ok := credentialNginx(t)
-	if !ok {
+	bin, mod, on := credentialNginx(t)
+	if on == "" {
 		return
 	}
 	const (
@@ -211,7 +213,7 @@ func TestNginxHoldsACredentialToTheRulesOfTheSite(t *testing.T) {
 		servers[i] = fmt.Sprintf("    server {\n        listen 127.0.0.1:%d;\n        server_name test.local;\n        %s\n        location @site { return 200 \"SITE $uri $args\"; }\n", ports[i], f.body)
 	}
 	d := newAskedDaemon(t)
-	_, dir := nginxBeforeDaemon(t, bin, mod, credentialsOn, "    }\n"+strings.Join(servers, "    }\n"), d.port())
+	_, dir := nginxBeforeDaemon(t, bin, mod, on, "    }\n"+strings.Join(servers, "    }\n"), d.port())
 	cookie := aPass(t, "127.0.0.1")
 	for i, f := range forms {
 		for _, want := range f.want {
@@ -258,8 +260,8 @@ func TestNginxHoldsACredentialToTheRulesOfTheSite(t *testing.T) {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxHoldsACredentialToTheLimitsOfTheSite(t *testing.T) {
-	bin, mod, ok := credentialNginx(t)
-	if !ok {
+	bin, mod, on := credentialNginx(t)
+	if on == "" {
 		return
 	}
 	d := newAskedDaemon(t)
@@ -287,7 +289,7 @@ func TestNginxHoldsACredentialToTheLimitsOfTheSite(t *testing.T) {
         location /slow/ { proxy_pass http://%s; }
 `, p, gates[i], gates[1-i], slow.Listener.Addr())
 	}
-	nginxBeforeDaemon(t, bin, mod, credentialsOn, "    }\n    limit_conn_zone $server_port zone=own:1m;\n"+strings.Join(servers, "    }\n"), d.port())
+	nginxBeforeDaemon(t, bin, mod, on, "    }\n    limit_conn_zone $server_port zone=own:1m;\n"+strings.Join(servers, "    }\n"), d.port())
 	var held []net.Conn
 	for _, p := range ports {
 		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(p), 5*time.Second)
@@ -336,16 +338,27 @@ func TestNginxHoldsACredentialToTheLimitsOfTheSite(t *testing.T) {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxHoldsACredentialToTheRulesOfUnmask(t *testing.T) {
-	bin, mod, ok := credentialNginx(t)
-	if !ok {
+	bin, mod, on := credentialNginx(t)
+	if on == "" {
 		return
 	}
 	const banned = "127.0.0.2"
+	// Each request below from an address of its own: a limit in the server block
+	// is there for unmask's own pages as well, and on an nginx before 1.17.6
+	// answers for them by itself.
+	from := func(what, server, hdr int) string { return fmt.Sprintf("127.0.%d.%d", 10*what+server, hdr+1) }
+	var bans strings.Builder
+	fmt.Fprintf(&bans, "%s||manual|deny\n", banned)
+	for server := range 2 {
+		for hdr := range 6 {
+			fmt.Fprintf(&bans, "%s||manual|deny\n", from(1, server, hdr))
+		}
+	}
 	banFile := filepath.Join(t.TempDir(), "banned.txt")
-	if err := os.WriteFile(banFile, []byte(banned+"||manual|deny\n"), 0o644); err != nil {
+	if err := os.WriteFile(banFile, []byte(bans.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rules := credentialsOn + "  honeypot:\n    ban_file_path: " + banFile +
+	rules := on + "  honeypot:\n    ban_file_path: " + banFile +
 		"\n  challenge_targets:\n    extra: [\"contains:DeniedBot\"]\n    extra_action: [deny]\n"
 	headers := []string{goodSignature, goodToken, goodSignature + goodToken, badSignature, badToken, ""}
 	d := newAskedDaemon(t)
@@ -354,14 +367,14 @@ func TestNginxHoldsACredentialToTheRulesOfUnmask(t *testing.T) {
 	for server, at := range []int{port, second} {
 		where := []string{"a location", "the server block"}[server]
 		for i, hdr := range headers {
-			over := fmt.Sprintf("127.0.%d.%d", 2+server, i+1)
+			over := from(3, server, i)
 			for range 5 {
 				askNamed(t, at, "", "/page?x=1", over, "", "SomeAgent/1.0", "")
 			}
 			d.take()
 			for _, v := range []struct{ what, from, ua, asked string }{
-				{"banned", banned, "SomeAgent/1.0", "GET /unmask/_ban/page for /page?x=1, 0 bytes"},
-				{"denied", "", "DeniedBot/1.0", "GET /unmask/_deny/page for /page?x=1, 0 bytes"},
+				{"banned", from(1, server, i), "SomeAgent/1.0", "GET /unmask/_ban/page for /page?x=1, 0 bytes"},
+				{"denied", from(2, server, i), "DeniedBot/1.0", "GET /unmask/_deny/page for /page?x=1, 0 bytes"},
 				{"over the limit", over, "SomeAgent/1.0", "GET /unmask/_rl/page for /page?x=1, 0 bytes"},
 			} {
 				if got := askNamed(t, at, "", "/page?x=1", v.from, "", v.ua, hdr); got != "403 CHALLENGE" {
@@ -400,8 +413,8 @@ func TestNginxHoldsACredentialToTheRulesOfUnmask(t *testing.T) {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxHoldsACredentialToWhoTheSiteLetsIn(t *testing.T) {
-	bin, mod, ok := credentialNginx(t)
-	if !ok {
+	bin, mod, on := credentialNginx(t)
+	if on == "" {
 		return
 	}
 	const (
@@ -435,7 +448,7 @@ func TestNginxHoldsACredentialToWhoTheSiteLetsIn(t *testing.T) {
 `, p, forms[i/2].server, gates[i%2], gates[1-i%2], forms[i/2].location, forms[i/2].location)
 	}
 	d := newAskedDaemon(t)
-	_, dir := nginxBeforeDaemon(t, bin, mod, credentialsOn, "    }\n"+strings.Join(servers, "    }\n"), d.port())
+	_, dir := nginxBeforeDaemon(t, bin, mod, on, "    }\n"+strings.Join(servers, "    }\n"), d.port())
 	for i, p := range ports {
 		f, where := forms[i/2], []string{"it as well", "the location"}[i%2]
 		for _, v := range []struct{ hdr, want string }{
@@ -462,8 +475,8 @@ func TestNginxHoldsACredentialToWhoTheSiteLetsIn(t *testing.T) {
 // Skipped unless UNMASK_TEST_NGINX and UNMASK_TEST_NGINX_MODULE are set:
 // `make test-nginx-accepts` sets both.
 func TestNginxHandsOnAVerifiedUploadWhole(t *testing.T) {
-	bin, mod, ok := credentialNginx(t)
-	if !ok {
+	bin, mod, on := credentialNginx(t)
+	if on == "" {
 		return
 	}
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -476,7 +489,7 @@ func TestNginxHandsOnAVerifiedUploadWhole(t *testing.T) {
 	}))
 	defer site.Close()
 	d := newAskedDaemon(t)
-	port, _ := nginxBeforeDaemon(t, bin, mod, credentialsOn, fmt.Sprintf(`
+	port, _ := nginxBeforeDaemon(t, bin, mod, on, fmt.Sprintf(`
         proxy_request_buffering off;
         proxy_ignore_headers X-Accel-Redirect;
         proxy_http_version 1.1;

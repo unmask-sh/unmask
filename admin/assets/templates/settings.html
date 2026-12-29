@@ -25,7 +25,7 @@
      feedback_icon_tooltips rules out.  Reorder omits up/down for lists whose
      order is not even organisational. */}}
 {{/* Web Bot Auth and Privacy Pass: why nothing of the page is in what nginx reads. */}}
-{{ define "credentialsOff" }}{{ if eq .CredentialsOff "old_nginx" }}<div class="banner warn">{{ tf .Lang "settings.credentials_off.old_nginx" .CredentialsNginx }}</div>{{ else if eq .CredentialsOff "compose_never" }}<div class="banner warn">{{ safeHTML (t .Lang "settings.credentials_off.compose_never") }}</div>{{ else if .CredentialsOff }}<div class="banner warn">{{ safeHTML (tf .Lang "settings.credentials_off.nginx_unknown" .CredentialsNginx) }}</div>{{ end }}{{ end }}
+{{ define "credentialsOff" }}{{ if eq .CredentialsOff "old_nginx" }}<div class="banner warn">{{ tf .Lang "settings.credentials_off.old_nginx" .CredentialsNginx }}</div>{{ else if .CredentialsOff }}<div class="banner warn">{{ safeHTML (tf .Lang "settings.credentials_off.nginx_unknown" .CredentialsNginx) }}</div>{{ end }}{{ end }}
 {{ define "ruleButtons" }}
 {{- if .Reorder }}<button type="button" class="rule-up" aria-label="{{ t .Lang "settings.ua.move_up" }}">↑</button>
 <button type="button" class="rule-down" aria-label="{{ t .Lang "settings.ua.move_down" }}">↓</button>
@@ -4103,7 +4103,6 @@ function secToHuman(s){
         {{ end }}
       </tbody>
     </table>
-    <div id="rl-deny-warn" class="note" style="display:none;margin-top:.55rem;padding:.55rem .7rem;background:#fffbeb;border-left:.1875rem solid #f59e0b;border-radius:.25rem;line-height:1.6">{{ safeHTML (t .Lang "settings.rate_limit.mode_deny_late_warn") }}</div>
     <script{{ nonceAttr . }} type="text/html" id="rl-rpm-help">{{ safeHTML (t .Lang "settings.rate_limit.requests_per_min_help") }}</script>
     <script{{ nonceAttr . }} type="text/html" id="rl-burst-help">{{ safeHTML (t .Lang "settings.rate_limit.burst_help") }}</script>
     <script{{ nonceAttr . }} type="text/html" id="rl-mode-help">
@@ -4111,7 +4110,7 @@ function secToHuman(s){
         <li><strong>pow_only</strong> — {{ t .Lang "settings.rate_limit.mode_pow_only_desc" }}</li>
         <li><strong>pow_then_captcha</strong> — {{ safeHTML (t .Lang "settings.rate_limit.mode_pow_then_captcha_desc") }}</li>
         <li><strong>captcha_only</strong> — {{ t .Lang "settings.rate_limit.mode_captcha_only_desc" }}</li>
-        <li><strong>deny</strong> — {{ safeHTML (t .Lang "settings.rate_limit.mode_deny_desc") }}<br>{{ safeHTML (t .Lang "settings.rate_limit.deny_late_note") }}</li>
+        <li><strong>deny</strong> — {{ safeHTML (t .Lang "settings.rate_limit.mode_deny_desc") }}</li>
       </ul>
     </script>
     <script{{ nonceAttr . }}>
@@ -4130,21 +4129,6 @@ function secToHuman(s){
         }
         return null;
       }
-      window.rlPrimaryMode = function(){
-        var tr = row(primaryAxis() || 'ip');
-        var sel = tr && tr.querySelector('select[name$="_chmode"]');
-        return (sel && sel.value) || 'pow_then_captcha';
-      };
-      window.rlAxisDenyActive = function(){
-        var pm = window.rlPrimaryMode();
-        var deny = false;
-        rows().forEach(function(tr){
-          if (!tr.querySelector('.ax-on').checked) return;
-          var sel = tr.querySelector('select[name$="_chmode"]');
-          if (((sel && sel.value) || pm) === 'deny') deny = true;
-        });
-        return deny;
-      };
       var labels = {ip: 'IP', ja4: 'JA4', ipja4: 'IP+JA4'};
       var inheritFmt = {{ toJSON (t .Lang "settings.rate_limit.inherit_follows") }};
       function sync(){
@@ -4165,7 +4149,6 @@ function secToHuman(s){
         }
         var ztpl = document.getElementById('rl-zone-row-tpl');
         if (ztpl) ztpl.content.querySelectorAll('option.opt-inherit').forEach(function(o){ o.textContent = label; });
-        if (typeof rlWarnSync === 'function') rlWarnSync();
       }
       document.getElementById('axis-table').addEventListener('change', sync);
       sync();
@@ -4260,12 +4243,9 @@ function secToHuman(s){
       <button type="button" class="ua-help-trigger" data-help-target="rl-zones-help" aria-label="?">?</button>
     </h3>
     {{/* All reference prose for the table lives in this popover: how zones
-         add up (every one that matches counts) and when a deny comes after
-         the challenge.  Where it does here (RLChallengeFirst), rlWarnSync
-         lights the full-width warning of each row it is true of. */}}
+         add up (every one that matches counts). */}}
     <script{{ nonceAttr . }} type="text/html" id="rl-zones-help">
       <p style="margin:.2rem 0 .5rem">{{ safeHTML (t .Lang "settings.rate_limit.zones_help") }}</p>
-      <p style="margin:.5rem 0 .2rem;padding-top:.5rem;border-top:1px solid #e2e8f0">{{ safeHTML (t .Lang "settings.rate_limit.deny_late_note") }}</p>
     </script>
     <style>
       #zones-table td{padding:.3rem .5rem}
@@ -4295,10 +4275,6 @@ function secToHuman(s){
       #zones-table .z-on{margin:0}
       .zone-row.zone-off .z-view{opacity:.45}
       .zone-row.zone-off .zv-name{text-decoration:line-through}
-      .zone-warn-row{display:none}
-      .zone-row.deny-late + .zone-warn-row{display:table-row}
-      .zone-warn-row td{padding:0 .5rem .45rem}
-      .zone-warn-row .z-warn{padding:.45rem .6rem;background:#fffbeb;border-left:.1875rem solid #f59e0b;border-radius:.25rem;font-size:.78rem;line-height:1.55;color:#334155}
     </style>
     <table id="zones-table" style="width:100%;border-collapse:collapse;font-size:.85rem">
       <thead style="background:#f8fafc;color:#475569">
@@ -4362,7 +4338,6 @@ function secToHuman(s){
             </span>
           </td>
         </tr>
-        <tr class="zone-warn-row"><td colspan="9"><div class="z-warn">{{ safeHTML (t $.Lang "settings.rate_limit.zone_deny_late_warn") }}</div></td></tr>
         {{ end }}
       </tbody>
     </table>
@@ -4415,7 +4390,6 @@ function secToHuman(s){
             </span>
           </td>
         </tr>
-        <tr class="zone-warn-row"><td colspan="9"><div class="z-warn">{{ safeHTML (t .Lang "settings.rate_limit.zone_deny_late_warn") }}</div></td></tr>
     </template>
     <button type="button" id="rl-zone-add" style="margin-top:.6rem;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:.3rem;padding:.4rem .8rem;cursor:pointer;font-size:.85rem;color:#475569">+ {{ t .Lang "settings.rate_limit.add_zone" }}</button>
   </div>
@@ -4423,13 +4397,9 @@ function secToHuman(s){
   <button type="submit" class="btn">{{ t .Lang "settings.save" }}</button>
 </form>
 <script{{ nonceAttr . }}>
-// Zone rows: view/edit toggling, add/remove, reorder, and the warning that a
-// deny comes after the challenge.  Every structural change ends in rlReseq so
-// zone_<i>_* stays 0..N-1 for the parser.
+// Zone rows: view/edit toggling, add/remove and reorder.  Every structural
+// change ends in rlReseq so zone_<i>_* stays 0..N-1 for the parser.
 (function(){
-  // Whether the challenge comes before a deny here.  Nothing below warns
-  // where it does not.
-  var RL_CHALLENGE_FIRST = {{ .RLChallengeFirst }};
   function rows(){ return document.querySelectorAll('#zones-tbody tr.zone-row'); }
   function rlReseq(){
     rows().forEach(function(tr, i){
@@ -4441,27 +4411,6 @@ function secToHuman(s){
   function zonePaths(tr){
     var ta = tr.querySelector('[name$="_paths"]');
     return (ta ? ta.value : '').split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
-  }
-  // The warning belongs to every limit in force whose effective mode is deny,
-  // whatever its paths: a client is due a challenge on more than the protected
-  // ones.
-  function rlWarnSync(){
-    // The default limits are the axis table now: "(default 継承)" on a zone
-    // row inherits the PRIMARY axis row's mode, and the deny warning fires
-    // when any enabled axis row (each spans every path) resolves to deny.
-    var defMode = (typeof window.rlPrimaryMode === 'function') ? window.rlPrimaryMode() : 'pow_then_captcha';
-    var axisDeny = (typeof window.rlAxisDenyActive === 'function') ? window.rlAxisDenyActive() : (defMode === 'deny');
-    var defWarn = document.getElementById('rl-deny-warn');
-    if (defWarn) defWarn.style.display = (axisDeny && RL_CHALLENGE_FIRST) ? '' : 'none';
-    rows().forEach(function(tr){
-      var on = tr.querySelector('.z-on');
-      var enabled = !on || on.checked;
-      tr.classList.toggle('zone-off', !enabled);
-      var sel = tr.querySelector('[name$="_chmode"]');
-      var mode = (sel && sel.value) || defMode;
-      // A switched-off zone enforces nothing.
-      tr.classList.toggle('deny-late', RL_CHALLENGE_FIRST && enabled && mode === 'deny');
-    });
   }
   function fill(tr){
     var v = function(sfx){ var el = tr.querySelector('[name$="_' + sfx + '"]'); return el ? el.value : ''; };
@@ -4493,40 +4442,21 @@ function secToHuman(s){
     var tr = frag.querySelector('tr.zone-row');
     document.getElementById('zones-tbody').appendChild(frag);
     rlReseq();
-    rlWarnSync();
     var name = tr.querySelector('[name$="_name"]');
     if (name) name.focus();
   };
   document.getElementById('rl-zone-add').addEventListener('click', function(){ window.rlAddZone(); });
   window.rlRemoveZone = function(btn){
     var tr = btn.closest('tr');
-    if (tr) {
-      var warn = tr.nextElementSibling;
-      if (warn && warn.classList.contains('zone-warn-row')) warn.remove();
-      tr.remove();
-    }
+    if (tr) tr.remove();
     rlReseq();
-    rlWarnSync();
   };
   function zoneEdit(tr){ tr.classList.add('editing'); }
-  function zoneOk(tr){ fill(tr); tr.classList.remove('editing'); rlWarnSync(); }
-  function unit(tr){
-    var warn = tr.nextElementSibling;
-    return (warn && warn.classList.contains('zone-warn-row')) ? [tr, warn] : [tr];
-  }
+  function zoneOk(tr){ fill(tr); tr.classList.remove('editing'); }
   function zoneMove(tr, dir){
-    // A zone travels with its warning row: the pair is the unit the table is
-    // made of, and reordering must never split it.
-    var me = unit(tr);
-    var sibRow = dir < 0 ? tr.previousElementSibling : me[me.length - 1].nextElementSibling;
-    while (sibRow && !sibRow.classList.contains('zone-row')) {
-      sibRow = dir < 0 ? sibRow.previousElementSibling : sibRow.nextElementSibling;
-    }
-    if (!sibRow) return;
-    var other = unit(sibRow);
-    var parent = tr.parentNode;
-    var anchor = dir < 0 ? other[0] : other[other.length - 1].nextElementSibling;
-    me.forEach(function(row){ parent.insertBefore(row, anchor); });
+    var other = dir < 0 ? tr.previousElementSibling : tr.nextElementSibling;
+    if (!other) return;
+    tr.parentNode.insertBefore(tr, dir < 0 ? other : other.nextElementSibling);
     rlReseq();
   }
   // One delegated listener instead of per-button inline handlers: rows added
@@ -4542,13 +4472,10 @@ function secToHuman(s){
     else if (btn.classList.contains('z-down')) zoneMove(tr, 1);
     else if (btn.classList.contains('z-del')) window.rlRemoveZone(btn);
   });
-  document.getElementById('zones-tbody').addEventListener('change', rlWarnSync);
-  document.getElementById('zones-tbody').addEventListener('input', function(e){
-    if (e.target && /_paths$/.test(e.target.name || '')) rlWarnSync();
+  // A switched-off zone reads as one, and goes on reading so while it is edited.
+  document.getElementById('zones-tbody').addEventListener('change', function(e){
+    if (e.target.classList.contains('z-on')) e.target.closest('tr').classList.toggle('zone-off', !e.target.checked);
   });
-  var axisTable = document.getElementById('axis-table');
-  if (axisTable) axisTable.addEventListener('change', rlWarnSync);
-  rlWarnSync();
 })();
 </script>
 

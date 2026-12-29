@@ -942,10 +942,9 @@ func (h *Handler) logRebindReject(r *http.Request, site, ip, ja4, reason, lineag
 	if pkt == nil {
 		return
 	}
-	// Record the original URL too (the _orig that protect.inc's challenge rewrite
-	// carries) so the hunt log shows WHERE the
-	// roaming client was headed when the rebind was refused -- otherwise the path
-	// column is blank for every reject row.
+	// Record the original URL too, so the hunt log shows WHERE the roaming client
+	// was headed when the rebind was refused -- otherwise the path column is
+	// blank for every reject row.
 	origPath := truncateAt(visitorOrigPath(r, h.basePath()), 200)
 	if !isLocalURL(origPath) {
 		origPath = ""

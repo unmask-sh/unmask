@@ -5,11 +5,11 @@
 #   within the cap : a _bv-less visitor still gets the captcha (protection intact)
 #   over the cap   : the deny zone wins -- a hard deny, NOT a recoverable captcha
 #
-# This is the "B" fix.  The protected captcha is a REWRITE-phase rewrite that
-# fires before limit_req (preaccess), so a deny zone on a protected path used to
-# be silently pre-empted by the captcha.  Compose mode runs limit_req in dry-run
-# and the plugin's ACCESS-phase handler composes the two: over the cap it routes
-# to the deny, within the cap it routes to the captcha.
+# This is the "B" fix.  The protected captcha used to be a rewrite, which comes
+# before limit_req (preaccess), so a deny zone on a protected path was silently
+# pre-empted by the captcha.  The plugin's ACCESS-phase handler sends to the
+# captcha now, past limit_req: over the cap the deny wins, within the cap the
+# captcha comes up.  Both flows (rate_compose_mode) do it that way.
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 . "$DIR/lib/env.sh"

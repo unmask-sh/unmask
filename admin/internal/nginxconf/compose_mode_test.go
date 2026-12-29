@@ -65,61 +65,29 @@ func TestComposeCapableResolution(t *testing.T) {
 	}
 }
 
-// TestHasDenyRateZone covers the default-deny, named-deny, and challenge-only
-// cases feeding the "deny can't compose on this nginx" warning.
-func TestHasDenyRateZone(t *testing.T) {
-	var challengeOnly settings.Settings
-	challengeOnly.RateLimit.Zones = challengeZones()
-	if HasDenyRateZone(challengeOnly) {
-		t.Error("challenge-only config must not report a deny zone")
-	}
-	var namedDeny settings.Settings
-	namedDeny.RateLimit.Zones = denyZones()
-	if !HasDenyRateZone(namedDeny) {
-		t.Error("a named deny zone must be reported")
-	}
-	var defaultDeny settings.Settings
-	defaultDeny.RateLimit.Default.ChallengeMode = settings.RateChallengeDeny
-	if !HasDenyRateZone(defaultDeny) {
-		t.Error("a deny default must be reported")
-	}
-}
-
-// TestNonDenyCompose is the new common case under version-based mode selection:
-// a challenge-only config on modern nginx renders COMPOSE.  The plugin's
-// ACCESS-phase handler runs the challenge (its captcha branch is unconditional,
-// not version-gated), so protect.inc must carry the compose markers and drop the
-// classic error_page-429 + REWRITE-phase challenge gate.
-func TestNonDenyCompose(t *testing.T) {
-	protect := renderRate(t, challengeZones(), "always", "protect.inc")
-	for _, want := range []string{"limit_req_dry_run on;", "set $unmask_compose 1;"} {
-		if !strings.Contains(protect, want) {
-			t.Errorf("non-deny compose protect.inc missing %q", want)
+// Who takes a request over a limit out differs by nginx: the module, by what a
+// dry run of limit_req counted, or limit_req itself with an error_page for its
+// 429.  limit_req_dry_run fails `nginx -t` before nginx 1.17.1, and would take
+// the whole configuration down there on the next reload.  The challenge is the
+// module's in both, with nothing left of the rewrite that sent a request there
+// ahead of the site's own rules and of its limits.
+func TestTheFlowsDifferInTheLimitAlone(t *testing.T) {
+	const dry, reject = "\nlimit_req_dry_run on;\n", "\nlimit_req_status 429;\nerror_page 429 = @unmask_rate_challenge;\n"
+	for mode, line := range map[string]string{"always": dry, "never": reject} {
+		for _, zones := range [][]settings.RateZone{challengeZones(), denyZones()} {
+			protect := renderRate(t, zones, mode, "protect.inc")
+			for _, l := range []string{dry, reject} {
+				if got := strings.Contains(protect, l); got != (l == line) {
+					t.Errorf("rate_compose_mode %s: protect.inc has %q: %v", mode, l, got)
+				}
+			}
+			if !strings.Contains(protect, "\nset $unmask_compose 1;\n") {
+				t.Errorf("rate_compose_mode %s: protect.inc does not call the module's gate", mode)
+			}
+			if strings.Contains(withoutComments(protect), "rewrite ") {
+				t.Errorf("rate_compose_mode %s: protect.inc rewrites the request itself", mode)
+			}
 		}
-	}
-	if strings.Contains(protect, "error_page 429") {
-		t.Error("non-deny compose protect.inc must not arm the classic error_page-429 gate")
-	}
-	if strings.Contains(protect, "rewrite ^ /unmask/challenge/") {
-		t.Error("non-deny compose protect.inc must not keep the classic REWRITE-phase challenge gate (the plugin challenges in ACCESS)")
-	}
-}
-
-// TestDenyClassicNoDryRun is the CentOS 6 footgun fix: a deny zone forced onto
-// the classic flow (old / undetectable nginx) must NOT emit limit_req_dry_run --
-// that directive fails `nginx -t` on nginx < 1.17.1 and would take the whole
-// config down on the next reload.  Classic keeps the error_page-429 gate; the
-// deny still hard-blocks un-challenged traffic, it just can't preempt a challenge.
-func TestDenyClassicNoDryRun(t *testing.T) {
-	protect := renderRate(t, denyZones(), "never", "protect.inc")
-	// The DIRECTIVE `limit_req_dry_run on;`, not the two-line mode legend comment
-	// (which names limit_req_dry_run for both branches).  The directive is what
-	// old nginx rejects.
-	if strings.Contains(protect, "limit_req_dry_run on;") {
-		t.Error("deny zone on classic must NOT emit the limit_req_dry_run directive (fails nginx -t on old nginx)")
-	}
-	if !strings.Contains(protect, "error_page 429") {
-		t.Error("deny zone on classic must keep the classic error_page-429 gate")
 	}
 }
 
@@ -145,43 +113,33 @@ func TestNormalizeComposeMode(t *testing.T) {
 	}
 }
 
-// TestDiagnoseComposeMode: the classifier attributes the classic fallback to its
-// ACTUAL cause and flags an unrecognized mode / a nginx-t-breaking always.
+// TestDiagnoseComposeMode: a value nobody knows is flagged whatever nginx is
+// there, and "always" on an nginx that cannot do it -- one that refuses the
+// configuration, and one that loads it and limits nothing.  Anything else is
+// nothing to report.
 func TestDiagnoseComposeMode(t *testing.T) {
-	deny := func() settings.Settings {
+	for _, c := range []struct {
+		mode, nginx string
+		level       ComposeDiagLevel
+		says        string
+	}{
+		{"bogus", "", ComposeDiagWarn, "unrecognized"},
+		{"bogus", "1.30.9", ComposeDiagWarn, "unrecognized"},
+		{"always", "1.16.1", ComposeDiagError, "fails `nginx -t`"},
+		{"always", "1.17.5", ComposeDiagError, "enforces NOTHING"},
+		{"always", "1.17.6", ComposeDiagOK, ""},
+		{"always", "", ComposeDiagOK, ""},
+		{"never", "1.30.9", ComposeDiagOK, ""},
+		{"auto", "1.10.3", ComposeDiagOK, ""},
+		{"", "", ComposeDiagOK, ""},
+	} {
 		var s settings.Settings
+		s.Nginx.RateComposeMode = c.mode
 		s.RateLimit.Zones = denyZones()
-		return s
-	}
-	mode := func(m string, s settings.Settings) settings.Settings { s.Nginx.RateComposeMode = m; return s }
-
-	// unrecognized value -> warn, regardless of probe.
-	if d := DiagnoseComposeMode(mode("bogus", settings.Settings{}), "", false, false); d.Level != ComposeDiagWarn ||
-		!strings.Contains(d.Message, "unrecognized") {
-		t.Errorf("bogus mode: got level=%v msg=%q", d.Level, d.Message)
-	}
-	// always on a confirmed old nginx -> error (nginx -t will fail).
-	if d := DiagnoseComposeMode(mode("always", settings.Settings{}), "1.16.1", true, false); d.Level != ComposeDiagError ||
-		!strings.Contains(d.Message, "1.17.6") {
-		t.Errorf("always+old: got level=%v msg=%q", d.Level, d.Message)
-	}
-	// deny + never -> warn attributed to the operator's choice, not the version.
-	if d := DiagnoseComposeMode(mode("never", deny()), "1.26.0", true, true); d.Level != ComposeDiagWarn ||
-		!strings.Contains(d.Message, "never") {
-		t.Errorf("deny+never: got level=%v msg=%q", d.Level, d.Message)
-	}
-	// deny + auto + no nginx on PATH -> warn attributed to the missing nginx.
-	if d := DiagnoseComposeMode(mode("auto", deny()), "", false, false); d.Level != ComposeDiagWarn ||
-		!strings.Contains(d.Message, "not detected") {
-		t.Errorf("deny+undetected: got level=%v msg=%q", d.Level, d.Message)
-	}
-	// deny + capable -> OK "compose active".
-	if d := DiagnoseComposeMode(mode("auto", deny()), "1.26.0", true, true); d.Level != ComposeDiagOK ||
-		!strings.Contains(d.Message, "compose active") {
-		t.Errorf("deny+capable: got level=%v msg=%q", d.Level, d.Message)
-	}
-	// no deny, capable -> OK, nothing to report.
-	if d := DiagnoseComposeMode(mode("auto", settings.Settings{}), "1.26.0", true, true); d.Level != ComposeDiagOK || d.Message != "" {
-		t.Errorf("no-deny: got level=%v msg=%q", d.Level, d.Message)
+		code, _ := nginxVersionCode(c.nginx)
+		d := DiagnoseComposeMode(s, c.nginx, c.nginx != "", code >= composeMinNginxCode)
+		if d.Level != c.level || (c.says == "") != (d.Message == "") || !strings.Contains(d.Message, c.says) {
+			t.Errorf("rate_compose_mode %q, nginx %q: level %v, %q", c.mode, c.nginx, d.Level, d.Message)
+		}
 	}
 }
