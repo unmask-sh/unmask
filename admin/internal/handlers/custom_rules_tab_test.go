@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -232,6 +233,20 @@ func TestCustomRulesTabRateDefaultNamesTheMode(t *testing.T) {
 		}
 		if !strings.Contains(rr.Body.String(), want) {
 			t.Errorf("mode %q: the rate row's fallback does not say %q", mode, want)
+		}
+	}
+}
+
+// The page says since when the hits are counted, inside the sentence: the time
+// is a tag the browser writes out, and it had come to stand behind the full stop,
+// the brackets for it empty.
+func TestCustomRulesTabSaysSinceWhenHitsCount(t *testing.T) {
+	h := newTestHandler(t)
+	for lang, before := range map[string]string{"ja": "集計開始: ", "en": "counting since "} {
+		page := settingsTab(t, h, "custom-rules", lang)
+		if !regexp.MustCompile(before + `<time class="[^"]*" data-ts="\d+"></time>\)`).MatchString(page) {
+			_, page, _ = strings.Cut(page, before)
+			t.Errorf("%s: %q is followed by %.120q", lang, before, page)
 		}
 	}
 }

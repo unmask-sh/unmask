@@ -4562,7 +4562,7 @@ function secToHuman(s){
 <form method="post" action="{{ .BasePath }}/admin/settings/save?section=custom-rules"><input type="hidden" name="_base" value="{{ $.SettingsBase }}">
   <div class="bcd-card">
     <div class="note" style="margin-bottom:.6rem">{{ safeHTML (t .Lang "settings.cr.intro") }}</div>
-    <p class="note" style="font-size:.78rem;color:#64748b;margin:0 0 .8rem">{{ tf .Lang "settings.cr.hits_note" "" }}<time class="js-datetime js-datetime-notz" data-ts="{{ .CustomRuleHitsSince }}"></time></p>
+    <p class="note" style="font-size:.78rem;color:#64748b;margin:0 0 .8rem">{{ tf .Lang "settings.cr.hits_note" (safeHTML (printf `<time class="js-datetime js-datetime-notz" data-ts="%d"></time>` .CustomRuleHitsSince)) }}</p>
     <div id="cr-list">
       {{ range .CustomRules }}{{ template "settings_cr_card" . }}{{ else }}{{ if not .CustomRuleDraft }}
       <p class="note" id="cr-empty">{{ t .Lang "settings.cr.empty" }}</p>
@@ -4574,6 +4574,7 @@ function secToHuman(s){
     <button type="button" class="cr-add" id="cr-add">+ {{ t .Lang "settings.cr.add" }}</button>
     <p class="note" style="font-size:.75rem;color:#94a3b8;margin:.3rem 0 0">{{ t .Lang "settings.cr.add_hint" }}</p>
     <p class="note" style="font-size:.78rem;color:#64748b;margin:.6rem 0 0">{{ t .Lang "settings.cr.rate_hint" }}</p>
+    <p class="note" style="font-size:.78rem;color:#64748b;margin:.4rem 0 0">{{ t .Lang "settings.cr.pow_hint" }}</p>
     <div style="margin-top:1rem">
       <button type="submit" class="save-btn">{{ t .Lang "settings.save" }}</button>
     </div>
