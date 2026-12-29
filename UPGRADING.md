@@ -61,7 +61,7 @@ render.
 
 | Release | nginx | Sign-in | Settings keys | Schema |
 |---|---|---|---|---|
-| **0.1.65** | Reload, where a custom rule has a rate limit, is left out or lacks its database; restart on OpenSSL 4 (Ubuntu 26.10, Fedora 45) | -- | -- | 0058 (SQLite) |
+| **0.1.65** | Reload; restart on OpenSSL 4 (Ubuntu 26.10, Fedora 45) | -- | -- | 0058 (SQLite) |
 | **0.1.64** | Reload | -- | 1 new; 15 new values, optional | 0057 |
 | **0.1.63** | -- (forward-auth: see Details) | -- | -- | -- |
 | **0.1.62** | Reload; restart on nginx 1.30.9 | Signed out once | 2 removed; 3 new, optional | 0056 |
@@ -102,22 +102,28 @@ render.
   has one, from nginx 1.22 on.  The update puts it in place: restart nginx
   once.  An upgrade of the system from Ubuntu 26.04 to 26.10 with this package
   on it needs nothing more: the module is exchanged before nginx starts.
+- **While the daemon is down, your server block's own rules hold.**  A request
+  that would have been challenged is let through to the site then.  It went to
+  its location straight away, past whatever stands in the server block itself:
+  an address refused there (`if ($request_uri ~ "^/internal/") { return 403; }`),
+  a sign-in asked for by a rewrite.  Now it starts over at the top of the server
+  block.  And where `protect.inc` stands above `server.inc`, a banned or denied
+  client was let through as well; it is turned away now.  nginx: reload once.
 - **rpm, from a pre-release of 0.1.64: `dnf update 'unmask*'`.**  The module
   and the nginx snippets of those builds asked for the core's version without
   its release, so `dnf update unmask` moves the core alone from one build of
   0.1.64 to another, the final one included.  From the released 0.1.64 to
   0.1.65 either command moves all three, and from 0.1.65 on always.
 - **A custom rule's rate limit counts for that rule alone.**  nginx: reload
-  once, if a custom rule of yours has one; on any other install the
-  configuration did not change.  A rule's action has always gone to the first
-  rule whose conditions hold, but every rule that held counted the request
-  against its own limit: a partner's 600 a minute above a general 60 was 60
-  for the partner as well.  The limit is the deciding rule's now.  **Look at
-  the rules that stand above one with a rate limit and have none themselves:**
-  the visitors they decide on are no longer held to the lower rule's.  Give
-  such a rule a limit of its own where you want one.  On a path that is let
-  through without a check, what a rule answers does nothing, and one that has
-  only an answer leaves the limits below it as they are.
+  once, if a custom rule of yours has one.  A rule's action has always gone to
+  the first rule whose conditions hold, but every rule that held counted the
+  request against its own limit: a partner's 600 a minute above a general 60
+  was 60 for the partner as well.  The limit is the deciding rule's now.
+  **Look at the rules that stand above one with a rate limit and have none
+  themselves:** the visitors they decide on are no longer held to the lower
+  rule's.  Give such a rule a limit of its own where you want one.  On a path
+  that is let through without a check, what a rule answers does nothing, and
+  one that has only an answer leaves the limits below it as they are.
 - **A custom rule with a key on a condition line that unmask does not know is
   not applied.**  This is about rules written into `config.yml` by hand.  A
   `not: true` beside `kind: country` was dropped with a line in the log, and a

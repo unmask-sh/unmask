@@ -61,53 +61,59 @@ access_log syslog:server=unix:{{ .NginxLogSocket }} unmask_minimal if=$unmask_lo
 {{- else }}
 # nginx_log.socket_path is empty in config.yml → delivery to admin disabled.
 {{- end }}
-{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
 
-# Where this request comes into the server block, kept for a credential the
-# daemon verifies (http.inc, "Verified credentials"): ahead of everything else
-# here, so that what follows does the same the second time.
+# Where this request comes into the server block, kept for the way back from
+# one of unmask's addresses (http.inc, $unmask_round_path).  nginx runs this
+# phase again on every internal redirect (an index file, a try_files URI
+# fallback, an error_page URI, the plugin's compose-mode redirect into
+# /unmask/): each is a round.  Ahead of everything else here, so that what
+# follows does the same the second time.
 #
-# On that second time the address is put back first.  nginx was sent to it by a
+# $unmask_round: "1" where a round of the request's own begins, "11" where that
+# is the way back.
+{{- if .ComposeMode }}
+# Empty on the way to one of unmask's addresses, and in a subrequest (http.inc,
+# $unmask_round_now).
+set $unmask_round $unmask_round_now;
+{{- else }}
+# Empty in a subrequest (a site's auth_request, mirror or SSI include), which
+# comes through here with the variables of the request it is for: its
+# $request_length is 0.  (The gates of this nginx send a request to unmask's
+# addresses with a `rewrite ... last`, and that does not come through here.)
+set $unmask_round "1$unmask_rejoin";
+if ($request_length = 0) {
+    set $unmask_round "";
+}
+{{- end }}
+# No pattern in these tests: whatever one is held against, it takes a site's
+# "server_name ~^(.+)\.example$" its $1.
+#
+# On the way back the address is put back first.  nginx was sent to it by a
 # path and a query in one string, which a "?" in the path itself ("/what%3F")
 # cuts short; and a rewrite the site has above this include has by now been
 # applied twice.
-if ($unmask_rejoining) {
+if ($unmask_round = "11") {
+    set $unmask_round "1";
     set $unmask_rejoin "";
     set $args $unmask_round_args;
     rewrite ^ $unmask_round_path;
 }
-if ($unmask_round_starts) {
-    set $unmask_round_later $unmask_first_path; # still "" in the first round
-    set $unmask_round_path  $uri;
-    set $unmask_round_args  $args;
-}
-{{- end }}
-
-# Daemon-down fail-open scaffolding (consumed by @unmask_daemon_down below
-# and by protect.inc's challenge gate).  Initialized here, in the server
-# rewrite phase, so the variables exist before any location-level logic
-# reads them.  nginx runs this phase again on every internal redirect (an
-# index file, a try_files URI fallback, an error_page URI, the plugin's
-# compose-mode redirect into /unmask/), so these start empty on each pass:
-# the classic gates save them right before a `rewrite ... last`, which does
-# not come back through here, and compose mode recovers them in
-# @unmask_daemon_down.  Emitted before the HTTPS redirect block: until
-# 0.1.54 its exemptions were rewrite-phase `break`s, and a `break` ends the
-# server rewrite phase, so anything set after it never ran for an exempt
-# request -- a load-balancer health check that went on to a protected
-# location (the gateway's does) read these uninitialized and nginx logged a
-# [warn] per probe.  The exemptions are flags now, and the order stays: the
-# scaffolding first, so nothing below reads a variable before it is set.
-#   $unmask_orig_path : pre-challenge $uri, saved by the gates that rewrite
-#                       into /unmask/*; empty for direct /unmask/* requests.
-#   $unmask_orig_args : pre-challenge $args, restored on replay.
+# $unmask_orig_path and $unmask_orig_args are the address a gate stopped: the
+# classic gates save it right before their `rewrite ... last`, compose mode
+# recovers it in @unmask_daemon_down.  Empty for a direct /unmask/* request.
+#
 # $unmask_failopen ("1" once @unmask_daemon_down replays a request) is not
-# initialized here: the replay has to keep it through its own internal
-# redirects, so its empty default is a map in http.inc.  Cleared here, a
-# replayed directory URL lost it on the hop to its index file, was gated
-# again and sent back to the dead daemon -- a raw 502.
-set $unmask_orig_path "";
-set $unmask_orig_args "";
+# cleared here: a replayed directory URL lost it on the hop to its index file,
+# was gated again and sent back to the dead daemon -- a raw 502.
+if ($unmask_round = "1") {
+    set $unmask_orig_path "";
+    set $unmask_orig_args "";
+{{- if or .WebBotAuthEnabled .PrivacyPassEnabled }}
+    set $unmask_round_later $unmask_first_path; # still "" in the first round
+{{- end }}
+    set $unmask_round_path $uri;
+    set $unmask_round_args $args;
+}
 
 # The path the request arrived with, and its query, for the path rules
 # ($unmask_path in http.inc): protected and bypass paths, the paths exempt from
@@ -182,10 +188,19 @@ if ($unmask_ban_action_effective = "deny") {
     # inside the path and once more behind it, its %XX escaped a second time,
     # and a ".." segment still in it, which the daemon answers with a redirect
     # to the resolved address instead of the 403 and without recording the hit.
+    #
+    # Where protect.inc stands above this file its gate has been armed for the
+    # request by now, here and in the two rewrites below.  Left like that, the
+    # module would take it from its page to the challenge, and with the daemon
+    # down it would be let through as one the gate has stopped.
+    set $unmask_compose 0;
+    set $unmask_co_armed "";
     set $unmask_gated "1:";
     rewrite ^ /unmask/_ban$uri last;
 }
 if ($unmask_banned_effective = "1") {
+    set $unmask_compose 0;
+    set $unmask_co_armed "";
     set $unmask_gated "1:";
     rewrite ^ /unmask/challenge/ last;
 }
@@ -212,6 +227,8 @@ if ($unmask_banned_effective = "watch") {
 # install that denies nothing there is no answer for it to find.
 if ($unmask_deny_now = "1") {
     # $uri, not $request_uri: see the ban's rewrite above.
+    set $unmask_compose 0;
+    set $unmask_co_armed "";
     set $unmask_gated "1:";
     rewrite ^ /unmask/_deny$uri last;
 }
@@ -318,6 +335,10 @@ location @unmask_rate_challenge {
     {{- template "unmask_rejoin" . }}
 {{- end }}
 {{ define "unmask_rejoin" }}
+    # Back to where the round began, with $unmask_rejoin set.  (A location that
+    # leaves this way has no `if` that can match but one that returns: nginx
+    # would put the settings of the `if` in the location's place, and the
+    # try_files would be gone.)
 {{- if .AuthRequest }}
     # The site's single sign-on is asked in the location the request goes to.
     auth_request off;
@@ -503,6 +524,15 @@ location @unmask_rate_challenge {
     # challenge.  The site's 503 is the site's answer, and goes out as it is.
     proxy_intercept_errors off;
     error_page 502 504 = @unmask_daemon_down;
+    # nginx follows one error_page for a request, and the line above is one: the
+    # request that was replayed got nginx's own page where the site has one for
+    # a 404, or its application ("error_page 404 = @app").  With this it does
+    # not count.
+    recursive_error_pages on;
+    # The replay takes the body along.  A site's own "proxy_request_buffering
+    # off" reaches in here, and with it a form was gone with the daemon that
+    # did not take it, and the request hung until the client gave up.
+    proxy_request_buffering on;
 {{ end }}{{ if not .Inert }}
 
 # /unmask/admin/ — the admin UI runs through the SAME protection as a normal
@@ -575,9 +605,6 @@ location ^~ /unmask/ {
     # daemon's as well: a list written here takes the place of the site's, and
     # this one names a header the daemon never sends.
     proxy_ignore_headers X-Accel-Charset;
-    # The body is still to go to the site.  With the site's own
-    # "proxy_request_buffering off" it would be gone.
-    proxy_request_buffering on;
 {{- end }}
     {{ template "unmask_daemon_failopen" . }}
     error_page 413 = @unmask_big_body;
@@ -634,12 +661,20 @@ location @unmask_big_body {
 {{- end }}
     proxy_pass_request_body off;
     proxy_set_header   Content-Length "";
-    # The daemon's own answer goes out, whatever the vhost does with errors.
+    # The daemon's own answer goes out, whatever the vhost does with errors, and
+    # so does nginx's 502 for a daemon that is down: with a site's "error_page
+    # 502 = @fallback" the request would go on to the site without its body.
     proxy_intercept_errors off;
+    recursive_error_pages off;
+    error_page 502 504 = @unmask_no_answer;
 {{- if .AuthRequest }}
     # As ^~ /unmask/: the subrequest would take what is kept of the original.
     auth_request off;
 {{- end }}
+}
+
+location @unmask_no_answer {
+    return 502;
 }
 
 # Daemon-down fail-open.  Reached via error_page from the /unmask/* proxy
@@ -648,18 +683,18 @@ location @unmask_big_body {
 #     use: 502, and nothing is replayed (the test at the top of the block).
 #   - The request was internally rewritten into a challenge (protect.inc or
 #     @unmask_rate_challenge saved the original URI): replay the original
-#     request through the vhost's own locations.  The visitor gets the page
-#     they asked for -- the same behavior as not having unmask installed.
+#     request, from where it came into the server block.  The visitor gets the
+#     page they asked for, or what the site's own rules say to them -- the same
+#     behavior as not having unmask installed.
 #     $unmask_failopen suppresses the challenge gate for the rest of the
 #     request -- the replay pass and any internal redirect it goes on to (an
 #     index file, a try_files fallback) -- so the replay cannot loop back
 #     here.
 #   - A direct /unmask/* request (challenge assets mid-flow, admin UI):
 #     nothing to replay; answer 503 + Retry-After.
-# BAN enforcement still holds during an outage: deny entries return 403
-# without the daemon, and challenge-type ban rewrites happen at server scope
-# before any original URI is saved, so banned clients land in the 503 branch
-# rather than getting a free pass.
+# BAN enforcement still holds during an outage: a banned or denied client is
+# taken out at server scope, by a rewrite that leaves nothing to replay (the ban
+# blocks above), so it lands in the 503 branch rather than getting a free pass.
 location @unmask_daemon_down {
     # Down is a daemon nginx could not connect to: a refused connection, a
     # socket file that is not there, the connect timeout.  nginx answers 502
@@ -701,6 +736,12 @@ location @unmask_daemon_down {
     # answers readable here is the daemon, which sends no response header
     # nginx's default buffer cannot hold.
 {{- end }}
+    # Once is enough: a request that has been replayed and is here again would
+    # only come back a third time.
+    if ($unmask_failopen = "1") {
+        add_header Retry-After "10" always;
+        return 503 "unmask admin temporarily unavailable\n";
+    }
     set $unmask_failopen "1";
 {{- if .ComposeMode }}
     # Compose mode cleared $unmask_orig_path: the ACCESS-phase internal_redirect
@@ -709,33 +750,31 @@ location @unmask_daemon_down {
     # their save survives -- compose's does not).  Take the original protect.inc
     # kept for this in variables nothing resets -- the first protected pass's
     # $uri and $args, for the challenge and the rate route alike -- through
-    # http.inc's maps.  Only while $unmask_orig_path is empty, so a classic save
-    # (when present) is never overwritten.  The maps are gated on
-    # $unmask_co_armed, which only a protected pass through protect.inc arms, so
-    # a banned client's crafted _orig / a direct /unmask/_rl hit cannot smuggle a
-    # replay target past the ban -- they leave $unmask_orig_path empty and fall
-    # through to the 503 below.
-    if ($unmask_orig_path = "") {
-        set $unmask_orig_path $unmask_orig_arg_path;
-        set $unmask_orig_args $unmask_orig_arg_args;
-    }
+    # http.inc's maps.  The maps are gated on $unmask_co_armed, which only a
+    # protected pass through protect.inc arms, so a banned client's crafted
+    # _orig / a direct /unmask/_rl hit cannot smuggle a replay target past the
+    # ban -- they leave $unmask_orig_path empty and get the 503 below.
+    set $unmask_orig_path $unmask_orig_arg_path;
+    set $unmask_orig_args $unmask_orig_arg_args;
 {{- end }}
     # Replay only originals OUTSIDE /unmask/.  An empty original means a
     # direct /unmask/* hit, and a saved /unmask/* original (= the challenge
     # gate also covers the admin UI surface when protect.inc sits at server
-    # scope) would bounce straight back into the dead proxy -- error_page
-    # does not recurse, so that second 502 would surface raw.  Both cases
-    # take the 503 + Retry-After below instead.
-    if ($unmask_orig_path ~ "^/(?!unmask(/|$))") {
-        # For the access log (http.inc, $unmask_gated): let through.  A gate in
-        # a location runs again on the replay and says so itself; one at server
-        # level does not, and its line went on counting as a challenge given.
-        set $unmask_gated "1:1";
-        set $args $unmask_orig_args;
-        rewrite ^ $unmask_orig_path last;
+    # scope) would bounce straight back into the dead proxy.
+    if ($unmask_orig_path !~ "^/(?!unmask(/|$))") {
+        add_header Retry-After "10" always;
+        return 503 "unmask admin temporarily unavailable\n";
     }
-    add_header Retry-After "10" always;
-    return 503 "unmask admin temporarily unavailable\n";
+    # For the access log (http.inc, $unmask_gated): let through.  The gate the
+    # replay comes to says so itself, and there may be none.
+    set $unmask_gated "1:1";
+    # To the top of the server block, not to the location the address belongs
+    # to: a rule the site has in the server block ("if ($cookie_auth = "")
+    # { return 403; }") is one the replay has to pass as well.
+    set $unmask_round_args $unmask_back_args;
+    set $unmask_round_path $unmask_back_path;
+    set $unmask_rejoin 1;
+    {{- template "unmask_rejoin" . }}
 }
 # Path-scoped rate-limit zones (settings.RateLimit.Zones rows with
 # PathPatterns, e.g. unmask_admin_login) are NOT rendered as their own

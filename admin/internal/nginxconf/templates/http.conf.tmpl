@@ -2309,40 +2309,10 @@ map $remote_addr $unmask_vouched {
     default "";
 }
 
-# Where the request came into the server block, as server.inc has it at its top
-# ($uri and $args), for the way back.  nginx goes through the block once more
-# for every internal redirect (an index file, a try_files or error_page URI),
-# and the latest of those rounds is the one kept: the gate that stopped the
-# request is in it.  $unmask_round_later is empty in the first round.
-map $remote_addr $unmask_round_path {
-    default "";
-}
-map $remote_addr $unmask_round_args {
-    default "";
-}
+# $unmask_round_later: empty while the request is in its first round
+# ($unmask_round_path below).
 map $remote_addr $unmask_round_later {
     default "";
-}
-# $unmask_round_starts: 1 where a round of the site's own begins.  Not on the
-# way to one of unmask's addresses, and not in a subrequest (a site's
-# auth_request or mirror), which comes through the block with the variables of
-# the request it is for: its $request_length is 0.
-map "$request_length:$uri" $unmask_round_starts {
-    volatile;
-    default                       1;
-    "~^0:"                        0;
-    "~^[0-9]+:/unmask(?:/|\z)"    0;
-}
-# $unmask_rejoin: "1" from @unmask_vouched_* until server.inc has put the
-# request back where the round began ($unmask_rejoining, for that request and
-# not for a subrequest).
-map $remote_addr $unmask_rejoin {
-    default "";
-}
-map "$request_length:$unmask_rejoin" $unmask_rejoining {
-    volatile;
-    default                 0;
-    "~^[1-9][0-9]*:1\z"     1;
 }
 
 {{- if .PrivacyPassEnabled }}
@@ -2881,9 +2851,10 @@ map $args $rl_hit {
 # protected URI, "0" on /unmask/ machinery.  A `set` value outlives the internal
 # redirect, so the "1" of the pass the handler redirected from is still there
 # in @unmask_daemon_down.  A server-scope BAN rewrite (-> /unmask/challenge/,
-# preserving the client's raw args) runs in server.inc, ahead of protect.inc, and
-# its `last` ends the phase before protect.inc's lines; a direct /unmask/_rl or
-# /unmask/challenge/ hit is machinery ("0", or protect.inc never runs).  Neither
+# preserving the client's raw args) runs in server.inc: its `last` ends the phase
+# before protect.inc's lines, and where protect.inc stands above server.inc the
+# ban clears what those have set.  A direct /unmask/_rl or /unmask/challenge/
+# hit is machinery ("0", or protect.inc never runs).  Neither
 # leaves a "1" (nor a path), so a client-supplied `?_orig=` or a crafted
 # /unmask/_rl/<path> is NOT honored -- those keep landing in the 503 branch,
 # preserving the "bans hold during a daemon outage" contract.  Without the gate
@@ -2990,6 +2961,63 @@ map "$is_bypass_ip$is_bypass_path" $unmask_bypassed {
 # the one answer fail-open is there to prevent.
 map $remote_addr $unmask_failopen {
     default "";
+}
+
+# $unmask_round_path, $unmask_round_args: where the request came into the
+# server block, as server.inc has it at its top ($uri and $args).  nginx goes
+# through the block once more for every internal redirect (an index file, a
+# try_files or error_page URI), and the latest of those rounds is the one kept:
+# the gate that stopped the request is in it.
+#
+# Two kinds of request go back there from unmask's own addresses: one the gate
+# stopped while the daemon is down (@unmask_daemon_down), and one whose
+# credential the daemon has verified (@unmask_vouched_*).  From there on the
+# site's own configuration judges it as it does any other: the rules of the
+# server block, then the locations.  Until 0.1.64 the first kind went to a
+# location straight away, past every rule a site has below its server_name.
+#
+# $unmask_rejoin is "1" on that way, until server.inc has put the request back.
+# These too are only the empty defaults.
+map $remote_addr $unmask_round_path {
+    default "";
+}
+map $remote_addr $unmask_round_args {
+    default "";
+}
+map $remote_addr $unmask_rejoin {
+    default "";
+}
+{{- if .ComposeMode }}
+# $unmask_round_now, for server.inc's $unmask_round: "1" where a round of the
+# request's own begins, "11" where that is the way back.  Empty on the way to one
+# of unmask's addresses, and in a subrequest (a site's auth_request, mirror or
+# SSI include), which comes through the block with the variables of the request
+# it is for: its $request_length is 0.
+map "$request_length:$unmask_rejoin:$uri" $unmask_round_now {
+    volatile;
+    default                        1;
+    "~^0:"                         "";
+    "~^[0-9]+:1:"                  11;
+    "~^[0-9]+::/unmask(?:/|\z)"    "";
+}
+{{- end }}
+# $unmask_back_path, $unmask_back_args: where @unmask_daemon_down sends the
+# request.  A rewrite of the site's above server.inc can take the request to a
+# location before server.inc has kept anything; then it is the address the gate
+# saw ($unmask_orig_path, set by the classic gates and by @unmask_daemon_down).
+map $remote_addr $unmask_orig_path {
+    default "";
+}
+map $remote_addr $unmask_orig_args {
+    default "";
+}
+map $unmask_round_path $unmask_back_path {
+    default $unmask_round_path;
+    ""      $unmask_orig_path;
+}
+map $unmask_round_path $unmask_back_args {
+    default $unmask_round_args;
+    ""      $unmask_orig_args;
 }
 
 # fc= and bp= say what a gate did, not what it would have done.  The judgement

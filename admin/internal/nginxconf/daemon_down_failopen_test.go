@@ -15,7 +15,8 @@ import (
 // operator-supplied named location required.  Guards the moving parts:
 // the variable scaffolding, the error_page hooks on every daemon proxy
 // location, the replay named location, and the gate suppression that keeps
-// the replay from looping back into the dead proxy.
+// the replay from looping back into the dead proxy.  (What a site's visitors
+// get by it is TestNginxServesTheSiteItselfWhileTheDaemonIsDown's to say.)
 func TestDaemonDownFailOpenRendered(t *testing.T) {
 	httpInc, server, protect := renderIncs(t, nil)
 
@@ -26,6 +27,26 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 		} {
 			if !strings.Contains(server, want) {
 				t.Errorf("server.inc missing init %q", want)
+			}
+		}
+		// What only server.inc sets has its empty default in http.inc as
+		// well: a request can meet a gate before server.inc's lines, and a
+		// map of http.inc that names a variable nobody defines has nginx
+		// refuse the configuration where no server block includes server.inc.
+		for _, name := range []string{"$unmask_orig_path", "$unmask_orig_args", "$unmask_round_path", "$unmask_round_args", "$unmask_rejoin"} {
+			if !strings.Contains(httpInc, "map $remote_addr "+name+" {\n    default \"\";\n}") {
+				t.Errorf("http.inc must give %s its empty default as a map", name)
+			}
+		}
+	})
+
+	t.Run("no_pattern_ahead_of_the_site", func(t *testing.T) {
+		// A pattern takes a site's "server_name ~^(.+)\\.example$" its $1,
+		// and what stands at server.inc's top is there for every request.
+		top := server[strings.Index(server, "set $unmask_round "):strings.Index(server, "if ($unmask_first_path")]
+		for _, line := range strings.Split(withoutComments(top), "\n") {
+			if strings.Contains(line, "~") {
+				t.Errorf("a pattern at the top of server.inc: %s", strings.TrimSpace(line))
 			}
 		}
 	})
@@ -71,6 +92,14 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 			if !strings.Contains(block, "proxy_intercept_errors off;") || strings.Contains(block, "proxy_intercept_errors on;") {
 				t.Errorf("%s must pass the daemon's own 5xx through (proxy_intercept_errors off)", loc)
 			}
+			// What is replayed takes its body along, and the site's own error
+			// pages still work for it: nginx follows one error_page for a
+			// request, unless the location it leaves says otherwise.
+			for _, want := range []string{"proxy_request_buffering on;", "recursive_error_pages on;"} {
+				if !strings.Contains(block, want) {
+					t.Errorf("%s lacks %q", loc, want)
+				}
+			}
 		}
 	})
 
@@ -106,15 +135,28 @@ func TestDaemonDownFailOpenRendered(t *testing.T) {
 			"location @unmask_daemon_down {",
 			`set $unmask_failopen "1";`,
 			// replay is allowed only for originals outside /unmask/ — an
-			// /unmask/* original would re-enter the dead proxy (error_page
-			// does not recurse) and surface a raw 502.
-			`if ($unmask_orig_path ~ "^/(?!unmask(/|$))") {`,
+			// /unmask/* original would re-enter the dead proxy.
+			`if ($unmask_orig_path !~ "^/(?!unmask(/|$))") {`,
 			"return 503 ",
-			"set $args $unmask_orig_args;",
-			"rewrite ^ $unmask_orig_path last;",
 		} {
 			if !strings.Contains(server, want) {
 				t.Errorf("server.inc missing replay piece %q", want)
+			}
+		}
+		// Back to the top of the server block, by an internal redirect: a
+		// `rewrite ... last` goes to a location, past the site's own rules.
+		block := withoutComments(locationBlock(t, server, "location @unmask_daemon_down {"))
+		if strings.Contains(block, "rewrite ") {
+			t.Errorf("@unmask_daemon_down rewrites, past the server block's rules:\n%s", block)
+		}
+		if !strings.HasSuffix(strings.TrimSpace(block), "try_files /__unmask_rejoin__ $unmask_round_path?$unmask_round_args;") {
+			t.Errorf("@unmask_daemon_down does not end in the way back to the server block:\n%s", block)
+		}
+		// nginx puts the settings of an `if` that matches in the location's
+		// place, and the try_files would be gone: such an `if` has to answer.
+		for _, part := range strings.Split(block, "    if (")[1:] {
+			if body, _, _ := strings.Cut(part, "    }"); !strings.Contains(body, "return ") {
+				t.Errorf("an `if` in @unmask_daemon_down goes on to the try_files: if (%s", body)
 			}
 		}
 	})

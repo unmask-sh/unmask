@@ -48,9 +48,14 @@ func TestAnUploadOverTheDaemonsLimitIsAskedAboutWithoutItsBody(t *testing.T) {
 					t.Errorf("@unmask_big_body lacks %q:\n%s", want, block)
 				}
 			}
-			// The body is gone: what cannot be answered is not replayed.
+			// The body is gone: what cannot be answered is not replayed, nor
+			// handed to a page of the site's own for a 502.
 			if strings.Contains(block, "@unmask_daemon_down") {
 				t.Error("@unmask_big_body must not fail open: the site would be sent the form without its body")
+			}
+			if !strings.Contains(block, "error_page 502 504 = @unmask_no_answer;") ||
+				!strings.Contains(server, "location @unmask_no_answer {\n    return 502;\n}") {
+				t.Errorf("@unmask_big_body leaves its 502 to the site's error_page:\n%s", block)
 			}
 			// Only for a request with an original outside: read where this
 			// flow keeps it, and a 413 for one that has none.

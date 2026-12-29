@@ -42,8 +42,7 @@ func TestServerScopeGatesDoNotBuildTheChainEagerly(t *testing.T) {
 		defines string
 		banned  []string
 	}{
-		{"$unmask_rejoining", []string{"$final_challenge", "$is_search_bot", "$effective_ja4"}},
-		{"$unmask_round_starts", []string{"$final_challenge", "$is_search_bot", "$effective_ja4"}},
+		{"$unmask_round_now", []string{"$final_challenge", "$is_search_bot", "$effective_ja4"}},
 		{"$unmask_deny_raw", []string{"$is_search_bot", "$effective_ja4", "$final_challenge"}},
 	} {
 		key := keyOf(tc.defines)

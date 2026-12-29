@@ -23,7 +23,7 @@ func withCredentials(s *settings.Settings) {
 // credentialWords are what a render has with one of the two features on, and
 // no other.
 var credentialWords = []string{
-	"unmask_vouched", "unmask_round_", "unmask_rejoin", "unmask_credential", "X-Unmask-Credential",
+	"unmask_vouched", "unmask_round_later", "unmask_credential", "X-Unmask-Credential",
 	"unmask_has_pat", "unmask_verified", "unmask_signed_verified", "final_challenge_eff",
 }
 
@@ -197,7 +197,7 @@ func TestTheRoundIsKeptAheadOfTheRestOfServerInc(t *testing.T) {
 	server = server[:strings.Index(server, "location ")] // all of the server block's own
 	last := -1
 	for _, word := range []string{
-		"if ($unmask_rejoining) {", "if ($unmask_round_starts) {", `set $unmask_orig_path "";`, `if ($unmask_first_path = "") {`,
+		"set $unmask_round ", `if ($unmask_round = "11") {`, `if ($unmask_round = "1") {`, `if ($unmask_first_path = "") {`,
 		"return 301 https://", `if ($unmask_ban_action_effective = "deny") {`, `if ($unmask_banned_effective = "1") {`, `if ($unmask_deny_now = "1") {`,
 	} {
 		at := strings.Index(server, word)
@@ -207,7 +207,7 @@ func TestTheRoundIsKeptAheadOfTheRestOfServerInc(t *testing.T) {
 		last = at
 	}
 	for _, word := range []string{"set ", "if ", "rewrite ", "return "} {
-		if at := strings.Index(server, word); at < strings.Index(server, "if ($unmask_rejoining) {") {
+		if at := strings.Index(server, word); at < strings.Index(server, "set $unmask_round ") {
 			t.Errorf("a %sstands ahead of the way back", word)
 		}
 	}

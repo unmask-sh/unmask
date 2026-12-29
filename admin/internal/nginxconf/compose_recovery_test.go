@@ -98,7 +98,7 @@ func TestComposeFromGlobalDenyDefault(t *testing.T) {
 // SERVER_REWRITE reset of $unmask_orig_path (the classic `rewrite ... last`
 // jumps to FIND_CONFIG and skips it).  So protect.inc keeps the first
 // protected pass's $uri and $args in variables nothing resets, and
-// @unmask_daemon_down replays them through http.inc maps gated on
+// @unmask_daemon_down reads them through http.inc maps gated on
 // $unmask_co_armed.  This guards every moving part of that recovery,
 // including the security gate.
 func TestComposeFailOpenRecovery(t *testing.T) {
@@ -165,10 +165,11 @@ func TestComposeFailOpenRecovery(t *testing.T) {
 				t.Errorf("server.inc (compose) missing recovery assignment %q", want)
 			}
 		}
-		// Recovery fires only while the saved original is still empty, so a
-		// classic-style save (if any) is never overwritten.
-		if !strings.Contains(server, `if ($unmask_orig_path = "") {`) {
-			t.Error("server.inc (compose) recovery must be guarded by an empty-orig check")
+		// Nothing else saves an original here, so @unmask_daemon_down takes
+		// it without asking: an `if` that matches would cost it the
+		// try_files it ends in.
+		if block := locationBlock(t, server, "location @unmask_daemon_down {"); strings.Contains(block, `if ($unmask_orig_path = "") {`) {
+			t.Error("@unmask_daemon_down (compose) reads the original in an `if`, which drops its try_files")
 		}
 	})
 
