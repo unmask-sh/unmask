@@ -493,15 +493,15 @@ func (h *Handler) rebind(w http.ResponseWriter, r *http.Request, site, bt string
 	// The site's posture (postureNeedsCaptchaGrade) and the UA's rule, as the
 	// daemon reads them, ask the same.  They stand in for a gate that has not
 	// said so -- an nginx that runs with the settings of before -- and there a
-	// lineage born of a CAPTCHA is worth trying.  This path runs only for a
-	// request no stronger axis claimed, which is exactly where the posture
-	// decides.
+	// lineage born of a CAPTCHA is worth trying.  The posture asks only where it
+	// is what decides (postureDecides).
 	//
 	// So does the rule on herds from a cloud (cloud_herd.go), of which the gate
 	// knows nothing: a proof of work solved at one of a herd's addresses, or
 	// before it was found, would open the others, one after another.
 	if ua := r.Header.Get("User-Agent"); h.gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *cfg) ||
-		!gradeSatisfies(claims.Kind) && (uaRequiresCaptchaGrade(ua, *cfg) || postureNeedsCaptchaGrade(ua, *cfg) || h.cloudHerd(r, site, false)) {
+		!gradeSatisfies(claims.Kind) && (uaRequiresCaptchaGrade(ua, *cfg) ||
+			postureNeedsCaptchaGrade(ua, *cfg) && h.postureDecides(r, site) || h.cloudHerd(r, site, false)) {
 		return refuse("grade", claims.Lineage, claims.ASN, 0)
 	}
 	asnVeto := cfg.Rebind.ASNVetoResolved() == "auto" && h.IPGeo != nil && h.IPGeo.ASNLoaded()

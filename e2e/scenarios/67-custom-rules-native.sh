@@ -16,6 +16,11 @@
 #   cre2erate    ip 198.51.100.170 AND path ^/cr-e2e/rate/  -> judgement unchanged, 2/min, over it deny
 #   cre2eoff     disabled, path ^/cr-e2e/off/                             -> deny (never: not rendered)
 #
+# And what cre2efirst's proof of work is worth beside the rest: a check of the
+# browser that wants a CAPTCHA still gets one, and the site's own posture, which
+# ends in one for whatever is no browser, does not ask for it where the rule
+# decides.
+#
 # Flow: add the rules to config.yml, restart the daemon (its start renders
 # http.inc / protect.inc into the shared volume), reload nginx -- no new
 # [emerg] -- then ask.  Afterwards the original config goes back the same way.
@@ -46,6 +51,11 @@ fi
 IP=198.51.100.168
 IP_RATE=198.51.100.170
 IP_RATE_OTHER=198.51.100.171
+# Two of one network (docker-compose.yml: the ASN stand-in), to roam between.
+IP_FROM=198.51.100.172
+IP_TO=198.51.100.173
+UA_STALE='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.0.0 Safari/537.36'
+UA_NO_BROWSER='e2e-cr-roamer/1.0'
 CFG=/etc/unmask/config.yml
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -75,6 +85,33 @@ switch_config() {
     stack_restart "$COMPOSE" || return 1
     wait_healthz_200 || { log "daemon did not come back (healthz $(healthz))"; return 1; }
     stack_reload "$COMPOSE"
+}
+# solve_page: the _bv entry of the proof of work the page in $WORK/body asks for.
+solve_page() {
+    python3 "$DIR/lib/powsolve.py" "$(injected POW_SEED)" "$(injected ISSUED_AT)" "$(injected POW_DIFFICULTY)"
+}
+injected() { # <placeholder>: what the page in $WORK/body carries for it
+    grep -oE "/\*__$1__\*/\"?[0-9a-z_]+" "$WORK/body" | head -1 | sed -E 's|.*\*/"?||'
+}
+# solve_captcha <path> <client ip> <ua>: the _bv entry of the CAPTCHA that page
+# asks for, its proof of work solved on the way.
+solve_captcha() {
+    local pct new sum token ct
+    pct=$(captcha_page_ct "${BASE_URL}$1" -A "$3" -H "X-Forwarded-For: $2")
+    [ -n "$pct" ] || return 0
+    new=$(curl -sk -A "$3" -H "X-Forwarded-For: $2" "${BASE_URL}/unmask/api/captcha/new?ct=$pct")
+    sum=$(( $(printf '%s' "$new" | sed -nE 's/.*"a":([0-9]+).*/\1/p') + $(printf '%s' "$new" | sed -nE 's/.*"b":([0-9]+).*/\1/p') ))
+    token=$(printf '%s' "$new" | sed -nE 's/.*"token":"([^"]+)".*/\1/p')
+    ct=$(printf '%s' "$new" | sed -nE 's/.*"ct":"([^"]+)".*/\1/p')
+    curl -sk -A "$3" -H "X-Forwarded-For: $2" -c "$WORK/jar" -H 'Content-Type: application/json' -o /dev/null \
+        -d "{\"iv\":2,\"dt\":3000,\"token\":\"$token\",\"answer\":\"$sum\",\"ct\":\"$ct\",\"pow\":\"$(captcha_page_pow "$pct")\"}" \
+        "${BASE_URL}/unmask/api/verify"
+    awk '$6 == "_bv" {print $7}' "$WORK/jar"
+}
+# ask_with <path> <client ip> <ua> <cookies>: status and Location of the answer.
+ask_with() {
+    curl -sk -A "$3" -H "X-Forwarded-For: $2" -H "Cookie: $4" -o "$WORK/body" -c "$WORK/jar" \
+        -w '%{http_code} %{redirect_url}' --max-time 10 "${BASE_URL}$1"
 }
 nginx_emerg_count() {
     docker compose -f "$COMPOSE" exec -T nginx sh -c 'grep -c "\[emerg\]" /var/log/nginx/error.log 2>/dev/null || true' | tr -d '\r'
@@ -140,7 +177,10 @@ for line in src:
         out.append(rules)
         done = True
 assert done, "the nginx: block was not found in the fixture"
-open(sys.argv[2], "w").write("".join(out))
+text = "".join(out)
+posture = "  unknown_ua_action:    pass\n"
+assert text.count(posture) == 1, "the unknown_ua_action line was not found in the fixture"
+open(sys.argv[2], "w").write(text.replace(posture, posture.replace("pass", "pow_then_captcha")))
 PY
 
 fails=0
@@ -204,6 +244,36 @@ else
     log_fail "order: want a pow_only challenge from the first rule, got: $(head -c 300 "$WORK/body")"
     fails=$((fails+1))
 fi
+
+# The rule asks for the proof of work alone, and the stale-browser tier
+# (config.yml: captcha_only) for its CAPTCHA.  The page ran the rule's, and the
+# tier refused the pass it made, over and over.
+code=$(get /cr-e2e/order/x "$IP" "$UA_STALE")
+assert_eq 403 "$code" "a stale browser under the PoW rule: challenged" || fails=$((fails+1))
+assert_eq pow_then_captcha "$(injected CHMODE)" "a stale browser under the PoW rule: the page ends in the CAPTCHA the tier asks for" || fails=$((fails+1))
+code=$(ask_with /cr-e2e/order/x "$IP" "$UA_STALE" "_bv=$(solve_page)")
+assert_eq "403 " "$code" "a stale browser under the PoW rule: the proof of work alone is not enough" || fails=$((fails+1))
+code=$(ask_with /cr-e2e/order/x "$IP" "$UA_STALE" "_bv=$(solve_captcha /cr-e2e/order/x "$IP" "$UA_STALE")")
+assert_eq "200 " "$code" "a stale browser under the PoW rule: the CAPTCHA opens the page" || fails=$((fails+1))
+
+# A pass made for the rule goes with its holder to another address, though the
+# posture for what is no browser ends in a CAPTCHA: the rule decided, not the
+# posture.  Where no rule does, the posture asks.
+code=$(get /cr-e2e/order/x "$IP_FROM" "$UA_NO_BROWSER")
+assert_eq "403 pow_only" "$code $(injected CHMODE)" "no browser under the PoW rule: the rule's page, not the posture's" || fails=$((fails+1))
+bv=$(solve_page)
+code=$(ask_with /cr-e2e/order/x "$IP_FROM" "$UA_NO_BROWSER" "_bv=$bv")
+assert_eq "200 " "$code" "no browser under the PoW rule: the proof of work opens the page" || fails=$((fails+1))
+bvj=$(curl -sk -D - -o /dev/null -X POST -A "$UA_NO_BROWSER" -H "X-Forwarded-For: $IP_FROM" -H "Cookie: _bv=$bv" \
+    -H 'Content-Type: application/json' "${BASE_URL}/unmask/api/bvj" | sed -n 's/^[Ss]et-[Cc]ookie: _bvj=\([^;]*\).*/\1/p' | head -1)
+[ -n "$bvj" ] || { log_fail "/api/bvj returned no _bvj for the rule's proof of work"; fails=$((fails+1)); }
+code=$(ask_with /cr-e2e/other/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj")
+assert_eq "403 pow_then_captcha" "${code% } $(injected CHMODE)" "from another address, where the posture decides: its CAPTCHA" || fails=$((fails+1))
+code=$(ask_with /cr-e2e/order/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj")
+assert_eq "307 ${BASE_URL}/cr-e2e/order/x" "$code" "from another address, under the PoW rule: sent on without a page" || fails=$((fails+1))
+bv=$(awk '$6 == "_bv" {print $7}' "$WORK/jar")
+code=$(ask_with /cr-e2e/order/x "$IP_TO" "$UA_NO_BROWSER" "_bv=$bv; _bvj=$bvj")
+assert_eq "200 " "$code" "from another address, under the PoW rule: the pass handed over opens the page" || fails=$((fails+1))
 
 # Disabled: not rendered, so not answered.
 code=$(get /cr-e2e/off/x "$IP")

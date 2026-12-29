@@ -112,6 +112,53 @@ func TestServeChainOrder(t *testing.T) {
 			in:      serveChainInputs{forceReason: "protected", ppMode: "captcha"}, want: captcha,
 		},
 		{
+			name:    "a custom rule's proof of work leaves the CAPTCHA of the UA-TLS check behind it",
+			ua:      chainTestChrome,
+			headers: map[string]string{"X-Unmask-Rule-Action": pow, "X-UA-TLS-Mismatch": "version"},
+			in:      serveChainInputs{forceReason: "ua_tls"}, want: both,
+		},
+		{
+			name: "and the stale-browser tier's",
+			mutate: func(s *settings.Settings) {
+				s.Global.StaleBrowserChallenge, s.Global.CurrentChromeMajor = true, 200
+				s.Global.StaleBrowserAction = captcha
+			},
+			ua:      chainTestChrome,
+			headers: map[string]string{"X-Unmask-Rule-Action": pow},
+			in:      serveChainInputs{forceReason: "stale"}, want: both,
+		},
+		{
+			name:    "and the header check's",
+			mutate:  func(s *settings.Settings) { s.Global.HeaderIntegrity = true },
+			ua:      chainTestChrome,
+			headers: map[string]string{"X-Unmask-Rule-Action": pow, "X-Header-Mismatch": "1"},
+			in:      serveChainInputs{forceReason: "header"}, want: both,
+		},
+		{
+			name:    "which a rule that asks for the CAPTCHA alone has already",
+			ua:      chainTestChrome,
+			headers: map[string]string{"X-Unmask-Rule-Action": captcha, "X-UA-TLS-Mismatch": "version"},
+			in:      serveChainInputs{forceReason: "ua_tls"}, want: captcha,
+		},
+		{
+			name:    "a check that is content with the proof of work leaves the rule's",
+			mutate:  func(s *settings.Settings) { s.Global.UATLSConsistencyAction = pow },
+			ua:      chainTestChrome,
+			headers: map[string]string{"X-Unmask-Rule-Action": pow, "X-UA-TLS-Mismatch": "version"},
+			in:      serveChainInputs{forceReason: "ua_tls"}, want: pow,
+		},
+		{
+			name: "but takes no other check's CAPTCHA away",
+			mutate: func(s *settings.Settings) {
+				s.Global.StaleBrowserChallenge, s.Global.CurrentChromeMajor = true, 200
+				s.Global.StaleBrowserAction = captcha
+				s.Global.UATLSConsistencyAction = pow
+			},
+			ua:      chainTestChrome,
+			headers: map[string]string{"X-UA-TLS-Mismatch": "version"},
+			in:      serveChainInputs{forceReason: "ua_tls"}, want: both,
+		},
+		{
 			name:    "?chm= (forward-auth's hint, gone with its server.inc in 0.1.63) is not taken, even from a page",
 			target:  "/unmask/challenge/?chm=" + captcha,
 			ua:      chainTestChrome,

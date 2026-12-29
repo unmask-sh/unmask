@@ -156,3 +156,68 @@ func TestRebindHonoursTheTiersGrade(t *testing.T) {
 		}
 	}
 }
+
+// Where the site's posture ends in a CAPTCHA, a proof of work solved at
+// another address is not carried on.  But the posture is asked last: nginx asks
+// its CAPTCHA of no request that a rule with a chain of its own decided, and a
+// pass handed over there is taken.  It was refused, and a visitor whom a custom
+// rule asks for the proof of work alone solved one more at every change of
+// address.
+func TestRebindAsksThePosturesCaptchaWhereThePostureDecides(t *testing.T) {
+	const pow = settings.RateChallengePoWOnly
+	for _, tc := range []struct {
+		name   string
+		mutate func(*settings.Settings)
+		hdr    map[string]string
+		grade  string // the solve behind the credential; "" is pow
+		want   bool
+	}{
+		{name: "no rule", want: false},
+		{name: "no rule, a CAPTCHA was solved", grade: "captcha", want: true},
+		{name: "a custom rule asks for the proof of work", hdr: map[string]string{"X-Unmask-Rule": "cr1", "X-Unmask-Rule-Action": pow}, want: true},
+		{name: "a custom rule that only watches", hdr: map[string]string{"X-Unmask-Rule": "cr1"}, want: false},
+		{name: "a custom rule asks for a CAPTCHA", want: false,
+			hdr: map[string]string{"X-Unmask-Rule": "cr1", "X-Unmask-Rule-Action": settings.RateChallengeCaptchaOnly, "X-Unmask-Needs-Captcha": "1"}},
+		{name: "a custom rule, on an address a network row wants a CAPTCHA of", want: false,
+			hdr: map[string]string{"X-Unmask-Rule": "cr1", "X-Unmask-Rule-Action": pow, "X-Unmask-Needs-Captcha": "1"}},
+		{name: "a custom rule, and a check of the browser that wants a CAPTCHA", want: false,
+			hdr: map[string]string{"X-Unmask-Rule": "cr1", "X-Unmask-Rule-Action": pow, "X-UA-TLS-Mismatch": "family"}},
+		{name: "a check of the browser asks for the proof of work", want: true, hdr: map[string]string{"X-UA-TLS-Mismatch": "family"},
+			mutate: func(s *settings.Settings) { s.Global.UATLSConsistencyAction = pow }},
+		{name: "a country row asks for the proof of work", want: true, mutate: func(s *settings.Settings) {
+			s.Nginx.Geo = settings.GeoConfig{DefaultAction: settings.GeoActionSkip, Rules: []settings.GeoRule{{Country: "JP", Action: pow, Enabled: true}}}
+		}},
+		{name: "a country row for another country", want: false, mutate: func(s *settings.Settings) {
+			s.Nginx.Geo = settings.GeoConfig{DefaultAction: settings.GeoActionSkip, Rules: []settings.GeoRule{{Country: "US", Action: pow, Enabled: true}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("UNMASK_TEST_GEO_OVERRIDE", expiryAddr+":JP")
+			h := newRebindTestHandler(t)
+			h.IPGeo = ipgeo.Open("", "")
+			s := settings.Settings{Secret: settings.Secret{BVSecret: expirySecret}, Server: settings.Server{BasePath: "/unmask"}}
+			s.Global.KnownBrowserAction = settings.RateChallengePoWThenCaptcha
+			if tc.mutate != nil {
+				tc.mutate(&s)
+			}
+			h.SetSettings(s)
+			req := httptest.NewRequest(http.MethodGet, "https://example.com/unmask/challenge/", nil)
+			req.Host = expiryHost
+			req.Header.Set("X-Real-IP", expiryAddr)
+			req.Header.Set("X-Original-URI", "/list?page=2")
+			req.Header.Set("User-Agent", expiryUA)
+			req.Header.Set("X-Client-JA4", expiryJA4)
+			for k, v := range tc.hdr {
+				req.Header.Set(k, v)
+			}
+			grade := tc.grade
+			if grade == "" {
+				grade = "pow"
+			}
+			req.AddCookie(&http.Cookie{Name: "_bvj", Value: expiryBVJ(time.Now().Unix()-day, grade, expiryUA)})
+			if got := h.tryRebind(httptest.NewRecorder(), req, "default", "bt-test"); got != tc.want {
+				t.Errorf("sent on without a page: %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

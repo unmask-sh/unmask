@@ -171,6 +171,17 @@ func postureNeedsCaptchaGrade(ua string, cfg settings.Settings) bool {
 	return chainEndsInCaptcha(posturePick(ua, cfg.Global))
 }
 
+// postureDecides reports whether the posture is what has this request
+// challenged, of one that no trap, ban, verdict, protected path or shared list
+// claimed (the rebind runs for no other).  A custom rule, a country or network
+// row and a tier that judges the browser each bring a chain of their own, and
+// nginx does not ask the posture's CAPTCHA where one of them decided
+// ($is_net_challenge and the tiers' fields in $unmask_global_captcha).
+func (h *Handler) postureDecides(r *http.Request, site string) bool {
+	axis, _ := h.axisReason(r, site, false)
+	return recordedReason(r, axis) == "none"
+}
+
 // gradeSatisfies reports whether a credential of grade `have` meets a CAPTCHA
 // requirement.
 //

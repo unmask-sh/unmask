@@ -47,8 +47,8 @@ type serveChainInputs struct {
 //     softens a deny;
 //  5. a custom rule's action (never softening a deny, never a deny itself);
 //  6. the action of a ban on the client, in place of all of that but a deny;
-//  7. the backstop: a request the gate will ask a CAPTCHA-grade pass of gets
-//     a chain that ends in a CAPTCHA;
+//  7. the backstop: a request the gate, or a tier of 4, will ask a
+//     CAPTCHA-grade pass of gets a chain that ends in a CAPTCHA;
 //  8. ?_force= on a test route, which wins over all of it.
 //
 // It reads the request and the settings and writes nothing.
@@ -268,9 +268,14 @@ func (h *Handler) serveChain(r *http.Request, in serveChainInputs) string {
 	// Behind the module, the gate's own word counts as well
 	// (gateNeedsCaptchaGrade): its country and network maps hand a default
 	// to addresses the daemon's lookups place under no rule.
+	//
+	// So does the CAPTCHA of a tier that judges the browser (tierNeedsCaptcha),
+	// which that word does not cover.  A custom rule's proof of work took the
+	// place of the tier's screen, and nginx went on asking for the tier's
+	// CAPTCHA: whoever the rule was meant to spare one had no way in.
 	if chMode != settings.RateChallengeDeny && !chainEndsInCaptcha(chMode) {
-		if h.gateNeedsCaptchaGrade(r) || requestNeedsCaptchaGrade(r.Header.Get("User-Agent"), protectedOrigURI(r, h.basePath()),
-			siteFromRequest(r), h.snapshotSettings()) {
+		if h.gateNeedsCaptchaGrade(r) || tierNeedsCaptcha(r, *h.cfg()) || requestNeedsCaptchaGrade(r.Header.Get("User-Agent"),
+			protectedOrigURI(r, h.basePath()), siteFromRequest(r), h.snapshotSettings()) {
 			chMode = settings.RateChallengePoWThenCaptcha
 		}
 	}
