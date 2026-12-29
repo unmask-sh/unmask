@@ -865,14 +865,14 @@ func TestDirectoryCacheKeyedByHost(t *testing.T) {
 	var hits int32
 	v, fxs := newVerifier(t, fx, fx.directory, &hits)
 	for i, variant := range []string{fxs.agentURL, fxs.agentURL + "?a=1", fxs.agentURL + "x/y?b=2", strings.ToUpper(fxs.agentURL[:8]) + fxs.agentURL[8:]} {
-		if _, err := v.fetchDirectory(t.Context(), variant); err != nil {
+		if _, err := v.operatorKey(t.Context(), variant, fxs.thumb); err != nil {
 			t.Fatalf("variant %d (%s): %v", i, variant, err)
 		}
 	}
 	if got := atomic.LoadInt32(&hits); got != 1 {
 		t.Errorf("%d directory fetches for one host, want 1", got)
 	}
-	if n := len(v.SortedOperators()); n != 1 {
-		t.Errorf("%d cache entries for one host: %v", n, v.SortedOperators())
+	if n := len(v.cache); n != 1 {
+		t.Errorf("%d cache entries for one host: %v", n, v.cache)
 	}
 }

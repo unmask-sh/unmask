@@ -22,9 +22,9 @@
 //
 //  1. Parse Signature{-Input,-Agent}.  Reject when tag != "web-bot-auth"
 //     or now ∉ [created, expires].
-//  2. Fetch <agent>/.well-known/http-message-signatures-directory once
-//     (cached for CacheTTL).  Pick the key whose JWK thumbprint matches
-//     the signature's keyid.
+//  2. Pick the key whose JWK thumbprint matches the signature's keyid from
+//     <agent>/.well-known/http-message-signatures-directory (operatorKey
+//     says when that is fetched).
 //  3. Recompute the signature base from the covered components and verify
 //     with ed25519 or rsa-pss-sha512 (the two algorithms named in the spec).
 //
@@ -47,11 +47,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,10 +59,18 @@ import (
 	"time"
 )
 
-// DefaultCacheTTL: in-memory directory cache lifetime.  An hour is a good
-// compromise — keys rotate weekly-ish and we'd rather not hammer operator
-// directories on every request.
+// DefaultCacheTTL: how long an operator's directory is used before it is
+// fetched again.  It bounds how long a key goes on working that the operator
+// has withdrawn; a new one does not wait for it (operatorKey).
 const DefaultCacheTTL = time.Hour
+
+// directoryGrace: how much longer the keys are used while the directory cannot
+// be fetched.
+const directoryGrace = 24 * time.Hour
+
+// directoryRetry: how long a directory is left alone after an answer that did
+// not help, a failure or a list without the key.
+const directoryRetry = time.Minute
 
 // NonceGCInterval: how often the seen-nonces map is swept for expired
 // entries.  GC is inline on the Verify hot path, throttled so most calls
@@ -102,9 +110,6 @@ type Verifier struct {
 	// (the setting may change); nil means DefaultCacheTTL.
 	CacheTTL func() time.Duration
 	Now      func() time.Time
-	Logger   interface {
-		Printf(format string, args ...any)
-	}
 
 	// AllowOperator, when non-nil, gates the directory fetch: a
 	// Signature-Agent whose host is not allowlisted never triggers an
@@ -121,8 +126,8 @@ type Verifier struct {
 	// against the system roots, timeouts.  Ignored when HTTPClient is set.
 	AllowPrivateDial bool
 
-	mu    sync.RWMutex
-	cache map[string]cachedDir // key = the operator's host, lower case (fetchDirectory)
+	mu    sync.Mutex
+	cache map[string]*cachedDir // key = the operator's host, lower case (operatorKey)
 
 	// nonceMu guards both seenNonces and lastNonceGC.  Single mutex is fine
 	// — Verify's hot path is dominated by HTTP fetch + ed25519 verify, not
@@ -135,9 +140,13 @@ type Verifier struct {
 	lastNonceGC time.Time
 }
 
+// cachedDir is what is known of one operator's directory.  Verifier.mu guards it.
 type cachedDir struct {
-	keys      []directoryKey
-	fetchedAt time.Time
+	keys      []directoryKey // the latest it has given
+	fetchedAt time.Time      // when it gave them
+	askedAt   time.Time      // when it was last asked, whatever came of it
+	err       error          // why it gave none then
+	asking    chan struct{}  // closed when the answer is in; nil while nobody asks
 }
 
 // directoryKey: subset of JWK we care about.  Covers RFC 8037 OKP/Ed25519
@@ -205,7 +214,7 @@ type directoryDoc struct {
 }
 
 // New returns a Verifier with default knobs.
-func New() *Verifier { return &Verifier{cache: map[string]cachedDir{}} }
+func New() *Verifier { return &Verifier{cache: map[string]*cachedDir{}} }
 
 func (v *Verifier) httpClient() *http.Client {
 	if v.HTTPClient != nil {
@@ -377,13 +386,9 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 		return Result{Reason: "operator not allowlisted: " + host}
 	}
 
-	keys, err := v.fetchDirectory(ctx, agentURL)
+	matched, err := v.operatorKey(ctx, agentURL, inputParams.KeyID)
 	if err != nil {
-		return Result{Reason: "directory fetch: " + err.Error()}
-	}
-	matched, foundKey := findKeyByID(keys, inputParams.KeyID, v.now())
-	if !foundKey {
-		return Result{Reason: "keyid not found in operator directory"}
+		return Result{Reason: err.Error()}
 	}
 	if !matched.canHandle(alg) {
 		// Misadvertised directory (= ed25519 key listed under rsa-pss alg
@@ -894,28 +899,112 @@ func sentPath(u *url.URL) string {
 
 // ----- directory fetch + key lookup -----
 
-// fetchDirectory pulls (and caches) the operator's
-// .well-known/http-message-signatures-directory.  Cache eviction is lazy:
-// we just check fetchedAt + CacheTTL on each read.
-func (v *Verifier) fetchDirectory(ctx context.Context, agentURL string) ([]directoryKey, error) {
+// operatorKey returns the key a signature names, from the directory of the
+// operator that is said to have made it.
+//
+// The copy of the directory here is used for CacheTTL.  Past that it is
+// fetched again, and so it is for a key that is not in it: an operator signs
+// with a new key as soon as that is out (ChatGPT's change every few days), and
+// its agents would be challenged for the rest of the hour.  While the
+// directory gives nothing, the copy stays good for directoryGrace more.
+//
+// It is fetched once at a time, and after an answer that did not help not
+// before directoryRetry is over: the keyid is what the client writes, and each
+// request that waits for a directory that is down is one nginx holds open.
+func (v *Verifier) operatorKey(ctx context.Context, agentURL, keyid string) (matchedKey, error) {
 	u, err := url.Parse(agentURL)
 	if err != nil {
-		return nil, err
+		return matchedKey{}, err
 	}
 	// One directory per operator host, at the well-known path: the cache is
 	// keyed by the host.  Keyed by the whole agent URL, whose path, query
 	// and case the client chooses, a changed query fetched the directory
 	// again on every request and grew the cache without end.
-	key := strings.ToLower(u.Host)
-	v.mu.RLock()
-	c, ok := v.cache[key]
-	v.mu.RUnlock()
-	if ok && v.now().Sub(c.fetchedAt) < v.cacheTTL() {
-		return c.keys, nil
-	}
-	u = &url.URL{Scheme: u.Scheme, Host: key, Path: WellKnownPath}
+	u = &url.URL{Scheme: u.Scheme, Host: strings.ToLower(u.Host), Path: WellKnownPath}
+	ttl := v.cacheTTL()
+	for asked := false; ; {
+		now := v.now()
+		v.mu.Lock()
+		d := v.directory(u.Host)
+		key, found := findKeyByID(d.keys, keyid, now)
+		age := now.Sub(d.fetchedAt)
+		if found && age < ttl {
+			v.mu.Unlock()
+			return key, nil
+		}
+		failure, asking := d.err, d.asking
+		due := now.Sub(d.askedAt) >= directoryRetry || failure == nil && age >= ttl
+		if due && !asked && asking == nil {
+			d.asking = make(chan struct{})
+			v.mu.Unlock()
+			v.ask(ctx, u, d)
+			asked = true
+			continue
+		}
+		v.mu.Unlock()
 
-	// agentURL is allowlist-gated (fail-closed empty list) + https-only, and the
+		switch {
+		case found && age < ttl+directoryGrace:
+			return key, nil
+		case asking != nil:
+			select {
+			case <-asking:
+			case <-ctx.Done():
+				return matchedKey{}, ctx.Err()
+			}
+		case failure != nil:
+			return matchedKey{}, fmt.Errorf("directory fetch: %w", failure)
+		default:
+			return matchedKey{}, errors.New("keyid not found in operator directory")
+		}
+	}
+}
+
+// directory returns what is known of the directory at host.  v.mu is held.
+func (v *Verifier) directory(host string) *cachedDir {
+	d := v.cache[host]
+	if d == nil {
+		// The hosts are the operator's allowlist, so this is a few entries; the
+		// cap only keeps a misconfiguration from growing it for good.
+		if len(v.cache) >= maxCachedDirectories {
+			v.cache = map[string]*cachedDir{}
+		}
+		d = &cachedDir{}
+		v.cache[host] = d
+	}
+	return d
+}
+
+// ask fetches the directory at u and notes in d what came of it.
+func (v *Verifier) ask(ctx context.Context, u *url.URL, d *cachedDir) {
+	// Others wait for this answer and go by it.  It does not end with the
+	// request it is for: a client that hangs up would leave a failure behind.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultHTTPTimeout)
+	defer cancel()
+
+	var keys []directoryKey
+	err := errors.New("the fetch broke off")
+	defer func() { // a panic, which the server survives, leaves nobody waiting either
+		now := v.now()
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if err == nil {
+			d.keys, d.fetchedAt = keys, now
+		} else if len(d.keys) > 0 {
+			log.Printf("unmask: web-bot-auth: the key directory of %s cannot be fetched, going on with the keys of %s: %v",
+				u.Host, d.fetchedAt.UTC().Format(time.RFC3339), err)
+		}
+		d.askedAt, d.err = now, err
+		close(d.asking)
+		d.asking = nil
+	}()
+	keys, err = v.fetchDirectory(ctx, u)
+}
+
+// fetchDirectory gets an operator's keys from its
+// .well-known/http-message-signatures-directory.
+func (v *Verifier) fetchDirectory(ctx context.Context, u *url.URL) ([]directoryKey, error) {
+	// The host is allowlist-gated (fail-closed empty list) + https-only, and the
 	// httpClient's dialer refuses private / loopback / link-local / cloud-metadata
 	// addresses -- so the SSRF taint gosec flags here is defended, not open.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil) //nolint:gosec
@@ -936,21 +1025,7 @@ func (v *Verifier) fetchDirectory(ctx context.Context, agentURL string) ([]direc
 	if err != nil {
 		return nil, err
 	}
-
-	keys, err := parseDirectoryKeys(body)
-	if err != nil {
-		return nil, err
-	}
-
-	v.mu.Lock()
-	// The hosts are the operator's allowlist, so this is a few entries; the
-	// cap only keeps a misconfiguration from growing it for good.
-	if len(v.cache) >= maxCachedDirectories {
-		v.cache = map[string]cachedDir{}
-	}
-	v.cache[key] = cachedDir{keys: keys, fetchedAt: v.now()}
-	v.mu.Unlock()
-	return keys, nil
+	return parseDirectoryKeys(body)
 }
 
 // maxCachedDirectories: the most operator directories kept at once.
@@ -1080,18 +1155,4 @@ func jwkThumbprintRSA(n, e string) string {
 	b, _ := json.Marshal(canonical{E: e, Kty: "RSA", N: n})
 	sum := sha256.Sum256(b)
 	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-// SortedOperators returns the set of cached operator hosts, used by the
-// settings UI to show "directories we've seen recently".  Order is stable
-// for stable templates.
-func (v *Verifier) SortedOperators() []string {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	out := make([]string, 0, len(v.cache))
-	for k := range v.cache {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
