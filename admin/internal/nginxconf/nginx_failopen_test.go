@@ -333,7 +333,7 @@ func nginxBeforeDaemon(t *testing.T, bin, mod, yaml, locations string, daemonPor
 	port = freePorts(t, 1)[0]
 	var b strings.Builder
 	b.WriteString("load_module " + mod + ";\n")
-	b.WriteString("daemon off;\nmaster_process off;\npid " + dir + "/nginx.pid;\nerror_log " + dir + "/error.log notice;\nevents { worker_connections 64; }\nhttp {\n")
+	b.WriteString("daemon off;\nmaster_process off;\npid " + dir + "/nginx.pid;\nerror_log " + dir + "/error.log notice;\nevents { worker_connections 512; }\nhttp {\n")
 	for _, p := range []string{"client_body", "proxy", "fastcgi", "uwsgi", "scgi"} {
 		b.WriteString("    " + p + "_temp_path " + dir + "/tmp-" + p + ";\n")
 	}
