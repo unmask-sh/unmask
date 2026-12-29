@@ -12,6 +12,11 @@ import (
 // host's http include directory.
 const httpIncLink = "00-unmask.conf"
 
+// acceptedDir, in the output directory, holds copies of the rendered files:
+// the ones nginx in the container gateway took last, which it starts with
+// while it refuses the rendered ones (docker/nginx/gateway-includes.sh).
+const acceptedDir = "nginx-accepted"
+
 // httpStatement is one statement standing directly inside http {} of the
 // host's configuration, or the place where http.inc is read (ours).
 type httpStatement struct {
@@ -60,7 +65,8 @@ func hostHTTPStatements(s settings.Settings) (list []httpStatement, readable boo
 				expect()
 			}
 			if ownDir != "" {
-				if real, err := filepath.EvalSymlinks(f); err == nil && filepath.Dir(real) == ownDir {
+				real, err := filepath.EvalSymlinks(f)
+				if dir := filepath.Dir(real); err == nil && (dir == ownDir || dir == filepath.Join(ownDir, acceptedDir)) {
 					if filepath.Base(real) == "http.inc" && inHTTP {
 						linked = true
 						list = append(list, httpStatement{file: f, ours: true})

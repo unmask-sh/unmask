@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/unmask-sh/unmask/admin/internal/handlers"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/renderwatch"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
@@ -270,6 +271,16 @@ func checkNginxReloadLag(s settings.Settings, addOK, addSkip, addWarn func(t, m 
 	}
 	if _, building := nginxconf.FailsafeBuilding(dir); building || failsafeHoldsNginx(dir) {
 		return // not a render to load: checkNativeFailsafe says what it is for
+	}
+	// The container gateway loads what is written by itself, and says when
+	// nginx did not take it.  When its workers started says nothing then: a
+	// start since was with the configuration from before.
+	if words := handlers.GatewayNginxStatus()["refused"]; words != "" {
+		addWarn(reloadLagStaleTitle, fmt.Sprintf(
+			"nginx does not accept the configuration rendered last and runs on the one it accepted before: %s. "+
+				"Those changes are written but NOT live. "+
+				"Correct the setting and save it again: the container loads it by itself, no restart is needed.", words))
+		return
 	}
 	rendered := lastSubstantiveRender(dir)
 	if rendered.IsZero() {

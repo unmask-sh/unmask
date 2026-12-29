@@ -1,8 +1,10 @@
 #!/bin/sh
-# Shared by 10-unmask-gateway.envsh (start) and 30-unmask-autoreload.sh
-# (every change of the rendered includes): writes the two nginx-local
-# includes the gateway servers use, choosing between what the admin rendered
-# (settings > Gateway) and this container's environment.
+# Shared by 10-unmask-gateway.envsh, 25-unmask-accepted.sh (start) and
+# 30-unmask-autoreload.sh (every change of the rendered includes).
+#
+# It writes the two nginx-local includes the gateway servers use, choosing
+# between what the admin rendered (settings > Gateway) and this container's
+# environment.
 #
 #   /etc/nginx/unmask-gateway-location.inc  the proxy location
 #     - the admin's /etc/unmask/gateway-location.inc when it names an
@@ -14,7 +16,31 @@
 #     - else built from UNMASK_TRUSTED_PROXIES
 #
 # It also leaves /run/unmask/gateway-nginx.status for the admin, so the tab
-# can say what an empty field falls back to.
+# can say what an empty field falls back to, and the pages what nginx has
+# against a configuration it does not load.
+#
+# And it keeps the configuration nginx accepted last, for a start with one it
+# refuses.  A running nginx stays on what it has when it is told to load
+# files it does not take; one that starts has nothing to stay on.  An upstream
+# whose name cannot be looked up is enough: the site stayed up until the
+# container was restarted, or made anew for an update, and then neither the
+# site came back nor the admin, where the setting is put right.
+#
+#   /etc/unmask/nginx-accepted/  copies of the rendered files, of the two
+#     includes above and of the gateway's file in conf.d, naming one another
+#     where the originals do.  In the volume: an update makes the container
+#     anew.  Certificates are not copied, the files name them where they are.
+#   /etc/nginx/unmask-gateway.conf.rendered  the gateway's file in conf.d,
+#     put aside while nginx starts with its copy.
+#   /etc/nginx/unmask-refused  what nginx has against the rendered files,
+#     as long as it has not taken them.
+
+# Every file the unmask daemon renders that nginx reads in a gateway.
+UNMASK_RENDERED="/etc/unmask/http.inc /etc/unmask/upstream.conf /etc/unmask/server.inc /etc/unmask/protect.inc /etc/unmask/forward-auth-lbtrust.conf /etc/unmask/community-bans-ip.map /etc/unmask/community-bans-ja4.map /etc/unmask/community-bans-ipja4.map /etc/unmask/gateway-server.inc /etc/unmask/gateway-tls.inc /etc/unmask/gateway-acme.inc /etc/unmask/gateway-vhosts.inc /etc/unmask/gateway-location.inc /etc/unmask/gateway-proxies.inc"
+UNMASK_GATEWAY_CONF="${NGINX_ENVSUBST_OUTPUT_DIR:-/etc/nginx/conf.d}/unmask-gateway.conf"
+UNMASK_ACCEPTED=/etc/unmask/nginx-accepted
+UNMASK_ASIDE=/etc/nginx/unmask-gateway.conf.rendered
+UNMASK_REFUSED=/etc/nginx/unmask-refused
 
 # unmask_gateway_template: pick the gateway template for what settings >
 # Gateway > listen says (markers in gateway-vhosts.inc): both servers, :80
@@ -110,6 +136,70 @@ LOCATION
             printf 'server_name_env=%s\n' "${UNMASK_SERVER_NAME:-}"
             printf 'trusted_proxies_env=%s\n' "${UNMASK_TRUSTED_PROXIES:-}"
             printf 'nginx_version=%s\n' "$(nginx -v 2>&1 | sed 's,.*nginx/,,')"
+            [ ! -s "$UNMASK_REFUSED" ] || printf 'refused=%s\n' "$(cat "$UNMASK_REFUSED")"
         } > /run/unmask/gateway-nginx.status.tmp 2>/dev/null && mv -f /run/unmask/gateway-nginx.status.tmp /run/unmask/gateway-nginx.status 2>/dev/null
     fi
+}
+
+# unmask_rendered_sig: a signature over what is in the rendered files that
+# exist; a missing one simply contributes nothing, so a first render that
+# appears later is a change.  The certificate files the gateway is configured
+# with (settings > Gateway > files) count too: a renewal mounted in from the
+# host is one.
+unmask_rendered_sig() {
+    certs=""
+    [ -f /etc/unmask/gateway-vhosts.inc ] && certs=$(sed -n 's/^[[:space:]]*ssl_certificate\(_key\)\?[[:space:]]\+\([^;$]*\);.*/\2/p' /etc/unmask/gateway-vhosts.inc)
+    for f in $UNMASK_RENDERED $certs; do [ -f "$f" ] && cat "$f"; done | md5sum | cut -d' ' -f1
+}
+
+# unmask_nginx_words <what a failed nginx -t printed>: the line that says why.
+# nginx prints it to its log, which puts the time and the pid before it, and
+# to the terminal, and "test failed" after both.
+unmask_nginx_words() {
+    said=$(printf '%s\n' "$1" | sed 's/^nginx: //; s/^[0-9/]* [0-9:]* \(\[[a-z]*\]\) [0-9#]*: /\1 /')
+    line=$(printf '%s\n' "$said" | grep -E '^\[(emerg|alert|crit|error)\]' | tail -n 1)
+    [ -n "$line" ] || line=$(printf '%s\n' "$said" | tail -n 1)
+    printf '%s\n' "${line:-nginx -t failed and gave no reason}" | cut -c1-500
+}
+
+# unmask_refused [words]: nginx refuses the rendered files, and why; without
+# words, it took them.
+unmask_refused() {
+    if [ -n "${1:-}" ]; then printf '%s\n' "$1" > "$UNMASK_REFUSED"; else rm -f "$UNMASK_REFUSED"; fi
+    status=/run/unmask/gateway-nginx.status
+    [ -f "$status" ] || return 0
+    {
+        grep -v '^refused=' "$status"
+        [ -z "${1:-}" ] || printf 'refused=%s\n' "$1"
+    } > "$status.tmp" 2>/dev/null && mv -f "$status.tmp" "$status" 2>/dev/null
+}
+
+# unmask_accepted_keep <signature>: nginx took the rendered files, and they
+# become the copies.  The signature is the one from before nginx was asked:
+# files written since are not the ones it took.  The copies stay what they were
+# then, and it returns 1: nginx is to be asked about those.
+unmask_accepted_keep() {
+    [ -f "$UNMASK_GATEWAY_CONF" ] && [ ! -f "$UNMASK_ASIDE" ] || return 0
+    new=$UNMASK_ACCEPTED.new
+    if ! unmask_accepted_copy; then
+        rm -rf "$new"
+        echo "unmask-gateway: $UNMASK_ACCEPTED could not be written: a start with a configuration that nginx refuses has nothing newer to go back to" >&2
+        return 0
+    fi
+    [ "$(unmask_rendered_sig)" = "$1" ] || { rm -rf "$new"; return 1; }
+    rm -rf "$UNMASK_ACCEPTED" && mv "$new" "$UNMASK_ACCEPTED"
+}
+
+unmask_accepted_copy() {
+    rm -rf "$new"
+    mkdir -m 0700 "$new" || return 1
+    names=$(for f in $UNMASK_RENDERED; do printf '%s|' "${f##*/}"; done | sed 's/\./\\./g')
+    for f in $UNMASK_RENDERED /etc/nginx/unmask-gateway-location.inc /etc/nginx/unmask-gateway-proxies.inc "$UNMASK_GATEWAY_CONF"; do
+        [ -f "$f" ] || continue
+        (
+            umask 077 # http.inc holds the key the pass cookies are signed with
+            sed -E "s#^([[:space:]]*include[[:space:]]+)(/etc/unmask|/etc/nginx)/(${names}unmask-gateway-(location|proxies)\\.inc);#\\1$UNMASK_ACCEPTED/\\3;#" "$f" > "$new/${f##*/}"
+        ) || return 1
+    done
+    chown -R --reference=/etc/unmask "$new" 2>/dev/null || true
 }

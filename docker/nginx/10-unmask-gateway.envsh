@@ -38,8 +38,11 @@ if [ -n "${UNMASK_UPSTREAM:-}${UNMASK_GATEWAY}" ]; then
     # The includes are rendered by the unmask container into the shared volume.
     # Under compose the unmask service's healthcheck orders the two, but give a plain
     # `docker run` a moment before nginx -t fails on a missing include.
+    . /usr/share/unmask/gateway-includes.sh
+    missing=""
     for f in http.inc upstream.conf server.inc protect.inc forward-auth-lbtrust.conf gateway-server.inc gateway-tls.inc gateway-acme.inc gateway-vhosts.inc; do
         i=0
+        [ -z "$missing" ] || i=30 # waited for one already
         while [ ! -f "/etc/unmask/$f" ]; do
             i=$((i+1))
             if [ "$i" -gt 30 ]; then
@@ -47,7 +50,11 @@ if [ -n "${UNMASK_UPSTREAM:-}${UNMASK_GATEWAY}" ]; then
                     gateway-*) echo "unmask-gateway: /etc/unmask/$f is missing after 60s -- the unmask container renders it from settings > Gateway; under compose, set UNMASK_GATEWAY=1 on the admin service so its first boot seeds them" >&2 ;;
                     *)         echo "unmask-gateway: /etc/unmask/$f is missing after 60s -- is the unmask container up, and is /etc/unmask shared with it?" >&2 ;;
                 esac
-                exit 1
+                # Where nginx accepted a configuration before, it starts with
+                # that one (25-unmask-accepted.sh).
+                [ -f "$UNMASK_ACCEPTED/unmask-gateway.conf" ] || exit 1
+                missing=1
+                break
             fi
             [ "$i" -eq 1 ] && echo "unmask-gateway: waiting for the unmask container to render /etc/unmask/$f ..." >&2
             sleep 2
@@ -57,7 +64,6 @@ if [ -n "${UNMASK_UPSTREAM:-}${UNMASK_GATEWAY}" ]; then
     # listen: both, :80 only, :443 only), the proxy location and the trusted
     # proxies: the admin's when set there, this container's environment
     # otherwise.  The watcher re-evaluates all of it on every change.
-    . /usr/share/unmask/gateway-includes.sh
     unmask_gateway_template || true
     unmask_gateway_includes
     tls=$UNMASK_GATEWAY_TLS
@@ -65,14 +71,16 @@ if [ -n "${UNMASK_UPSTREAM:-}${UNMASK_GATEWAY}" ]; then
     # with a less helpful message.  ACME needs nothing on disk.
     if [ "$tls" = files ]; then
         for f in $(sed -n 's/^[[:space:]]*ssl_certificate\(_key\)\?[[:space:]]\+\([^;$]*\);.*/\2/p' /etc/unmask/gateway-vhosts.inc); do
-            [ -f "$f" ] || { echo "unmask-gateway: TLS file $f not found -- mount your certificate at /etc/unmask/tls, paste one in settings > Gateway, or switch that tab to Let's Encrypt" >&2; exit 1; }
+            [ -f "$f" ] && continue
+            echo "unmask-gateway: TLS file $f not found -- mount your certificate at /etc/unmask/tls, paste one in settings > Gateway, or switch that tab to Let's Encrypt" >&2
+            [ -f "$UNMASK_ACCEPTED/unmask-gateway.conf" ] || exit 1
         done
     fi
     # A name that is missing from the list of hostnames is refused, and nothing
     # else here would say so.
-    names=$(sed -n 's/^# Answers for: //p' /etc/unmask/gateway-server.inc)
+    names=$(sed -n 's/^# Answers for: //p' /etc/unmask/gateway-server.inc) || names=""
     [ -n "$names" ] && echo "unmask-gateway: answers for: $names (a request for any other hostname is refused: settings > Gateway)"
-    names=$(sed -n 's/^# Waits for the upgrade review: //p' /etc/unmask/gateway-server.inc)
+    names=$(sed -n 's/^# Waits for the upgrade review: //p' /etc/unmask/gateway-server.inc) || names=""
     [ -n "$names" ] && echo "unmask-gateway: on port 80 any hostname is answered until the upgrade is reviewed on the admin's dashboard; from then on only: $names"
     [ -n "$UNMASK_GATEWAY_TRUSTED" ] && echo "unmask-gateway: trusted proxies:$UNMASK_GATEWAY_TRUSTED (visitor address from X-Forwarded-For)"
     case "$UNMASK_GATEWAY_LOCATION_SOURCE" in

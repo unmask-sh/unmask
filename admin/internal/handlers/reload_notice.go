@@ -24,7 +24,9 @@ type ReloadNotice struct {
 	WrittenHTML template.HTML
 	// Gateway: the container gateway reloads nginx by itself, so a notice
 	// there means that reload did not happen (the configuration is refused).
+	// Refused: what nginx has against it, where the container says so.
 	Gateway bool
+	Refused string
 	// Restart: nginx runs an older module than the file on disk, so a reload
 	// would keep that module (and could not read a configuration that needs
 	// the new one); the help names the restart (RestartCmd) in place of the
@@ -114,6 +116,9 @@ func (h *Handler) reloadNotice(lang i18n.Lang) *ReloadNotice {
 	}
 	if n.Restart {
 		n.RestartCmd = nginxRestartCommand()
+	}
+	if n.Gateway {
+		n.Refused = GatewayNginxStatus()["refused"]
 	}
 	if !st.Pending {
 		// The module alone: the configuration nginx runs is the one on

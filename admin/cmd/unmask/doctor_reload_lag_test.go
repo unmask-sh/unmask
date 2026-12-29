@@ -275,6 +275,41 @@ func TestCheckNginxReloadLagChangedAndBack(t *testing.T) {
 	}
 }
 
+// The container gateway that nginx was started in with the configuration from
+// before: its workers are younger than the last render, which reads as loaded,
+// and the container says that it is not, and why.
+func TestCheckNginxReloadLagInAGatewayThatRefuses(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, nginxconf.SubstantiveRenderMarker)
+	if err := os.WriteFile(marker, []byte("2026-12-29T00:00:00Z\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	fakeProcWorkers(t, now.Add(-time.Hour).Unix(), []time.Time{now.Add(time.Minute)})
+	status := filepath.Join(dir, "gateway-nginx.status")
+	t.Setenv("UNMASK_GATEWAY_STATUS", status)
+	s := settings.Settings{}
+	s.Nginx.OutputDir = dir
+	for _, c := range []struct {
+		status, warn string
+	}{
+		{"location_source=admin\n", ""},
+		{"location_source=admin\nrefused=[emerg] host not found in upstream \"app\" in /etc/unmask/gateway-location.inc:10\n", `it accepted before: [emerg] host not found in upstream "app" in /etc/unmask/gateway-location.inc:10.`},
+	} {
+		if err := os.WriteFile(status, []byte(c.status), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var ok, warn []string
+		checkNginxReloadLag(s, func(_, m string) { ok = append(ok, m) }, func(_, m string) { t.Errorf("skipped: %s", m) }, func(_, m string) { warn = append(warn, m) })
+		if (len(warn) == 1 && c.warn != "" && strings.Contains(warn[0], c.warn)) != (c.warn != "") || len(ok)+len(warn) != 1 {
+			t.Errorf("%q: ok=%v warn=%v", c.status, ok, warn)
+		}
+		if waiting, known := renderWaitsForReload(s); !known || waiting != (c.warn != "") {
+			t.Errorf("%q: waiting %v, known %v", c.status, waiting, known)
+		}
+	}
+}
+
 // render-nginx names the reload after a render that changed nothing only
 // where one is still waiting, or where it cannot tell: it reads
 // checkNginxReloadLag's verdict through renderWaitsForReload.  A package

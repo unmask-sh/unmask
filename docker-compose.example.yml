@@ -20,8 +20,10 @@
 # visitor out and re-challenges them.
 #
 # Settings changed in the admin UI are rendered into /etc/unmask and nginx
-# reloads itself within a few seconds (after nginx -t; a render that does
-# not parse is logged and skipped).  UNMASK_AUTORELOAD=0 disables that.
+# reloads itself within a few seconds, after nginx -t (UNMASK_AUTORELOAD=0
+# disables that).  A render nginx refuses is logged, and nginx stays on the
+# one it accepted last -- also when the container is restarted, or made anew,
+# before the setting is put right.
 
 services:
   unmask:

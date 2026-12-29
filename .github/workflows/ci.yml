@@ -478,6 +478,26 @@ jobs:
         run: |
           ADMIN_URL=http://127.0.0.1:19477/unmask GATEWAY=127.0.0.1:443 \
             e2e/docker/gateway-ui-smoke.sh
+      # A setting nginx refuses -- an upstream whose name cannot be looked up --
+      # and a restart before it is put right: the container comes up on the
+      # configuration nginx accepted last, and loads the next one by itself.
+      - name: a refused setting does not keep the gateway from starting
+        run: |
+          upstream() { docker exec unmask sed -i "/^ *upstream:/d; s|^gateway:\$|gateway:\n    upstream: $1|" /etc/unmask/config.yml; docker exec unmask unmask render-nginx; }
+          said() { for i in $(seq 1 60); do docker logs --since "$2" unmask > /tmp/said 2>&1; grep -q "$1" /tmp/said && return 0; sleep 1; done; cat /tmp/said; return 1; }
+          t=$(date -u +%FT%TZ); upstream http://nosuch.invalid
+          said 'includes changed and not loaded' "$t"
+          t=$(date -u +%FT%TZ); docker restart unmask
+          said 'starts with the one it accepted last' "$t"
+          for i in $(seq 1 20); do
+            [ "$(curl -sk --resolve localhost:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://localhost/)" = 403 ] && break
+            sleep 1
+          done
+          curl -sk --resolve localhost:443:127.0.0.1 https://localhost/ | grep -q '<title>Security check</title>'
+          docker exec unmask unmask doctor | grep 'host not found in upstream'
+          t=$(date -u +%FT%TZ); upstream http://app:80
+          said 'includes changed, nginx reloaded' "$t"
+          test "$(docker inspect -f '{{.RestartCount}}' unmask)" = 0
       # Automatic HTTPS: the same stack with UNMASK_ACME_EMAIL set, issuing
       # from Pebble (Let's Encrypt's test server), which asks the gateway for
       # the token on :80 before it does.  The certificate nginx serves must

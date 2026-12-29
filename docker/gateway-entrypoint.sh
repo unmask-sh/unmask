@@ -46,7 +46,9 @@ wait_daemon() {
 
 stop_all() {
     STOPPING=1
-    [ -n "$NPID" ] && kill -0 "$NPID" 2>/dev/null && nginx -s quit 2>/dev/null
+    # Not `nginx -s quit`: that reads the configuration first, and sends no
+    # signal while there is one on disk that nginx refuses.
+    [ -n "$NPID" ] && kill -QUIT "$NPID" 2>/dev/null
     [ -n "$DPID" ] && kill -TERM "$DPID" 2>/dev/null
     wait 2>/dev/null
     exit 0

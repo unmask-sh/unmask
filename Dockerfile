@@ -116,10 +116,13 @@ COPY docker/nginx/gateway.conf.template /usr/share/unmask/gateway.conf.template
 COPY docker/nginx/gateway-includes.sh /usr/share/unmask/gateway-includes.sh
 COPY docker/nginx/gateway-http.conf.template /usr/share/unmask/gateway-http.conf.template
 COPY docker/nginx/gateway-https.conf.template /usr/share/unmask/gateway-https.conf.template
+# Has nginx start with the configuration it accepted last where it refuses the
+# one rendered from the settings: a restart does not take the site down for it.
+COPY --chmod=0755 docker/nginx/25-unmask-accepted.sh /docker-entrypoint.d/25-unmask-accepted.sh
 # Reloads nginx when the daemon re-renders the includes, so a settings change
 # applies without anyone running `nginx -s reload`.
 COPY --chmod=0755 docker/nginx/30-unmask-autoreload.sh /docker-entrypoint.d/30-unmask-autoreload.sh
-RUN test -x /docker-entrypoint.d/10-unmask-gateway.envsh && test -x /docker-entrypoint.d/30-unmask-autoreload.sh
+RUN test -x /docker-entrypoint.d/10-unmask-gateway.envsh && test -x /docker-entrypoint.d/25-unmask-accepted.sh && test -x /docker-entrypoint.d/30-unmask-autoreload.sh
 
 # The daemon: a pure-Go static binary, its own user (the binary drops to it
 # right after start, as under systemd), and the directories it owns.  It is

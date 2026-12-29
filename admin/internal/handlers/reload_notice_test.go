@@ -96,6 +96,44 @@ func TestReloadNoticeOnEveryPage(t *testing.T) {
 	}
 }
 
+// TestReloadNoticeNamesWhatTheGatewayRefuses: the container gateway loads what
+// is written by itself, so where the notice stands there nginx did not take
+// it, and the help says what it has against it -- the operator is at the page
+// where that is put right, and the container's log is not.
+func TestReloadNoticeNamesWhatTheGatewayRefuses(t *testing.T) {
+	h, _, written := reloadHandler(t)
+	h.RenderWatch.Saw("", written.Add(2*time.Minute))
+	status := filepath.Join(t.TempDir(), "gateway-nginx.status")
+	t.Setenv("UNMASK_GATEWAY_STATUS", status)
+	const why = `[emerg] invalid parameter "<b>" in /etc/unmask/http.inc:7`
+	notice := func(gateway bool, line string) string {
+		t.Helper()
+		s := *h.cfg()
+		s.Gateway.Upstream = ""
+		if gateway {
+			s.Gateway.Upstream = "http://app:80"
+		}
+		h.SetSettings(s)
+		if err := os.WriteFile(status, []byte("location_source=admin\n"+line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		body := renderAs(t, h.AdminTopOverview, "/unmask/admin/", user.RoleSuperadmin, "en")
+		_, body, _ = strings.Cut(body, `id="rlnote"`)
+		body, _, _ = strings.Cut(body, "</div>")
+		return body
+	}
+	const named = "nginx does not accept this configuration: <code>[emerg] invalid parameter &#34;&lt;b&gt;&#34; in /etc/unmask/http.inc:7</code>"
+	if got := notice(true, "refused="+why+"\n"); !strings.Contains(got, named) || strings.Contains(got, "docker logs") || strings.Contains(got, "nginx -s reload") {
+		t.Errorf("the help does not name what nginx refuses, or a command for it:\n%s", got)
+	}
+	if got := notice(true, ""); !strings.Contains(got, "Check the container&#39;s log") && !strings.Contains(got, "Check the container's log") {
+		t.Errorf("a gateway that says nothing:\n%s", got)
+	}
+	if got := notice(false, "refused="+why+"\n"); strings.Contains(got, "does not accept") {
+		t.Errorf("no gateway, and the help is the gateway's:\n%s", got)
+	}
+}
+
 // TestReloadNoticeHelpIsPinnableOnEveryPage: the notice rides with the header
 // onto every signed-in page, and its help tip opens and pins through
 // popover-pin.css and .js, so every page template with the header links the

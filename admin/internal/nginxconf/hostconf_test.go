@@ -17,7 +17,7 @@ import (
 func hostTree(t *testing.T, linked bool, files map[string]string) (settings.Settings, string) {
 	t.Helper()
 	dir := t.TempDir()
-	for _, d := range []string{"out", "conf.d", "sites"} {
+	for _, d := range []string{"out", "out/nginx-accepted", "conf.d", "sites"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,6 +103,12 @@ func TestMapHashFollowsWhatNginxReadsBeforeHTTPInc(t *testing.T) {
 			hash: hostMapHash{readable: true, late: "map_hash_bucket_size", lateAt: "conf.d/tuning.conf:1"}, warn: "conf.d/tuning.conf:1 sets map_hash_bucket_size"},
 		// An nginx built from source includes http.inc by its own name.
 		{name: "http.inc included by name", unlinked: true, files: map[string]string{"nginx.conf": "events {}\nhttp {\n    include DIR/out/http.inc;\n    include DIR/conf.d/*.conf;\n}\n", "conf.d/00-maps.conf": hostMap},
+			bucket: true, hash: hostMapHash{readable: true}},
+		// The container gateway while it starts with the configuration nginx
+		// accepted last: the copy of http.inc is no more the host's than
+		// http.inc is.
+		{name: "the copy of http.inc nginx starts with", unlinked: true, files: map[string]string{"nginx.conf": confD,
+			"conf.d/unmask-gateway.conf": "include DIR/out/nginx-accepted/http.inc;\n" + hostMap, "out/nginx-accepted/http.inc": "map_hash_bucket_size 256;\nmap $uri $unmask_x { default 0; }\n"},
 			bucket: true, hash: hostMapHash{readable: true}},
 		// What stands elsewhere is not http's: the stream module has a map of
 		// its own, a comment and a server block have none.

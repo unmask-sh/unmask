@@ -365,9 +365,11 @@ func uploadedCertInfo(outDir, id string) (subject, issuer, notAfter string, ok b
 }
 
 // GatewayNginxStatus reads what the nginx container reported about itself
-// (its 10-unmask-gateway.envsh writes key=value lines into the shared
+// (its gateway-includes.sh writes key=value lines into the shared
 // /run/unmask): which upstream / trusted proxies its environment carries,
-// so the tab can say what an empty field falls back to.
+// so the tab can say what an empty field falls back to, and under "refused"
+// what nginx has against the rendered configuration, while it does not take
+// it.
 func GatewayNginxStatus() map[string]string {
 	path := strings.TrimSpace(os.Getenv("UNMASK_GATEWAY_STATUS"))
 	if path == "" {
