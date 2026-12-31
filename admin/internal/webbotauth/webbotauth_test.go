@@ -740,13 +740,18 @@ func newRSAFixtureKey(t *testing.T) *rsaFixture {
 }
 
 // signedRequestRSA mirrors signedRequest but emits an rsa-pss-sha512
-// signature so we can exercise the new code path end-to-end.
-func signedRequestRSA(t *testing.T, fx *rsaFixture, created, expires int64, nonce string) *http.Request {
+// signature so we can exercise the new code path end-to-end.  alg, where given,
+// stands for the parameter that names the algorithm.
+func signedRequestRSA(t *testing.T, fx *rsaFixture, created, expires int64, nonce string, alg ...string) *http.Request {
 	t.Helper()
 	const label = "sig1"
 	covered := []string{`"@authority"`, `"signature-agent";key="` + label + `"`}
-	params := fmt.Sprintf(`;created=%d;expires=%d;keyid="%s";alg="rsa-pss-sha512";nonce="%s";tag="web-bot-auth"`,
-		created, expires, fx.thumb, nonce)
+	named := `;alg="rsa-pss-sha512"`
+	if len(alg) > 0 {
+		named = alg[0]
+	}
+	params := fmt.Sprintf(`;created=%d;expires=%d;keyid="%s"%s;nonce="%s";tag="web-bot-auth"`,
+		created, expires, fx.thumb, named, nonce)
 
 	const host = "victim.example"
 	req, err := http.NewRequest("GET", "https://"+host+"/", nil)
@@ -804,6 +809,60 @@ func TestVerify_RSA_HappyPath(t *testing.T) {
 	}
 	if res.KeyID != fx.thumb {
 		t.Errorf("keyid = %q, want %q", res.KeyID, fx.thumb)
+	}
+}
+
+// An algorithm the agent does not name is the one of its key.
+func TestVerify_RSA_AlgorithmLeftOut(t *testing.T) {
+	fx := newRSAFixtureKey(t)
+	v, fx2 := newVerifierRSA(t, fx, fx.directory)
+	res := v.Verify(context.Background(), signedRequestRSA(t, fx2, 1735689000, 1735690000, "rsa-no-alg", ""))
+	if !res.OK || res.Algorithm != "rsa-pss-sha512" {
+		t.Errorf("no alg, an RSA key: %+v", res)
+	}
+}
+
+// A gateway on the way may sign the request as well.  The agent's signature is
+// the one with the tag, wherever it stands and whatever the other looks like.
+func TestVerify_AmongOtherSignatures(t *testing.T) {
+	const gwInput, gwSig = `gw=("@method" "@path");created=1735689000;keyid="edge";alg="hmac-sha256";tag="cdn, edge"`, "gw=:QUJD:"
+	for _, c := range []struct {
+		name       string
+		input, sig []string // %s: the agent's own
+	}{
+		{"behind it", []string{gwInput + ", %s"}, []string{gwSig + ", %s"}},
+		{"ahead of it", []string{"%s, " + gwInput}, []string{"%s, " + gwSig}},
+		{"on lines of their own", []string{gwInput, "%s"}, []string{gwSig, "%s"}},
+		{"beside one that cannot be read", []string{`gw="x", %s`}, []string{"gw=7, %s"}},
+	} {
+		fx := newFixtureKey(t)
+		v, fx2 := newVerifier(t, fx, fx.directory, nil)
+		req := signedRequest(t, fx2, 1735689000, 1735690000)
+		for name, lines := range map[string][]string{"Signature-Input": c.input, "Signature": c.sig} {
+			own := req.Header.Get(name)
+			req.Header.Del(name)
+			for _, l := range lines {
+				req.Header.Add(name, strings.Replace(l, "%s", own, 1))
+			}
+		}
+		if res := v.Verify(context.Background(), req); !res.OK || res.KeyID != fx.thumb {
+			t.Errorf("%s: %+v", c.name, res)
+		}
+	}
+
+	// The tag alone makes nobody an agent: the gateway's signature is not the
+	// agent's, and one of nobody's is refused for what it lacks.
+	fx := newFixtureKey(t)
+	v, fx2 := newVerifier(t, fx, fx.directory, nil)
+	req := signedRequest(t, fx2, 1735689000, 1735690000)
+	req.Header.Set("Signature-Input", gwInput+", "+req.Header.Get("Signature-Input"))
+	req.Header.Set("Signature", gwSig)
+	if res := v.Verify(context.Background(), req); res.OK || !strings.Contains(res.Reason, "label not found") {
+		t.Errorf("the agent's signature is missing: %+v", res)
+	}
+	req.Header.Set("Signature-Input", strings.Replace(gwInput, `"@method"`, `"@authority"`, 1))
+	if res := v.Verify(context.Background(), req); res.OK || !strings.Contains(res.Reason, "tag is not") {
+		t.Errorf("the gateway's signature alone: %+v", res)
 	}
 }
 

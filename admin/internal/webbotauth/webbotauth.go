@@ -310,16 +310,16 @@ func (v *Verifier) now() time.Time {
 // (zero value; OK=false).  Any error path yields OK=false with a Reason
 // the caller can log without leaking key material.
 func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
-	sigHdr := req.Header.Get("Signature")
-	inputHdr := req.Header.Get("Signature-Input")
-	agentHdr := req.Header.Get("Signature-Agent")
+	// A field sent on several lines is one, with a comma between them.
+	field := func(name string) string { return strings.Join(req.Header.Values(name), ", ") }
+	sigHdr := field("Signature")
+	inputHdr := field("Signature-Input")
+	agentHdr := field("Signature-Agent")
 	if sigHdr == "" || inputHdr == "" {
 		return Result{}
 	}
 
-	// Label discovery: pick the first label in Signature-Input.  Bots in
-	// practice send a single label, and the spec doesn't require multi.
-	label, inputParams, components, err := parseSignatureInput(inputHdr)
+	label, inputParams, components, err := agentSignature(inputHdr)
 	if err != nil {
 		return Result{Reason: "signature-input parse: " + err.Error()}
 	}
@@ -368,12 +368,7 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 		return Result{Reason: "keyid missing"}
 	}
 	alg := inputParams.Alg
-	if alg == "" {
-		// `alg` is RECOMMENDED rather than REQUIRED — default to ed25519,
-		// which is what every signed agent ships today.
-		alg = "ed25519"
-	}
-	if alg != "ed25519" && alg != "rsa-pss-sha512" {
+	if alg != "" && alg != "ed25519" && alg != "rsa-pss-sha512" {
 		return Result{Reason: "unsupported alg: " + alg}
 	}
 
@@ -395,6 +390,13 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 	matched, err := v.operatorKey(ctx, agentURL, inputParams.KeyID)
 	if err != nil {
 		return Result{Reason: err.Error()}
+	}
+	if alg == "" {
+		// `alg` may be left out, and is the key's then.
+		alg = "ed25519"
+		if matched.canHandle("rsa-pss-sha512") {
+			alg = "rsa-pss-sha512"
+		}
 	}
 	if !matched.canHandle(alg) {
 		// Misadvertised directory (= ed25519 key listed under rsa-pss alg
@@ -475,14 +477,6 @@ type inputMetadata struct {
 	RawParams string // = the original ";k=v;..." tail, used in the signature base
 }
 
-// parseSignatureInput pulls out the first label and its covered-components
-// + parameters.  Input shape:
-//
-//	sig1=("@authority" "signature-agent";key="agent1");created=1;keyid="abc";tag="web-bot-auth"
-//
-// Returns the label, the parsed metadata, and the raw component tokens
-// (each preserved as its quoted form so buildSignatureBase can render them
-// identically to what the signer signed over).
 // coversComponent reports whether the covered-component list names c (the
 // quoted identifier, e.g. `"@authority"`), ignoring any `;key=` parameter.
 func coversComponent(components []string, c string) bool {
@@ -494,6 +488,28 @@ func coversComponent(components []string, c string) bool {
 	return false
 }
 
+// agentSignature reads the agent's own signature out of Signature-Input: the
+// member with the tag "web-bot-auth", of several where a gateway on the way has
+// signed the request as well.  With no such tag it is the first, which is
+// refused for its own.
+func agentSignature(h string) (label string, meta inputMetadata, components []string, err error) {
+	members := splitTopLevel(h, ',')
+	for _, m := range members {
+		if label, meta, components, err = parseSignatureInput(m); err == nil && meta.Tag == "web-bot-auth" {
+			return label, meta, components, nil
+		}
+	}
+	return parseSignatureInput(members[0])
+}
+
+// parseSignatureInput pulls out the first label and its covered-components
+// + parameters.  Input shape:
+//
+//	sig1=("@authority" "signature-agent";key="agent1");created=1;keyid="abc";tag="web-bot-auth"
+//
+// Returns the label, the parsed metadata, and the raw component tokens
+// (each preserved as its quoted form so buildSignatureBase can render them
+// identically to what the signer signed over).
 func parseSignatureInput(h string) (label string, meta inputMetadata, components []string, err error) {
 	// Find the first '=' to split label.
 	eq := strings.Index(h, "=")
@@ -884,7 +900,7 @@ func componentValue(req *http.Request, name, key, agentHdr string) (string, erro
 	}
 	// Plain header: lowercase + value (RFC 9421 §2.1).
 	hname := strings.Trim(name, `"`)
-	if v := req.Header.Get(hname); v != "" {
+	if v := strings.Join(req.Header.Values(hname), ", "); v != "" {
 		return v, nil
 	}
 	return "", fmt.Errorf("component %q not present", name)
