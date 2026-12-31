@@ -12,9 +12,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.65-rc1] - 2027-01-01 (testing build)
 
 ### Added
+
 - (2027-01-01) **Custom rules: a condition on the hosting company.** "Visitors from my country, but not from its rented servers" took every AS number of every hosting company. A line of the kind "Hosting company" names the companies of the ASN tab's list, or all of them (`any`): every network of each, and the companies a later release adds. The rule that the ASN tab drafts from a group on one browser names the company as well, so that it holds when the group moves to another of its networks. An older unmask leaves out a rule with such a line, and says so on its card.
 
 - (2027-01-01) **`unmask config-show` prints the settings with the passwords and keys masked.** config.yml has them in the clear, so that whoever looked one setting up on the server had all of them on the screen. The command prints every setting, the defaults included, or the parts you name: `unmask config-show rate_limit nginx.custom_rules`. An address with a password or a token in it is masked wherever it stands; host names, IP addresses and mail addresses are not.
@@ -24,6 +25,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2027-01-01) **Modules for an nginx on OpenSSL 4.** Ubuntu 26.10 and Fedora 45 ship one, and 0.1.64 leaves it without unmask. The plugin package has a module for it, from nginx 1.22 on, for x86_64 and arm64. Restart nginx once after the update.
 
 ### Changed
+
 - (2027-01-01) **rpm: the module and the nginx snippets move with every build.** They asked for the core's version without its release, so `dnf update unmask` from one pre-release to the next, or to the final, moved the core alone. **From a pre-release of 0.1.64 the command is still `dnf update 'unmask*'`.** The command shown for Alpine names `unmask`: without a name, `apk upgrade` upgrades the whole host.
 
 - (2027-01-01) **Settings > Operating mode says that it decides for a JA4 block verdict too.** That verdict raises the screen of a challenge and asks for none by itself. No setting changed.
@@ -41,6 +43,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2027-01-01) **Web Bot Auth and Privacy Pass verify only what is about to be stopped.** Nothing is verified on a site in monitor mode, where a signed request counts among those that would have got the challenge. Nor is an upload over 4 MB: it gets the challenge.
 
 ### Fixed
+
 - (2027-01-01) **Custom rules say so when the database they go by is missing.** A rule with a condition on the country or on the network holds for nobody without it, a denial as well as a lighter answer, and nothing told of it. The rule's card, the notification list, `unmask doctor` and the log say it now; a missing database is asked for again every hour for a rule as it is for a filter, and nginx's configuration is written again when it is there.
 
 - (2027-01-01) **Custom rules: no empty yellow mark on the row of a rule without a rate limit.**
@@ -158,6 +161,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2027-01-01) **A request that carries both a signature and a token goes through on the token where the signature does not verify.** The token was spent, and the challenge came all the same.
 
 ### Security
+
 - (2027-01-01) **Packages: where nginx's module directory can be written, the module is loaded from nowhere else.** The script that places it took a file with the right content in `/var/lib/unmask/plugin` for the placed module too, and had nginx load it from there. That directory is for hosts with a read-only `/usr` and belongs to the daemon's user, who could then have put another file in its place for nginx to load as root.
 
 - (2027-01-01) **Packages: a local user can no longer hold up the start of nginx.** The script that places the module, before each start of nginx, takes a lock on a file in `/run`. Anyone on the host could open that file and hold the lock: the script then waited a minute, and a restart of nginx left the sites away for as long. The file is root's alone now. Since 0.1.57.
