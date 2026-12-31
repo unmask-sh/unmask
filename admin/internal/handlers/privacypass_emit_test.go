@@ -91,6 +91,16 @@ func TestServeChallenge_PrivacyPassEmission(t *testing.T) {
 		t.Errorf("PAT on: unexpected WWW-Authenticate: %q", wa)
 	}
 
+	// Stopped for its rate, a request stays under the limit with a token too:
+	// the page keeps the 429, and nobody is asked to mint one.
+	limited := httptest.NewRequest("GET", "/unmask/_rl/page", nil)
+	limited.Host = "site.example"
+	wl := httptest.NewRecorder()
+	h.ServeChallenge(wl, limited)
+	if wa := wl.Header().Get("WWW-Authenticate"); wl.Code != 429 || wa != "" || wl.Header().Get("Retry-After") == "" {
+		t.Errorf("PAT on, over a rate limit: %d, WWW-Authenticate %q, Retry-After %q", wl.Code, wa, wl.Header().Get("Retry-After"))
+	}
+
 	// An enabled-but-unusable issuer (bad key) must NOT flip the status: nothing
 	// to advertise, so the challenge stays a plain 403.
 	s.Nginx.PrivacyPass.Issuers = []settings.PrivacyPassIssuer{{Name: "broken", Key: "not-base64!!"}}

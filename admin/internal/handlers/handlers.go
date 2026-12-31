@@ -2263,9 +2263,7 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// retry -- curl --retry and crawler frameworks retry a 429 on their own,
 	// and a client that runs no JS never passes however often it returns.  A
 	// request that came off the rate path (/_rl/) answers 429 instead: it was
-	// stopped for its rate, and Retry-After says when to come back.  Privacy
-	// Pass, below, still answers 401 on either path, the status a PAT client
-	// acts on.
+	// stopped for its rate, and Retry-After says when to come back.
 	status := http.StatusForbidden
 	if rl == "1" {
 		status = http.StatusTooManyRequests
@@ -2278,8 +2276,9 @@ func (h *Handler) ServeChallenge(w http.ResponseWriter, r *http.Request) {
 	// Bound to requestHost(r): the same host source the verifier recomputes the
 	// challenge digest from, so the minted token verifies.  Only where nginx
 	// can ask about the token it gets: elsewhere the one a client goes and
-	// mints would be looked at by nobody.
-	if nx := h.cfg().Nginx; nx.PrivacyPassActive() && nginxconf.CredentialsOff(*h.cfg()) == "" {
+	// mints would be looked at by nobody.  Nor for a request stopped for its
+	// rate, since a verified one is under the same limit.
+	if nx := h.cfg().Nginx; rl != "1" && nx.PrivacyPassActive() && nginxconf.CredentialsOff(*h.cfg()) == "" {
 		if wwwAuth := privacypass.BuildChallengeHeader(nx.PrivacyPass.IssuerConfigs(), requestHost(r)); wwwAuth != "" {
 			w.Header().Set("WWW-Authenticate", wwwAuth)
 			status = http.StatusUnauthorized
