@@ -98,9 +98,8 @@ const NonceGCInterval = time.Minute
 // Pass token carries no expiry of its own -- it verifies for as long as its
 // issuer key is trusted -- so unlike Web Bot Auth there is no per-token
 // deadline to tie retention to, and the record is bounded by a fixed horizon
-// instead.  24h matches webbotauth's NonceFallbackHorizon and is on the order
-// of the fastest preset issuer's key rotation, so a token forgotten here is
-// close to unverifiable anyway.
+// instead.  24h is on the order of the fastest preset issuer's key rotation, so
+// a token forgotten here is close to unverifiable anyway.
 const NonceHorizon = 24 * time.Hour
 
 // MaxSpentNonces caps the record so a flood of distinct valid tokens cannot

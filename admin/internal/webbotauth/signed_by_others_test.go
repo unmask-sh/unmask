@@ -272,3 +272,50 @@ func TestVerify_PathIsTheOneSent(t *testing.T) {
 		t.Errorf(`"@path" of an empty path = %q, %v, want "/"`, got, err)
 	}
 }
+
+// A signature passes for a day after it was made at the most, whatever expiry
+// the agent wrote in it, and its nonce is remembered to the last second of that.
+func TestVerify_HowLongASignaturePasses(t *testing.T) {
+	const made, day = 1735689600, 24 * 60 * 60
+	const host, base = "victim.example", `"@authority": victim.example`
+	fx := newFixtureKey(t)
+	for _, tc := range []struct {
+		name, params string
+		last         int64
+	}{
+		{"for an hour", ";created=1735689600;expires=1735693200", made + 3600},
+		{"for a year", ";created=1735689600;expires=1767225600", made + day},
+		{"for a year, with a nonce", `;created=1735689600;expires=1767225600;nonce="n"`, made + day},
+		{"no expiry, a nonce", `;created=1735689600;nonce="n"`, made + day},
+		{"no expiry, no nonce", ";created=1735689600", made + 300},
+	} {
+		s := signedHere(fx, `"@authority"`, base, tc.params)
+		if s.clock = tc.last; !s.verifyAt(t, host, "/").OK {
+			t.Errorf("%s: refused %d s after it was made", tc.name, tc.last-made)
+		}
+		s.clock = tc.last + 1
+		if res := s.verifyAt(t, host, "/"); res.OK || res.Reason != "signature expired" {
+			t.Errorf("%s: %d s after it was made: OK=%v reason=%q", tc.name, tc.last+1-made, res.OK, res.Reason)
+		}
+	}
+	undated := signedHere(fx, `"@authority"`, base, `;expires=1735693200;nonce="n"`)
+	if res := undated.verifyAt(t, host, "/"); res.OK || res.Reason != "created is missing" {
+		t.Errorf("without a date: OK=%v reason=%q", res.OK, res.Reason)
+	}
+
+	for _, params := range []string{`;created=1735689600;expires=1735693200;nonce="n"`, `;created=1735689600;nonce="n"`} {
+		s := signedHere(fx, `"@authority"`, base, params)
+		v := s.verifier()
+		if res := v.Verify(context.Background(), s.request(t, host, "/")); !res.OK {
+			t.Fatalf("%s: %s", params, res.Reason)
+		}
+		last := int64(made + 3600)
+		if !strings.Contains(params, "expires") {
+			last = made + day
+		}
+		v.Now = func() time.Time { return time.Unix(last, 0) }
+		if res := v.Verify(context.Background(), s.request(t, host, "/")); res.OK || res.Reason != "nonce replay" {
+			t.Errorf("%s sent again in its last second: OK=%v reason=%q", params, res.OK, res.Reason)
+		}
+	}
+}

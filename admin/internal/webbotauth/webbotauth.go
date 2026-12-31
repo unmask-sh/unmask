@@ -79,10 +79,14 @@ const directoryRetry = time.Minute
 // pay only a single map lookup + insert.
 const NonceGCInterval = time.Minute
 
-// NonceFallbackHorizon: storage horizon for nonces whose signature didn't
-// carry an `expires` parameter.  Anything older is fair game for re-use,
-// matching the Web Bot Auth spec's 24h max recommendation.
-const NonceFallbackHorizon = 24 * time.Hour
+// SignatureLife: how long after it was made a signature can pass, whatever its
+// `expires` says.  The architecture draft recommends no more than 24 hours, and
+// a nonce is remembered as long as its signature can pass.
+const SignatureLife = 24 * time.Hour
+
+// clockSkew: how far an agent's clock may be ahead, and how long a signature
+// passes that has neither an `expires` nor a nonce.
+const clockSkew = 5 * time.Minute
 
 // DefaultHTTPTimeout: per-directory-fetch timeout.
 const DefaultHTTPTimeout = 5 * time.Second
@@ -142,7 +146,7 @@ type Verifier struct {
 	// against a sibling host within a window; cross-host nonce sharing is
 	// v0.3+ work.
 	nonceMu     sync.Mutex
-	seenNonces  map[string]int64 // key=nonce, value=expires unix sec
+	seenNonces  map[string]int64 // key=nonce, value=the last second its signature passes
 	lastNonceGC time.Time
 }
 
@@ -345,23 +349,16 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 		return Result{Reason: "tag is not web-bot-auth"}
 	}
 
-	now := v.now().Unix()
-	if inputParams.Created > 0 && inputParams.Created > now+300 {
-		// 5-minute slack for clock skew in the future direction.
+	now := v.now()
+	if inputParams.Created > now.Add(clockSkew).Unix() {
 		return Result{Reason: "created is in the future"}
 	}
-	if inputParams.Expires > 0 && inputParams.Expires < now {
-		return Result{Reason: "signature expired"}
+	until, ok := inputParams.until()
+	if !ok {
+		return Result{Reason: "created is missing"}
 	}
-	// Freshness floor: the checks above only bound the FUTURE, so a signature
-	// with neither `expires` nor a `nonce` could be captured and replayed
-	// forever on a stale `created`.  Require at least one anti-replay anchor --
-	// an unexpired `expires`, a `nonce` (single-use, recorded below), or a
-	// `created` within the skew window (bounds replay to ~5 min).
-	if inputParams.Expires <= 0 && inputParams.Nonce == "" {
-		if inputParams.Created <= 0 || inputParams.Created < now-300 {
-			return Result{Reason: "no freshness bound (expires, nonce, or recent created required)"}
-		}
+	if until < now.Unix() {
+		return Result{Reason: "signature expired"}
 	}
 
 	if inputParams.KeyID == "" {
@@ -419,7 +416,7 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 	// Empty nonces skip the check — the spec marks nonce RECOMMENDED, so
 	// operators that omit it lose this layer but still get signature
 	// verification.
-	if inputParams.Nonce != "" && !v.recordNonce(inputParams.Nonce, inputParams.Expires) {
+	if inputParams.Nonce != "" && !v.recordNonce(inputParams.Nonce, until) {
 		return Result{Reason: "nonce replay"}
 	}
 
@@ -431,10 +428,11 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 	}
 }
 
-// recordNonce returns true when this nonce is being seen for the first time
-// within its expires window, false when it's a replay.  The map is GC'd
-// inline at most once per NonceGCInterval to keep amortised cost low.
-func (v *Verifier) recordNonce(nonce string, expires int64) bool {
+// recordNonce returns true when this nonce is being seen for the first time,
+// false when it's a replay.  It is remembered through until, the last second its
+// signature passes.  The map is GC'd inline at most once per NonceGCInterval to
+// keep amortised cost low.
+func (v *Verifier) recordNonce(nonce string, until int64) bool {
 	v.nonceMu.Lock()
 	defer v.nonceMu.Unlock()
 
@@ -447,7 +445,7 @@ func (v *Verifier) recordNonce(nonce string, expires int64) bool {
 		v.lastNonceGC = now
 		nowU := now.Unix()
 		for n, exp := range v.seenNonces {
-			if exp <= nowU {
+			if exp < nowU {
 				delete(v.seenNonces, n)
 			}
 		}
@@ -456,11 +454,7 @@ func (v *Verifier) recordNonce(nonce string, expires int64) bool {
 	if _, dup := v.seenNonces[nonce]; dup {
 		return false
 	}
-	deadline := expires
-	if deadline == 0 {
-		deadline = now.Add(NonceFallbackHorizon).Unix()
-	}
-	v.seenNonces[nonce] = deadline
+	v.seenNonces[nonce] = until
 	return true
 }
 
@@ -486,6 +480,25 @@ func coversComponent(components []string, c string) bool {
 		}
 	}
 	return false
+}
+
+// until is the last second a signature can pass: that of its `expires`, at most
+// SignatureLife after `created`.  The draft requires both.  Without an `expires`
+// a nonce, which passes once, stands for it; with neither the signature is good
+// for clockSkew.  Without a `created` there is no telling how old it is.
+func (m inputMetadata) until() (int64, bool) {
+	if m.Created <= 0 {
+		return 0, false
+	}
+	life := SignatureLife
+	if m.Expires <= 0 && m.Nonce == "" {
+		life = clockSkew
+	}
+	last := m.Created + int64(life/time.Second)
+	if m.Expires > 0 && m.Expires < last {
+		last = m.Expires
+	}
+	return last, true
 }
 
 // agentSignature reads the agent's own signature out of Signature-Input: the
