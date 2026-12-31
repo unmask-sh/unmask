@@ -477,7 +477,7 @@ func TestVerify_AuthorityMustBeCovered(t *testing.T) {
 	if !strings.Contains(inp, `("@authority" `) {
 		t.Fatalf("fixture does not cover @authority: %s", inp)
 	}
-	req.Header.Set("Signature-Input", strings.Replace(inp, `("@authority" `, `(`, 1))
+	req.Header.Set("Signature-Input", strings.Replace(inp, `("@authority" `, `("@method" "@path" `, 1))
 
 	res := v.Verify(context.Background(), req)
 	if res.OK || !strings.Contains(res.Reason, "@authority") {

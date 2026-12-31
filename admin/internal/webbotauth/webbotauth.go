@@ -324,14 +324,14 @@ func (v *Verifier) Verify(ctx context.Context, req *http.Request) Result {
 		return Result{Reason: "signature-input parse: " + err.Error()}
 	}
 
-	// @authority must be covered: it is what binds the signature to the host
-	// it was made for.  Without it a signed request captured on one site is a
-	// valid signed request on every other site for as long as it is fresh --
-	// the bot's identity, replayed.  The architecture draft requires it and
-	// every issuer seen so far covers it; a signature that does not is not a
-	// bot authenticating to us.
-	if !coversComponent(components, `"@authority"`) {
-		return Result{Reason: "@authority is not a covered component (the signature does not bind the host)"}
+	// The host must be covered, by itself or in the address: it is what binds
+	// the signature to the site it was made for.  Without it a signed request
+	// captured on one site is a valid signed request on every other site for as
+	// long as it is fresh -- the bot's identity, replayed.  The architecture
+	// draft asks for one of the two; a signature with neither is not a bot
+	// authenticating to us.
+	if !coversComponent(components, `"@authority"`) && !coversComponent(components, `"@target-uri"`) {
+		return Result{Reason: "neither @authority nor @target-uri is covered (the signature does not bind the host)"}
 	}
 
 	sigBytes, err := parseSignatureForLabel(sigHdr, label)
@@ -865,14 +865,14 @@ func splitComponentNameAndKey(c string) (name, key string, err error) {
 func componentValue(req *http.Request, name, key, agentHdr string) (string, error) {
 	switch name {
 	case `"@authority"`:
-		// RFC 9421 §2.2.3: lowercased.
-		h := req.Host
-		if h == "" {
-			h = req.URL.Host
-		}
-		return strings.ToLower(h), nil
+		return authority(req), nil
 	case `"@target-uri"`:
-		return req.URL.String(), nil
+		// The address as it was sent.  URL.String() encodes some characters anew.
+		uri := req.URL.Scheme + "://" + authority(req) + sentPath(req.URL)
+		if req.URL.RawQuery != "" || req.URL.ForceQuery {
+			uri += "?" + req.URL.RawQuery
+		}
+		return uri, nil
 	case `"@method"`:
 		return strings.ToUpper(req.Method), nil
 	case `"@path"`:
@@ -904,6 +904,15 @@ func componentValue(req *http.Request, name, key, agentHdr string) (string, erro
 		return v, nil
 	}
 	return "", fmt.Errorf("component %q not present", name)
+}
+
+// authority is the host the request was for, in lower case (RFC 9421 §2.2.3).
+func authority(req *http.Request) string {
+	h := req.Host
+	if h == "" {
+		h = req.URL.Host
+	}
+	return strings.ToLower(h)
 }
 
 // sentPath is the path as the client sent it, before any decoding: what

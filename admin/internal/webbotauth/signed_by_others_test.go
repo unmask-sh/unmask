@@ -153,15 +153,41 @@ func requestAt(t *testing.T, host, target string) *http.Request {
 // The verifier is a new one each time: a nonce passes once.
 func (s signedByOthers) verifyAt(t *testing.T, host, target string) Result {
 	t.Helper()
+	return s.verifier().Verify(context.Background(), s.request(t, host, target))
+}
+
+func (s signedByOthers) request(t *testing.T, host, target string) *http.Request {
+	t.Helper()
 	req := requestAt(t, host, target)
 	req.Header.Set("Signature-Agent", s.agent)
 	req.Header.Set("Signature-Input", s.input)
 	req.Header.Set("Signature", s.signature)
+	return req
+}
+
+func (s signedByOthers) verifier() *Verifier {
 	v := New()
 	v.HTTPClient = &http.Client{Transport: directoryAt{s.operator, s.directory}}
 	v.AllowOperator = func(h string) bool { return h == s.operator }
 	v.Now = func() time.Time { return time.Unix(s.clock, 0) }
-	return v.Verify(context.Background(), req)
+	return v
+}
+
+// signedHere is a request signed with the test key: covered lists what the
+// signature covers besides Signature-Agent, lines what stands for it in the
+// signature base, and params are the parameters besides keyid, alg and tag.
+func signedHere(fx *fixtureKey, covered, lines, params string) signedByOthers {
+	const agent = `"https://operator.test"`
+	input := "(" + covered + ` "signature-agent")` + params + fmt.Sprintf(`;keyid="%s";alg="ed25519";tag="web-bot-auth"`, fx.thumb)
+	base := lines + "\n" + `"signature-agent": ` + agent + "\n" + `"@signature-params": ` + input
+	return signedByOthers{
+		operator:  "operator.test",
+		directory: fx.directory,
+		clock:     1735689600,
+		agent:     agent,
+		input:     "sig1=" + input,
+		signature: "sig1=:" + base64.StdEncoding.EncodeToString(ed25519.Sign(fx.priv, []byte(base))) + ":",
+	}
 }
 
 func TestVerify_RequestsSignedByOthers(t *testing.T) {
@@ -183,28 +209,41 @@ func TestVerify_RequestsSignedByOthers(t *testing.T) {
 	}
 }
 
+// A signature names its site by "@authority" or by the whole address,
+// "@target-uri": the address as it was sent, like "@path".
+func TestVerify_TheAddressInPlaceOfTheHost(t *testing.T) {
+	fx := newFixtureKey(t)
+	verify := func(host, target, signed string) Result {
+		return signedHere(fx, `"@target-uri" "@method"`, `"@target-uri": `+signed+"\n"+`"@method": GET`,
+			";created=1735689600;expires=1735689900").verifyAt(t, host, target)
+	}
+	for _, tc := range []struct{ target, signed string }{
+		{"/", "https://victim.example/"},
+		{"/2/events?q=%20a&b", "https://victim.example/2/events?q=%20a&b"},
+		{"/a%2Fb?", "https://victim.example/a%2Fb?"},
+		{"/a|b^c?d=|", "https://victim.example/a|b^c?d=|"}, // characters a browser does not encode
+	} {
+		if res := verify("victim.example", tc.target, tc.signed); !res.OK {
+			t.Errorf("target %q signed as %q: %s", tc.target, tc.signed, res.Reason)
+		}
+	}
+	// Made for another site, or for another page of this one.
+	for _, tc := range []struct{ host, target string }{{"other.example", "/"}, {"victim.example", "/2/events"}} {
+		if res := verify(tc.host, tc.target, "https://victim.example/"); res.OK || res.Reason != "signature mismatch" {
+			t.Errorf("%s%s with the signature of victim.example/: OK=%v reason=%q", tc.host, tc.target, res.OK, res.Reason)
+		}
+	}
+}
+
 // "@path" is the path before it is decoded (RFC 9421, section 2.2.6).  Compared
 // decoded, no signature that covers it verified for an address with an encoded
 // character in it, as every address in Japanese has.
 func TestVerify_PathIsTheOneSent(t *testing.T) {
 	fx := newFixtureKey(t)
 	verify := func(target, signedPath string) Result {
-		const operator, host = "operator.test", "victim.example"
-		covered := `("@authority" "@method" "@path" "signature-agent")`
-		params := fmt.Sprintf(`;created=1735689600;expires=1735689900;keyid="%s";alg="ed25519";tag="web-bot-auth"`, fx.thumb)
-		base := `"@authority": ` + host + "\n" +
-			`"@method": GET` + "\n" +
-			`"@path": ` + signedPath + "\n" +
-			`"signature-agent": "https://` + operator + `"` + "\n" +
-			`"@signature-params": ` + covered + params
-		return signedByOthers{
-			operator:  operator,
-			directory: fx.directory,
-			clock:     1735689600,
-			agent:     `"https://` + operator + `"`,
-			input:     "sig1=" + covered + params,
-			signature: "sig1=:" + base64.StdEncoding.EncodeToString(ed25519.Sign(fx.priv, []byte(base))) + ":",
-		}.verifyAt(t, host, target)
+		return signedHere(fx, `"@authority" "@method" "@path"`,
+			`"@authority": victim.example`+"\n"+`"@method": GET`+"\n"+`"@path": `+signedPath,
+			";created=1735689600;expires=1735689900").verifyAt(t, "victim.example", target)
 	}
 	for _, tc := range []struct{ target, signed string }{
 		{"/", "/"},
