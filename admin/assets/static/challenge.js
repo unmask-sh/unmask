@@ -285,6 +285,20 @@
   var lang=detectLang();
   var t=L[lang]||L.en;
 
+  // The site name in a sentence of the copy.  The Japanese and Chinese
+  // sentences have a space beside {site_name}, to set off a name in Latin
+  // letters.  Beside a name in their own characters -- the default for a site
+  // that has set none is one -- the space is a gap in the middle of the
+  // sentence, so a mark the line may break at (U+200B) stands there instead.
+  // The settings page shows its samples the same way (settings.html).
+  function withSiteName(s, name) {
+    var own = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
+    function gap(space, a, b) { return space && own.test(a) && own.test(b) ? '\u200b' : space; }
+    return s.replace(/(.?)( ?)\{site_name\}( ?)(?=(.?))/g, function (_, before, l, r, after) {
+      return before + gap(l, before, name.charAt(0)) + name + gap(r, name.charAt(name.length - 1), after);
+    });
+  }
+
   // --- branding: copy preset + site name + logo/footer ----------------
   //
   // Operators pick a preset in the admin panel; the visitor sees the same
@@ -411,7 +425,7 @@
   // the placeholder in any field; non-string entries (= none today) skipped.
   var subject=(brand&&brand.site_name)?brand.site_name:(t.subject||'this site');
   for(var sk in t){
-    if(typeof t[sk]==='string') t[sk]=t[sk].replace(/\{site_name\}/g, subject);
+    if(typeof t[sk]==='string') t[sk]=withSiteName(t[sk], subject);
   }
   // Apply brand DOM (logo / footer).  Site name lives only in the copy
   // ({site_name} substitution above) and as the logo's alt text -- a

@@ -6171,8 +6171,16 @@ document.getElementById('scope-select-theme').addEventListener('change', functio
     var fallback = docLang.indexOf('ja') === 0 ? 'サイト' : 'this site';
     var subject = currentSiteName() || fallback;
     document.querySelectorAll('#appearance-form .branding-preset-sample').forEach(function(el){
-      var tpl = el.dataset.sampleTemplate || '';
-      el.textContent = '「' + tpl.replace(/\{site_name\}/g, subject) + '」';
+      el.textContent = '「' + withSiteName(el.dataset.sampleTemplate || '', subject) + '」';
+    });
+  }
+  // As withSiteName in challenge.js puts it on the visitor's page: no gap
+  // between the sentence and a name in the same characters.
+  function withSiteName(s, name){
+    var own = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
+    function gap(space, a, b){ return space && own.test(a) && own.test(b) ? '\u200b' : space; }
+    return s.replace(/(.?)( ?)\{site_name\}( ?)(?=(.?))/g, function(_, before, l, r, after){
+      return before + gap(l, before, name.charAt(0)) + name + gap(r, name.charAt(name.length - 1), after);
     });
   }
   // Theme card iframes: refresh src so each preview reflects the current
