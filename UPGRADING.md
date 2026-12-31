@@ -245,6 +245,12 @@ render.
   leaves counts as abandoned now, as one under the Operating mode does, and no
   longer as a blocked bot.  Hours counted before the upgrade keep their
   figures.
+- **EL 9: rpm is given the second OpenPGP key by this update.**  0.1.64 was to
+  do that a minute after its own, and did not on AlmaLinux 9 and its kin where
+  `unmask-release` was updated together with the other packages: the step ended
+  in `unmask-release-key.service: Failed` in the journal, and rpm has the first
+  key only.  Nothing is signed with the second one yet, so nothing was missed.
+  There is nothing to do but to update `unmask-release` with the others.
 
 ### 0.1.64
 
@@ -755,7 +761,8 @@ render.
   signed with it; this one, and its repositories, are signed with the key you
   have.  Nothing to do where `unmask-release` is updated with the other
   packages: apt has both keys from then on, and a host whose rpm trusts the
-  present key is given the second one a minute or so after the update.
+  present key is given the second one a minute or so after the update (EL 9:
+  after the update to 0.1.65, see there).
   - Why: until 2026-12-25 a debug log on the machine that signs held the
     private half of the present key, and other accounts of that machine
     could read it.  There is no record of who did, so a new key takes over.

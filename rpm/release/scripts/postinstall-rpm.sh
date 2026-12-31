@@ -72,12 +72,14 @@ EOF
 # install from the repository.  Without systemd (EL 6): UPGRADING.md.
 #
 # Not here but from a timer, as rpm's database is locked until this transaction
-# is over; and again every half a minute, for up to half an hour, as rpm does
-# not wait for that lock (EL 8 to 10): an update of the whole host takes
-# longer than any delay chosen beforehand.  No "$" in the command: systemd-run
-# expands those itself (systemd 254 and later).
+# is over.  And as a file, not as a command line: systemd keeps the command of
+# such a timer in a unit file and reads it again at every daemon-reload, which
+# the packages updated beside this one ask for, and the systemd of EL 9 reads a
+# ";" back as "\;".  With the loop written out here, as in 0.1.64, rpm got the
+# second key there only where this package was updated by itself.
 if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
-    systemd-run --collect --on-active=20s --unit=unmask-release-key /bin/sh -c "rpm -qa 'gpg-pubkey*' --qf '%{SUMMARY}\n' | grep -q oss@unmask.sh || exit 0; for i in 1 2 3 4 5 6; do for j in 1 2 3 4 5 6 7 8 9 10; do rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-unmask 2>/dev/null && exit 0; sleep 30; done; done; exit 1" >/dev/null 2>&1 || :
+    systemd-run --collect --on-active=20s --unit=unmask-release-key \
+        /bin/sh /usr/share/unmask-release/import-keys.sh >/dev/null 2>&1 || :
 fi
 
 exit 0

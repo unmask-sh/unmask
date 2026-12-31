@@ -38,6 +38,18 @@ contents:
     file_info:
       mode: 0644
     packager: rpm
+  # What the postinstall has a timer run once the transaction is over: rpm
+  # takes both keys of that file, where it trusts one of ours already.
+  - dst: /usr/share/unmask-release
+    type: dir
+    file_info:
+      mode: 0755
+    packager: rpm
+  - src: ./release/scripts/import-keys.sh
+    dst: /usr/share/unmask-release/import-keys.sh
+    file_info:
+      mode: 0755
+    packager: rpm
   # deb wants a dearmored binary keyring (= the format apt's Signed-By: expects).
   # Plain ASCII armor causes a NO_PUBKEY warning on apt-get update, which makes
   # apt ignore the repo metadata.  The Makefile's package-release target runs

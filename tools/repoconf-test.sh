@@ -17,7 +17,9 @@
 # reads it.
 #
 # Checks per family: the release package installs, the config parses, the stable
-# repo is enabled, and the testing repo is present but not.
+# repo is enabled, and the testing repo is present but not.  And for rpm, which
+# takes a new signing key only when told to: what the package leaves to a timer
+# gives it the second key, on a host that trusts the first.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -62,6 +64,39 @@ PY
         *OK*) say "  ok    rpm    unmask enabled, unmask-testing present and disabled" ;;
         *DNF_REJECTED*) say "  FAIL  rpm    dnf refuses the file -- the STABLE repo is gone too, not just testing"; fail=$((fail+1)) ;;
         *) say "  FAIL  rpm    $out"; fail=$((fail+1)) ;;
+    esac
+
+    # The second signing key.  The package has a timer import it, and systemd
+    # is not there in a container: a stand-in notes the command down.  Any word
+    # of it that is more than letters, digits and / . _ = - is a fault: systemd
+    # writes the command into a unit file and reads it back at the next
+    # daemon-reload, and what comes back is not always what was written (EL 9
+    # made "\;" of the ";" of a loop, and rpm never got the key).
+    out=$(docker run --rm -v "$WORK:/w:ro" rockylinux:9 sh -c '
+        mkdir -p /run/systemd/system
+        cat > /usr/bin/systemd-run <<\STUB
+#!/bin/sh
+for a in "$@"; do printf "%s\n" "$a"; done > /tmp/command
+STUB
+        chmod 755 /usr/bin/systemd-run
+        rpm -Uvh --quiet /w/'"$(basename "$RPM")"' >/dev/null 2>&1 || { echo INSTALL_FAILED; exit 0; }
+        [ -s /tmp/command ] || { echo NO_TIMER; exit 0; }
+        grep -qvE "^[A-Za-z0-9/._=-]+$" /tmp/command && { echo NOT_PLAIN; exit 0; }
+        set -- $(cat /tmp/command)
+        while [ "${1#--}" != "$1" ]; do shift; done
+        keys() { rpm -qa "gpg-pubkey*" | grep -c .; }
+        k=/etc/pki/rpm-gpg/RPM-GPG-KEY-unmask
+        for old in $(rpm -qa "gpg-pubkey*"); do rpm -e --allmatches "$old"; done
+        timeout 20 "$@" && [ "$(keys)" = 0 ] || { echo TAKEN_UNASKED; exit 0; }
+        awk "/BEGIN PGP/ {n++} n == 1" "$k" > /tmp/first.key
+        rpm --import /tmp/first.key && [ "$(keys)" = 1 ] || { echo NO_FIRST_KEY; exit 0; }
+        timeout 20 "$@" && [ "$(keys)" = "$(grep -c "BEGIN PGP" "$k")" ] || { echo NOT_IMPORTED; exit 0; }
+        echo OK
+' 2>/dev/null || echo ERROR)
+    case "$out" in
+        *OK*) say "  ok    rpm    a host that trusts the first signing key is given the second" ;;
+        *NOT_PLAIN*) say "  FAIL  rpm    the timer that imports the signing keys has a command systemd may not read back as written"; fail=$((fail+1)) ;;
+        *) say "  FAIL  rpm    the signing keys: $out"; fail=$((fail+1)) ;;
     esac
 else
     say "  skip  rpm    no unmask-release rpm in $DIST"
@@ -111,8 +146,8 @@ fi
 
 say ""
 if [ "$fail" -gt 0 ]; then
-    say "FAILED: $fail family/families.  The release package installs cleanly and leaves"
-    say "the machine unable to install unmask."
+    say "FAILED: $fail check(s).  The release package installs without an error of its own,"
+    say "and leaves the machine without the repository, or without the second signing key."
     exit 1
 fi
 say "all families parse"
