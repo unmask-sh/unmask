@@ -25,11 +25,11 @@ func TestTheHubIsAskedAboutOneEntry(t *testing.T) {
 		s.CommunityBans.AggregateURL = "http://127.0.0.1:9/aggregate"
 	})
 	for query, want := range map[string]string{
-		"":                           "",
-		"?ip=203.0.113.9":            "?ip=203.0.113.9",
-		"?ip=&ja4=t13d_a%26b":        "?ja4=t13d_a%26b",
-		"?ja4=t13d&ip=2001:db8::9":   "?ip=2001%3Adb8%3A%3A9&ja4=t13d",
-		"?ip=203.0.113.9&token=mine": "?ip=203.0.113.9",
+		"":                                 "",
+		"?ip=203.0.113.9":                  "?ip=203.0.113.9",
+		"?ip=&ja4=" + aJA4:                 "?ja4=" + aJA4,
+		"?ja4=" + aJA4 + "&ip=2001:db8::9": "?ip=2001%3Adb8%3A%3A9&ja4=" + aJA4,
+		"?ip=203.0.113.9&token=mine":       "?ip=203.0.113.9",
 	} {
 		asked = nil
 		rr := httptest.NewRecorder()

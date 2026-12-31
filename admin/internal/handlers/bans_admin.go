@@ -20,6 +20,7 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -453,22 +454,17 @@ func (h *Handler) AdminCommunityBansImpact(w http.ResponseWriter, r *http.Reques
 // Returns the hub JSON body verbatim with a short cache header so a busy
 // expand-collapse loop doesn't hammer the hub.
 func (h *Handler) AdminCommunityBansDetail(w http.ResponseWriter, r *http.Request) {
-	ip := strings.TrimSpace(r.URL.Query().Get("ip"))
-	ja4 := strings.TrimSpace(r.URL.Query().Get("ja4"))
-	if ip == "" && ja4 == "" {
+	entry, ok := hubEntry(w, r)
+	if !ok {
+		return
+	}
+	if len(entry) == 0 {
 		http.Error(w, "ip or ja4 is required", http.StatusBadRequest)
 		return
 	}
 	cur := h.snapshotSettings()
 	base := strings.TrimRight(cur.CommunityBans.ResolvedAggregateURL(), "?&")
-	q := url.Values{}
-	if ip != "" {
-		q.Set("ip", ip)
-	}
-	if ja4 != "" {
-		q.Set("ja4", ja4)
-	}
-	target := base + "?" + q.Encode()
+	target := base + "?" + entry.Encode()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -488,6 +484,36 @@ func (h *Handler) AdminCommunityBansDetail(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "private, max-age=15")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// hubEntry reads which entry of the shared-ban list a request is about: its
+// address, its fingerprint, or both, as the query a hub endpoint takes.  Empty
+// when the request names none.
+//
+// What is no address or no fingerprint is refused here (ok is false and the
+// answer written) and does not go out: no entry has that name, and the hub
+// would see it come from this install.  The address is held to the check the
+// hub makes on a report's, and both go on in the spelling they came in,
+// because the hub looks an entry up by its text.
+func hubEntry(w http.ResponseWriter, r *http.Request) (entry url.Values, ok bool) {
+	ip := strings.TrimSpace(r.URL.Query().Get("ip"))
+	ja4 := strings.TrimSpace(r.URL.Query().Get("ja4"))
+	entry = url.Values{}
+	if ip != "" {
+		if net.ParseIP(ip) == nil {
+			http.Error(w, "invalid ip", http.StatusBadRequest)
+			return nil, false
+		}
+		entry.Set("ip", ip)
+	}
+	if ja4 != "" {
+		if safeJA4(ja4) == "" {
+			http.Error(w, "invalid ja4", http.StatusBadRequest)
+			return nil, false
+		}
+		entry.Set("ja4", ja4)
+	}
+	return entry, true
 }
 
 // resolveHubAPIBase: derive the hub /api/feed/ base from the RegisterURL the
@@ -702,14 +728,12 @@ func (h *Handler) AdminCommunityBansCommentDelete(w http.ResponseWriter, r *http
 // list knows an entry's own rows.  A hub that does not know the two answers
 // with everything, which tells as well.
 func (h *Handler) AdminCommunityBansMySubmissions(w http.ResponseWriter, r *http.Request) {
+	entry, ok := hubEntry(w, r)
+	if !ok {
+		return
+	}
 	cur := h.snapshotSettings()
 	target := resolveHubAPIBase(cur.CommunityBans.ResolvedRegisterURL()) + "/me/submissions"
-	entry := url.Values{}
-	for _, k := range []string{"ip", "ja4"} {
-		if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" {
-			entry.Set(k, v)
-		}
-	}
 	if len(entry) > 0 {
 		target += "?" + entry.Encode()
 	}
