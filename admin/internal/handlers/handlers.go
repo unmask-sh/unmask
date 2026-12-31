@@ -39,6 +39,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/live"
+	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 	"github.com/unmask-sh/unmask/admin/internal/mail"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
@@ -3998,12 +3999,9 @@ func readCookieMax(r *http.Request, name string, maxlen int) string {
 	return v
 }
 
-// truncateAt limits s to at most n chars (safety net so long URLs don't break the dashboard layout).
+// truncateAt limits s to at most n bytes (safety net so long URLs don't break the dashboard layout).
 func truncateAt(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
+	return logsafe.Cut(s, n)
 }
 
 // refererForEvent returns a sanitized Referer header for the hunt event payload:

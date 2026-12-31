@@ -23,6 +23,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/db"
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
+	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -4736,9 +4737,10 @@ func bin5(n int) string {
 	return fmt.Sprintf("%05b", n&0x1F)
 }
 
+// truncate shortens s to n bytes at most, and marks the cut.
 func truncate(s string, n int) string {
 	if len(s) > n {
-		return s[:n] + "…"
+		return logsafe.Cut(s, n) + "…"
 	}
 	return s
 }

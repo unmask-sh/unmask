@@ -20,7 +20,10 @@
 // one.
 package logsafe
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // escaper holds each control character and its escape as a literal pair.
 // They are spelled out rather than built in a loop because CodeQL's
@@ -52,4 +55,20 @@ func Strings(ss []string) []string {
 		out[i] = String(s)
 	}
 	return out
+}
+
+// Cut returns the first n bytes of s at most, ending between two characters:
+// half of one is shown as "\uFFFD".  A browser's error message in its own
+// language, a User-Agent or a path may have one at the cut.  Bytes that are
+// not UTF-8 are cut where they stand.
+func Cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for end := n; end >= 0 && end > n-utf8.UTFMax; end-- {
+		if utf8.RuneStart(s[end]) {
+			return s[:end]
+		}
+	}
+	return s[:n]
 }

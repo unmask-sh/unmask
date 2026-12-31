@@ -70,3 +70,32 @@ func TestStringLeavesTheRestAlone(t *testing.T) {
 		t.Error("String copied a value that had nothing to escape")
 	}
 }
+
+// TestCut: at most n bytes, never half a character; what is not UTF-8 is cut
+// where it stands, not eaten up to the last byte that could begin one.
+func TestCut(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		n    int
+		want string
+	}{
+		{"abc", 5, "abc"},
+		{"abc", 3, "abc"},
+		{"abcdef", 3, "abc"},
+		{"あいう", 9, "あいう"},
+		{"あいう", 8, "あい"},
+		{"あいう", 7, "あい"},
+		{"あいう", 6, "あい"},
+		{"あいう", 2, ""},
+		{"a😀b", 4, "a"},
+		{"a😀b", 5, "a😀"},
+		{"é" + "x", 1, ""},
+		{"abc", 0, ""},
+		{"", 0, ""},
+		{"\x83\x83\x83\x83\x83\x83\x83\x83", 6, "\x83\x83\x83\x83\x83\x83"},
+	} {
+		if got := Cut(c.s, c.n); got != c.want {
+			t.Errorf("Cut(%q, %d) = %q, want %q", c.s, c.n, got, c.want)
+		}
+	}
+}

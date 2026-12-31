@@ -46,6 +46,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
 	"github.com/unmask-sh/unmask/admin/internal/live"
+	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 	"github.com/unmask-sh/unmask/admin/internal/mail"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
@@ -2039,7 +2040,7 @@ func cmdEvents(args []string) error {
 
 func truncForCLI(s string, n int) string {
 	if len(s) > n {
-		return s[:n] + "…"
+		return logsafe.Cut(s, n) + "…"
 	}
 	return s
 }

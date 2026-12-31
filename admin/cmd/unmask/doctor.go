@@ -48,6 +48,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/events"
 	"github.com/unmask-sh/unmask/admin/internal/handlers"
 	"github.com/unmask-sh/unmask/admin/internal/ipgeo"
+	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 	"github.com/unmask-sh/unmask/admin/internal/moduletrial"
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxpath"
@@ -2034,7 +2035,7 @@ func truncLine(s string) string {
 		return "(blank)"
 	}
 	if len(s) > 60 {
-		return s[:57] + "..."
+		return logsafe.Cut(s, 57) + "..."
 	}
 	return s
 }
