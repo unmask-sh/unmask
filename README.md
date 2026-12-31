@@ -91,7 +91,9 @@ About ten minutes from a shell on a host that runs nginx.
    where to add it.
 3. Add `include /var/lib/unmask/nginx/server.inc;` to the site's `server { }`
    block, then `sudo nginx -t && sudo systemctl restart nginx` (a restart:
-   nginx loads a module only when it starts).
+   nginx loads a module only when it starts).  If the block has no `access_log`
+   of its own, copy the one of nginx.conf's `http { }` block into it: nginx
+   stops using that for a server that includes `server.inc`.
 4. Open `https://<your-host>/unmask/admin/setup/` and paste the setup token
    the install printed (`sudo cat /var/lib/unmask/.setup-token`).
 5. Protect the site: `include /var/lib/unmask/nginx/protect.inc;` right below

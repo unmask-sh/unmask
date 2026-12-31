@@ -6,7 +6,7 @@
 #   server {
 #       listen 443 ssl;
 #       server_name example.com;
-#       access_log /var/log/nginx/example-access.log;           # leave existing as-is
+#       access_log /var/log/nginx/example-access.log;           # the site's own, see below
 #       include /var/lib/unmask/nginx/server.inc;               # ← add this
 #       ...
 #       location / {
@@ -31,7 +31,10 @@
 # stops nginx from inheriting the http-scope `access_log syslog:... unmask_minimal;`,
 # so on installs with pre-existing vhosts the same directive must also be
 # emitted at server scope.  nginx allows multiple access_log directives per
-# block, so this coexists with the user's existing access_log.
+# block, so this coexists with the user's existing access_log.  A site that has
+# its log from the http block alone (`access_log /var/log/nginx/access.log
+# main;` in nginx.conf) loses it by the same rule: copy that line into the
+# server block.  `unmask doctor` names the sites it is missing from.
 #
 # The log_format unmask_minimal definition and the bind to {{ .NginxLogSocket }}
 # are declared by admin at /var/lib/unmask/nginx/http.inc (= http scope).

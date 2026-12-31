@@ -1514,6 +1514,8 @@ func checkNginxProtectScope(conf nginxConfig, s settings.Settings, addOK, addWar
 	warnSignOnOrAddress(conf.text, addWarn)
 	// And error pages that do not go with a request sent back from the challenge.
 	warnErrorPages(conf.text, addWarn)
+	// And sites whose own access log ended with the include of server.inc.
+	warnAccessLogs(conf.text, addWarn)
 }
 
 // nginxErrLine returns the first emerg/error line of `nginx -t` output, falling
