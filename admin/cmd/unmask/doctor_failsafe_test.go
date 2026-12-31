@@ -47,6 +47,41 @@ func TestDoctorNativeFailsafeIsAnError(t *testing.T) {
 	}
 }
 
+// An nginx on an OpenSSL there is no module for may be one that the module it
+// has loaded kills at every HTTPS connection.  Not to restart that one is the
+// wrong advice, and nothing else in the report gives it either.
+func TestDoctorNativeFailsafeOverNginxsOpenSSL(t *testing.T) {
+	s, out, heard := holdHost(t)
+	since := out()
+	marker := filepath.Join(nginxconf.FailsafePackageDir, nginxconf.FailsafeMarker)
+	if err := os.WriteFile(marker, []byte("reason: no module for this nginx's OpenSSL (libcrypto.so.5)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(marker, since, since); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, module string // what nginx's last log line says; "-" is none
+		restart      bool
+	}{{"nothing heard", "-", true}, {"with the module", "0123456789abcdef", true}, {"without it", "", false}} {
+		if c.module != "-" {
+			heard(c.module, since.Add(5*time.Minute))
+		}
+		var errs []string
+		checkNativeFailsafe(s.Nginx.OutputDir, func(_, m string) { t.Errorf("%s: a warning: %s", c.name, m) },
+			func(_, m string) { errs = append(errs, m) })
+		if len(errs) != 1 || !strings.Contains(errs[0], "(libcrypto.so.5)") {
+			t.Fatalf("%s: %v", c.name, errs)
+		}
+		if got := strings.Contains(errs[0], "is what fails them: RESTART NGINX."); got != c.restart {
+			t.Errorf("%s: asks for a restart: %v, want %v: %s", c.name, got, c.restart, errs[0])
+		}
+		if strings.Contains(errs[0], "DO NOT RELOAD OR RESTART IT") {
+			t.Errorf("%s: advises against a restart: %s", c.name, errs[0])
+		}
+	}
+}
+
 // What nginx is left with under the fail-safe, by what is on disk: the
 // configuration without the module, with the admin UI in it -- or, where the
 // render could not run, files the plugin has emptied, which is one more thing

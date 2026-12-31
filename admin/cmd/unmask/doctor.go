@@ -1592,14 +1592,22 @@ func checkNativeFailsafe(outputDir string, addWarn, addErr func(t, m string)) {
 	// Whether the nginx that runs is one that was running before that, and
 	// has the module still.  This comes first: it is about what not to do,
 	// whatever another line of the report asks for.
-	switch after, at := moduleSinceFailsafe(dir, since); after {
-	case renderwatch.ModuleKept:
+	switch after, at := moduleSinceFailsafe(dir, since); {
+	case after == renderwatch.ModuleGone:
+		msg += fmt.Sprintf(" nginx runs without it (last line without the module: %s): protection is off.", at.Local().Format("2006-01-02 15:04:05"))
+	case strings.HasPrefix(reason, nginxconf.FailsafeOtherOpenSSL):
+		// The one cause under which a restart can be what is needed: an nginx
+		// that runs on that OpenSSL with the module of another one loaded,
+		// which an unmask before 0.1.64 placed, dies at every HTTPS
+		// connection.  One that was started before nginx was replaced runs on
+		// the OpenSSL from before, and is well.  Its log lines are the same.
+		msg += " If HTTPS connections fail now, the module that the running nginx has loaded is what fails them: RESTART NGINX. " +
+			"If they work, that nginx runs without the module, or it was started on the OpenSSL from before and goes on protecting the sites: then do not reload or restart it before the cause is fixed."
+	case after == renderwatch.ModuleKept:
 		msg += fmt.Sprintf(" The nginx that is running still has the module loaded and goes on protecting the sites (its access log named the module at %s). "+
 			"DO NOT RELOAD OR RESTART IT before the cause is fixed, even where another line here asks for it: it would load the configuration on disk, which is without the module.",
 			at.Local().Format("2006-01-02 15:04:05"))
-	case renderwatch.ModuleGone:
-		msg += fmt.Sprintf(" nginx runs without it (last line without the module: %s): protection is off.", at.Local().Format("2006-01-02 15:04:05"))
-	case renderwatch.ModuleUnheard:
+	case after == renderwatch.ModuleUnheard:
 		msg += " No line of nginx's access log says yet whether the nginx that is running has the module still. If it was running with it before that, it has, and protects the sites until its next reload or restart: do neither before the cause is fixed."
 	}
 	if nginxconf.FailsafeInert(dir) {

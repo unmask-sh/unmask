@@ -350,15 +350,20 @@ for state in "nothing changed" "a link made again"; do
     check "the placer leaves nginx without the module, $state: no reload, no restart, nothing in place" "0 0 0 0" \
           "$(said "$RELOAD_LINE") $(said 'a restart instead') $(said "$IN_PLACE_LINE") $(said "$UNCHANGED_LINE")"
 done
+# One that the module kills is to be restarted, which the placer has said.
+printf '#!/bin/sh\nexit 3\n' > "$T/usr/share/unmask/plugin/place-module.sh"
+post 2; rc=$?
+check "the placer asks for a restart: the last line does not advise against it" "0 1 1 0 0" \
+      "$rc $(said "'nginx -t' OK, WITHOUT unmask (the fail-safe has it out") $(said 'restart nginx now, as said above') $(said 'before nginx is reloaded or restarted') $(said "$RELOAD_LINE")"
 # ... nor where nginx -t fails, for a reason of the host's own on top.
 stub nginx "case \"\$1\" in
     -V) echo 'configure arguments: --conf-path=$T/etc/nginx/nginx.conf --modules-path=$T/modules --with-http_realip_module' >&2 ;;
     *) echo 'nginx: [emerg] unknown directive \"typo\"' >&2; exit 1 ;;
 esac"
-for out in 1 0; do
+for out in 1 3 0; do
     printf '#!/bin/sh\nexit %s\n' "$out" > "$T/usr/share/unmask/plugin/place-module.sh"
     post 2; rc=$?
-    check "nginx -t fails, and the placer ends in $out: said, and the reload is named only with the module in" "0 1 $((1 - out)) $out" \
+    check "nginx -t fails, and the placer ends in $out: said, and the reload is named only with the module in" "0 1 $((out == 0)) $((out != 0))" \
           "$rc $(said "'nginx -t' did NOT pass") $(said "then 'sudo nginx -s reload'") $(said 'fix both before nginx is reloaded or restarted')"
 done
 rm -rf "$T"

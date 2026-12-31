@@ -19,7 +19,8 @@
 # nginx.service only wants that unit, so that 1 never blocks an nginx start;
 # it is for the plugin postinstall, which then says that nothing is in place,
 # and for whoever reads the journal.  `--verify` exits 1 when it leaves nginx
-# without the module for that last reason, and 0 otherwise.
+# without the module for that last reason -- 3 when the nginx that is running is
+# to be restarted all the same (module_out_say) -- and 0 otherwise.
 #
 # Only systemd hosts get the automatic per-start re-pick (via the drop-in).
 # Non-systemd hosts (Alpine OpenRC -- which ships no nginx service at all -- and
@@ -300,6 +301,8 @@ WAS_OUT=0
 [ ! -e "$FAILSAFE_MARKER" ] || WAS_OUT=1
 # The libcrypto of an nginx the bundle has no modules for, once that is known.
 OTHER_OPENSSL=""
+# Whether module_out_say has asked for a restart of nginx.
+RESTART_NOW=0
 # The http.inc auto-load symlink the two postinstalls create (= see the wiring
 # step below for the http.d variant, and for a self-built nginx's).
 HTTP_INC_LINKS="/etc/nginx/conf.d/00-unmask.conf /etc/nginx/http.d/00-unmask.conf $OWN_HTTP_DIR/00-unmask.conf"
@@ -1639,10 +1642,15 @@ disable_unmask_module() {
 # Where the module was out before this run, somebody may have reloaded nginx
 # since, and on musl the memory map does not show it (nginx_has_module).
 #
-# One case is the other way round: an nginx that the module kills.
+# One case is the other way round: an nginx that the module kills.  A check by
+# itself (--verify) has not looked at nginx's OpenSSL; the run that took the
+# module out for it has, and its marker names the library.
 module_out_say() {
     nginx_has_module || return 0
+    [ -n "$OTHER_OPENSSL" ] ||
+        OTHER_OPENSSL=$(sed -n "s/^reason: no module for this nginx's OpenSSL (\(.*\))\$/\1/p" "$FAILSAFE_MARKER" 2>/dev/null)
     if [ -n "$OTHER_OPENSSL" ] && nginx_dies_of_module "$OTHER_OPENSSL"; then
+        RESTART_NOW=1
         echo "  !! The nginx that is running has the module loaded, and with it fails every HTTPS connection.  Restart it now:"
         _mo_restart=$(service_restart_cmd nginx)
         [ -z "$_mo_restart" ] || echo "       $_mo_restart"
@@ -1884,8 +1892,9 @@ if [ "${1:-}" = "--verify" ]; then
     verify_or_disable
     VERIFY_FIRST=""
     if [ -z "$VERIFY_REFUSED" ]; then
-        ! _pm_left_without || exit 1
-        exit 0
+        _pm_left_without || exit 0
+        [ "$RESTART_NOW" = 0 ] || exit 3
+        exit 1
     fi
 fi
 

@@ -696,10 +696,11 @@ if command -v nginx >/dev/null 2>&1; then
     # also covers install order: plugin and web-nginx each run --verify after
     # their own wiring, so whichever lands last leaves the correct state.  No-op
     # in forward-auth mode (no picker shipped).  It ends in 1 when what it
-    # leaves on disk is without unmask.
+    # leaves on disk is without unmask, and in 3 when it has asked for a restart
+    # of nginx on top of that: the module kills the nginx that is running.
     WITHOUT_UNMASK=0
     if [ -f /usr/share/unmask/plugin/place-module.sh ]; then
-        sh /usr/share/unmask/plugin/place-module.sh --verify || WITHOUT_UNMASK=1
+        sh /usr/share/unmask/plugin/place-module.sh --verify || WITHOUT_UNMASK=$?
     fi
     # What nginx would load now, to hold against READS_BEFORE.  nginx -T is
     # nginx -t with the configuration written out: an answer from it is a test
@@ -744,9 +745,13 @@ if command -v nginx >/dev/null 2>&1; then
         #   - While the plugin's fail-safe has unmask out of what is on disk,
         #     a reload would take the protection away from an nginx that still
         #     has it.
-        if [ "$WITHOUT_UNMASK" = 1 ]; then
+        if [ "$WITHOUT_UNMASK" != 0 ]; then
             echo "unmask-web-nginx: 'nginx -t' OK, WITHOUT unmask (the fail-safe has it out, see above) -- nginx NOT touched."
-            echo "  → 'unmask doctor' names the cause; fix it before nginx is reloaded or restarted."
+            if [ "$WITHOUT_UNMASK" = 3 ]; then
+                echo "  → restart nginx now, as said above.  'unmask doctor' names the cause."
+            else
+                echo "  → 'unmask doctor' names the cause; fix it before nginx is reloaded or restarted."
+            fi
         elif [ -n "$READS_BEFORE" ] && [ "$READS_AFTER" = "$READS_BEFORE" ] &&
              [ ! -e /var/lib/unmask/nginx/.reload-needed ]; then
             echo "unmask-web-nginx: 'nginx -t' OK -- this package changed nothing nginx reads; nginx NOT touched."
@@ -760,7 +765,7 @@ if command -v nginx >/dev/null 2>&1; then
     else
         echo "unmask-web-nginx: WARNING — 'nginx -t' did NOT pass."
         echo "  → check the conflict (often duplicate 'upstream' or 'server' definitions)."
-        if [ "$WITHOUT_UNMASK" = 1 ]; then
+        if [ "$WITHOUT_UNMASK" != 0 ]; then
             echo "  → run 'sudo nginx -t' to see the error.  unmask is out of nginx as well (see above; 'unmask doctor'"
             echo "    names the cause): fix both before nginx is reloaded or restarted."
         else

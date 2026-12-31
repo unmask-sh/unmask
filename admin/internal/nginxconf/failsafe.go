@@ -16,6 +16,10 @@ import (
 // `nginx -t` that passes with the module wired, and renders again.
 const FailsafeMarker = ".native-failsafe"
 
+// FailsafeOtherOpenSSL begins the reason in a marker that is there because
+// nginx runs on an OpenSSL the plugin has no module for.
+const FailsafeOtherOpenSSL = "no module for this nginx's OpenSSL"
+
 // FailsafePackageDir is where place-module.sh writes the marker: the
 // package's render dir.  place-module reads no config.yml, so an install
 // rendering elsewhere (nginx.output_dir) is still told through this path --

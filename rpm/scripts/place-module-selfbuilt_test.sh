@@ -1091,11 +1091,15 @@ nginx_up with
 echo "7f10-7f20 r-xp 00000000 fd:00 77 /usr/lib64/libcrypto.so.5.0.1" >> "$T/proc/100/maps"
 place
 check "30 an nginx that dies of it is to be restarted" "yes no" "$(out_has "fails every HTTPS connection.  Restart it now:") $(out_has "Do NOT reload or restart it")"
+place --verify; rc=$?
+check "30 the web package's check, which looks at no OpenSSL, says the same" "3 yes no" "$rc $(out_has "fails every HTTPS connection.  Restart it now:") $(out_has "Do NOT reload or restart it")"
 # The nginx from before the upgrade, on OpenSSL 3, works.
 nginx_up with
 echo "7f10-7f20 r-xp 00000000 fd:00 77 /usr/lib64/libcrypto.so.3.5.9" >> "$T/proc/100/maps"
 place
 check "30 one that runs on OpenSSL 3 goes on with it" "no yes" "$(out_has "Restart it now") $(out_has "goes on protecting the sites")"
+place --verify; rc=$?
+check "30 ... for the web package's check as well" "1 no yes" "$rc $(out_has "Restart it now") $(out_has "goes on protecting the sites")"
 no_proc 100
 # Back on OpenSSL 3, or a package that has modules for 5.
 ldd_says 3
