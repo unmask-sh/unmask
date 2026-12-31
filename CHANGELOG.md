@@ -12,23 +12,70 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.64] - 2027-01-01
+
+### Added
+- (2026-12-27) **One browser that comes from dozens of a cloud's addresses gets a CAPTCHA.**  Some crawlers go by a browser's name and solve the proof of work at one cloud address after another.  When the challenge page has gone to one User-Agent at 60 or more of a hosting provider's addresses within 24 hours, and hardly any of them came from a search or another site, its visitors there get a CAPTCHA as well.  Settings > ASN lists them and has the switch; it needs an ASN database.
+
+- (2026-12-27) **Six hosts in Japan are on the ASN tab.**  SAKURA internet, Xserver, GMO Internet / ConoHa, IDC Frontier, KDDI Web Communications and KAGOYA JAPAN can be given a CAPTCHA, a rate or a refusal with one tick each, like the clouds already in the list.  An update switches none of them on.
+
+- (2026-12-25) **Google-Agent, Amzn-SearchBot, Amzn-User and MistralAI-Index are named crawlers.**  They were on no list, so the genuine ones met the challenge.  They pass from the addresses their vendors publish: Amazon's and Mistral's by address alone, Google-Agent by its name and its address together, for a page it opens, not for a form it sends.  The UA filter sets each one, and "Read by AI" checks them by address.
+
+- (2026-12-24) **A load balancer of your own can be marked as sending no JA4.**  With its header field empty, X-Client-JA4 is read from it, which a load balancer that knows nothing of JA4 passes on as the visitor wrote it: a visitor could name a fingerprint of its choice.  Write `-` there for one that sends none (Settings > Network).
+
+- (2026-12-23) **The admin shows how often AI crawlers read your pages, and who came from an AI's answer.**  "Read by AI", linked from the AI / crawler traffic card on the Stats page, counts the pages handed to AI crawlers by company, purpose (training, search, answering a question), day and page.  Requests that only borrow a crawler's name are counted apart.  Counting begins when nginx has loaded this release's configuration.
+
+- (2026-12-22) **The AI advisor keeps up with new models by itself.**  While it is on, the daemon fetches the provider's model list once a day (it took a button before), and prices and default efforts come from a signed list unmask.sh publishes every day, built from Anthropic's and OpenAI's own pages.  The AI tab says which list is in use and from when.  With the advisor off, neither is requested.
+
+### Changed
+- (2026-12-27) **The built-in CAPTCHA lets a visitor in at a score of 0.8, not 0.5.**  One sign of a machine, such as a cursor that a program moved to the box, now leads to the sum (a + b).  This is for new installs, and for a config.yml without `builtin_score_threshold`; one with 0.5 in it keeps it, and Settings > CAPTCHA and `unmask doctor` name the new default.
+
+- (2026-12-25) **What an upgrade makes a setting of yours refuse waits for the upgrade review.**  With `upgrade_review_policy: review` in config.yml, three changes of this release act as before until you apply them: `deny` refusing, a crawler on "Stop" at its own addresses, and the gateway's list of hostnames on port 80.  The dashboard says what each is going to do and where it is set; `unmask upgrade-review` does as well.
+
+- (2026-12-25) **AhrefsBot, UptimeRobot, Pingdom, CCBot and MistralAI-User pass only from their vendors' addresses.**  Each passed on its name, from any address, so anything that sent the name skipped the challenge.  The addresses these vendors publish now ship with unmask and are refreshed daily.  The name from anywhere else is judged like any other client's once nginx has reloaded; UPGRADING.md says how to keep one passing from anywhere.
+
+- (2026-12-25) **A visitor whose address changed is handed over without a page in between.**  The daemon re-binds the pass and answers with a redirect to the same URL, where it used to send a small page whose script opened it.  The site's analytics keep where the visitor came from, the part after `#` stays, and a file link no longer leaves an empty page behind.
+
+- (2026-12-24) **A pass row of your own is ahead of the bundled stop groups.**  A tool of yours that names a library in its User-Agent (`partner-sync/1.2 python-requests/2.31.0`) was stopped by the group for HTTP libraries, whatever the white list said.  A row you add to the white list now lets its GET and HEAD requests through; a row you add to the black list still comes first.  In force after a reload.
+
+- (2026-12-24) **The ban list comes 200 at a time, the newest first, and can be searched.**  It was one page of every ban: at the 50,000 automatic bans the table holds, some 90 MB of HTML that no browser opened.  It is narrowed by source and by a part of the address, fingerprint, reason or operator, and the automatic bans among them can be lifted in one press.  A list that cannot be read says so.
+
+- (2026-12-24) **A session that ended says so.**  Pressing a button after the session was over answered with the login page as if nothing had been asked, or, in the parts of a page that load by themselves, with nothing at all.  The login page now says that the last action was not carried out and leads back to the page it was pressed on, and a page's own requests are answered 401 with the reason.
+
+- (2026-12-24) **The JA4 tab's "allow" is called "name only".**  Such a row gives a fingerprint its name in the logs and on the dashboard, and that is all it ever did: the page called it an explicit allow, but no challenge or block was lifted by it.  A client that must always get through goes on the "Bypass IPs" tab.
+
+- (2026-12-24) **protect.inc says that a site's own `limit_req` has to be written in the location as well.**  nginx takes the limits of the server level only where a location has none of its own, so a site-wide limit stopped applying where protect.inc was included, and nothing said so.
+
+- (2026-12-24) **`server.base_path` is always `/unmask`.**  The nginx side and the challenge page name that path, so with another one every visitor who needed a challenge got "404 page not found" while `unmask doctor` found nothing.  Another value in `config.yml` is not used any more, and the log says so at the start.
+
+- (2026-12-24) **Lifting a ban says that a report of it stays with the shared bans.**  A ban placed with "share" was also reported to the hub, and lifting it here left the report there without a word.  The question before the lift names it now, and where to withdraw it.
+
+- (2026-12-24) **Settings: a protection that waits for your review says so where it is set.**  What an update adds is not in force on an install that reviews first, until you apply it on the overview page; its box was ticked on the rate limit, UA filter, JA4 and honeypot tabs with nothing beside it.  It now carries a mark that leads to the review.
+
+- (2026-12-24) **The audit log shows what each row recorded.**  Only a save of the settings showed what had changed; every other row had a dash, although the database held the detail: which role an account was given and which it had before, the reason and length of a ban, the rule bot hunt added.  The detail column shows it.  Email addresses are shown to a superadmin, as on the users page.
+
+- (2026-12-24) **A challenge page no longer decodes the crawler list.**  For each page the daemon read the whole list of about 1,500 crawlers out of its JSON to look one User-Agent up, a millisecond and a megabyte of garbage each time.  The list is decoded once.
+
+- (2026-12-23) **`unmask doctor` fails where unmask does not work.**  It ended with 0 on a host whose `nginx -t` refuses the configuration, whose daemon does not answer, or none of whose sites includes unmask's files, as after a hosting panel wrote them anew.  Each is an error now, with exit code 1.  What doctor could not look at is marked `[SKIP]`, with the command that shows it, instead of a warning.
+
+- (2026-12-23) **`unmask backup` takes the keys along and looks for room first.**  Where `bv_secret` and `admin_secret` are kept in files of their own instead of in config.yml, the archive did not have them: after a restore every visitor was challenged again and every operator signed out.  It holds them now.  A backup the disk has no room for is refused before it begins, unless `-skip-space-check` is given.
+
+- (2026-12-23) **`unmask render-nginx -dry-run` leaves the signing key out.**  What it prints is made for reading, and gets pasted into questions; it held `unmask_bv_secret`, with which anyone can sign a pass.  `-out-dir` writes the files whole, as before.
+
+- (2026-12-23) **The commands no longer open with a note on the cookie's signature.**  On an install made since 0.1.58, each `unmask` command, and the output of every package update, began with the nginx module that `secret.sig_hash` needs, though nothing was to be done.  The daemon's log says it once, at the start, and `unmask doctor` checks the module.
+
+- (2026-12-23) **A BAN button beside an IPv6 address bans its /64.**  An IPv6 visitor can use any address of its /64, so a ban on the one address in the list ended at the next one.  The dialog now offers both, with the /64 chosen, as automatic bans have it.  An address many people share, such as an exit of iCloud Private Relay, is banned alone, and IPv4 is unchanged.
+
+- (2026-12-22) **The AI advisor's default OpenAI model is GPT-6 Luna.**  It was gpt-4o-mini, which OpenAI shuts down on January 14, 2027: an install that had picked no model would have stopped answering and reviewing that day.  The new model costs less per token.  An install that picked gpt-4o, gpt-4o-mini, gpt-4.1 or gpt-4.1-mini keeps it, and has to pick another before then.
+
+- (2026-12-22) **The AI advisor's default Claude model is Claude Opus 5.5.**  It was Claude Opus 5, whose tokens cost a quarter more.  Opus 5.5 answers at medium effort unless you pick another, where Opus 5 ran at high.  An install that has picked a model keeps it; a review is kept per model, so the Ban candidates page starts without one until the next run.
 
 ### Fixed
-
 - (2026-12-29) **Custom rules: a rule of proof of work alone no longer shuts a visitor out.**  Since 0.1.55, where a check of the browser asks for a CAPTCHA as well (the User-Agent against the TLS fingerprint, the header check, a stale browser), the page showed the rule's proof of work, its pass was refused, and the same page came back, without end.  The page ends in the CAPTCHA now, and so it does where two of these checks name the same visitor and only one of them asks for a CAPTCHA.  Under such a rule a visitor whose address changes is also sent on without another page where the site's own setting ends in a CAPTCHA.
 
 - (2026-12-29) **Custom rules: a value given twice on one line no longer stops nginx.**  "JP, jp" on a country line, or an AS number pasted twice, became the same key twice in an nginx map, and nginx refuses the whole configuration then.  Since 0.1.51 no reload went through after such a save, and nginx did not start again once it was stopped.  The value is kept once now, in the rules already saved as well.
 
 - (2026-12-28) **An nginx on OpenSSL 4 (Ubuntu 26.10, Fedora 45) keeps its HTTPS.**  unmask has no module for OpenSSL 4 yet and placed the one for OpenSSL 3.  Where that library was still installed, as an upgrade from Ubuntu 26.04 leaves it, every nginx worker crashed at its first HTTPS connection.  No module is placed there now, and one that is there goes: nginx serves without unmask, and the package output, `unmask doctor` and the admin say why.
-
-## [0.1.64-rc7] - 2026-12-28 (testing build)
-
-### Since rc6
-
-- With SELinux enforcing on RHEL 9 and 10 the daemon starts again after a restart.  Since rc3 it did not.
-
-### Fixed
 
 - (2026-12-28) **With SELinux enforcing on RHEL 9 and 10, the daemon starts again after a restart.**  systemd does not start it while a regular file lies in `/run/unmask`, and unmask left one there: on MariaDB since 0.1.57, with the optional `unmask-nginx-reload.timer` since 0.1.53.  Nothing of unmask's is a file there now, and the update removes the old ones.  On an older version: `rm -f /run/unmask/.serve.lock /run/unmask/.last-nginx-reload`, then restart.
 
@@ -40,37 +87,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-28) **A password mail without a link says where its path goes.**  An install with no public address and no allowed host mails the path alone.  The mail said to append it to the address of the admin, which opened nothing: it takes the place of everything after the host name.  An invitation also says whom to ask for the address.
 
-### Security
-
-- (2026-12-28) **A trap that ends in a CAPTCHA is not opened by a proof of work.**  A client that had solved one proof of work and passed for a browser got the site's own answer at every trap that does not deny, the SQL injection signatures among them, and no ban (since 0.1.60).  A CAPTCHA solved at the same address opens such a trap now, and nothing else does.  It is in force once nginx is reloaded.  Pages of yours that send requests a trap matches: see UPGRADING.md.
-
-## [0.1.64-rc6] - 2026-12-27 (testing build)
-
-### Since rc5
-
-- The last lines of a package upgrade name the reload nginx needs.  Since rc1 they could say that nothing nginx reads had changed.
-
-### Fixed
-
 - (2026-12-27) **A visitor whose every connection leaves from another address gets through.**  The web filter of a school or a company can give each connection an address of its own.  A pass counts at the one it was earned at, so the challenge came back without end.  It is now carried on from there, to about ten addresses an hour for one solve, and the next solve takes over.
 
 - (2026-12-27) **A challenge that is solved over and over and lets nobody in stops.**  Firefox loads the pages somebody opens often out of sight, for the pictures on its new tab, and sends no cookies there.  The challenge ran for up to thirty seconds each time, and the statistics counted a visitor who solves dozens and never gets in.  The page now stops after two solves that bring no cookie back, and after five whose pass the web server refuses, and says so.
 
 - (2026-12-27) **Browsers from before 2019 keep the pass of a solved CAPTCHA.**  The page's calls to the daemon left the cookies to the browser's default, and Safari before 12, Chrome before 72 and Firefox before 61 neither sent nor kept any.  A solved CAPTCHA was followed by the next one there, and a change of address by a new challenge.  The calls now name the cookies they go with.
-
-## [0.1.64-rc5] - 2026-12-27 (testing build)
-
-### Added
-
-- (2026-12-27) **One browser that comes from dozens of a cloud's addresses gets a CAPTCHA.**  Some crawlers go by a browser's name and solve the proof of work at one cloud address after another.  When the challenge page has gone to one User-Agent at 60 or more of a hosting provider's addresses within 24 hours, and hardly any of them came from a search or another site, its visitors there get a CAPTCHA as well.  Settings > ASN lists them and has the switch; it needs an ASN database.
-
-- (2026-12-27) **Six hosts in Japan are on the ASN tab.**  SAKURA internet, Xserver, GMO Internet / ConoHa, IDC Frontier, KDDI Web Communications and KAGOYA JAPAN can be given a CAPTCHA, a rate or a refusal with one tick each, like the clouds already in the list.  An update switches none of them on.
-
-### Changed
-
-- (2026-12-27) **The built-in CAPTCHA lets a visitor in at a score of 0.8, not 0.5.**  One sign of a machine, such as a cursor that a program moved to the box, now leads to the sum (a + b).  This is for new installs, and for a config.yml without `builtin_score_threshold`; one with 0.5 in it keeps it, and Settings > CAPTCHA and `unmask doctor` name the new default.
-
-### Fixed
 
 - (2026-12-27) **A mouse on a fast screen passes the built-in CAPTCHA.**  On a screen that redraws 90 times a second or more, a hand's moves come evenly timed and in few different lengths, as a program's do, and the visitor often got the sum (a + b) after the box.  The score now looks for the small steps a hand sets off and stops with, which a program's even course lacks.
 
@@ -83,26 +104,6 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2026-12-26) **In a container, `unmask doctor` no longer takes a backup of config.yml for a leak of the admin key.**  The container keeps config.yml in the directory nginx's files are rendered into, and a copy of it there was an error, with exit code 1 and the advice to change the key.  A copy that only its owner can read is left out now.  One that its group or others can read is still reported.
 
 - (2026-12-26) **A page at an address with two slashes after the domain opens after the challenge.**  Opened from a link on another site, `https://example.com//news/123.html` left the visitor on the site's home page: the step back that keeps the visit's referrer took the path for another host's address.  The visitor lands on the page now, referrer and all.  Typed in, or followed from the site itself, the address was not affected.
-
-## [0.1.64-rc4] - 2026-12-26 (testing build)
-
-### Since rc3
-
-- Read by AI: the mark a visitor is known by is made under the install's own key, and the page says when the access log is turned off.
-
-### Added
-
-- (2026-12-25) **Google-Agent, Amzn-SearchBot, Amzn-User and MistralAI-Index are named crawlers.**  They were on no list, so the genuine ones met the challenge.  They pass from the addresses their vendors publish: Amazon's and Mistral's by address alone, Google-Agent by its name and its address together, for a page it opens, not for a form it sends.  The UA filter sets each one, and "Read by AI" checks them by address.
-
-### Changed
-
-- (2026-12-25) **What an upgrade makes a setting of yours refuse waits for the upgrade review.**  With `upgrade_review_policy: review` in config.yml, three changes of this release act as before until you apply them: `deny` refusing, a crawler on "Stop" at its own addresses, and the gateway's list of hostnames on port 80.  The dashboard says what each is going to do and where it is set; `unmask upgrade-review` does as well.
-
-- (2026-12-25) **AhrefsBot, UptimeRobot, Pingdom, CCBot and MistralAI-User pass only from their vendors' addresses.**  Each passed on its name, from any address, so anything that sent the name skipped the challenge.  The addresses these vendors publish now ship with unmask and are refreshed daily.  The name from anywhere else is judged like any other client's once nginx has reloaded; UPGRADING.md says how to keep one passing from anywhere.
-
-- (2026-12-25) **A visitor whose address changed is handed over without a page in between.**  The daemon re-binds the pass and answers with a redirect to the same URL, where it used to send a small page whose script opened it.  The site's analytics keep where the visitor came from, the part after `#` stays, and a file link no longer leaves an empty page behind.
-
-### Fixed
 
 - (2026-12-25) **"Deny" refuses where it used to show a challenge.**  As the action of the operating mode, of a honeypot row or of the outdated-browser check, it led to the proof of work: whoever solved that, or held a pass, got in.  Such a request gets a 403 now, pass or no pass, wherever `protect.inc` is included.  Of several honeypot rows a URL matches, the strongest action holds.  UPGRADING.md says what to check.
 
@@ -145,56 +146,6 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2026-12-25) **A `proxy_redirect` of the site no longer rewrites where a hand-over sends the visitor.**  A server block with a line of that kind could send a posted form that followed its visitor to a new address somewhere else.  In force once nginx has reloaded.
 
 - (2026-12-25) **A request handed over to a visitor's new address no longer counts as one that was stopped.**  The access-log figures (the landing page's blocked count, the thirty-day chart, the crawler table) had it under challenges served, and its address among those stopped.
-
-### Security
-
-- (2026-12-25) **`unmask-release` brings the signing key of a later release.**  Its key file holds a second OpenPGP key, for a later release; nothing is signed with it yet.  Until 2026-12-25 a debug log on the machine that signs held the private half of the present key, and other accounts of that machine could read it.  There is no record of who did, so a new key takes over.  Hosts get it with the update; without systemd (EL 6) it takes one command, in UPGRADING.md.
-
-- (2026-12-25) **The test page of a chosen site asks for the test pages' password.**  With the public test pages on, `/unmask/test/site/<site>/` opened without it and had an answer judged by that site's CAPTCHA settings.  It is behind the same gate now, and a 404 where the pages or the choice of a site are off.  With the choice off, the page's source no longer holds the other sites' names.
-
-- (2026-12-25) **A made-up signature or token no longer gets past the challenge.**  With Web Bot Auth or Privacy Pass on (both are off by default) and `protect.inc` in the server block, a header of either kind could be enough to skip the challenge; wherever `protect.inc` stood, it was a way past a `limit_conn` or `limit_req` of the site's own.  A genuine agent gets through there now, and is asked about once.
-
-## [0.1.64-rc3] - 2026-12-25 (testing build)
-
-### Added
-
-- (2026-12-24) **A load balancer of your own can be marked as sending no JA4.**  With its header field empty, X-Client-JA4 is read from it, which a load balancer that knows nothing of JA4 passes on as the visitor wrote it: a visitor could name a fingerprint of its choice.  Write `-` there for one that sends none (Settings > Network).
-
-- (2026-12-23) **The admin shows how often AI crawlers read your pages, and who came from an AI's answer.**  "Read by AI", linked from the AI / crawler traffic card on the Stats page, counts the pages handed to AI crawlers by company, purpose (training, search, answering a question), day and page.  Requests that only borrow a crawler's name are counted apart.  Counting begins when nginx has loaded this release's configuration.
-
-### Changed
-
-- (2026-12-24) **A pass row of your own is ahead of the bundled stop groups.**  A tool of yours that names a library in its User-Agent (`partner-sync/1.2 python-requests/2.31.0`) was stopped by the group for HTTP libraries, whatever the white list said.  A row you add to the white list now lets its GET and HEAD requests through; a row you add to the black list still comes first.  In force after a reload.
-
-- (2026-12-24) **The ban list comes 200 at a time, the newest first, and can be searched.**  It was one page of every ban: at the 50,000 automatic bans the table holds, some 90 MB of HTML that no browser opened.  It is narrowed by source and by a part of the address, fingerprint, reason or operator, and the automatic bans among them can be lifted in one press.  A list that cannot be read says so.
-
-- (2026-12-24) **A session that ended says so.**  Pressing a button after the session was over answered with the login page as if nothing had been asked, or, in the parts of a page that load by themselves, with nothing at all.  The login page now says that the last action was not carried out and leads back to the page it was pressed on, and a page's own requests are answered 401 with the reason.
-
-- (2026-12-24) **The JA4 tab's "allow" is called "name only".**  Such a row gives a fingerprint its name in the logs and on the dashboard, and that is all it ever did: the page called it an explicit allow, but no challenge or block was lifted by it.  A client that must always get through goes on the "Bypass IPs" tab.
-
-- (2026-12-24) **protect.inc says that a site's own `limit_req` has to be written in the location as well.**  nginx takes the limits of the server level only where a location has none of its own, so a site-wide limit stopped applying where protect.inc was included, and nothing said so.
-
-- (2026-12-24) **`server.base_path` is always `/unmask`.**  The nginx side and the challenge page name that path, so with another one every visitor who needed a challenge got "404 page not found" while `unmask doctor` found nothing.  Another value in `config.yml` is not used any more, and the log says so at the start.
-
-- (2026-12-24) **Lifting a ban says that a report of it stays with the shared bans.**  A ban placed with "share" was also reported to the hub, and lifting it here left the report there without a word.  The question before the lift names it now, and where to withdraw it.
-
-- (2026-12-24) **Settings: a protection that waits for your review says so where it is set.**  What an update adds is not in force on an install that reviews first, until you apply it on the overview page; its box was ticked on the rate limit, UA filter, JA4 and honeypot tabs with nothing beside it.  It now carries a mark that leads to the review.
-
-- (2026-12-24) **The audit log shows what each row recorded.**  Only a save of the settings showed what had changed; every other row had a dash, although the database held the detail: which role an account was given and which it had before, the reason and length of a ban, the rule bot hunt added.  The detail column shows it.  Email addresses are shown to a superadmin, as on the users page.
-
-- (2026-12-24) **A challenge page no longer decodes the crawler list.**  For each page the daemon read the whole list of about 1,500 crawlers out of its JSON to look one User-Agent up, a millisecond and a megabyte of garbage each time.  The list is decoded once.
-
-- (2026-12-23) **`unmask doctor` fails where unmask does not work.**  It ended with 0 on a host whose `nginx -t` refuses the configuration, whose daemon does not answer, or none of whose sites includes unmask's files, as after a hosting panel wrote them anew.  Each is an error now, with exit code 1.  What doctor could not look at is marked `[SKIP]`, with the command that shows it, instead of a warning.
-
-- (2026-12-23) **`unmask backup` takes the keys along and looks for room first.**  Where `bv_secret` and `admin_secret` are kept in files of their own instead of in config.yml, the archive did not have them: after a restore every visitor was challenged again and every operator signed out.  It holds them now.  A backup the disk has no room for is refused before it begins, unless `-skip-space-check` is given.
-
-- (2026-12-23) **`unmask render-nginx -dry-run` leaves the signing key out.**  What it prints is made for reading, and gets pasted into questions; it held `unmask_bv_secret`, with which anyone can sign a pass.  `-out-dir` writes the files whole, as before.
-
-- (2026-12-23) **The commands no longer open with a note on the cookie's signature.**  On an install made since 0.1.58, each `unmask` command, and the output of every package update, began with the nginx module that `secret.sig_hash` needs, though nothing was to be done.  The daemon's log says it once, at the start, and `unmask doctor` checks the module.
-
-- (2026-12-23) **A BAN button beside an IPv6 address bans its /64.**  An IPv6 visitor can use any address of its /64, so a ban on the one address in the list ended at the next one.  The dialog now offers both, with the /64 chosen, as automatic bans have it.  An address many people share, such as an exit of iCloud Private Relay, is banned alone, and IPv4 is unchanged.
-
-### Fixed
 
 - (2026-12-24) **doctor no longer takes a restarted worker for a reload.**  A worker that dies is started again by nginx's master from the configuration in its memory.  doctor and `render-nginx` read that start as a reload, and said that nothing waited while a saved change still did.  They now go by the oldest worker that takes requests, and where there is only one, by the log lines nginx has written since.
 
@@ -424,7 +375,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-24) **A very long User-Agent no longer keeps a request out of the counts.**  nginx 1.23 and later join the lines of a header sent more than once, and three long ones made a log line the daemon could not read, so the request tripped no trap, spent nothing of its pass's budget and was seen by no automatic ban.  nginx now logs at most the first 8,000 bytes of it.  In force after a reload.
 
-- (2026-12-24) **Web Bot Auth lets ChatGPT's signed requests through.**  ChatGPT gives its address in `Signature-Agent` as a bare string (`"https://chatgpt.com"`), the form of the standard's first drafts, and unmask read only the later one (`sig1="https://chatgpt.com"`): with ChatGPT allowed in the settings, its requests were challenged all the same.  A signature that covers the path now also holds where the address has percent-encoded characters.  Still challenged: a signed request for a page nginx reaches through an internal redirect (`index`, or `try_files` that ends in `/index.php`), and one to a site with `protect.inc` in the server block instead of a location.
+- (2026-12-24) **Web Bot Auth lets ChatGPT's signed requests through.**  ChatGPT gives its address in `Signature-Agent` as a bare string (`"https://chatgpt.com"`), the form of the standard's first drafts, and unmask read only the later one (`sig1="https://chatgpt.com"`): with ChatGPT allowed in the settings, its requests were challenged all the same.  A signature that covers the path now also holds where the address has percent-encoded characters.
 
 - (2026-12-23) **`unmask doctor` no longer repeats a request's text as nginx's words.**  The address a visitor asked for could put a line into nginx's error log that looked like nginx's own, and doctor quoted it, to the AI advisor and `unmask mcp` too; a `[crit]` in an address counted as a failure.  It now reads the severity where nginx writes it, counts, and gives the command that shows the lines.
 
@@ -578,43 +529,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - (2026-12-23) **Monitor mode stops nobody, crawlers known by name alone included.**  A crawler that has only its name to show (link previews, research crawlers) was held to 30 requests a minute in monitor mode too, and answered with 429 and a CAPTCHA past it, on sites that were told nothing is stopped yet.  In monitor mode that limit now counts nobody, like every other one.
 
-### Security
-
-- (2026-12-24) **A sign-in lock holds while the database takes no writes.**  Ten wrong passwords lock an address out for fifteen minutes.  On a full disk, or a database server turned read-only, the lock was kept in memory and never looked at: the address went on guessing, and the right password let it in.  During a compaction or an update of the tables, the locks from before were not seen.  Both hold now.
-
-- (2026-12-23) **A downloaded settings file no longer turns its masks into keys.**  The file of Audit log > Download yaml file shows its passwords and keys as `***REDACTED***`.  Used as a config.yml, it made that mask the signing key: a public string, with which anyone can write a pass cookie.  A masked field now keeps what the host has; the file, the page and `unmask doctor` name what has to be entered again.
-
-- (2026-12-23) **Where protected paths overlap, the strongest of them applies.**  nginx took the first in alphabetical order, so a proof of work for the whole site (`^/`) answered for the CAPTCHA set on its sign-in pages, and a tool that solves the proof of work reached them.  The challenge page had an order of its own.  Both now take the strongest mode of the rows that match, one site's and every site's alike.
-
-- (2026-12-23) **Behind Cloudflare, a visitor's address is one Cloudflare wrote.**  Where unmask takes the visitor's address from Cloudflare, it read X-Forwarded-For past every address in Cloudflare's published ranges.  One of those is what a Cloudflare Worker's requests come from, with an X-Forwarded-For of its author's choosing: they could pick the address a ban or a rate limit fell on.  With Cloudflare alone, unmask now reads CF-Connecting-IP; beside other load balancers, it stops at the Workers' address.
-
-- (2026-12-23) **A page in the site's own `proxy_cache` is not handed to a visitor being challenged or banned.**  With `proxy_cache` set for the whole server and a cache key made of the request line (`$host$request_uri`), the redirect to the challenge found the page a visitor before had been let through to, and answered with it.  nginx's default key was not affected.  unmask's own locations now turn the cache off.
-
-- (2026-12-23) **Protected paths hold where `protect.inc` is in the PHP location alone.**  On a site that hands its URLs to `/index.php`, a request for `/admin/login` was matched as `/index.php`: a page set to a CAPTCHA opened with a proof-of-work pass, or with none where only suspicious visitors are challenged.  Bypass paths and the traps read the path the same way.  The rules now go by the path that was asked for.
-
-## [0.1.64-rc2] - 2026-12-23 (testing build)
-
-### Added
-
-- (2026-12-22) **The AI advisor keeps up with new models by itself.**  While it is on, the daemon fetches the provider's model list once a day (it took a button before), and prices and default efforts come from a signed list unmask.sh publishes every day, built from Anthropic's and OpenAI's own pages.  The AI tab says which list is in use and from when.  With the advisor off, neither is requested.
-
-### Changed
-
-- (2026-12-22) **The AI advisor's default OpenAI model is GPT-6 Luna.**  It was gpt-4o-mini, which OpenAI shuts down on January 14, 2027: an install that had picked no model would have stopped answering and reviewing that day.  The new model costs less per token.  An install that picked gpt-4o, gpt-4o-mini, gpt-4.1 or gpt-4.1-mini keeps it, and has to pick another before then.
-
-- (2026-12-22) **The AI advisor's default Claude model is Claude Opus 5.5.**  It was Claude Opus 5, whose tokens cost a quarter more.  Opus 5.5 answers at medium effort unless you pick another, where Opus 5 ran at high.  An install that has picked a model keeps it; a review is kept per model, so the Ban candidates page starts without one until the next run.
-
-### Fixed
-
 - (2026-12-22) **`unmask doctor` no longer calls a current CloudFront configuration out of date.**  With `cloudfront` in `nginx.trusted_lb_presets`, nginx's configuration holds the ranges CloudFront publishes, and the daemon keeps them current.  Doctor compared it with the ranges built into the binary: once the two differed, every run asked for a render and a reload that changed nothing.
 
 - (2026-12-22) **Ask AI counts the prompt cache in what an Anthropic answer cost.**  Since 0.1.52 the tokens and the estimate under an answer left out what was read from the prompt cache and written to it, which is most of what a question sends: an answer could show a fifth of its cost.  Both are counted now, in the month's total and on the Ban candidates page too.  What Anthropic bills has not changed, and questions asked before keep their low figures.
 
 - (2026-12-22) **Cost estimates and answer length are right with the newest models.**  Claude Opus 5.6, Sonnet 5.6, Fable 5.2 and six others were missing from the tables: the pages showed an older model's price or none, and a Claude answer could stop halfway, because the model's thinking shared a limit meant for the text alone.  The prompt cache is now priced per model, a model with no known price shows none, and an answer the provider could not fit to the review's format is asked for once more.
-
-## [0.1.64-rc1] - 2026-12-22 (testing build)
-
-### Fixed
 
 - (2026-12-22) **An upgrade that changed nothing no longer tells you to reload or restart nginx.**  Every upgrade ended with the first-install steps, "To apply: sudo nginx -s reload" and "sudo service nginx restart (REQUIRED to load a new plugin .so)", whatever had changed.  Now `unmask render-nginx` prints "Nothing to apply" when it changed nothing nginx has to load and no earlier change waits for a reload, `unmask-web-nginx` names a reload when its run changed what nginx reads, and the restart is left to `unmask-plugin-nginx`, which says when its module file changed.  The setup steps stop once the setup wizard has been completed.
 
@@ -627,6 +546,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - (2026-12-22) **`unmask doctor` no longer takes another nginx for yours.**  The reload check goes by when the newest nginx worker on the host started.  The workers of an nginx in a container on the same host counted too, and so did any process that named "nginx: worker process" in its arguments; one started after a settings change read as the reload, and doctor called the running configuration current.  Both are now left out.
 
 - (2026-12-22) **The Community Bans introduction names the right default action.**  Settings > Community Bans said a match gets `captcha_only` by default; the default is, and was, `pow_then_captcha`.
+
+### Security
+- (2026-12-28) **A trap that ends in a CAPTCHA is not opened by a proof of work.**  A client that had solved one proof of work and passed for a browser got the site's own answer at every trap that does not deny, the SQL injection signatures among them, and no ban (since 0.1.60).  A CAPTCHA solved at the same address opens such a trap now, and nothing else does.  It is in force once nginx is reloaded.  Pages of yours that send requests a trap matches: see UPGRADING.md.
+
+- (2026-12-25) **`unmask-release` brings the signing key of a later release.**  Its key file holds a second OpenPGP key, for a later release; nothing is signed with it yet.  Until 2026-12-25 a debug log on the machine that signs held the private half of the present key, and other accounts of that machine could read it.  There is no record of who did, so a new key takes over.  Hosts get it with the update; without systemd (EL 6) it takes one command, in UPGRADING.md.
+
+- (2026-12-25) **The test page of a chosen site asks for the test pages' password.**  With the public test pages on, `/unmask/test/site/<site>/` opened without it and had an answer judged by that site's CAPTCHA settings.  It is behind the same gate now, and a 404 where the pages or the choice of a site are off.  With the choice off, the page's source no longer holds the other sites' names.
+
+- (2026-12-25) **Two cases closed where a made-up signature or token skipped the challenge, or a limit of the site's own.**  With Web Bot Auth or Privacy Pass on (both are off by default) and `protect.inc` in the server block, a header of either kind could be enough to skip the challenge; wherever `protect.inc` stood, it was a way past a `limit_conn` or `limit_req` of the site's own.  A genuine agent gets through there now, and is asked about once.
+
+- (2026-12-24) **A sign-in lock holds while the database takes no writes.**  Ten wrong passwords lock an address out for fifteen minutes.  On a full disk, or a database server turned read-only, the lock was kept in memory and never looked at: the address went on guessing, and the right password let it in.  During a compaction or an update of the tables, the locks from before were not seen.  Both hold now.
+
+- (2026-12-23) **A downloaded settings file no longer turns its masks into keys.**  The file of Audit log > Download yaml file shows its passwords and keys as `***REDACTED***`.  Used as a config.yml, it made that mask the signing key: a public string, with which anyone can write a pass cookie.  A masked field now keeps what the host has; the file, the page and `unmask doctor` name what has to be entered again.
+
+- (2026-12-23) **Where protected paths overlap, the strongest of them applies.**  nginx took the first in alphabetical order, so a proof of work for the whole site (`^/`) answered for the CAPTCHA set on its sign-in pages, and a tool that solves the proof of work reached them.  The challenge page had an order of its own.  Both now take the strongest mode of the rows that match, one site's and every site's alike.
+
+- (2026-12-23) **Behind Cloudflare, a visitor's address is one Cloudflare wrote.**  Where unmask takes the visitor's address from Cloudflare, it read X-Forwarded-For past every address in Cloudflare's published ranges.  One of those is what a Cloudflare Worker's requests come from, with an X-Forwarded-For of its author's choosing: they could pick the address a ban or a rate limit fell on.  With Cloudflare alone, unmask now reads CF-Connecting-IP; beside other load balancers, it stops at the Workers' address.
+
+- (2026-12-23) **A page in the site's own `proxy_cache` is not handed to a visitor being challenged or banned.**  With `proxy_cache` set for the whole server and a cache key made of the request line (`$host$request_uri`), the redirect to the challenge found the page a visitor before had been let through to, and answered with it.  nginx's default key was not affected.  unmask's own locations now turn the cache off.
+
+- (2026-12-23) **Protected paths hold where `protect.inc` is in the PHP location alone.**  On a site that hands its URLs to `/index.php`, a request for `/admin/login` was matched as `/index.php`: a page set to a CAPTCHA opened with a proof-of-work pass, or with none where only suspicious visitors are challenged.  Bypass paths and the traps read the path the same way.  The rules now go by the path that was asked for.
 
 ## [0.1.63] - 2026-12-20
 

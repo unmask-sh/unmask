@@ -1,6 +1,11 @@
 {
-  "latest": "0.1.63",
+  "latest": "0.1.64",
   "releases": [
+    {
+      "version": "0.1.64",
+      "date": "2027-01-01",
+      "notes": "0.1.64 asks fewer real visitors twice. On a phone or a tablet a tap on \"I'm not a robot\" is enough; the built-in CAPTCHA asked for a sum as well. A visitor whose address changed is taken straight to the page, and one behind a school's or company's web filter that gives each connection an address of its own no longer meets the challenge without end. A page whose address has two slashes after the domain opens after the challenge. It is stricter with what only looks like a visitor. One browser that comes from dozens of a cloud provider's addresses, with hardly anyone sent by a search or another site, gets a CAPTCHA behind the proof of work; this needs an ASN database. A trap that ends in a CAPTCHA is no longer opened by a solved proof of work. `deny` refuses where it used to show a challenge, and \"Stop\" on the UA filter stops the genuine crawler as well. On a new install the built-in CAPTCHA passes at 0.8; an existing one keeps the value in its config.yml. \"Read by AI\" shows how often AI crawlers read your pages and who came from an AI's answer. The AI advisor follows new models and prices by itself, and its default OpenAI model changes before OpenAI shuts the old one down on January 14, 2027. With SELinux enforcing on RHEL 9 and 10, the daemon starts again after a restart where it did not: on MariaDB, or with the reload timer on. An nginx on OpenSSL 4 (Ubuntu 26.10, Fedora 45), for which there is no module yet, runs without unmask instead of crashing on HTTPS. A custom rule that gives a value twice on one line no longer keeps nginx from reloading or starting, and one of proof of work alone no longer shows a visitor the same page without end where a browser check asks for a CAPTCHA as well. An upgrade names a reload or a restart only when one is due. Reload nginx once after upgrading. Where `upgrade_review_policy` is `review`, four of the stricter changes wait until you apply them on the dashboard. UPGRADING.md names them and has the rest."
+    },
     {
       "version": "0.1.63",
       "date": "2026-12-20",
