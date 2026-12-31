@@ -12,6 +12,164 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Added
+- (2027-01-01) **Custom rules: a condition on the hosting company.** "Visitors from my country, but not from its rented servers" took every AS number of every hosting company. A line of the kind "Hosting company" names the companies of the ASN tab's list, or all of them (`any`): every network of each, and the companies a later release adds. The rule that the ASN tab drafts from a group on one browser names the company as well, so that it holds when the group moves to another of its networks. An older unmask leaves out a rule with such a line, and says so on its card.
+
+- (2027-01-01) **`unmask config-show` prints the settings with the passwords and keys masked.** config.yml has them in the clear, so that whoever looked one setting up on the server had all of them on the screen. The command prints every setting, the defaults included, or the parts you name: `unmask config-show rate_limit nginx.custom_rules`. An address with a password or a token in it is masked wherever it stands; host names, IP addresses and mail addresses are not.
+
+- (2027-01-01) **An nginx newer than the package keeps unmask.** nginx loads a module only when it carries nginx's own version, so a host that took a patch release of nginx ran without unmask until the next package. Before such an nginx starts, the module of the release before it is now tried with it, on a configuration of its own, and put in place when every answer is right. nginx waits for that: about three seconds, once for an nginx. `unmask doctor` names the module in use. Where the two do not work together nginx starts without unmask, as before, and the reason is given; they are tried again a day later or by hand. A hosting panel's update of nginx goes through the same way. A new branch of nginx still needs the package that knows it.
+
+- (2027-01-01) **Modules for an nginx on OpenSSL 4.** Ubuntu 26.10 and Fedora 45 ship one, and 0.1.64 leaves it without unmask. The plugin package has a module for it, from nginx 1.22 on, for x86_64 and arm64. Restart nginx once after the update.
+
+### Changed
+- (2027-01-01) **rpm: the module and the nginx snippets move with every build.** They asked for the core's version without its release, so `dnf update unmask` from one pre-release to the next, or to the final, moved the core alone. **From a pre-release of 0.1.64 the command is still `dnf update 'unmask*'`.** The command shown for Alpine names `unmask`: without a name, `apk upgrade` upgrades the whole host.
+
+- (2027-01-01) **Settings > Operating mode says that it decides for a JA4 block verdict too.** That verdict raises the screen of a challenge and asks for none by itself. No setting changed.
+
+- (2027-01-01) **Gateway: a self-signed certificate for "any hostname" is made for localhost, as the page says.** Where a list of hostnames is kept from before the switch, the certificate was made for those names; it is made again at the next render, and a browser that had accepted the old one asks once more.
+
+- (2027-01-01) **On an nginx before 1.17.6 visitors are checked where a newer nginx checks them.** The check was a rewrite there (RHEL 8 comes with 1.14, CentOS 6 with 1.10; also with `nginx.rate_compose_mode: never`, and where the daemon finds no nginx to ask its version), ahead of the site's own configuration and of the rate limits. It comes after both now. A rate limit with `deny` holds for a visitor who would get the challenge as well, and `internal` locations stay closed while the daemon is down. **What the site's configuration answers by itself, a `return` or a redirect, goes out unchecked, as it does on a newer nginx**; a file and an application are behind the check as before. nginx: reload once. UPGRADING.md lists what else changes there.
+
+- (2027-01-01) **Two mail subjects changed.** The digest of ban candidates starts with `[unmask:<site>]` like the other mails (it was `[unmask <site>]`), and the alert on link previews says "stopped" where it said "challenged". The names of the webhook events are the same.
+
+- (2027-01-01) **Web Bot Auth: Shopify is no preset any more.** shopify.com answers the request for its key directory with a redirect, which a verifier must not follow: the box let nobody through. Where it is ticked the host stays allowed, shown among those added by hand.
+
+- (2027-01-01) **Web Bot Auth and Privacy Pass need nginx 1.11.7 or later.** On an older one (CentOS 6 comes with 1.10), and where the daemon finds no nginx on its host to ask the version of, neither is in force: signed agents and attested devices get the challenge. The settings pages and `unmask doctor` say so.
+
+- (2027-01-01) **Web Bot Auth and Privacy Pass verify only what is about to be stopped.** Nothing is verified on a site in monitor mode, where a signed request counts among those that would have got the challenge. Nor is an upload over 4 MB: it gets the challenge.
+
+### Fixed
+- (2027-01-01) **Custom rules say so when the database they go by is missing.** A rule with a condition on the country or on the network holds for nobody without it, a denial as well as a lighter answer, and nothing told of it. The rule's card, the notification list, `unmask doctor` and the log say it now; a missing database is asked for again every hour for a rule as it is for a filter, and nginx's configuration is written again when it is there.
+
+- (2027-01-01) **Custom rules: no empty yellow mark on the row of a rule without a rate limit.**
+
+- (2027-01-01) **Statistics: the funnel's rows by reason say what they do not count.** The rows that a reason raised (`honeypot`, `asn`, `ua_tls`, …) and the `rate_limit` row read 0 addresses with thousands of page loads in them, and the rows by reason 0 stealth loads as well: neither was ever counted there. They show a dash now. The `rate_limit` row's own column is how often the limit was exceeded; it repeated every challenge the row's addresses were served. `ua_tls` and `cloud_herd` have the "force" mark the other reasons have.
+
+- (2027-01-01) **Statistics: the Cookie error card lists everybody who ended on the screen that asks for cookies.** It listed only those whose browser kept a first cookie and then not the pass, which is hardly anybody: a browser without cookies is stopped before the proof of work, and nobody of that kind was ever on the card. It has the same visits as the funnel's `cookie_err` column now, by address.
+
+- (2027-01-01) **Statistics: no row of the JavaScript errors card without a word in it.** A check left open until it expired, an answer that did not get through or was refused: the page reports them as errors, without a message, and the card showed an empty cell. It shows what kind of report it is.
+
+- (2027-01-01) **Ban candidates: blocked pages are not counted as challenges.** Somebody a country, ASN or ban rule had refused thirty times was listed as a client that got thirty challenges and never ran the JavaScript, and the refusals of a fingerprint's visitors made it look like a herd that does not pass. Refused pages have a figure of their own on the row, in the digest and for the model, and the row of a client that got nothing else says that a rule stops it already.
+
+- (2027-01-01) **Ban candidates: "No candidates" is said only when there are none.** It stood under a list still being computed, under one that had failed, and in place of the count of hidden low-score candidates.
+
+- (2027-01-01) **The collateral check of a fingerprint ban counts the sites in monitor mode.** Nobody solves a challenge there, so on such an install every fingerprint read "nobody on record", an ordinary browser's too, and the ban stopped its visitors on the day the site went live. The dialog says how many addresses those sites let through with it and asks for the acknowledgement; the model is told as well.
+
+- (2027-01-01) **BAN > Let through says what its lists are ordered by.** Addresses never checked come first, so the first row need not be the busiest. The bypassed addresses are listed by their requests alone.
+
+- (2027-01-01) **The dashboard no longer takes a visitor off "bots blocked" twice.** The challenge page is held open for a moment after the proof of work is solved, and somebody who left just then was counted as passed and as gone as well. The Abandoned tile, the blocked figure and its 30-day chart, and the live strip count that visitor as passed alone, and the hunt's row has the mark of a pass.
+
+- (2027-01-01) **The notice that nginx still runs the settings before lists every change that waits.** It named the last one written alone: a rule saved on Monday and not reloaded was gone from it as soon as an automatic update wrote the files again. It names the change an operator saved, says how many more there are, and the help beside it lists all of them with their times.
+
+- (2027-01-01) **A notice no longer says "recovered" of a background job that stands still.** From the third fault in a row the job is on hold, and the title over that text still said that it had recovered.
+
+- (2027-01-01) **Custom rules: a rate limit counts for the rule that decides.** The rule's action went to the first rule whose conditions hold, its rate limit to every one of them: a partner's 600 a minute above a general 60 was 60 for the partner as well. **If an upper rule without a rate limit was meant to be held to a lower rule's, give it one of its own.** On a path that is let through without a check, a rule that only answers does nothing and leaves the limits below it alone.
+
+- (2027-01-01) **Custom rules: a condition line with a key nobody knows leaves the rule out.** `not: true` written into config.yml by hand was dropped with a line in the log, and the rule applied to the opposite of what it says: a deny for every country but Japan was one for Japan. Nor does a save of the settings take the key out of the file any more. The rule's card, `unmask doctor` and the log name the key.
+
+- (2027-01-01) **Rate-limit zones take the path patterns their help shows.** A pattern with a backslash, `\.(php|cgi)$` among them, was refused, and with one in config.yml every save of the tab. A space is refused as before, and the message says that a line takes one path. The warning that the challenge comes before a zone's deny goes by the flow nginx is given now: it appears where that is so, on every such zone, and nowhere else.
+
+- (2027-01-01) **The challenge page tells a browser it cannot run in that it cannot, in the invisible style too.** The page stays transparent there until its script unveils it, so an old browser, or one that blocks the script, was left with a blank page. Nor does the note come while the page is still on its way over a slow line, as it did in either style.
+
+- (2027-01-01) **The Community Bans hub is told the handle name when it changes.** A new name reached it with the next report, and an emptied one never: votes, comments and reports kept the old name while the settings showed the derived one. It goes out after a save, a restore from the audit log and an edit of config.yml. After this update an install that reports or fetches sends its name once.
+
+- (2027-01-01) **Community Bans: what this server sent can be taken back under any name, and after the entry has left the list.** The list knew its own rows by the handle name, and lost the delete buttons when it changed. Settings > Community Bans listed the reports alone; it lists comments and votes as well, with the entry each is on.
+
+- (2027-01-01) **AI advisor: Ollama needs no endpoint when it runs on the same host.** An empty endpoint is Ollama's own address, as the field says; the advisor took it for "not set up".
+
+- (2027-01-01) **An audit log retention leaves the snapshots taken by hand.** They were deleted with the rest of the log once they were older than the days set, and there is no other copy.
+
+- (2027-01-01) **STARTTLS is ticked for a relay that is being set up.** The text calls it the default, and the box was empty. A relay that is set up already keeps what was saved.
+
+- (2027-01-01) **Header integrity switched off stays off.** With nothing chosen under Settings > Operating mode, the section had only zeros in it and was left out of config.yml, "off" with it: the check was on again at the next start. And "not set" stays not set: every save of any tab wrote the default of the day into the file as if the operator had picked it.
+
+- (2027-01-01) **Ban candidates: the list is filled with what is worth a look.** It was cut to twenty rows before the low scores were left out. On a site whose editors log in, a few requests for `wp-login.php` each took every place, and a client held at a flood's volume was not on the page, not put to the model and not in the scheduled digest. The page says when there are more than it lists, and "all" shows every one: it kept sixty, dismissed ones among them, and said that there were no candidates once those were dismissed. The digest gets past the twenty candidates it has announced before.
+
+- (2027-01-01) **Ban candidates: "Press Ask again for a review" stands on the rows a run asks about, and on no others.**
+
+- (2027-01-01) **AI advisor: the cost of a run counts the provider's prompt cache.** The tokens written to it and read from it were left out, or priced as new input. "Ask again" with nothing changed asks nobody, and is not on the bill: it put the last run's cost there once more. The month's cost on the ask page's history tab keeps the questions that were deleted from the history: they are on the bill too.
+
+- (2027-01-01) **Country and ASN filters: what a tab's default action stops is counted and served as that filter's.** nginx gives the default to every network no rule names, and to an address of no known country. The statistics had those challenges under `none`, a refused page gave no reason, and with a default of CAPTCHA only the visitor had to solve a proof of work first. They are under `asn` and `geo`, as "networks with no rule" and "addresses of no known country", with the screen the default names. A default comes last: a User-Agent row or a custom rule that holds for the visitor is the one named and served, where a country's default used to stand in front of it. Where the default asks for a CAPTCHA and that rule for a proof of work alone, the CAPTCHA comes behind the proof of work.
+
+- (2027-01-01) **A country's default action is not taken for a rule about the visitor.** With one in force, a visitor who left the proof of work was counted under "bots blocked" and not under "Abandoned", the over-block alert did not look for passes that are not honoured, and the AI advisor was told that a rule covers the client already. The visitors of a default are counted like those of the Operating mode, and a herd from a cloud under a default that asks for a CAPTCHA is counted as `cloud_herd`, no longer as the visitors of a country. For the AI tools and the live stream an event says so itself (`by_default`): the country beside it is where the visitor came from, not a rule.
+
+- (2027-01-01) **Over-block breaker: the pass-through leaves every CAPTCHA page alone.** With `auto_passthrough: true` (off unless you set it) and the alert out, the page of a rate limit or of a herd from a cloud still handed out a pass, and was a way past the CAPTCHA. It is served as ever now. The pass-through opens while visitors are stuck at a proof of work; clients that fail a CAPTCHA raise the alert and no longer open it. The page is served as well to a visitor whose pass of the breaker's was refused, and to one whose address changes with every connection (a web filter with a pool of exits): both went round until the browser gave up with "too many redirects". The pass still counts as a solved proof of work, at a rate limit as well.
+
+- (2027-01-01) **Over-block breaker: the alert says whether the pass-through is open.** The mail and the notification list went by the setting alone. They say what it is doing now, and the alert comes once more where the pass-through opens later than the alert began. Where both end together, the last word is that the proof of work is back, and no longer that visitors get past the challenge again: hardly anyone had been asked for one. The webhook's payload has `passthrough_open`.
+
+- (2027-01-01) **Over-block breaker: a test page raises no alert.** Three people who each tried a test page twice in a row were taken for visitors whose pass is not accepted. And where the last hour of the log cannot be read in time, the reading before it stands for a quarter of an hour, not for as long as the reads fail.
+
+- (2027-01-01) **Dashboard: the over-block alarm is on the page again.** The red banner that says visitors are stuck at the challenge, there only while the alert is out, had gone with a redesign in 0.1.51.
+
+- (2027-01-01) **A path left out of the country or ASN filter is left out however it is asked for.** nginx holds the path alone against the list, the page that was served the address as it was sent: `exact:/rss.xml` did not hold for `/rss.xml?page=2`, nor a pattern for the end of an address longer than 200 bytes, and the visitor got the filter's CAPTCHA where the Operating mode asked for a proof of work.
+
+- (2027-01-01) **Shared links that a country or ASN rule refuses are reported.** The notification list told of link previews that were challenged, five in an hour, and never of any that were denied: the image and title are missing either way.
+
+- (2027-01-01) **An alert of a ban on a fingerprint names the fingerprint.** A ban that holds from any address was announced by mail, webhook and notification list with the address it was raised for, as a ban on that address. The webhook's `ip` is empty for such a ban, and `ja4` says what is banned.
+
+- (2027-01-01) **A password reset link is spent by the password it sets.** When the password could not be written (a full disk, a database held by a long job) the page asked to try again in a moment, and the link was dead already.
+
+- (2027-01-01) **Database compaction: "run it at a quieter time" is said where a quieter time helps.** A run that is over within the hour goes by the last hour's events. It went by the last day's average when that was the higher, and was refused at night too. A longer run still does; the card and the command say so, and name `-force`.
+
+- (2027-01-01) **A compaction whose process ended while it was being finished is not called failed.** The database was compacted by then, and not "as it was": the card says so, and what is left to do.
+
+- (2027-01-01) **Setup: an existing account counts when it can administer the install.** On a database with viewers and suspended accounts alone, the wizard offered to skip the account step.
+
+- (2027-01-01) **Network: the first GeoIP download goes with the two switches.** The setup wizard sets all three with one, and says that it can be changed on that tab; a download of a missing file stayed on there. `ipgeo.auto_fetch` alone, with both updates off, downloads nothing any more.
+
+- (2027-01-01) **BAN > Let through: the heading of a reason counts an address once,** under however many rules of that reason it came.
+
+- (2027-01-01) **Community Bans: a row left out on this server no longer looks applied.** Its colour and badge go by what the server does with it. A viewer is not shown the vote, comment, exclude and fetch controls, which that role may not use.
+
+- (2027-01-01) **Community Bans: opening an entry sends the hub an address or a fingerprint, and nothing else.** The request behind it passed on whatever it was given. What is neither is answered with a 400 here and does not go out.
+
+- (2027-01-01) **Settings: texts and marks that said what was not so.** The CAPTCHA tab warns of a lock-out from the admin only where the admin's own protection ends in a CAPTCHA. With automatic downloads off, the crawler ranges and the relay list say so instead of "waiting for the first fetch". A blank connection pool names the number it comes to (2 to 8), not the number of CPUs. A host whose own settings are switched off does not call them "global". The examples in the User-Agent filter's empty rows can be saved. The hub name and the host ID are checked before the save. Accounts that are sent no alerts are not told that they are, nor marked so in the account list while the alerts go to the addresses entered on Settings > Notifications.
+
+- (2027-01-01) **Challenge page: the invisible style hides "protected by unmask" with the rest** until there is something to show.
+
+- (2027-01-01) **Packages: on Alpine two runs of the script that places the module no longer overlap.** BusyBox's `flock` has no `-w`: it refused, and the script went on without its lock.
+
+- (2027-01-01) **Packages: no line in SELinux's audit log when the module is placed.** The script that does it, before each start of nginx, handed the file of its lock to every `nginx -t` and `nginx -V` it ran. nginx's SELinux domain may not have that file, so each run left four or five refusals in the log. They did no harm.
+
+- (2027-01-01) **A browser check that was turned off lets its visitors in before nginx is reloaded too.** Until the reload nginx goes on asking for the CAPTCHA of that check (a stale browser, the header check, the User-Agent against the TLS fingerprint), while the page showed what the new settings say, a proof of work: its pass was refused, and the same page came back. The page goes by what nginx asks for.
+
+- (2027-01-01) **Custom rules: an open page goes on working when the visitor's address has changed.** Under a rule that asks for a proof of work alone the next page opened without a word after such a change (a phone between Wi-Fi and 5G), and the pictures, scripts and requests of the page that was open were refused until then. They are handed over as the page is. And a form that meets the check under a rule is led back to with what was typed, as it is without a rule; the check opened the form's address, empty.
+
+- (2027-01-01) **Custom rules: the page says which CAPTCHAs a rule of proof of work alone leaves in place.** The action "PoW" takes the place of the two basic actions on the Operating mode tab. Where another setting asks for a CAPTCHA, the visitor gets it under the rule as well.
+
+- (2027-01-01) **Gateway: a setting that nginx refuses does not keep the container from starting.** An upstream whose name cannot be looked up is enough. nginx runs on with the configuration from before, and once the container was restarted, or made anew for an update, it did not start any more: the site was down, and with it the admin, where the setting is put right. The container starts with the configuration nginx accepted last now, which it keeps in the config volume. The log, `unmask doctor` and the notice on the admin's pages say what nginx refuses, and the setting put right is loaded by itself. Nor does a `docker stop` meanwhile end in a kill after ten seconds.
+
+- (2027-01-01) **While the daemon is down, a site with `protect.inc` behind its `try_files` is served.** With `location / { try_files $uri @app; }` and `protect.inc` in `@app`, a visitor without a pass got nginx's 502 for as long as the daemon was down, where they should have been let through (nginx 1.17.6 and later). The request came back to a location that has no `protect.inc` and was sent to the daemon once more. nginx: reload once. `unmask doctor` names two ways of writing `error_page` that do not go with a request that comes back like this, nor with one whose signature or token has been verified (Web Bot Auth, Privacy Pass), and the line that puts each right.
+
+- (2027-01-01) **No rate limit counts the requests for unmask's own pages.** Where `protect.inc` stands in the server block, the challenge page's script and its calls used up the visitor's limit as well. On an nginx before 1.17.6 a visitor over a limit got the CAPTCHA page without its script, or a bare 429, and could solve nothing until the limit let one through; a banned or a denied visitor got the bare 429 in place of the page that says so. nginx: reload once.
+
+- (2027-01-01) **Web Bot Auth: an operator's agents stay let through while its key directory cannot be fetched.** The keys are fetched again every hour (the cache time on the page). Where that failed once, all agents of the operator got the challenge until the directory answered again, and each of their requests waited up to five seconds for it. The keys at hand are used for up to 24 hours more now, and a directory that gives nothing is asked once a minute. A key the operator has just published works at once; it had to wait for the hour to be over. nginx needs nothing.
+
+- (2027-01-01) **Web Bot Auth: Klaviyo's keys are fetched.** An operator's key directory was asked for by a type name that is not quite the standard's, and Klaviyo's refuses anything else: its agents got the challenge with the box ticked. Since 0.1.0. The other operators on the page answer either name. nginx needs nothing.
+
+- (2027-01-01) **EL 9: `unmask-release` gives rpm the second signing key where all packages are updated together.** 0.1.64 brought a second OpenPGP key and was to import it a minute after the update. On AlmaLinux 9 and its kin the step failed as soon as another package of the same update had systemd read its units again, which unmask's own does: one line in the journal (`unmask-release-key.service: Failed`), and rpm without the key. Nothing is signed with it yet. The step is a file of the package now, not a command line that systemd has to quote.
+
+- (2027-01-01) **Debian, Ubuntu: no line advises against the restart that mends HTTPS.** Where nginx runs on an OpenSSL the plugin has no module for, 0.1.64 takes the module out and asks for a restart of an nginx that fails its HTTPS connections with it, as one on Ubuntu 26.10 does. The lines of the package after it, and `unmask doctor`, said not to restart it. They agree now.
+
+- (2027-01-01) **Web Bot Auth and Privacy Pass no longer break the configuration of an nginx without the `auth_request` module, nor of one whose sites have lost `server.inc`.** With either on, both refused the whole configuration (`unknown directive "auth_request"`, `unknown "unmask_signed_action" variable`): a reload changed nothing, and a restart did not come up.
+
+- (2027-01-01) **A request that carries both a signature and a token goes through on the token where the signature does not verify.** The token was spent, and the challenge came all the same.
+
+### Security
+- (2027-01-01) **Packages: where nginx's module directory can be written, the module is loaded from nowhere else.** The script that places it took a file with the right content in `/var/lib/unmask/plugin` for the placed module too, and had nginx load it from there. That directory is for hosts with a read-only `/usr` and belongs to the daemon's user, who could then have put another file in its place for nginx to load as root.
+
+- (2027-01-01) **Packages: a local user can no longer hold up the start of nginx.** The script that places the module, before each start of nginx, takes a lock on a file in `/run`. Anyone on the host could open that file and hold the lock: the script then waited a minute, and a restart of nginx left the sites away for as long. The file is root's alone now. Since 0.1.57.
+
+- (2027-01-01) **A password reset link never takes its host from the request.** Where the allowed hosts are patterns only, the link was built on the host name the request came with, if a pattern admitted it. It goes to the public address, or to the first allowed host that names one; with neither, the mail gives the path alone. Nor does a header the requester writes turn it into an http link: a request that came over TLS gets an https one.
+
+- (2027-01-01) **AI advisor: the paths of a candidate go to the model without their query strings.** A mail address, a search or a sign-in token may stand there. Addresses that differ in nothing else are one path, with their hits added up.
+
+- (2027-01-01) **While the daemon is down, a request that is let through meets the site's own rules.** nginx passes a visitor on to the site when it cannot reach the daemon. The request went straight to its location, past whatever the site has in its server block: an address refused there was open, and a sign-in asked for by a rewrite was not asked for. It starts over at the top of the server block now. Where `protect.inc` stands above `server.inc` in the server block, a banned or denied client was let through as well; it is turned away now. nginx: reload once.
+
+- (2027-01-01) **Web Bot Auth and Privacy Pass: a signature or a token gets nobody past a rule of the site's own.** With either of the two on (both are off by default), a request with such a header, a made-up one included, left the server block to be verified and came back to a location. A rule that the site has in its server block below `server.inc`, such as `if ($blocked) { return 403; }`, was not asked about it, and an `internal` location was open to it. The daemon is asked only where a request is about to get the challenge or a refusal now, when the site's configuration has had its turn. One that verifies starts over at the top of the server block and meets every rule and limit of the site again.
+
 ## [0.1.64] - 2027-01-01
 
 ### Added
