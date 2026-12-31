@@ -1,12 +1,18 @@
 package handlers
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -55,20 +61,21 @@ func TestApplyPrivacyPassForm(t *testing.T) {
 	form.Set("enabled", "1")
 	form.Add("pp_preset", "cloudflare") // checked issuer presets
 	form.Add("pp_preset", "fastly")
-	// Parallel-indexed name/key rows; a row with an empty side is dropped.
+	// Parallel-indexed name/key rows; an empty one is dropped.
+	key := rsassaPSSSPKIForTest(t)
 	form.Add("pp_issuer_name", "issuer.example")
-	form.Add("pp_issuer_key", "QUJDREVG")
-	form.Add("pp_issuer_name", "   ") // empty name → skip
-	form.Add("pp_issuer_key", "orphan-key")
-	form.Add("pp_issuer_name", "emptykey.example")
-	form.Add("pp_issuer_key", "   ") // empty key → skip
+	form.Add("pp_issuer_key", key)
+	form.Add("pp_issuer_name", "   ")
+	form.Add("pp_issuer_key", " ")
 	form.Add("pp_issuer_name", "  b.example  ")
-	form.Add("pp_issuer_key", "  S0VZ  ") // trimmed both sides
+	form.Add("pp_issuer_key", "  "+key+"  ") // trimmed both sides
 	req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	var c settings.PrivacyPassConfig
-	applyPrivacyPassForm(&c, req)
+	if err := applyPrivacyPassForm(&c, req, i18n.LangEN); err != nil {
+		t.Fatal(err)
+	}
 
 	if !c.Enabled {
 		t.Error("enabled not set")
@@ -76,10 +83,10 @@ func TestApplyPrivacyPassForm(t *testing.T) {
 	if len(c.Issuers) != 2 {
 		t.Fatalf("want 2 issuers, got %d: %+v", len(c.Issuers), c.Issuers)
 	}
-	if c.Issuers[0] != (settings.PrivacyPassIssuer{Name: "issuer.example", Key: "QUJDREVG"}) {
+	if c.Issuers[0] != (settings.PrivacyPassIssuer{Name: "issuer.example", Key: key}) {
 		t.Errorf("issuer[0] = %+v", c.Issuers[0])
 	}
-	if c.Issuers[1] != (settings.PrivacyPassIssuer{Name: "b.example", Key: "S0VZ"}) {
+	if c.Issuers[1] != (settings.PrivacyPassIssuer{Name: "b.example", Key: key}) {
 		t.Errorf("issuer[1] = %+v (trim failed?)", c.Issuers[1])
 	}
 	if strings.Join(c.EnabledIssuerPresets, ",") != "cloudflare,fastly" {
@@ -89,8 +96,41 @@ func TestApplyPrivacyPassForm(t *testing.T) {
 	// Unchecking enabled + no rows clears everything.
 	req2 := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(url.Values{}.Encode()))
 	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	applyPrivacyPassForm(&c, req2)
+	if err := applyPrivacyPassForm(&c, req2, i18n.LangEN); err != nil {
+		t.Fatal(err)
+	}
 	if c.Enabled || len(c.Issuers) != 0 || len(c.EnabledIssuerPresets) != 0 {
 		t.Errorf("clear failed: enabled=%v issuers=%+v presets=%v", c.Enabled, c.Issuers, c.EnabledIssuerPresets)
+	}
+}
+
+// A row no token can be verified with is refused where it stands.
+func TestApplyPrivacyPassFormRefuses(t *testing.T) {
+	key := rsassaPSSSPKIForTest(t)
+	small, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := x509.MarshalPKIXPublicKey(&small.PublicKey) // rsaEncryption
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, key, field, says string }{
+		{"", key, "pp_issuer_name", "no name"},
+		{"https://issuer.example/", key, "pp_issuer_name", "https://issuer.example/"},
+		{"issuer.example", "", "pp_issuer_key", "no key"},
+		{"issuer.example", "not base64!", "pp_issuer_key", "not valid base64"},
+		{"issuer.example", "QUJDREVG", "pp_issuer_key", "issuer.example"},
+		{"issuer.example", base64.StdEncoding.EncodeToString(plain), "pp_issuer_key", "id-RSASSA-PSS"},
+		{"issuer.example", rsassaPSSSPKIOf(t, &small.PublicKey), "pp_issuer_key", "1024 bits"},
+	} {
+		form := url.Values{"pp_issuer_name": {"fine.example", "", c.name}, "pp_issuer_key": {key, "", c.key}}
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		var at *listFieldError
+		err := applyPrivacyPassForm(&settings.PrivacyPassConfig{}, req, i18n.LangEN)
+		if !errors.As(err, &at) || at.Field != c.field || at.Row != 3 || !strings.Contains(at.Msg, c.says) {
+			t.Errorf("%q, %.12q: %+v", c.name, c.key, err)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unmask-sh/unmask/admin/internal/i18n"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
 
@@ -65,7 +67,9 @@ func TestApplyWebBotAuthForm_PresetAndCustom(t *testing.T) {
 	form.Set("enabled", "1")
 	form.Add("preset_operator", "openai.com")
 	form.Add("preset_operator", "Bing.com")
-	form.Add("operator", "custom.example")
+	form.Add("operator", " custom.example ")
+	form.Add("operator", "bots.example:8443")
+	form.Add("operator", "[2001:db8::1]:8443")
 	form.Add("operator", "bing.com")   // case-insensitive dup of a preset → dropped
 	form.Add("operator", "   ")        // blank → dropped
 	form.Add("operator", "openai.com") // dup of a preset → dropped
@@ -74,7 +78,9 @@ func TestApplyWebBotAuthForm_PresetAndCustom(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	var c settings.WebBotAuthConfig
-	applyWebBotAuthForm(&c, req)
+	if err := applyWebBotAuthForm(&c, req, i18n.LangEN); err != nil {
+		t.Fatal(err)
+	}
 
 	if !c.Enabled {
 		t.Error("enabled not set")
@@ -83,8 +89,35 @@ func TestApplyWebBotAuthForm_PresetAndCustom(t *testing.T) {
 		t.Errorf("cache_ttl = %d, want 1800", c.CacheTTLSec)
 	}
 	// Presets first (in checkbox order), then custom rows, deduped case-insensitively.
-	want := []string{"openai.com", "Bing.com", "custom.example"}
+	want := []string{"openai.com", "Bing.com", "custom.example", "bots.example:8443", "[2001:db8::1]:8443"}
 	if !slices.Equal(c.AllowedOperators, want) {
 		t.Errorf("AllowedOperators = %v, want %v", c.AllowedOperators, want)
+	}
+}
+
+// What could never match an agent, or was dropped for the value before it, is
+// refused at the row it stands in.
+func TestApplyWebBotAuthFormRefuses(t *testing.T) {
+	apply := func(op, ttl string) error {
+		form := url.Values{"operator": {"fine.example", op}, "cache_ttl_sec": {ttl}}
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return applyWebBotAuthForm(&settings.WebBotAuthConfig{}, req, i18n.LangEN)
+	}
+	var at *listFieldError
+	for _, op := range []string{"https://openai.com", "openai.com/", "https://openai.com/", "a b.example", "*.example", "user@a.example", "a.example:", "a.example:http", "a.example?b"} {
+		if err := apply(op, ""); !errors.As(err, &at) || at.Field != "operator" || at.Value != op || !strings.Contains(at.Msg, op) {
+			t.Errorf("operator %q: %v", op, err)
+		}
+	}
+	for _, ttl := range []string{"0", "-1", "59", "86401", "1h", "abc", "60.5"} {
+		if err := apply("", ttl); !errors.As(err, &at) || at.Field != "cache_ttl_sec" {
+			t.Errorf("cache TTL %q: %v", ttl, err)
+		}
+	}
+	for _, ttl := range []string{"", "60", " 86400 "} {
+		if err := apply("", ttl); err != nil {
+			t.Errorf("cache TTL %q: %v", ttl, err)
+		}
 	}
 }

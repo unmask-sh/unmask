@@ -23,10 +23,15 @@ func rsassaPSSSPKIForTest(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rsassaPSSSPKIOf(t, &priv.PublicKey)
+}
+
+func rsassaPSSSPKIOf(t *testing.T, pub *rsa.PublicKey) string {
+	t.Helper()
 	rsaDER, err := asn1.Marshal(struct {
 		N *big.Int
 		E int
-	}{priv.N, priv.E})
+	}{pub.N, pub.E})
 	if err != nil {
 		t.Fatal(err)
 	}

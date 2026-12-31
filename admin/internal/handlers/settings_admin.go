@@ -55,6 +55,7 @@ import (
 	"github.com/unmask-sh/unmask/admin/internal/nginxconf"
 	"github.com/unmask-sh/unmask/admin/internal/nginxlog"
 	"github.com/unmask-sh/unmask/admin/internal/notifier"
+	"github.com/unmask-sh/unmask/admin/internal/privacypass"
 	"github.com/unmask-sh/unmask/admin/internal/relay"
 	"github.com/unmask-sh/unmask/admin/internal/settings"
 )
@@ -2049,9 +2050,14 @@ func (h *Handler) AdminSettingsSave(w http.ResponseWriter, r *http.Request) {
 				credentialCleared = "smtp_password"
 			}
 		case "web-bot-auth":
-			applyWebBotAuthForm(&cur.Nginx.WebBotAuth, r)
+			was := map[string][]string{"operator": cur.Nginx.WebBotAuth.AllowedOperators}
+			if sectionErr(was, applyWebBotAuthForm(&cur.Nginx.WebBotAuth, r, lang)) {
+				return errSettingsAnswered
+			}
 		case "privacy-pass":
-			applyPrivacyPassForm(&cur.Nginx.PrivacyPass, r)
+			if sectionErr(map[string][]string{}, applyPrivacyPassForm(&cur.Nginx.PrivacyPass, r, lang)) {
+				return errSettingsAnswered
+			}
 		case "ai-advisor":
 			if applyAIAdvisorForm(&cur.AIAdvisor, r) {
 				credentialCleared = "ai_api_key"
@@ -7766,9 +7772,10 @@ func (h *Handler) IPRangeSyncStatus() IPRangeSyncInfo {
 //   - cache_ttl_sec   : per-operator directory cache lifetime
 //
 // AllowedOperators = checked presets + custom rows, deduped (case-insensitive).
-// Public key directories are fetched lazily by the Verifier; this form only
-// configures gating.
-func applyWebBotAuthForm(c *settings.WebBotAuthConfig, r *http.Request) {
+// A row is held against the host of an agent's address as a whole, so one with
+// a scheme or a path is no operator's and is refused.  Public key directories
+// are fetched lazily by the Verifier; this form only configures gating.
+func applyWebBotAuthForm(c *settings.WebBotAuthConfig, r *http.Request, lang i18n.Lang) error {
 	c.Enabled = r.FormValue("enabled") == "1" // also triggers form parsing
 
 	c.AllowedOperators = nil
@@ -7785,15 +7792,30 @@ func applyWebBotAuthForm(c *settings.WebBotAuthConfig, r *http.Request) {
 		add(op)
 	}
 	for _, op := range r.Form["operator"] {
+		if v := strings.TrimSpace(op); v != "" && !isHostPort(v) {
+			return &listFieldError{Field: "operator", Value: v, Msg: i18n.Tf(lang, "err.wba_operator", v)}
+		}
 		add(op)
 	}
 
-	if raw := strings.TrimSpace(r.FormValue("cache_ttl_sec")); raw == "" {
-		// Blank field = unset (the verifier's built-in TTL applies).
-		c.CacheTTLSec = 0
-	} else if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-		c.CacheTTLSec = n
+	raw := strings.TrimSpace(r.FormValue("cache_ttl_sec"))
+	n, err := strconv.Atoi(raw)
+	switch {
+	case raw == "": // unset: the verifier's own
+		n = 0
+	case err != nil || n < 60 || n > 86400: // the field's min and max
+		return &listFieldError{Field: "cache_ttl_sec", Row: 1, Msg: i18n.T(lang, "err.wba_cache_ttl")}
 	}
+	c.CacheTTLSec = n
+	return nil
+}
+
+// isHostPort: s is a host name or an address, with a port or without, and
+// nothing else -- the host of an URL as net/url has it.
+func isHostPort(s string) bool {
+	u, err := url.Parse("https://" + s)
+	return err == nil && u.Host == s && !strings.HasSuffix(s, ":") &&
+		(settings.ValidSiteHost(u.Hostname()) || net.ParseIP(u.Hostname()) != nil)
 }
 
 // applyPrivacyPassForm: receive the privacy-pass tab form.
@@ -7803,9 +7825,9 @@ func applyWebBotAuthForm(c *settings.WebBotAuthConfig, r *http.Request) {
 //   - pp_issuer_key  : the matching token-key (DER SubjectPublicKeyInfo,
 //     id-RSASSA-PSS, base64), parallel-indexed with pp_issuer_name
 //
-// Rows with an empty name or key are dropped; the verifier further skips any key
-// it can't parse.
-func applyPrivacyPassForm(c *settings.PrivacyPassConfig, r *http.Request) {
+// An empty row is dropped.  One with half of it, a name that is no host's or a
+// key no token can be verified with is refused: the verifier would skip it.
+func applyPrivacyPassForm(c *settings.PrivacyPassConfig, r *http.Request, lang i18n.Lang) error {
 	c.Enabled = r.FormValue("enabled") == "1" // also triggers form parsing
 
 	c.EnabledIssuerPresets = nil
@@ -7824,10 +7846,25 @@ func applyPrivacyPassForm(c *settings.PrivacyPassConfig, r *http.Request) {
 		if i < len(keys) {
 			key = strings.TrimSpace(keys[i])
 		}
-		if name != "" && key != "" {
-			c.Issuers = append(c.Issuers, settings.PrivacyPassIssuer{Name: name, Key: key})
+		if name == "" && key == "" {
+			continue
 		}
+		refuse := func(field, id string, args ...any) error {
+			return &listFieldError{Field: field, Row: i + 1, Msg: i18n.Tf(lang, id, args...)}
+		}
+		switch err := privacypass.CheckTokenKey(key); {
+		case name == "":
+			return refuse("pp_issuer_name", "err.pp_issuer_no_name")
+		case !isHostPort(name):
+			return refuse("pp_issuer_name", "err.pp_issuer_name", name)
+		case key == "":
+			return refuse("pp_issuer_key", "err.pp_issuer_no_key", name)
+		case err != nil:
+			return refuse("pp_issuer_key", "err.pp_issuer_key", name, err)
+		}
+		c.Issuers = append(c.Issuers, settings.PrivacyPassIssuer{Name: name, Key: key})
 	}
+	return nil
 }
 
 // AdminIPRangeSync: POST {base}/admin/api/iprange/sync — force one pull

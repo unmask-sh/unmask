@@ -30,6 +30,7 @@
 //
 // Driven by run.sh (throwaway admin). Env: UI_E2E_BASE, UI_E2E_USER,
 // UI_E2E_PASS, CHROME_BIN.
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
@@ -468,6 +469,8 @@ async function setAdvanced(page, on) {
     await after(page, sink, 'rate-limit zones');
 
     // ---- Web Bot Auth / Privacy Pass: add, save, remove the saved row, save ---
+    // The key is one a token can be verified with; the save refuses any other.
+    const issuerKey = crypto.generateKeyPairSync('rsa-pss', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
     for (const t of [
       { tab: 'web-bot-auth', add: '#wba-op-add', rows: '#wba-op-rows .op-row', field: 'input[name="operator"]', value: 'csp-e2e-operator.example', more: null },
       { tab: 'privacy-pass', add: '#pp-issuer-add', rows: '#pp-issuer-rows .pp-issuer-row', field: 'input[name="pp_issuer_name"]', value: 'csp-e2e-issuer.example', more: 'textarea[name="pp_issuer_key"]' },
@@ -483,11 +486,11 @@ async function setAdvanced(page, on) {
       ok((await values()).length === n0, `${t.tab}: removing the new row left ${(await values()).length} rows, from ${n0}`);
       // A row the server renders: save one, then remove it with its button.
       await page.click(t.add);
-      await page.evaluate((rows, field, value, more) => {
+      await page.evaluate((rows, field, value, more, key) => {
         const r = document.querySelectorAll(rows), row = r[r.length - 1];
         row.querySelector(field).value = value;
-        if (more) row.querySelector(more).value = 'AAAA';
-      }, t.rows, t.field, t.value, t.more);
+        if (more) row.querySelector(more).value = key;
+      }, t.rows, t.field, t.value, t.more, issuerKey);
       await saveForm(page, t.tab);
       ok((await values()).includes(t.value), `${t.tab}: the saved row is not on the page: ${JSON.stringify(await values())}`);
       await page.evaluate((rows, field, value) => {

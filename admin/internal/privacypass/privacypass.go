@@ -342,6 +342,20 @@ func decodeB64Any(s string) ([]byte, error) {
 	return nil, errors.New("not valid base64")
 }
 
+// CheckTokenKey: whether a token can be verified with an issuer's token-key as
+// the settings hold it, in base64.
+func CheckTokenKey(b64 string) error {
+	der, err := decodeB64Any(b64)
+	if err != nil {
+		return err
+	}
+	key, err := IssuerKeyFromSPKI("", der)
+	if err == nil && key.Pub.Size() != blindRSAAuthLen {
+		err = fmt.Errorf("RSA key of %d bits, not %d", key.Pub.N.BitLen(), 8*blindRSAAuthLen)
+	}
+	return err
+}
+
 // IssuerKeyFromSPKI parses a DER SubjectPublicKeyInfo carrying an id-RSASSA-PSS
 // RSA key (the token-key format, RFC 9578 Section 6.5) into an IssuerKey.  KeyID
 // is SHA-256 over the exact DER bytes, matching how the issuer derives
