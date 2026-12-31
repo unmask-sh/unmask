@@ -57,6 +57,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/unmask-sh/unmask/admin/internal/logsafe"
 )
 
 // DefaultCacheTTL: how long an operator's directory is used before it is
@@ -996,7 +998,7 @@ func (v *Verifier) ask(ctx context.Context, u *url.URL, d *cachedDir) {
 			d.keys, d.fetchedAt = keys, now
 		} else if len(d.keys) > 0 {
 			log.Printf("unmask: web-bot-auth: the key directory of %s cannot be fetched, going on with the keys of %s: %v",
-				u.Host, d.fetchedAt.UTC().Format(time.RFC3339), err)
+				logsafe.String(u.Host), d.fetchedAt.UTC().Format(time.RFC3339), err)
 		}
 		d.askedAt, d.err = now, err
 		close(d.asking)

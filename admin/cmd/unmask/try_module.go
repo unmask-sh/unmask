@@ -84,16 +84,17 @@ func trialUser() (*syscall.Credential, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if err != nil || uid == 0 {
-		uid, gid = 65534, 65534
-		if u, err := user.Lookup("nobody"); err == nil {
-			if n, err := strconv.Atoi(u.Uid); err == nil && n > 0 {
-				uid = n
-			}
-			if n, err := strconv.Atoi(u.Gid); err == nil && n > 0 {
-				gid = n
-			}
+	if err == nil && uid != 0 {
+		return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, nil //nolint:gosec // a file's owner, 32 bits wide
+	}
+	who := &syscall.Credential{Uid: 65534, Gid: 65534}
+	if u, err := user.Lookup("nobody"); err == nil {
+		if n, err := strconv.ParseInt(u.Uid, 10, 32); err == nil && n > 0 {
+			who.Uid = uint32(n)
+		}
+		if n, err := strconv.ParseInt(u.Gid, 10, 32); err == nil && n > 0 {
+			who.Gid = uint32(n)
 		}
 	}
-	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, nil //nolint:gosec // ids of the host's own accounts
+	return who, nil
 }
