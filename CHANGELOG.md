@@ -12,6 +12,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
+## [Unreleased]
+
+### Added
+
+- (2027-01-01) **`unmask doctor` names the sites whose own access log has stopped.** nginx goes by an `access_log` of the `http` block only in a server that has none itself, and `server.inc` has one, the lines the daemon counts by. A site with none of its own stopped writing to its log on the day of the include. doctor names it, with the line to write into the server block; the README says it at the step that adds the include.
+
+### Fixed
+
+- (2027-01-01) **In monitor mode a site keeps the `$1` of its `server_name`, as it does without.** With `server_name ~^(.+)\.example\.com$;` and `root /srv/$1;`, every page of a site in monitor mode was looked for in `/srv/`, static files included. nginx: reload once, if you use monitor mode.
+
+- (2027-01-01) **Settings: Web Bot Auth and Privacy Pass refuse what could never match.** A trusted operator written as `https://openai.com/` was saved and matched nobody, a cache TTL of `0` or `1h` kept the one before it, and an issuer's row with half of it, or with a key no token can be verified with, was dropped or skipped without a word. Each is refused at its row now.
+
+- (2027-01-01) **Privacy Pass: the page for a rate limit asks for no token.** A limit holds for a verified request too, so the token bought nothing. The page answers 429 with `Retry-After` now, as it does without Privacy Pass.
+
+- (2027-01-01) **Web Bot Auth: a request with a second signature passes.** With a gateway's signature beside the agent's, no request was verified. The one with the tag `web-bot-auth` is the agent's, wherever it stands. An agent with an RSA key that leaves out `alg` passes as well, and so does one that signs the whole address (`@target-uri`) in place of the host.
+
+- (2027-01-01) **The challenge page sets no gap beside a site name written in the characters of the sentence.**
+
+- (2027-01-01) **Admin: a shortened text ends between two characters.** It could end in half of one, and showed a replacement character there.
+
+### Security
+
+- (2027-01-01) **Web Bot Auth: a signature passes for 24 hours at the most.** Any expiry the agent wrote was believed, a year too, and a signature without a nonce let everybody through who had seen it once. The limit is the one the draft recommends. A signature that does not say when it was made is refused.
+
 ## [0.1.65-rc1] - 2027-01-01 (testing build)
 
 ### Added
