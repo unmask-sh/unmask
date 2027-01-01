@@ -12,7 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   entry — how it was reachable and which release closes it.  About 40–70
   words.  The reasoning behind a change belongs in the commit message.
 
-## [Unreleased]
+## [0.1.65-rc2] - 2027-01-01 (testing build)
+
+### Since rc1
+
+- In the gateway container `unmask doctor` names the gateway's own servers under "nginx access log" as well. They never wrote one, and there is nothing to do.
 
 ### Added
 
