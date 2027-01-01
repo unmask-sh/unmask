@@ -82,8 +82,8 @@ func TestBanAndDenyMasksKeyedOnNormalizedURI(t *testing.T) {
 			"map $uri $unmask_deny_now {",
 		}},
 		"monitor mode": {watch, []string{
-			`map "$unmask_observe:$uri" $unmask_ban_action_effective {`,
-			`map "$unmask_observe:$uri" $unmask_banned_effective {`,
+			"map $uri $unmask_ban_action_effective {\n    default      $unmask_ban_action_here;",
+			"map $uri $unmask_banned_effective {\n    default      $unmask_banned_here;",
 			"map $uri $unmask_deny_now {",
 		}},
 	} {

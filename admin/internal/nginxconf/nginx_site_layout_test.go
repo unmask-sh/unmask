@@ -129,22 +129,32 @@ func sitePass(t *testing.T) string {
 // token was looked for in /srv/.
 //
 // Nor against the operator's own User-Agent rows, where something denies: a
-// visitor on one of them lost the site's files outside protect.inc.
+// visitor on one of them lost the site's files outside protect.inc.  In monitor
+// mode every visitor did.
 func TestNginxLeavesTheSiteItsCaptures(t *testing.T) {
-	for _, own := range []string{"", "  search_bots: {extra: [\"partner-sync\"]}\n" +
-		"  challenge_targets: {extra: [\"Mozilla/5\", \"WorseTool\"], extra_action: [captcha_only, deny]}\n"} {
-		ask := startSite(t, "nginx:\n  protected_paths:\n    enabled_presets: [common-admin]\n"+own+
+	const denies = "  challenge_targets: {extra: [\"WorseTool\"], extra_action: [deny]}\n"
+	for _, c := range []struct{ watch, own string }{
+		{own: ""},
+		{own: "  search_bots: {extra: [\"partner-sync\"]}\n  challenge_targets: {extra: [\"Mozilla/5\", \"WorseTool\"], extra_action: [captcha_only, deny]}\n"},
+		{watch: "challenge: {default: {observe_only: true}}\n"},
+		{watch: "challenge: {default: {observe_only: true}}\n", own: denies},
+	} {
+		ask := startSite(t, c.watch+"nginx:\n  protected_paths:\n    enabled_presets: [common-admin]\n"+c.own+
 			"rate_limit:\n  zones: [{name: search, path_patterns: [\"^/search\"], requests_per_min: 600}]\n", "",
 			"        server_name ~^(.+)\\.sites$;\n        location / { return 200 \"/srv/$1\"; }\n")
 		for _, ua := range []string{"Mozilla/5.0 test", "partner-sync/1.2"} {
 			for _, target := range []string{"/style.css", "/robots.txt", "/favicon.ico", "/.well-known/acme-challenge/x", "/admin/logo.png", "/search?q=x"} {
 				if status, body := ask(siteVisitor, "http://abc.sites"+target, "User-Agent: "+ua); status != "200" || body != "/srv/abc" {
-					t.Errorf("%s, %s: %s %q, want 200 \"/srv/abc\"", target, ua, status, body)
+					t.Errorf("%s, %s: %s %q, want 200 \"/srv/abc\"\n%s", target, ua, status, body, c.watch+c.own)
 				}
 			}
 		}
-		if status, _ := ask(siteVisitor, "http://abc.sites/style.css", "User-Agent: WorseTool/1"); own != "" && status != "403" {
-			t.Errorf("a denied name got %s outside protect.inc", status)
+		want := "200"
+		if c.own != "" && c.watch == "" {
+			want = "403"
+		}
+		if status, _ := ask(siteVisitor, "http://abc.sites/style.css", "User-Agent: WorseTool/1"); status != want {
+			t.Errorf("a denied name got %s outside protect.inc, want %s\n%s", status, want, c.watch+c.own)
 		}
 	}
 }

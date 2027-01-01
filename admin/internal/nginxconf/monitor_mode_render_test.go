@@ -75,8 +75,8 @@ func TestMonitorModeRenderOn(t *testing.T) {
 		// the log says the judgement was recorded, not enforced
 		` cr=$unmask_cr_id ob=$unmask_observe rv=`,
 		// a watched site enforces no ban ...
-		`map "$unmask_observe:$uri" $unmask_ban_action_effective {`,
-		`map "$unmask_observe:$uri" $unmask_banned_effective {`,
+		"map $unmask_observe $unmask_ban_action_here {\n    default $unmask_ban_action;\n    \"1\"     \"\";\n}",
+		"map $unmask_observe $unmask_banned_here {\n    default $unmask_banned;\n    \"1\"     $unmask_banned_watched;\n}",
 		// ... and is not counted toward any rate zone: the key maps lead with it
 		`map "$unmask_observe:$bv_any_valid:$unmask_uncounted:$is_bypass_path" $rate_limit_key {`,
 		`map "$unmask_observe:$unmask_uncounted:$is_bypass_path" $rate_limit_key_deny {`,

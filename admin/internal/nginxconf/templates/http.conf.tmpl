@@ -882,30 +882,31 @@ map "" $unmask_chmode { default ""; }
 # daemon writes it from the honeypot line), so going live applies it.  A banned
 # client reads "watch" there: no rewrite answers it, and the access log counts
 # the request among those going live would stop ($unmask_watched, below).
-map "$unmask_observe:$uri" $unmask_ban_action_effective {
-    default        $unmask_ban_action;
-    "~^1:"         "";
-    "~^0:/unmask/" "";
+#
+# Exact keys, and no "~^1:" of the mode and $uri together: a pattern that matches
+# takes the $1 a site has from its server_name, and that one matched every request
+# of a watched site, static files included.
+map $unmask_observe $unmask_ban_action_here {
+    default $unmask_ban_action;
+    "1"     "";
 }
 map $unmask_banned $unmask_banned_watched {
     default "0";
     "1"     watch;
 }
-map "$unmask_observe:$uri" $unmask_banned_effective {
-    default            $unmask_banned;
-    "~^[01]:/unmask/"  "0";
-    "~^1:"             $unmask_banned_watched;
+map $unmask_observe $unmask_banned_here {
+    default $unmask_banned;
+    "1"     $unmask_banned_watched;
 }
-{{- else }}
+{{- end }}
 map $uri $unmask_ban_action_effective {
-    default      $unmask_ban_action;
+    default      $unmask_ban_action{{ if .MonitorMode }}_here{{ end }};
     "~^/unmask/" "";
 }
 map $uri $unmask_banned_effective {
-    default      $unmask_banned;
+    default      $unmask_banned{{ if .MonitorMode }}_here{{ end }};
     "~^/unmask/" "0";
 }
-{{- end }}
 
 # -----------------------------------------------------------------------------
 # Honeypot path detection ($serve_bot_challenge)

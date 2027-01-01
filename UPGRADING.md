@@ -162,6 +162,14 @@ render.
   its release, so `dnf update unmask` moves the core alone from one build of
   0.1.64 to another, the final one included.  From the released 0.1.64 to
   0.1.65 either command moves all three, and from 0.1.65 on always.
+- **In monitor mode a site keeps the `$1` of its `server_name`** outside the
+  locations with `protect.inc`, as it does without the mode.  With
+  `server_name ~^(.+)\.example\.com$;` and `root /srv/$1;`, every page was
+  looked for in `/srv/` in that mode.  In either mode, a request behind
+  `protect.inc` still goes without it, and so can one that a row of yours
+  names: a `deny` row, an exempt path, a custom rule.  A named capture holds
+  for all of them: `server_name ~^(?<site>.+)\.example\.com$;` and
+  `root /srv/$site;`.  nginx: reload once, if you use monitor mode.
 - **A custom rule's rate limit counts for that rule alone.**  nginx: reload
   once, if a custom rule of yours has one.  A rule's action has always gone to
   the first rule whose conditions hold, but every rule that held counted the
