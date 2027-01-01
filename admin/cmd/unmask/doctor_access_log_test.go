@@ -39,6 +39,10 @@ func TestLostAccessLogs(t *testing.T) {
 		{"turned off", "access_log off;", plain, "", nil, nil},
 		{"none in the http block", "", plain, "", nil, nil},
 		{"a server without unmask", "access_log " + main + ";", "server { listen 80; }\n", "", nil, []string{listed}},
+		{"the gateway container's servers, and one beside them", "access_log " + main + ";", plain,
+			"# configuration file /etc/nginx/conf.d/unmask-gateway.conf:\n" + plain + "include /etc/unmask/gateway-vhosts.inc;\n" +
+				"# configuration file /etc/unmask/gateway-vhosts.inc:\n" + plain,
+			[]string{"/etc/nginx/conf.d/site.conf:1 (server_name a.example www.a.example)"}, []string{listed}},
 	} {
 		servers, lines := lostAccessLogs(dump(c.http, c.site, c.more))
 		if !slices.Equal(servers, c.servers) || !slices.Equal(lines, c.lines) {

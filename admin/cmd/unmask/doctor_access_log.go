@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -61,6 +62,11 @@ func lostAccessLogs(dump string) (servers, lines []string) {
 		}
 		lines = site
 		for _, srv := range inner {
+			// The gateway container's servers are unmask's own: they never wrote
+			// such a log, and a line added there is gone at the next start.
+			if b := path.Base(srv.file); b == "unmask-gateway.conf" || b == "gateway-vhosts.inc" {
+				continue
+			}
 			own, places, _ := f.block(srv.Children, srv.file)
 			if mine, unmask, off := logs(own); !unmask || off || len(mine) > 0 || within(places) {
 				continue
